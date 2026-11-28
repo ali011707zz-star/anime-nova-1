@@ -505,38 +505,71 @@ export default function RiftPlayer({
     failTimer.current = setTimeout(() => onFailRef.current?.(), 800);
   }, []);
 
-  const recoverFromStall = useCallback(() => {
+  const recoverFromStall = useCallback((allowHardReload = false) => {
     const v = videoRef.current;
-    if (!v || v.paused || v.ended) return;
-
-    const now = Date.now();
-    if (now - lastStallRecoveryRef.current < 2500) return;
-    lastStallRecoveryRef.current = now;
+    if (!v || v.paused || v.ended || v.seeking) return;
 
     const position = v.currentTime;
+    // Never abort or reload during initial cold-start buffering before the first frame arrives.
+    if (position < 0.5 && v.readyState < 2) return;
+
+    const now = Date.now();
+    if (now - lastStallRecoveryRef.current < 6000) return;
+
+    // Inspect buffered ranges around the current playhead before touching anything.
+    let bufferedAhead = 0;
+    let nextHoleStart: number | null = null;
+    try {
+      for (let i = 0; i < v.buffered.length; i++) {
+        const start = v.buffered.start(i);
+        const end = v.buffered.end(i);
+        if (start <= position + 0.15 && end > position) {
+          bufferedAhead = Math.max(bufferedAhead, end - position);
+        } else if (start > position + 0.05 && start <= position + 3.0 && nextHoleStart === null) {
+          nextHoleStart = start;
+        }
+      }
+    } catch {}
+
     const hls = hlsRef.current;
     if (hls) {
-      try {
-        /* Re-arm fragment loading at the current position. This is the same
-           operation a manual seek implicitly triggers, without skipping content. */
-        hls.startLoad(Math.max(0, position - 0.25));
-      } catch {}
-      try {
-        /* A tiny nudge lets hls.js/browser leave a one-fragment buffer hole.
-           Never jump the user forward by a visible amount. */
-        const max = Number.isFinite(v.duration) && v.duration > 0 ? v.duration - 0.05 : position + 0.05;
-        if (!v.seeking && max > position) v.currentTime = Math.min(position + 0.05, max);
-      } catch {}
+      // 1. Real buffer hole right ahead of playhead -> gently step over it without aborting active downloads.
+      if (nextHoleStart !== null) {
+        lastStallRecoveryRef.current = now;
+        try {
+          const max = Number.isFinite(v.duration) && v.duration > 0 ? v.duration - 0.05 : nextHoleStart + 0.05;
+          v.currentTime = Math.min(nextHoleStart + 0.05, max);
+        } catch {}
+        v.play().catch(() => {});
+        return;
+      }
+      // 2. Healthy buffer already exists -> just kick play().
+      if (bufferedAhead >= 0.5) {
+        lastStallRecoveryRef.current = now;
+        v.play().catch(() => {});
+        return;
+      }
+      // 3. Only re-arm hls.startLoad() on sustained stall (never abort in-flight segments on brief waiting).
+      if (!allowHardReload) return;
+      lastStallRecoveryRef.current = now;
+      try { hls.startLoad(); } catch {}
       v.play().catch(() => {});
       return;
     }
 
-    /* Native MP4 recovery: reload the same URL at the current timestamp.
-       This forces a fresh Range request, which is what manual seeking was
-       doing, but without skipping the user's position by ten seconds. */
+    // Native MP4: if data is already buffered, just resume; never destroy the browser buffer on brief stalls.
+    if (bufferedAhead >= 0.5) {
+      lastStallRecoveryRef.current = now;
+      v.play().catch(() => {});
+      return;
+    }
+    if (!allowHardReload) return;
+
+    // Last-resort MP4 recovery after sustained stall with zero buffer growth.
     if (nativeRecoveryInFlightRef.current) return;
     const source = v.currentSrc || v.src;
     if (!source) return;
+    lastStallRecoveryRef.current = now;
     nativeRecoveryInFlightRef.current = true;
     const resumeAt = position;
     let finished = false;
@@ -713,7 +746,9 @@ export default function RiftPlayer({
         // CDNs return a valid manifest but the prefetched first fragment is
         // discarded, leaving a black player until a manual seek.
         startFragPrefetch: false,
-        progressive: true,
+        // progressive:true triggers fatal SourceBuffer appendBuffer races in hls.js 1.6.x
+        // on multi-track AES-128 MPEG-TS streams (e.g. RE/FlixCloud), causing 10x/s retry storms.
+        progressive: false,
         /* ── startLevel:-1 → HLS.js picks best level for current bandwidth
            (faster cold-start than forcing level 0 then ABR upswitch) ── */
         startLevel: -1,
@@ -735,9 +770,9 @@ export default function RiftPlayer({
         // @ts-ignore — property exists in hls.js ≥1.4 but not yet in older typedefs
         interruptSwitch: false,
         fragLoadingMaxRetryTimeout: 12000,
-        manifestLoadingMaxRetry: 4,
+        manifestLoadingMaxRetry: 2,
         manifestLoadingRetryDelay: 1000,
-        levelLoadingMaxRetry: 4,
+        levelLoadingMaxRetry: 2,
         levelLoadingRetryDelay: 1000,
         highBufferWatchdogPeriod: 5,
         nudgeOffset: 0.5,
@@ -797,20 +832,39 @@ export default function RiftPlayer({
       hls.on(Hls.Events.ERROR, (_, d) => {
         if (hlsRef.current !== hls) return;
         if (!d.fatal) {
-           // BUFFER_STALLED_ERROR can leave the media element waiting forever
-           // on a CDN gap. Recover locally; do not switch source yet.
-           if (String(d.details || "").includes("BUFFER_STALLED")) recoverFromStall();
+          // Only jump a genuine buffer hole on BUFFER_STALLED; never abort in-flight loads.
+          if (String(d.details || "").includes("BUFFER_STALLED")) recoverFromStall(false);
           return;
         }
         if (d.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          // Try once to recover — if recovery itself fails, HLS fires another fatal → force-switch
-          hls.recoverMediaError();
+          const mAttempts = (hls as any)._mediaRetry = ((hls as any)._mediaRetry || 0) + 1;
+          if (mAttempts <= 2) {
+            hls.recoverMediaError();
+          } else {
+            fireOnFail(true);
+          }
         } else if (d.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          // Retry network errors with exponential backoff before force-switching
+          const httpStatus = Number((d as any)?.response?.code ?? 0);
+          const isManifestOrLevelErr =
+            d.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+            d.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT ||
+            d.details === Hls.ErrorDetails.LEVEL_LOAD_ERROR;
+          const isHardBlocked =
+            httpStatus === 403 ||
+            httpStatus === 404 ||
+            httpStatus === 410 ||
+            (httpStatus === 0 && /^https?:\/\//i.test(m3u8));
+          if (isManifestOrLevelErr && isHardBlocked) {
+            fireOnFail(true);
+            return;
+          }
+          // Allow one clean retry for transient network blips before switching server
           const attempts = (hls as any)._netRetry = ((hls as any)._netRetry || 0) + 1;
-          if (attempts <= 2) {
-            setTimeout(() => { if (hlsRef.current === hls) hls.startLoad(); }, 1000 * attempts);
-          } else { fireOnFail(true); } // force=true — تبديل السيرفر حتى لو نجح >20ث
+          if (attempts <= 1) {
+            setTimeout(() => { if (hlsRef.current === hls) hls.startLoad(); }, 1000);
+          } else {
+            fireOnFail(true);
+          }
         } else {
           fireOnFail(true); // force=true — خطأ حرج غير شبكي
         }
@@ -879,7 +933,7 @@ export default function RiftPlayer({
     // Android/iOS WebViews as well as regular mobile browsers.
     v.setAttribute("playsinline", "");
     v.setAttribute("webkit-playsinline", "");
-    v.preload = "metadata";
+    v.preload = "auto";
     const onPlay  = () => {
       setPlaying(true);
       if (!autoFsTriggered.current && !document.fullscreenElement) {
@@ -905,12 +959,15 @@ export default function RiftPlayer({
       if (v2 && v2.currentTime > 1) {
         setBuffering(true);
         if (stallRecoveryTimerRef.current) clearTimeout(stallRecoveryTimerRef.current);
-        /* Keep the spinner visible while the browser waits, then give the
-           active MP4 Range request/HLS fragment 3.5s to recover naturally. */
+        /* Give active MP4 Range requests and slow HLS fragments time to download
+           without prematurely aborting or wiping the browser buffer. */
         stallRecoveryTimerRef.current = setTimeout(() => {
           stallRecoveryTimerRef.current = null;
-          recoverFromStall();
-        }, 3500);
+          const cur = videoRef.current;
+          if (cur && !cur.paused && !cur.ended && cur.readyState < 3) {
+            recoverFromStall(false);
+          }
+        }, 8000);
       }
       else setLoading(true);
     };
@@ -961,26 +1018,53 @@ export default function RiftPlayer({
   useEffect(() => {
     if (!playing) return;
     let lastTime = -1;
+    let lastBufEnd = -1;
     let stalledFor = 0;
+    let bufferGrewRecently = false;
     const CHECK_INTERVAL = 2000;
-    const RECOVER_AFTER = 4;
-    const FAIL_AFTER = 18;
+    const SOFT_RECOVER_AFTER = 8;
+    const HARD_RECOVER_AFTER = 14;
+    const FAIL_AFTER = 28;
     const t = setInterval(() => {
       const v = videoRef.current;
-      if (!v || v.paused || v.ended) { stalledFor = 0; return; }
+      if (!v || v.paused || v.ended || v.seeking) { stalledFor = 0; return; }
+
+      let bufEnd = 0;
+      try {
+        for (let i = 0; i < v.buffered.length; i++) {
+          if (v.buffered.start(i) <= v.currentTime + 1 && v.buffered.end(i) > bufEnd) {
+            bufEnd = v.buffered.end(i);
+          }
+        }
+      } catch {}
+
       if (v.currentTime === lastTime) {
+        const bufferGrowing = bufEnd > lastBufEnd + 0.25;
+        if (bufferGrowing) {
+          lastBufEnd = bufEnd;
+          bufferGrewRecently = true;
+        }
         stalledFor += CHECK_INTERVAL / 1000;
-        if (stalledFor >= RECOVER_AFTER && stalledFor < FAIL_AFTER) {
-          console.warn(`[Nova Player] stall watchdog: recovering at ${v.currentTime}s (${stalledFor}s)`);
-          recoverFromStall();
-        } else if (stalledFor >= FAIL_AFTER) {
+        // Let initial cold-start finish fetching the first segment before attempting recovery.
+        const isColdStart = v.currentTime < 0.5 && v.readyState < 2;
+        if (isColdStart && stalledFor < 12) return;
+
+        if (stalledFor >= FAIL_AFTER) {
           console.warn(`[Nova Player] stall watchdog: currentTime stuck at ${v.currentTime}s for ${stalledFor}s → force-switch`);
           clearInterval(t);
           fireOnFail(true);
+        } else if (stalledFor >= HARD_RECOVER_AFTER && !bufferGrowing && !bufferGrewRecently) {
+          console.warn(`[Nova Player] stall watchdog: hard recovering at ${v.currentTime}s (${stalledFor}s)`);
+          recoverFromStall(true);
+        } else if (stalledFor >= SOFT_RECOVER_AFTER) {
+          recoverFromStall(false);
+          bufferGrewRecently = false;
         }
       } else {
         lastTime = v.currentTime;
+        lastBufEnd = bufEnd;
         stalledFor = 0;
+        bufferGrewRecently = false;
       }
     }, CHECK_INTERVAL);
     return () => clearInterval(t);

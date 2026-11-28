@@ -24,6 +24,15 @@ export const VPS_ONLY_SITES = new Set([
   "nova_vip",
 ]);
 
+// Referer-locked / non-CORS HLS CDNs that MUST route through /api/anime/hls-proxy
+// on web browsers (browsers cannot send custom Referer headers and krussdomi/nexabloom
+// reject browser Origin or return 403 without krussdomi.com / megaplay.buzz Referer).
+const VPS_HLS_HOSTS = [
+  "krussdomi.com",
+  "nexabloom.top",
+  "mewstream.buzz",
+];
+
 const VPS_ONLY_HOSTS = [
   "stream.foupix.com",
   "foupix.com",
@@ -42,18 +51,15 @@ const VPS_ONLY_HOSTS = [
   "mp4upload.com",
   "pixeldrain.com",
   "pixeldrain.net",
+  ...VPS_HLS_HOSTS,
 ];
 
 const KAWAII_CDN_HOSTS = new Set([
   "cdn.momentoai.dev",
   "video.kawaii-anime.com",
-  "cdn.mewstream.buzz",
-  "hls.krussdomi.com",
-  "bl.krussdomi.com",
   "cdn.imgnex.top",
   "cdn.watching.onl",
   "cdn.kryntal.top",
-  "fetch.nexabloom.top",
 ]);
 
 const HLS_URL_RE = /\.m3u8(?:[?#]|$)|\/(?:hls|playlist|manifest)(?:\/|[?#]|$)|\/api\/(?:anime|animation)\/hls-proxy/i;
@@ -133,7 +139,6 @@ export function isKawaiiCdnUrl(url) {
       KAWAII_CDN_HOSTS.has(host) ||
       host.endsWith(".kawaii-anime.com") ||
       host.endsWith(".momentoai.dev") ||
-      host.endsWith(".mewstream.buzz") ||
       host.endsWith(".imgnex.top") ||
       host.endsWith(".watching.onl") ||
       host.endsWith(".kryntal.top") ||
@@ -188,12 +193,33 @@ export function isBrowserDirectMediaUrl(url, opts = {}) {
   return false;
 }
 
+function isVpsHlsHost(url) {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return VPS_HLS_HOSTS.some((suffix) => hostMatches(host, suffix));
+  } catch {
+    return false;
+  }
+}
+
+function authoritativeRefererForHost(rawUrl, explicitRef) {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    if (hostMatches(host, "krussdomi.com")) return "https://krussdomi.com/";
+    if (hostMatches(host, "nexabloom.top") || hostMatches(host, "mewstream.buzz")) {
+      return "https://megaplay.buzz/";
+    }
+  } catch {}
+  return String(explicitRef || "").trim();
+}
+
 export function isBrowserNonIframeMediaUrl(url) {
   const clean = String(url || "").trim();
   if (!clean) return false;
   if (clean.startsWith("/")) return true;
   if (isOwnVpsProxyUrl(clean) || isPreProxiedDirectVideoUrl(clean)) return true;
   if (isBrowserDirectMediaUrl(clean)) return true;
+  if (isVpsHlsHost(clean)) return true;
   if (/^https?:\/\/(?:www\.)?pixeldrain\.(?:com|net)\/api\/file\/[a-zA-Z0-9_-]+/i.test(clean)) return true;
   if (clean.includes("streamtape.com") || clean.includes("sendvid.com")) return true;
   if (clean.includes("missourimonster-vyla.hf.space")) return true;
@@ -286,9 +312,10 @@ export function buildWebPlaybackCandidates(src) {
   }
 
   // 4. External HLS URLs not yet wrapped in hls-proxy: proxy through /api/anime/hls-proxy so CORS succeeds
-  const looksHls = directType === "hls" || HLS_URL_RE.test(rawCandidate);
+  const looksHls = directType === "hls" || HLS_URL_RE.test(rawCandidate) || isVpsHlsHost(rawCandidate);
   if (looksHls && /^https?:\/\//i.test(rawCandidate) && !rawCandidate.includes("missourimonster-vyla.hf.space")) {
-    const proxied = buildProxyUrlForSource(rawCandidate, explicitRef, true);
+    const proxiedRef = authoritativeRefererForHost(rawCandidate, explicitRef);
+    const proxied = buildProxyUrlForSource(rawCandidate, proxiedRef, true);
     return {
       primaryUrl: proxied,
       fallbackUrls: [],

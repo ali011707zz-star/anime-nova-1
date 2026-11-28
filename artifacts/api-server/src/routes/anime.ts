@@ -7934,9 +7934,12 @@ function rebuildKawaiiCachedSources(sources: UnifiedSource[]): UnifiedSource[] {
     if (!rawUrl || !isTrustedKawaiiCdnUrl(rawUrl)) return source;
 
     const host = new URL(rawUrl).hostname.toLowerCase();
-    const referer = host.endsWith(".mewstream.buzz")
-      ? "https://megaplay.buzz/"
-      : cachedSource.headers?.Referer || cachedSource.headers?.referer || `${KAWAII_BASE}/`;
+    const referer =
+      host === "krussdomi.com" || host.endsWith(".krussdomi.com")
+        ? "https://krussdomi.com/"
+        : host === "mewstream.buzz" || host.endsWith(".mewstream.buzz") || host === "nexabloom.top" || host.endsWith(".nexabloom.top")
+          ? "https://megaplay.buzz/"
+          : cachedSource.headers?.Referer || cachedSource.headers?.referer || `${KAWAII_BASE}/`;
     const isHls = source.directType === "hls" || kawaiiMediaIsHls(rawUrl);
     const path = isHls ? "/api/anime/hls-proxy" : "/api/anime/video-proxy";
     const proxyUrl = `${path}?url=${encodeURIComponent(rawUrl)}&ref=${encodeURIComponent(referer)}`;
@@ -8161,9 +8164,11 @@ async function getKawaiiAnimeSources(
       // while rotating a source to Mewstream. The CDN host is authoritative:
       // Mewstream accepts Megaplay's Referer, not kawaiianime.cc.
       const kawaiiRefValue =
-        sourceHost === "cdn.mewstream.buzz" || sourceHost.endsWith(".mewstream.buzz")
-          ? "https://megaplay.buzz/"
-           : apiReferer?.trim() || apiBase + "/";
+        sourceHost === "krussdomi.com" || sourceHost.endsWith(".krussdomi.com")
+          ? "https://krussdomi.com/"
+          : sourceHost === "mewstream.buzz" || sourceHost.endsWith(".mewstream.buzz") || sourceHost === "nexabloom.top" || sourceHost.endsWith(".nexabloom.top")
+            ? "https://megaplay.buzz/"
+            : apiReferer?.trim() || apiBase + "/";
       const kawaiiRef = encodeURIComponent(kawaiiRefValue);
       // Every Kawaii source goes through the VPS proxy so the provider-specific
       // Referer reaches both the manifest and its rewritten segments.
@@ -18704,10 +18709,30 @@ function toVpsSegmentOrClient(absUrl: string, ref: string, trace = "", noRef = f
   return toVpsSegProxy(absUrl, ref, trace, noRef);
 }
 
-function hlsRefererForTarget(absUrl: string, fallbackRef: string): string {
+function hlsRefererForTarget(absUrl: string, fallbackRef: string, baseUrl = ""): string {
   try {
     const host = new URL(absUrl).hostname.toLowerCase();
+    let baseHost = "";
+    if (baseUrl) {
+      try { baseHost = new URL(baseUrl).hostname.toLowerCase(); } catch {}
+    }
     if (host === "enc-dec.app" || host.endsWith(".enc-dec.app")) return "https://enc-dec.app/";
+    if (
+      host === "krussdomi.com" ||
+      host.endsWith(".krussdomi.com") ||
+      baseHost === "krussdomi.com" ||
+      baseHost.endsWith(".krussdomi.com")
+    ) return "https://krussdomi.com/";
+    if (
+      host === "mewstream.buzz" ||
+      host.endsWith(".mewstream.buzz") ||
+      host === "nexabloom.top" ||
+      host.endsWith(".nexabloom.top") ||
+      baseHost === "mewstream.buzz" ||
+      baseHost.endsWith(".mewstream.buzz") ||
+      baseHost === "nexabloom.top" ||
+      baseHost.endsWith(".nexabloom.top")
+    ) return "https://megaplay.buzz/";
     if (
       /(?:^|\/)enc-dec\.app(?:\/|$)/i.test(fallbackRef) ||
       /flixcloud\.cc/i.test(fallbackRef) ||
@@ -18757,7 +18782,7 @@ function rewriteM3u8ForVPS(
     if ((t.startsWith("#EXT-X-KEY") || t.startsWith("#EXT-X-MEDIA") || t.startsWith("#EXT-X-MAP")) && t.includes('URI="')) {
       const rewritten = t.replace(/URI="([^"]+)"/g, (_, uri) => {
         const abs = toAbsoluteUrl(uri, baseUrl);
-        const targetRef = hlsRefererForTarget(abs, ref);
+        const targetRef = hlsRefererForTarget(abs, ref, baseUrl);
         // EXT-X-MEDIA قد تشير لـ playlist (صوت/ترجمة بديلة)
         if (t.startsWith("#EXT-X-MEDIA") && /\.m3u8/i.test(uri)) {
             return `URI="${toVpsHlsProxy(abs, targetRef, manifestKey, trace, directSegments, noRef)}"`;
@@ -18774,7 +18799,7 @@ function rewriteM3u8ForVPS(
 
     // سطر URL: variant playlist أو segment
     const abs = toAbsoluteUrl(t, baseUrl);
-    const targetRef = hlsRefererForTarget(abs, ref);
+    const targetRef = hlsRefererForTarget(abs, ref, baseUrl);
     if (nextIsPlaylist || /\.m3u8(\?|#|$)/i.test(t)) {
       out.push(toVpsHlsProxy(abs, targetRef, manifestKey, trace, directSegments, noRef));
     } else if (directSegments) {
@@ -18837,19 +18862,20 @@ async function serveHlsVPS(
   const requestStartedAt = Date.now();
   mediaMetrics.activeManifests++;
   mediaMetrics.manifestRequests++;
+  const effectiveRef = noRef ? "" : hlsRefererForTarget(url, ref);
   const hdrs: Record<string, string> = { ...BASE_HDRS, Accept: "*/*" };
   if (noRef) {
     delete hdrs["Accept-Language"];
-  } else if (ref) {
-    hdrs.Referer = ref;
-    try { hdrs.Origin = new URL(ref).origin; } catch {}
+  } else if (effectiveRef) {
+    hdrs.Referer = effectiveRef;
+    try { hdrs.Origin = new URL(effectiveRef).origin; } catch {}
   }
-  const key = hlsCacheKey(url, noRef ? "__noref__" : ref, manifestKey);
+  const key = hlsCacheKey(url, noRef ? "__noref__" : effectiveRef, manifestKey);
 
   // مساعد: إرسال manifest مُعاد كتابته للعميل
   function sendManifest(body: string): void {
     if (res.headersSent) return;
-    const rewritten = rewriteM3u8ForVPS(body, url, ref, manifestKey, trace, preferredAudio, directSegments, noRef);
+    const rewritten = rewriteM3u8ForVPS(body, url, effectiveRef, manifestKey, trace, preferredAudio, directSegments, noRef);
     res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "public, max-age=2, stale-while-revalidate=2");
@@ -20834,7 +20860,7 @@ router.get("/anime/seg-proxy", async (req, res) => {
       if (servedViaCf) return;
     }
 
-    const r = isFlix
+    let r = isFlix
       ? await fetch(url, { headers: hdrs, signal: upstreamAbort.signal })
       : await fetchMediaUpstream(
           url,
@@ -20843,6 +20869,18 @@ router.get("/anime/seg-proxy", async (req, res) => {
           req.headers.range ? String(req.headers.range) : undefined,
           upstreamAbort.signal,
         );
+    if (!isFlix && r.status === 403 && /(?:kaa\.lt|kawaiianime)/i.test(ref) && !upstreamAbort.signal.aborted) {
+      try { await r.body?.cancel(); } catch {}
+      const krussRef = "https://krussdomi.com/";
+      const krussHdrs = { ...hdrs, Referer: krussRef, Origin: "https://krussdomi.com" };
+      r = await fetchMediaUpstream(
+        url,
+        krussRef,
+        krussHdrs,
+        req.headers.range ? String(req.headers.range) : undefined,
+        upstreamAbort.signal,
+      );
+    }
     clearTimeout(connectTimeout);
     tracePlayback(trace, "hls-segment", "upstream_headers", safeHost(url), Date.now() - startedAt, `status=${r.status}`);
 

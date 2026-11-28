@@ -103,3 +103,47 @@ test("expandWebPlaybackCandidates chains all mirror candidates and their VPS pro
   assert.equal(urls[1], "https://download1523.mediafire.com/abc/ep1.mp4");
   assert.ok(urls[2].startsWith("/api/anime/video-proxy?"));
 });
+
+test("Referer/CORS-locked HLS CDNs (krussdomi, nexabloom, mewstream) route immediately via VPS hls-proxy with authoritative Referer", () => {
+  const kwUrl = "https://hls.krussdomi.com/manifest/abc123/master.m3u8";
+  const mpUrl = "https://fetch.nexabloom.top/v2/stream/xyz789";
+  const mwUrl = "https://cdn.mewstream.buzz/hls/ep9/master.m3u8";
+
+  for (const u of [kwUrl, mpUrl, mwUrl]) {
+    assert.equal(isBrowserDirectMediaUrl(u), false, u + " must NOT be browser-direct");
+    assert.equal(isBrowserNonIframeMediaUrl(u), true, u + " must still be recognized as non-iframe media");
+  }
+
+  const kwPlan = buildWebPlaybackCandidates({
+    site: "kawaii",
+    directType: "hls",
+    directUrl: kwUrl,
+    headers: { Referer: "https://kaa.lt/" },
+  });
+  assert.equal(kwPlan.isDirect, false);
+  assert.equal(kwPlan.isHls, true);
+  assert.ok(kwPlan.primaryUrl.startsWith("/api/anime/hls-proxy?"));
+  assert.ok(kwPlan.primaryUrl.includes(encodeURIComponent("https://krussdomi.com/")));
+
+  const mpPlan = buildWebPlaybackCandidates({
+    site: "megaplay",
+    directType: "hls",
+    directUrl: mpUrl,
+    headers: { Referer: "https://megaplay.buzz/" },
+  });
+  assert.equal(mpPlan.isDirect, false);
+  assert.equal(mpPlan.isHls, true);
+  assert.ok(mpPlan.primaryUrl.startsWith("/api/anime/hls-proxy?"));
+  assert.ok(mpPlan.primaryUrl.includes(encodeURIComponent("https://megaplay.buzz/")));
+
+  const mwPlan = buildWebPlaybackCandidates({
+    site: "kawaii",
+    directType: "hls",
+    directUrl: mwUrl,
+    headers: { Referer: "https://kawaiianime.cc/" },
+  });
+  assert.equal(mwPlan.isDirect, false);
+  assert.equal(mwPlan.isHls, true);
+  assert.ok(mwPlan.primaryUrl.startsWith("/api/anime/hls-proxy?"));
+  assert.ok(mwPlan.primaryUrl.includes(encodeURIComponent("https://megaplay.buzz/")));
+});
