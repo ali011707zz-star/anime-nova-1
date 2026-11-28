@@ -278,3 +278,17 @@ test("mergeAndDedupeMangaCatalog and mergeAndDedupeMangaLatest interleave and de
   const latest = mergeAndDedupeMangaLatest([az, tx, mt], 10);
   assert.deepEqual(latest.map((x) => x.id), ["az--solo", "mt--nano", "az--tbate", "tx--estate"]);
 });
+
+test("mergeAndDedupeMangaCatalog preserves multiple items with AniList-style object titles", () => {
+  const az = [
+    { id: "az--first", title: { romaji: "First Work", english: "First Work", native: "العمل الأول" }, englishTitle: "First Work", arabicTitle: "العمل الأول" },
+    { id: "az--second", title: { romaji: "Second Work", english: "Second Work", native: "العمل الثاني" }, englishTitle: "Second Work", arabicTitle: "العمل الثاني" },
+    { id: "az--third", title: { romaji: "Third Work", english: "Third Work", native: "العمل الثالث" }, englishTitle: "Third Work", arabicTitle: "العمل الثالث" },
+  ];
+  const tx = [
+    { id: "tx--first-dup", title: "First Work", englishTitle: "First Work", arabicTitle: "" },
+    { id: "tx--fourth", title: "Fourth Work", englishTitle: "Fourth Work", arabicTitle: "" },
+  ];
+  const merged = mergeAndDedupeMangaCatalog([az, tx], 20);
+  assert.deepEqual(merged.map((x) => x.id), ["az--first", "az--second", "tx--fourth", "az--third"]);
+});

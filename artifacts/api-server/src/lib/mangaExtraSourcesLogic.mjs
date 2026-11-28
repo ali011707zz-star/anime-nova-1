@@ -172,7 +172,8 @@ export function stripTeamXThumbnail(url) {
 }
 
 export function normalizeMangaMatchTitle(input) {
-  return String(input || "")
+  if (typeof input !== "string") return "";
+  return input
     .toLowerCase()
     .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
     .replace(/[أإآ]/g, "ا")
@@ -750,6 +751,22 @@ export function normalizeMangaTukChapters(chaptersArr, seriesSlug) {
   return out;
 }
 
+function extractComparableTitleKeys(item) {
+  if (!item || typeof item !== "object") return [];
+  const rawList = [item.englishTitle, item.arabicTitle, item.displayTitle];
+  if (typeof item.title === "string") {
+    rawList.push(item.title);
+  } else if (item.title && typeof item.title === "object") {
+    rawList.push(item.title.english, item.title.romaji, item.title.native);
+  }
+  const keys = new Set();
+  for (const val of rawList) {
+    const norm = normalizeMangaMatchTitle(val);
+    if (norm.length >= 3) keys.add(norm);
+  }
+  return Array.from(keys);
+}
+
 export function mergeAndDedupeMangaCatalog(groups, maxItems = 60) {
   const cleanGroups = (Array.isArray(groups) ? groups : []).filter((g) => Array.isArray(g) && g.length > 0);
   const interleaved = [];
@@ -768,9 +785,7 @@ export function mergeAndDedupeMangaCatalog(groups, maxItems = 60) {
     if (!item || !item.id) continue;
     if (seenIds.has(item.id)) continue;
 
-    const titleKeys = [item.englishTitle, item.arabicTitle, item.title]
-      .map(normalizeMangaMatchTitle)
-      .filter((k) => k.length >= 3);
+    const titleKeys = extractComparableTitleKeys(item);
 
     if (titleKeys.some((k) => seenTitles.has(k))) continue;
 
@@ -812,9 +827,7 @@ export function mergeAndDedupeMangaLatest(groups, limit = 40) {
     if (!item || !item.id) continue;
     if (seenIds.has(item.id)) continue;
 
-    const titleKeys = [item.englishTitle, item.arabicTitle, item.title]
-      .map(normalizeMangaMatchTitle)
-      .filter((k) => k.length >= 3);
+    const titleKeys = extractComparableTitleKeys(item);
 
     if (titleKeys.some((k) => seenTitles.has(k))) continue;
 
