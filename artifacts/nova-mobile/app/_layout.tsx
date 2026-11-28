@@ -24,6 +24,8 @@ import { installGlobalCrashHandlers } from "@/utils/crashLogger";
 import { getRuntimeIntegrity, runtimeIntegrityMessage } from "@/utils/runtimeIntegrity";
 import { isTvDevice, useTvMetrics } from "@/utils/tv";
 import { pingMobileAppPresence } from "@/utils/analytics";
+import { resolveTvRootBackExit } from "@/utils/playerUxLogic.mjs";
+import { prewarmAnimeRiftDeviceOnPhone } from "@/utils/animeRiftClient";
 
 // Lazy-load TelegramAnnouncementModal so expo-video is NEVER parsed/initialized
 // via Kotlin Reflection on cold start (especially on low-end 32-bit Android TVs).
@@ -116,7 +118,7 @@ function RootLayoutNav() {
   const [tvExitHintVisible, setTvExitHintVisible] = useState(false);
   const tvExitHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTvBackAt = useRef(0);
-  const tvMode = isTvDevice(Dimensions.get("window").width, Dimensions.get("window").height);
+  const { tv: tvMode } = useTvMetrics();
   const watchScreenOptions = {
     headerShown: false,
     animation: "fade" as const,
@@ -125,11 +127,27 @@ function RootLayoutNav() {
   };
 
   useEffect(() => {
+    if (Platform.OS === "web") return;
+    const t = setTimeout(() => {
+      void prewarmAnimeRiftDeviceOnPhone();
+    }, 1800);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
     if (Platform.OS !== "android" || !tvMode) return;
 
     const isAppRoot = pathname === "/" || pathname === "/(tabs)" || pathname === "/(tabs)/index";
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (!isAppRoot) {
+      const now = Date.now();
+      const action = resolveTvRootBackExit({
+        isAppRoot,
+        now,
+        lastBackAt: lastTvBackAt.current,
+        windowMs: 2500,
+      });
+
+      if (action === "navigate_back") {
         lastTvBackAt.current = 0;
         setTvExitHintVisible(false);
         if (router.canGoBack()) {
@@ -140,9 +158,21 @@ function RootLayoutNav() {
         return true;
       }
 
-      // At root screen on TV: exit immediately without requiring double press
+      if (action === "show_exit_hint") {
+        lastTvBackAt.current = now;
+        setTvExitHintVisible(true);
+        if (tvExitHintTimer.current) clearTimeout(tvExitHintTimer.current);
+        tvExitHintTimer.current = setTimeout(() => {
+          tvExitHintTimer.current = null;
+          lastTvBackAt.current = 0;
+          setTvExitHintVisible(false);
+        }, 2500);
+        return true;
+      }
+
       if (tvExitHintTimer.current) clearTimeout(tvExitHintTimer.current);
       tvExitHintTimer.current = null;
+      lastTvBackAt.current = 0;
       setTvExitHintVisible(false);
       BackHandler.exitApp();
       return true;
@@ -226,9 +256,11 @@ function RootLayoutNav() {
         <Stack.Screen name="+not-found" />
       </Stack>
       {tvMode && tvExitHintVisible && (
-        <View pointerEvents="none" style={styles.tvExitHint}>
-          <Ionicons name="information-circle-outline" size={24} color="#D8B4FE" />
-          <Text style={styles.tvExitHintText}>اضغط مرة أخرى للخروج</Text>
+        <View pointerEvents="none" style={styles.tvExitHintWrap}>
+          <View style={styles.tvExitHint}>
+            <Ionicons name="exit-outline" size={20} color="#D8B4FE" />
+            <Text style={styles.tvExitHintText}>اضغط مجدداً للخروج من التطبيق</Text>
+          </View>
         </View>
       )}
     </>
@@ -968,27 +1000,31 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     textAlign: "center",
   },
-  tvExitHint: {
+  tvExitHintWrap: {
     position: "absolute",
     left: 0,
     right: 0,
-    bottom: 34,
-    alignSelf: "center",
+    bottom: 36,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 200,
+    elevation: 200,
+  },
+  tvExitHint: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 9,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 18,
-    backgroundColor: "rgba(11, 8, 24, 0.94)",
+    gap: 10,
+    paddingHorizontal: 24,
+    paddingVertical: 11,
+    borderRadius: 999,
+    backgroundColor: "rgba(13, 10, 28, 0.94)",
     borderWidth: 1,
-    borderColor: "rgba(216, 180, 254, 0.42)",
-    zIndex: 200,
+    borderColor: "rgba(216, 180, 254, 0.45)",
   },
   tvExitHintText: {
     color: "#FFFFFF",
-    fontSize: 18,
+    fontSize: 16,
     fontFamily: "Cairo_700Bold",
   },
 });

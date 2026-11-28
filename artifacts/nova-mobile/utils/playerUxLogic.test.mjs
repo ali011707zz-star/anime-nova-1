@@ -5,6 +5,8 @@ import {
   resolveStableSubtitleTime,
   resolveDoubleTapSide,
   resolveTvBackAction,
+  isTvProgressBarFocused,
+  resolveTvRootBackExit,
 } from "./playerUxLogic.mjs";
 
 test("findActiveSubtitleCue handles overlapping cues without dropping active dialogue", () => {
@@ -42,4 +44,39 @@ test("resolveTvBackAction closes menus first, hides TV controls second, exits on
   assert.equal(resolveTvBackAction({ tvMode: true, showControls: true }), "hide_controls");
   assert.equal(resolveTvBackAction({ tvMode: true, showControls: false }), "exit_player");
   assert.equal(resolveTvBackAction({ tvMode: false, showControls: true }), "exit_player");
+});
+
+test("isTvProgressBarFocused detects progress bar via JS focus, native tag, or initial preferred focus", () => {
+  assert.equal(isTvProgressBarFocused({ progressFocused: true, progressTag: 10, lastNativeFocusTag: 20 }), true);
+  assert.equal(isTvProgressBarFocused({ progressFocused: false, progressTag: 10, lastNativeFocusTag: 10, otherControlTags: [20, 30] }), true);
+  assert.equal(isTvProgressBarFocused({ progressFocused: false, progressTag: 10, lastNativeFocusTag: 20, otherControlTags: [20, 30] }), false);
+  assert.equal(
+    isTvProgressBarFocused({
+      progressFocused: false,
+      progressTag: 10,
+      lastNativeFocusTag: null,
+      allowProgressPreferred: true,
+      controlsShownAt: 1000,
+      lastFocusedOtherAt: 0,
+    }),
+    true,
+  );
+  assert.equal(
+    isTvProgressBarFocused({
+      progressFocused: false,
+      progressTag: 10,
+      lastNativeFocusTag: null,
+      allowProgressPreferred: true,
+      controlsShownAt: 1000,
+      lastFocusedOtherAt: 1050,
+    }),
+    false,
+  );
+});
+
+test("resolveTvRootBackExit requires double Back within window on main TV home screen", () => {
+  assert.equal(resolveTvRootBackExit({ isAppRoot: false, now: 1000, lastBackAt: 0 }), "navigate_back");
+  assert.equal(resolveTvRootBackExit({ isAppRoot: true, now: 1000, lastBackAt: 0, windowMs: 2500 }), "show_exit_hint");
+  assert.equal(resolveTvRootBackExit({ isAppRoot: true, now: 2800, lastBackAt: 1000, windowMs: 2500 }), "exit_app");
+  assert.equal(resolveTvRootBackExit({ isAppRoot: true, now: 4000, lastBackAt: 1000, windowMs: 2500 }), "show_exit_hint");
 });

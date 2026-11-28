@@ -26,6 +26,7 @@ import { useTvFocusMemory } from "@/utils/tvFocus";
 import { useColors } from "@/hooks/useColors";
 import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import { formatMediaTitleHierarchy } from "@/utils/donghuaLogic.mjs";
+import { prewarmAnimeRiftCatalogOnPhone } from "@/utils/animeRiftClient";
 import type { ThemePalette } from "@/constants/colors";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
@@ -274,6 +275,24 @@ export default function AnimeDetailScreen() {
     isMountedRef.current = true;
     return () => { isMountedRef.current = false; };
   }, []);
+
+  useEffect(() => {
+    if (Platform.OS === "web" || !anime) return;
+    const romaji = String(anime?.title?.romaji || "").trim();
+    const eng = String(anime?.title?.english || "").trim();
+    if (!romaji && !eng) return;
+    const syns = Array.isArray(anime?.synonyms)
+      ? anime.synonyms.filter((s: any) => typeof s === "string")
+      : [];
+    const yr = anime?.seasonYear || anime?.startDate?.year || "";
+    void prewarmAnimeRiftCatalogOnPhone({
+      title: romaji || eng,
+      english: eng || undefined,
+      titles: syns,
+      format: anime?.format || "",
+      year: yr,
+    });
+  }, [anime?.id, anime?.title?.romaji, anime?.title?.english, anime?.format, anime?.seasonYear, anime?.startDate?.year]);
 
   const isFav = anime ? isFavorite(anime.id) : false;
   const currentWatchStatus = anime ? getFavoriteStatus(anime.id) : undefined;

@@ -23,10 +23,20 @@ const TV_MODE_OVERRIDE_KEY = "nova-tv-mode-override";
 let currentTvOverride: TvModeOverride = "auto";
 let hydratedTvOverride = false;
 let hardwareDpadDetected = false;
+let nativeTvKeyBridgeDetected = false;
+let lastNativeFocusTag: number | null = null;
 let cachedHardwareTv: boolean | null = null;
 const tvListeners = new Set<() => void>();
 let activeClearFocusFn: (() => void) | null = null;
 let activeFocusNodeTag: number | null = null;
+
+export function getLastNativeTvFocusTag(): number | null {
+  return lastNativeFocusTag;
+}
+
+export function hasNativeTvKeyBridge(): boolean {
+  return nativeTvKeyBridgeDetected;
+}
 
 export function claimTvFocus(clearFn: () => void, nodeTag?: number | null) {
   if (activeClearFocusFn && activeClearFocusFn !== clearFn) {
@@ -74,13 +84,19 @@ if (Platform.OS === "android") {
   try {
     DeviceEventEmitter.addListener("novaTvKeyEvent", (evt: any) => {
       const code = Number(evt?.keyCode ?? 0);
+      let changed = false;
+      if (!nativeTvKeyBridgeDetected) {
+        nativeTvKeyBridgeDetected = true;
+        changed = true;
+      }
       if (
         !hardwareDpadDetected &&
         (code === 19 || code === 20 || code === 21 || code === 22 || code === 23 || code === 66 || code === 85)
       ) {
         hardwareDpadDetected = true;
-        notifyTvListeners();
+        changed = true;
       }
+      if (changed) notifyTvListeners();
     });
     DeviceEventEmitter.addListener("novaTvDetected", (evt: any) => {
       if (evt?.isTv && !hardwareDpadDetected) {
@@ -90,7 +106,8 @@ if (Platform.OS === "android") {
       }
     });
     DeviceEventEmitter.addListener("novaTvFocusChanged", (evt: any) => {
-      const nextTag = typeof evt?.viewTag === "number" ? evt.viewTag : null;
+      const nextTag = typeof evt?.viewTag === "number" && evt.viewTag > 0 ? evt.viewTag : null;
+      lastNativeFocusTag = nextTag;
       if (activeClearFocusFn && (nextTag === null || activeFocusNodeTag === null || nextTag !== activeFocusNodeTag)) {
         const fn = activeClearFocusFn;
         activeClearFocusFn = null;
@@ -213,7 +230,8 @@ let lastAnyTvFocusAt = 0;
 function getTvCombinedSnapshot(): number {
   const tvBit = isTvDevice() ? 1 : 0;
   const ringBit = isNativeTvRingActive() ? 2 : 0;
-  return tvBit | ringBit;
+  const keyBridgeBit = nativeTvKeyBridgeDetected ? 4 : 0;
+  return tvBit | ringBit | keyBridgeBit;
 }
 
 let activeFullScreenOverlay = false;
@@ -578,6 +596,7 @@ export function useTvMetrics() {
   const [overrideMode] = useTvModeOverride();
   const { width, height } = useWindowDimensions();
   const tv = overrideMode === "on" ? true : overrideMode === "off" ? false : isTvDevice(width, height);
+  const hasNativeKeyBridge = nativeTvKeyBridgeDetected;
   const isTablet = !tv && Math.min(width, height) >= 600;
   const deviceScale = React.useMemo(() => getDeviceScale(width, height), [width, height]);
   const size = React.useCallback(
@@ -590,13 +609,14 @@ export function useTvMetrics() {
       width,
       height,
       tv,
+      hasNativeKeyBridge,
       isTablet,
       deviceScale,
       size,
       horizontalPadding: size(16, 28),
       controlTarget: size(40, 48),
     }),
-    [width, height, tv, isTablet, deviceScale, size],
+    [width, height, tv, hasNativeKeyBridge, isTablet, deviceScale, size],
   );
 }
 

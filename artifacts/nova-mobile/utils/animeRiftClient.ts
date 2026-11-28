@@ -30,6 +30,7 @@ import {
   normalizeRiftDirectLink,
   parseRiftRetryAfterMs,
   computeRiftCooldownUntil,
+  buildAnimeRiftCacheKeys,
   type AnimeRiftSiteKey,
   type AnimeRiftQualityKey,
   type ParsedAnimeRiftSources,
@@ -445,28 +446,32 @@ async function gatewayRequest(
 }
 
 function makeAnimeCacheKey(params: AnimeRiftProbeParams): string {
-  const t = normalizeRiftTitle(params.title || params.english || "");
-  const y = String(params.year || "").trim();
-  const f = String(params.format || "").trim().toLowerCase();
-  return `${t}|${y}|${f}`;
+  return buildAnimeRiftCacheKeys(params).exactKey;
 }
 
 async function resolveAnimeId(params: AnimeRiftProbeParams): Promise<string | null> {
-  const dedupKey = makeAnimeCacheKey(params);
-  if (!dedupKey.replace(/\|/g, "")) return null;
-  const existingReq = inflightAnimeId.get(dedupKey);
-  if (existingReq) return existingReq;
+  const { exactKey, looseKeys } = buildAnimeRiftCacheKeys(params);
+  if (!exactKey.replace(/\|/g, "")) return null;
+  const allKeys = [exactKey, ...looseKeys];
+  for (const key of allKeys) {
+    const existingReq = inflightAnimeId.get(key);
+    if (existingReq) return existingReq;
+  }
   const task = resolveAnimeIdUncached(params);
-  inflightAnimeId.set(dedupKey, task);
+  for (const key of allKeys) {
+    inflightAnimeId.set(key, task);
+  }
   try {
     return await task;
   } finally {
-    if (inflightAnimeId.get(dedupKey) === task) inflightAnimeId.delete(dedupKey);
+    for (const key of allKeys) {
+      if (inflightAnimeId.get(key) === task) inflightAnimeId.delete(key);
+    }
   }
 }
 
 async function resolveAnimeIdUncached(params: AnimeRiftProbeParams): Promise<string | null> {
-  const cacheKey = makeAnimeCacheKey(params);
+  const { exactKey: cacheKey, looseKeys } = buildAnimeRiftCacheKeys(params);
   if (!cacheKey.replace(/\|/g, "")) return null;
 
   const map = await loadAnimeMap();
@@ -475,6 +480,13 @@ async function resolveAnimeIdUncached(params: AnimeRiftProbeParams): Promise<str
     const ttl = cached.animeId ? ANIME_MAP_TTL_MS : MISS_CACHE_TTL_MS;
     if (Date.now() - cached.ts < ttl) {
       return cached.animeId;
+    }
+  }
+  // Check loose title-only prewarm keys (positive hits only so a miss never masks full metadata)
+  for (const looseKey of looseKeys) {
+    const looseCached = map[looseKey];
+    if (looseCached?.animeId && Date.now() - looseCached.ts < ANIME_MAP_TTL_MS) {
+      return looseCached.animeId;
     }
   }
 
@@ -526,6 +538,9 @@ async function resolveAnimeIdUncached(params: AnimeRiftProbeParams): Promise<str
   const matchedId = bestMatch?.item?._id ? String(bestMatch.item._id) : null;
   if (!params.signal?.aborted) {
     await saveAnimeMapEntry(cacheKey, matchedId);
+    if (matchedId && looseKeys.length > 0) {
+      await saveAnimeMapEntry(looseKeys[0], matchedId);
+    }
   }
   return matchedId;
 }
@@ -628,6 +643,19 @@ async function fetchEpisodeSourcesEntry(params: AnimeRiftProbeParams): Promise<E
  * when the user opens an anime episodes screen, so AX/NV appear near-instantly
  * when tapping an episode.
  */
+/**
+ * Silently ensures AnimeRift device identity is loaded and registered once on app startup
+ * so Android TV does not pay the /auth/register/device round-trip on the first episode open.
+ */
+export async function prewarmAnimeRiftDeviceOnPhone(): Promise<void> {
+  try {
+    const state = await loadDeviceState();
+    await registerDeviceIfNeeded(state);
+  } catch {
+    // Silent background prewarm
+  }
+}
+
 export async function prewarmAnimeRiftCatalogOnPhone(params: {
   title: string;
   english?: string;

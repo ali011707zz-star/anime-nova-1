@@ -519,3 +519,28 @@ export function computeRiftCooldownUntil(status, bodyText, nowMs, currentCooldow
   }
   return currentCooldownUntil;
 }
+
+/**
+ * Build primary exact cache key and loose title-only fallback keys so background
+ * prewarm (which may run before format/year hydrate) still hits when watch.tsx
+ * opens with full AniList metadata.
+ */
+export function buildAnimeRiftCacheKeys(params) {
+  const p = params || {};
+  const mainTitle = normalizeRiftTitle(p.title || p.english || "");
+  const engTitle = normalizeRiftTitle(p.english || "");
+  const year = String(p.year || "").trim();
+  const format = String(p.format || "").trim().toLowerCase();
+  const exactKey = `${mainTitle}|${year}|${format}`;
+  const looseSet = new Set();
+  if (mainTitle) looseSet.add(`${mainTitle}||`);
+  if (engTitle && engTitle !== mainTitle) {
+    if (year || format) looseSet.add(`${engTitle}|${year}|${format}`);
+    looseSet.add(`${engTitle}||`);
+  }
+  looseSet.delete(exactKey);
+  return {
+    exactKey,
+    looseKeys: Array.from(looseSet),
+  };
+}

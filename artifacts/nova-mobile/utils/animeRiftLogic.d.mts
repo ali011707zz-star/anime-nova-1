@@ -75,3 +75,10 @@ export function computeRiftCooldownUntil(
   nowMs: number,
   currentCooldownUntil?: number,
 ): number;
+
+export function buildAnimeRiftCacheKeys(params?: {
+  title?: string;
+  english?: string;
+  format?: string;
+  year?: string | number;
+}): { exactKey: string; looseKeys: string[] };

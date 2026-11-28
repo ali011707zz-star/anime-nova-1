@@ -706,7 +706,7 @@ export default function EpisodeListScreen() {
       format: selectedAnime?.format || "",
       year: yr,
     });
-  }, [selectedAnime?.id, selectedAnime?.title?.romaji, selectedAnime?.title?.english, title, english]);
+  }, [selectedAnime?.id, selectedAnime?.title?.romaji, selectedAnime?.title?.english, selectedAnime?.format, selectedAnime?.seasonYear, selectedAnime?.startDate?.year, title, english]);
 
   useEffect(() => {
     if (!selectedAnimeId) return;

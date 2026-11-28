@@ -25,6 +25,7 @@ import {
   resolveStableSubtitleTime,
   resolveDoubleTapSide,
   resolveTvBackAction,
+  isTvProgressBarFocused,
 } from "@/utils/playerUxLogic.mjs";
 import {
   getHybridBufferProfile,
@@ -34,7 +35,7 @@ import {
 } from "@/utils/hybridStreamLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
-import { isNativeTvRingActive, TvPressable, useTvMetrics } from "@/utils/tv";
+import { getLastNativeTvFocusTag, hasNativeTvKeyBridge, isNativeTvRingActive, TvPressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import {
   buildSkipScopeKey,
@@ -520,7 +521,8 @@ function ExpoRiftPlayer({
   const timelineStartEdge: "left" | "right" = timelineNativeRTL ? "right" : "left";
   const timelineEndEdge: "left" | "right" = timelineNativeRTL ? "left" : "right";
   const insets = useSafeAreaInsets();
-  const { tv: tvMode, width: winWidth, height: winHeight } = useTvMetrics();
+  const { tv: tvMode, hasNativeKeyBridge, width: winWidth, height: winHeight } = useTvMetrics();
+  const useNativeKeyBridge = tvMode && (hasNativeKeyBridge || hasNativeTvKeyBridge());
   const winSizeRef = useRef({ width: winWidth || W, height: winHeight || H });
   winSizeRef.current = { width: winWidth || W, height: winHeight || H };
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
@@ -692,7 +694,12 @@ function ExpoRiftPlayer({
   const tvSpeedOptionRefs = useRef<Array<View | null>>([null, null, null, null, null, null]);
   const [tvFitHandles, setTvFitHandles] = useState<Array<number | undefined>>([]);
   const [tvSpeedHandles, setTvSpeedHandles] = useState<Array<number | undefined>>([]);
-  const lastNativeFocusTagRef = useRef<number | null>(null);
+  const lastNativeFocusTagRef = useRef<number | null>(getLastNativeTvFocusTag());
+  const controlsShownAtRef = useRef<number>(Date.now());
+  const lastFocusedOtherAtRef = useRef<number>(0);
+  const allowProgressPreferredRef = useRef<boolean>(false);
+  const [tvBumperCooldownDir, setTvBumperCooldownDir] = useState<"left" | "right" | null>(null);
+  const tvBumperCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressProgressAutoFocusUntilRef = useRef(0);
   const controlsVisibleRef = useRef(true);
   const isHidingControlsRef = useRef(false);
@@ -2729,6 +2736,10 @@ function ExpoRiftPlayer({
     if (!tvMode) return;
     try {
       const center = findNodeHandle(tvProgressRef.current) ?? undefined;
+      const leftBumper = findNodeHandle(tvProgressLeftBumperRef.current) ?? undefined;
+      const rightBumper = findNodeHandle(tvProgressRightBumperRef.current) ?? undefined;
+      const nextLeft = useNativeKeyBridge ? center : (leftBumper ?? center);
+      const nextRight = useNativeKeyBridge ? center : (rightBumper ?? center);
       const back = findNodeHandle(tvBackBtnRef.current) ?? undefined;
       const cc = findNodeHandle(tvCcBtnRef.current) ?? undefined;
       const seekBack = findNodeHandle(tvSeekBackBtnRef.current) ?? undefined;
@@ -2739,7 +2750,9 @@ function ExpoRiftPlayer({
       const fit = findNodeHandle(tvFitBtnRef.current) ?? undefined;
       const speed = findNodeHandle(tvSpeedBtnRef.current) ?? undefined;
       setTvProgressHandles(prev =>
-        prev.center === center ? prev : { left: center, center, right: center }
+        prev.center === center && prev.left === nextLeft && prev.right === nextRight
+          ? prev
+          : { left: nextLeft, center, right: nextRight }
       );
       setTvNavHandles(prev => (
         prev.back === back &&
@@ -2754,14 +2767,14 @@ function ExpoRiftPlayer({
       ) ? prev : { back, cc, seekBack, play, seekFwd, lock, mute, fit, speed });
       if (center) {
         (tvProgressRef.current as any)?.setNativeProps?.({
-          nextFocusLeft: center,
-          nextFocusRight: center,
+          nextFocusLeft: nextLeft,
+          nextFocusRight: nextRight,
           ...(play ? { nextFocusUp: play } : {}),
           ...(lock ? { nextFocusDown: lock } : {}),
         });
       }
     } catch {}
-  }, [tvMode]);
+  }, [tvMode, useNativeKeyBridge]);
 
   const markTvProgressFocused = useCallback(() => {
     if (tvProgressBlurTimerRef.current) {
@@ -2781,6 +2794,16 @@ function ExpoRiftPlayer({
     }, 80);
   }, []);
 
+  const markOtherTvControlFocused = useCallback(() => {
+    if (tvProgressBlurTimerRef.current) {
+      clearTimeout(tvProgressBlurTimerRef.current);
+      tvProgressBlurTimerRef.current = null;
+    }
+    lastFocusedOtherAtRef.current = Date.now();
+    progressFocusedRef.current = false;
+    setIsTvProgressFocused(false);
+  }, []);
+
   useEffect(() => {
     if (!showControls) {
       if (tvProgressBlurTimerRef.current) {
@@ -2789,6 +2812,12 @@ function ExpoRiftPlayer({
       }
       progressFocusedRef.current = false;
       setIsTvProgressFocused(false);
+    } else {
+      controlsShownAtRef.current = Date.now();
+      const globalTag = getLastNativeTvFocusTag();
+      if (globalTag != null) {
+        lastNativeFocusTagRef.current = globalTag;
+      }
     }
   }, [showControls]);
 
@@ -2863,15 +2892,22 @@ function ExpoRiftPlayer({
   /* مزامنة التركيز الفعلي من نظام Android TV مباشرةً (يضمن معرفة توقف المؤشر على شريط التقدم حتى لو لم يُطلق Pressable.onFocus) */
   useEffect(() => {
     if (Platform.OS !== "android" || !tvMode) return;
-    const sub = DeviceEventEmitter.addListener("novaTvFocusChanged", (evt: any) => {
-      const nextTag = typeof evt?.viewTag === "number" ? evt.viewTag : null;
+    const syncTag = (nextTag: number | null) => {
       lastNativeFocusTagRef.current = nextTag;
       const progressTag = findNodeHandle(tvProgressRef.current);
       if (progressTag && nextTag === progressTag) {
         markTvProgressFocused();
-      } else if (progressTag && nextTag !== progressTag && progressFocusedRef.current) {
-        markTvProgressBlurred();
+      } else if (nextTag != null && progressTag && nextTag !== progressTag) {
+        lastFocusedOtherAtRef.current = Date.now();
+        if (progressFocusedRef.current) {
+          markTvProgressBlurred();
+        }
       }
+    };
+    syncTag(getLastNativeTvFocusTag());
+    const sub = DeviceEventEmitter.addListener("novaTvFocusChanged", (evt: any) => {
+      const nextTag = typeof evt?.viewTag === "number" && evt.viewTag > 0 ? evt.viewTag : null;
+      syncTag(nextTag);
     });
     return () => sub.remove();
   }, [tvMode, markTvProgressFocused, markTvProgressBlurred]);
@@ -2915,35 +2951,75 @@ function ExpoRiftPlayer({
       tvHoldCommitTimerRef.current = null;
       applySeek(target);
     }, isRapid ? 180 : 120);
-  }, [applySeek, fadeIn, player, schedHide]);
+  }, [applySeek, duration, fadeIn, player, schedHide]);
 
   useEffect(() => {
     return () => {
       if (tvHoldCommitTimerRef.current) clearTimeout(tvHoldCommitTimerRef.current);
       if (tvProgressBlurTimerRef.current) clearTimeout(tvProgressBlurTimerRef.current);
       if (btnSeekCommitTimerRef.current) clearTimeout(btnSeekCommitTimerRef.current);
+      if (tvBumperCooldownTimerRef.current) clearTimeout(tvBumperCooldownTimerRef.current);
     };
+  }, []);
+
+  const checkIsOnTvProgressBar = useCallback(() => {
+    const progressTag = findNodeHandle(tvProgressRef.current);
+    const leftTag = findNodeHandle(tvProgressLeftBumperRef.current);
+    const rightTag = findNodeHandle(tvProgressRightBumperRef.current);
+    const curTag = lastNativeFocusTagRef.current ?? getLastNativeTvFocusTag();
+    if (curTag != null && (curTag === leftTag || curTag === rightTag)) {
+      return true;
+    }
+    const otherTags = [
+      findNodeHandle(tvBackBtnRef.current),
+      findNodeHandle(tvCcBtnRef.current),
+      findNodeHandle(tvSeekBackBtnRef.current),
+      findNodeHandle(tvPlayBtnRef.current),
+      findNodeHandle(tvSeekFwdBtnRef.current),
+      findNodeHandle(tvLockBtnRef.current),
+      findNodeHandle(tvMuteBtnRef.current),
+      findNodeHandle(tvFitBtnRef.current),
+      findNodeHandle(tvSpeedBtnRef.current),
+      findNodeHandle(skipBtnRef.current),
+    ];
+    return isTvProgressBarFocused({
+      progressFocused: progressFocusedRef.current,
+      progressTag,
+      lastNativeFocusTag: curTag,
+      otherControlTags: otherTags,
+      allowProgressPreferred: allowProgressPreferredRef.current,
+      lastFocusedOtherAt: lastFocusedOtherAtRef.current,
+      controlsShownAt: controlsShownAtRef.current,
+    });
   }, []);
 
   const handleTvBumperFocus = useCallback((direction: 1 | -1) => {
     markTvProgressFocused();
     fadeIn();
     const now = Date.now();
-    if (now - lastTvSeekAtRef.current >= 70) {
+    if (now - lastTvSeekAtRef.current >= 85) {
       lastTvSeekAtRef.current = now;
       performTvStepSeek(direction, 0);
     }
+    const dirKey: "left" | "right" = direction === -1 ? "left" : "right";
+    setTvBumperCooldownDir(dirKey);
+    if (tvBumperCooldownTimerRef.current) clearTimeout(tvBumperCooldownTimerRef.current);
+    tvBumperCooldownTimerRef.current = setTimeout(() => {
+      tvBumperCooldownTimerRef.current = null;
+      setTvBumperCooldownDir(null);
+    }, 48);
     const refocusCenter = () => {
       try {
+        (tvProgressRef.current as any)?.setNativeProps?.({ hasTVPreferredFocus: true });
         (tvProgressRef.current as any)?.focus?.();
       } catch {}
     };
     requestAnimationFrame(refocusCenter);
-    setTimeout(refocusCenter, 16);
+    setTimeout(refocusCenter, 18);
   }, [fadeIn, markTvProgressFocused, performTvStepSeek]);
 
   const handleTvProgressKeyDown = useCallback((event: any) => {
-    if (!tvMode || !showControls || !progressFocusedRef.current) return;
+    if (!tvMode || !showControls || !checkIsOnTvProgressBar()) return;
     const nativeEvent = event?.nativeEvent || {};
     const rawAction = nativeEvent.action ?? nativeEvent.eventKeyAction;
     if (rawAction !== undefined && rawAction !== null && Number(rawAction) !== 0) return;
@@ -2978,13 +3054,10 @@ function ExpoRiftPlayer({
       const isLeft = keyCode === 21 || keyCode === 89 || eventType === "left" || eventType === "rewind";
       if (isRight || isLeft) {
         // Seek ONLY when controls are visible, no menu is open, and cursor is on the progress bar (شريط التقدم).
-        const progressTag = findNodeHandle(tvProgressRef.current);
-        const onProgressBar =
-          progressFocusedRef.current ||
-          (progressTag != null && lastNativeFocusTagRef.current === progressTag);
+        const onProgressBar = checkIsOnTvProgressBar();
         if (showControls && !menuOpenRef.current && onProgressBar) {
           const now = Date.now();
-          if (now - lastTvSeekAtRef.current < 70) return;
+          if (now - lastTvSeekAtRef.current < 85) return;
           lastTvSeekAtRef.current = now;
           markTvProgressFocused();
           performTvStepSeek(isRight ? 1 : -1, repeatCount);
@@ -3031,7 +3104,7 @@ function ExpoRiftPlayer({
       sub1.remove();
       try { tvHandler?.disable?.(); } catch {}
     };
-  }, [fadeIn, isLocked, markTvProgressFocused, performTvStepSeek, schedHide, showControls, togglePlay, tvMode]);
+  }, [checkIsOnTvProgressBar, fadeIn, isLocked, markTvProgressFocused, performTvStepSeek, schedHide, showControls, togglePlay, tvMode]);
 
   /* seekSilent: نفس seek لكن بدون إظهار controls (للـ double-tap والـ gestures) */
   const seekSilentRef = useRef<(s: number) => void>(() => {});
@@ -4177,10 +4250,12 @@ function ExpoRiftPlayer({
               !showSpeedMenu &&
               !showFitMenu &&
               Date.now() > suppressProgressAutoFocusUntilRef.current;
+            allowProgressPreferredRef.current = Boolean(allowProgressPreferred);
             const ccBtn = subtitlesDisabled ? null : (
               <Pressable
                 ref={tvCcBtnRef}
                 focusable={tvBgFocusable}
+                onFocus={tvMode ? markOtherTvControlFocused : undefined}
                 onLayout={tvMode ? syncTvProgressHandles : undefined}
                 onPress={() => {
                   setShowFitMenu(false);
@@ -4231,6 +4306,7 @@ function ExpoRiftPlayer({
                     <Pressable
                       ref={tvBackBtnRef}
                       focusable={tvBgFocusable}
+                      onFocus={tvMode ? markOtherTvControlFocused : undefined}
                       onLayout={tvMode ? syncTvProgressHandles : undefined}
                       onPress={handleBack}
                       nextFocusRight={tvMode ? tvNavHandles.cc : undefined}
@@ -4328,6 +4404,7 @@ function ExpoRiftPlayer({
                     <Pressable
                       ref={tvSeekBackBtnRef}
                       focusable={tvBgFocusable}
+                      onFocus={tvMode ? markOtherTvControlFocused : undefined}
                       onLayout={tvMode ? syncTvProgressHandles : undefined}
                       onPress={() => stepSeekSmooth(-10)}
                       nextFocusUp={tvMode ? tvNavHandles.back : undefined}
@@ -4344,6 +4421,7 @@ function ExpoRiftPlayer({
                     <Pressable
                       ref={tvPlayBtnRef}
                       focusable={tvBgFocusable}
+                      onFocus={tvMode ? markOtherTvControlFocused : undefined}
                       onLayout={tvMode ? syncTvProgressHandles : undefined}
                       onPress={togglePlay}
                       nextFocusUp={tvMode ? (tvNavHandles.back ?? tvNavHandles.cc) : undefined}
@@ -4370,6 +4448,7 @@ function ExpoRiftPlayer({
                     <Pressable
                       ref={tvSeekFwdBtnRef}
                       focusable={tvBgFocusable}
+                      onFocus={tvMode ? markOtherTvControlFocused : undefined}
                       onLayout={tvMode ? syncTvProgressHandles : undefined}
                       onPress={() => stepSeekSmooth(10)}
                       nextFocusUp={tvMode ? (tvNavHandles.cc ?? tvNavHandles.back) : undefined}
@@ -4459,22 +4538,67 @@ function ExpoRiftPlayer({
                               </Text>
                             </View>
                           )}
+                          {tvMode && !useNativeKeyBridge && (
+                            <>
+                              <Pressable
+                                ref={tvProgressLeftBumperRef}
+                                accessible={false}
+                                focusable={Boolean(tvBgFocusable) && tvBumperCooldownDir !== "left"}
+                                nextFocusUp={tvNavHandles.play}
+                                nextFocusDown={tvNavHandles.lock}
+                                nextFocusLeft={tvProgressHandles.center}
+                                nextFocusRight={tvProgressHandles.center}
+                                onLayout={syncTvProgressHandles}
+                                onFocus={() => handleTvBumperFocus(-1)}
+                                style={{
+                                  position: "absolute",
+                                  [timelineStartEdge]: 0,
+                                  top: 0,
+                                  bottom: 0,
+                                  width: 10,
+                                  zIndex: 20,
+                                  opacity: 0.01,
+                                }}
+                              />
+                              <Pressable
+                                ref={tvProgressRightBumperRef}
+                                accessible={false}
+                                focusable={Boolean(tvBgFocusable) && tvBumperCooldownDir !== "right"}
+                                nextFocusUp={tvNavHandles.play}
+                                nextFocusDown={tvNavHandles.lock}
+                                nextFocusLeft={tvProgressHandles.center}
+                                nextFocusRight={tvProgressHandles.center}
+                                onLayout={syncTvProgressHandles}
+                                onFocus={() => handleTvBumperFocus(1)}
+                                style={{
+                                  position: "absolute",
+                                  [timelineEndEdge]: 0,
+                                  top: 0,
+                                  bottom: 0,
+                                  width: 10,
+                                  zIndex: 20,
+                                  opacity: 0.01,
+                                }}
+                              />
+                            </>
+                          )}
                           {tvMode && (
                             <Pressable
                               ref={tvProgressRef}
                               testID={allowProgressPreferred ? "nova-tv-preferred-focus" : undefined}
                               accessibilityRole="adjustable"
-                              accessibilityLabel="شريط التقدم"
+                              accessibilityLabel={useNativeKeyBridge ? "شريط التقدم" : "شريط التحكم بالوقت"}
                               hasTVPreferredFocus={allowProgressPreferred}
                               focusable={tvBgFocusable}
-                              nextFocusLeft={tvProgressHandles.center}
-                              nextFocusRight={tvProgressHandles.center}
+                              nextFocusLeft={useNativeKeyBridge ? tvProgressHandles.center : (tvProgressHandles.left ?? tvProgressHandles.center)}
+                              nextFocusRight={useNativeKeyBridge ? tvProgressHandles.center : (tvProgressHandles.right ?? tvProgressHandles.center)}
                               nextFocusUp={tvNavHandles.play}
                               nextFocusDown={tvNavHandles.lock}
                               onLayout={() => {
                                 syncTvProgressHandles();
                                 const tag = findNodeHandle(tvProgressRef.current);
-                                if (tag != null && lastNativeFocusTagRef.current === tag) {
+                                const curTag = lastNativeFocusTagRef.current ?? getLastNativeTvFocusTag();
+                                if (tag != null && curTag === tag) {
                                   markTvProgressFocused();
                                 }
                               }}
@@ -4488,7 +4612,15 @@ function ExpoRiftPlayer({
                               // @ts-ignore react-native-tvos exposes key events on Pressable
                               onKeyDown={handleTvProgressKeyDown}
                               style={({ focused }) => [
-                                { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, zIndex: 25, elevation: 25 },
+                                {
+                                  position: "absolute",
+                                  left: useNativeKeyBridge ? 0 : 10,
+                                  right: useNativeKeyBridge ? 0 : 10,
+                                  top: 0,
+                                  bottom: 0,
+                                  zIndex: 25,
+                                  elevation: 25,
+                                },
                                 (focused || isTvProgressFocused) && [
                                   s.tvProgressFocus,
                                   {
@@ -4519,6 +4651,7 @@ function ExpoRiftPlayer({
                       <Pressable
                         ref={tvLockBtnRef}
                         focusable={tvBgFocusable}
+                        onFocus={tvMode ? markOtherTvControlFocused : undefined}
                         onLayout={tvMode ? syncTvProgressHandles : undefined}
                         onPress={() => {
                           setShowFitMenu(false);
@@ -4544,6 +4677,7 @@ function ExpoRiftPlayer({
                       <Pressable
                         ref={tvMuteBtnRef}
                         focusable={tvBgFocusable}
+                        onFocus={tvMode ? markOtherTvControlFocused : undefined}
                         onLayout={tvMode ? syncTvProgressHandles : undefined}
                         onPress={() => {
                           setIsMuted(v => !v);
@@ -4658,6 +4792,7 @@ function ExpoRiftPlayer({
                         <Pressable
                           ref={tvFitBtnRef}
                           focusable={tvBgFocusable}
+                          onFocus={tvMode ? markOtherTvControlFocused : undefined}
                           onLayout={tvMode ? syncTvProgressHandles : undefined}
                           onPress={() => { setShowFitMenu(v => !v); setShowSpeedMenu(false); fadeIn(); }}
                           nextFocusUp={tvMode ? tvProgressHandles.center : undefined}
@@ -4696,6 +4831,7 @@ function ExpoRiftPlayer({
                         <Pressable
                           ref={tvSpeedBtnRef}
                           focusable={tvBgFocusable}
+                          onFocus={tvMode ? markOtherTvControlFocused : undefined}
                           onLayout={tvMode ? syncTvProgressHandles : undefined}
                           onPress={() => { setShowSpeedMenu(v => !v); setShowFitMenu(false); fadeIn(); }}
                           nextFocusUp={tvMode ? tvProgressHandles.center : undefined}

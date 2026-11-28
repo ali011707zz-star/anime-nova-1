@@ -15,6 +15,7 @@ import {
   normalizeRiftDirectLink,
   parseRiftRetryAfterMs,
   computeRiftCooldownUntil,
+  buildAnimeRiftCacheKeys,
 } from "./animeRiftLogic.mjs";
 
 test("isAnimeRiftSite identifies only the 3 supported AnimeRift slots", () => {
@@ -195,4 +196,17 @@ test("rate limit Retry-After and 403 ACCESS_DENIED cooldown behave safely", () =
   const now = 1_700_000_000_000;
   assert.equal(computeRiftCooldownUntil(403, '{"errorCode":"ACCESS_DENIED"}', now), now + 3_600_000);
   assert.equal(computeRiftCooldownUntil(403, '{"errorCode":"DEVICE_INVALID"}', now), 0);
+});
+
+test("buildAnimeRiftCacheKeys matches early prewarm without year/format to full watch params", () => {
+  const prewarmKeys = buildAnimeRiftCacheKeys({ title: "Jujutsu Kaisen", english: "Jujutsu Kaisen" });
+  const watchKeys = buildAnimeRiftCacheKeys({
+    title: "Jujutsu Kaisen",
+    english: "Jujutsu Kaisen",
+    year: 2020,
+    format: "TV",
+  });
+  assert.equal(prewarmKeys.exactKey, "jujutsu kaisen||");
+  assert.equal(watchKeys.exactKey, "jujutsu kaisen|2020|tv");
+  assert.ok(watchKeys.looseKeys.includes(prewarmKeys.exactKey));
 });

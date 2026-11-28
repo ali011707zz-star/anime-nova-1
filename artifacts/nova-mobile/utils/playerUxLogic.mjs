@@ -77,3 +77,43 @@ export function resolveTvBackAction(state) {
   }
   return "exit_player";
 }
+
+/**
+ * Determine whether Android TV focus is currently on the player progress bar.
+ * Combines JS Pressable.onFocus state, native Android MainActivity viewTag
+ * tracking, and a safe initial-focus fallback before any other button takes focus.
+ */
+export function isTvProgressBarFocused(state) {
+  const s = state || {};
+  if (s.progressFocused) return true;
+  const progressTag = typeof s.progressTag === "number" ? s.progressTag : null;
+  const nativeTag = typeof s.lastNativeFocusTag === "number" ? s.lastNativeFocusTag : null;
+  const otherTags = Array.isArray(s.otherControlTags) ? s.otherControlTags : [];
+  if (progressTag !== null && nativeTag !== null) {
+    if (nativeTag === progressTag) return true;
+    if (otherTags.includes(nativeTag)) return false;
+  }
+  if (
+    s.allowProgressPreferred &&
+    nativeTag === null &&
+    (!s.lastFocusedOtherAt || s.lastFocusedOtherAt < (s.controlsShownAt || 0))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Resolve double-back-to-exit on the Android TV main home screen.
+ * First Back press at root shows a bottom exit hint; second press within windowMs exits.
+ */
+export function resolveTvRootBackExit({ isAppRoot, now, lastBackAt, windowMs = 2500 }) {
+  if (!isAppRoot) return "navigate_back";
+  const current = Number(now) || 0;
+  const prev = Number(lastBackAt) || 0;
+  const limit = Number(windowMs) > 0 ? Number(windowMs) : 2500;
+  if (prev > 0 && current >= prev && current - prev <= limit) {
+    return "exit_app";
+  }
+  return "show_exit_hint";
+}

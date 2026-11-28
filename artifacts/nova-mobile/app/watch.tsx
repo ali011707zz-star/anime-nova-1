@@ -2034,7 +2034,7 @@ export default function WatchScreen() {
           }
         }
         for (const [k, v] of Object.entries(curr)) {
-          if ((k.startsWith("donghua_ax:") || k.startsWith("donghua_ak:") || k.startsWith("donghua_ds:")) && v === "ready") {
+          if ((k.startsWith("donghua_ax:") || k.startsWith("donghua_ak:") || k.startsWith("donghua_ds:") || k.startsWith("animerift_cr2:") || k.startsWith("animerift_bbz:") || k.startsWith("animerift_cr2_dub:") || k.startsWith("anime4up2_hard:")) && v === "ready") {
             nextStatus[k] = "ready";
           }
         }

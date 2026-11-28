@@ -38,3 +38,22 @@ export declare function resolveTvBackAction(state: {
   error?: boolean;
   isEnded?: boolean;
 }): TvBackAction;
+
+export type TvRootBackExitAction = "navigate_back" | "show_exit_hint" | "exit_app";
+
+export declare function isTvProgressBarFocused(state: {
+  progressFocused?: boolean;
+  progressTag?: number | null;
+  lastNativeFocusTag?: number | null;
+  otherControlTags?: Array<number | undefined | null>;
+  allowProgressPreferred?: boolean;
+  lastFocusedOtherAt?: number;
+  controlsShownAt?: number;
+}): boolean;
+
+export declare function resolveTvRootBackExit(state: {
+  isAppRoot: boolean;
+  now: number;
+  lastBackAt: number;
+  windowMs?: number;
+}): TvRootBackExitAction;
