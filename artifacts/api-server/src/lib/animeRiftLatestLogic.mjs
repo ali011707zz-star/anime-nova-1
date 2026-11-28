@@ -206,7 +206,9 @@ export function parseRiftArabicSubSources(sourcesPayload) {
     ? sourcesPayload.items
     : Array.isArray(sourcesPayload?.sources)
       ? sourcesPayload.sources
-      : [];
+      : Array.isArray(sourcesPayload?.data)
+        ? sourcesPayload.data
+        : [];
 
   const sites = [];
   const qualities = [];
@@ -454,4 +456,48 @@ export function mergeLatestEpisodesWithAnimeRift(baseItems, riftItems, nowMs = D
     }))
     .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
     .map((entry) => entry.row);
+}
+
+export function shouldSilentlySeedOnStartup(item, idx, options = {}) {
+  const {
+    hasPriorHistory = true,
+    nowMs = Date.now(),
+    recentWindowMs = 6 * 60 * 60 * 1000,
+  } = options || {};
+
+  if (!hasPriorHistory) return true;
+  if (!Number.isFinite(idx) || idx < 0 || idx >= 12) return true;
+
+  const raw = item?.updatedAt ?? item?.updated_at ?? item?.latest_episode_date;
+  if (isEpisodeDateStaleForNotification(raw, nowMs)) return true;
+
+  const rawStr = String(raw ?? "").trim();
+  if (isExactIsoTimestamp(rawStr)) {
+    const parsedMs = parseEpisodeUpdatedTimestampMs(rawStr);
+    if (parsedMs !== null && nowMs - parsedMs <= recentWindowMs) {
+      return false;
+    }
+  }
+
+  // Date-only ("2026-11-28"), "NEW", or older than recentWindowMs -> seed silently on boot
+  return true;
+}
+
+export function isEligibleForRiftBackfillRecovery(
+  item,
+  idx,
+  nowMs = Date.now(),
+  maxAgeMs = 6 * 60 * 60 * 1000,
+) {
+  if (!item || typeof item !== "object") return false;
+  if (!Number.isFinite(idx) || idx < 0 || idx >= 12) return false;
+  if (!item.animeRiftId) return false;
+  const ep = Number(item.episode);
+  if (!Number.isFinite(ep) || ep <= 0) return false;
+  const rawStr = String(item.updatedAt ?? item.updated_at ?? "").trim();
+  if (!isExactIsoTimestamp(rawStr)) return false;
+  const parsedMs = parseEpisodeUpdatedTimestampMs(rawStr);
+  if (parsedMs === null) return false;
+  const age = nowMs - parsedMs;
+  return age >= -15 * 60 * 1000 && age <= maxAgeMs;
 }

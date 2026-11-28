@@ -32,6 +32,65 @@ export interface NotifInsert {
 // ── مفتاح تتبّع الإشعارات المُضافة (لمنع التكرار في الذاكرة) ────────────
 const _addedKeys = new Set<string>();
 
+export async function hasAnyAnimeEpisodeNotificationRecord(): Promise<boolean> {
+  const pool = getPool();
+  if (!pool) return false;
+  try {
+    const res = await pool.query(
+      `SELECT id FROM notifications WHERE type = 'anime_episode' LIMIT 1`,
+    );
+    return res.rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function hasEpisodeNotificationRecord(params: {
+  episode: number;
+  animeId?: number | string | null;
+  secondaryId?: number | string | null;
+  titles?: string[];
+}): Promise<boolean> {
+  const pool = getPool();
+  if (!pool) return false;
+  const epNum = Number(params.episode);
+  if (!Number.isFinite(epNum) || epNum <= 0) return false;
+
+  const idSet = new Set<string>();
+  for (const cand of [params.animeId, params.secondaryId]) {
+    const str = String(cand ?? "").trim();
+    if (str && str !== "0") idSet.add(str);
+  }
+  const titleSet = new Set<string>();
+  for (const t of Array.isArray(params.titles) ? params.titles : []) {
+    const clean = String(t || "").trim().toLowerCase();
+    if (clean.length >= 2) titleSet.add(clean);
+  }
+  if (!idSet.size && !titleSet.size) return false;
+
+  try {
+    const res = await pool.query(
+      `SELECT id FROM notifications
+       WHERE type = 'anime_episode'
+         AND episode_num = $1
+         AND created_at > NOW() - INTERVAL '48 hours'
+         AND (
+           ($2::text[] IS NOT NULL AND COALESCE(anime_id::text, '') = ANY($2::text[]))
+           OR ($3::text[] IS NOT NULL AND LOWER(TRIM(title)) = ANY($3::text[]))
+         )
+       LIMIT 1`,
+      [
+        epNum,
+        idSet.size ? Array.from(idSet) : null,
+        titleSet.size ? Array.from(titleSet) : null,
+      ],
+    );
+    return res.rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function saveNotification(n: NotifInsert): Promise<void> {
   const pool = getPool();
   if (!pool) return;

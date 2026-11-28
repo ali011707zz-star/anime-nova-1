@@ -35,3 +35,14 @@ export function parseRiftArabicSubSources(sourcesPayload: any): ParsedRiftArabic
 export function parseEpisodeUpdatedTimestampMs(value: unknown): number | null;
 export function isEpisodeDateStaleForNotification(rawUpdatedAt: unknown, nowMs?: number, maxAgeMs?: number): boolean;
 export function mergeLatestEpisodesWithAnimeRift(baseItems: any[], riftItems: any[], nowMs?: number): any[];
+export function shouldSilentlySeedOnStartup(
+  item: any,
+  idx: number,
+  options?: { hasPriorHistory?: boolean; nowMs?: number; recentWindowMs?: number },
+): boolean;
+export function isEligibleForRiftBackfillRecovery(
+  item: any,
+  idx: number,
+  nowMs?: number,
+  maxAgeMs?: number,
+): boolean;

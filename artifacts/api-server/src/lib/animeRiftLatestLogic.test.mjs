@@ -9,6 +9,8 @@ import {
   parseRiftArabicSubSources,
   isEpisodeDateStaleForNotification,
   mergeLatestEpisodesWithAnimeRift,
+  shouldSilentlySeedOnStartup,
+  isEligibleForRiftBackfillRecovery,
 } from "./animeRiftLatestLogic.mjs";
 
 test("formatRiftDeviceTimezone produces Dart microsecond ISO string without Z", () => {
@@ -184,4 +186,71 @@ test("mergeLatestEpisodesWithAnimeRift deduplicates by anilistId and normalized 
   assert.equal(lastBoss.episode, 10); // Upgraded from 9 to 10!
   assert.equal(lastBoss.anslayerId, 63140); // Preserved original anslayerId!
   assert.equal(lastBoss.animeRiftId, "rift-lastboss");
+});
+
+test("shouldSilentlySeedOnStartup keeps fresh episodes eligible after routine restarts while seeding old/tail items", () => {
+  const now = Date.parse("2026-11-28T18:15:00.000Z");
+  const freshRift = {
+    animeRiftId: "rift-horror",
+    episode: 8,
+    updatedAt: "2026-11-28T17:34:47.234Z",
+  };
+  const oldRift = {
+    animeRiftId: "rift-old",
+    episode: 8,
+    updatedAt: "2026-11-28T10:37:14.347Z",
+  };
+  const dateOnlyItem = {
+    anslayerId: 12006,
+    episode: 9,
+    updatedAt: "2026-11-28",
+  };
+
+  // Routine restart with prior DB history: fresh exact-ISO release (< 6h) in top 12 must NOT be swallowed!
+  assert.equal(shouldSilentlySeedOnStartup(freshRift, 0, { hasPriorHistory: true, nowMs: now }), false);
+  // Tail item (idx >= 12) IS silently seeded
+  assert.equal(shouldSilentlySeedOnStartup(freshRift, 12, { hasPriorHistory: true, nowMs: now }), true);
+  // Older >6h ISO item IS silently seeded
+  assert.equal(shouldSilentlySeedOnStartup(oldRift, 1, { hasPriorHistory: true, nowMs: now }), true);
+  // Date-only base item IS silently seeded on restart
+  assert.equal(shouldSilentlySeedOnStartup(dateOnlyItem, 2, { hasPriorHistory: true, nowMs: now }), true);
+  // Completely empty DB first boot DOES seed silently to avoid initial flood
+  assert.equal(shouldSilentlySeedOnStartup(freshRift, 0, { hasPriorHistory: false, nowMs: now }), true);
+});
+
+test("isEligibleForRiftBackfillRecovery selects recent Anime Rift releases in top 12 only", () => {
+  const now = Date.parse("2026-11-28T18:15:00.000Z");
+  assert.equal(
+    isEligibleForRiftBackfillRecovery(
+      { animeRiftId: "r1", episode: 8, updatedAt: "2026-11-28T17:34:47.234Z" },
+      0,
+      now,
+    ),
+    true,
+  );
+  assert.equal(
+    isEligibleForRiftBackfillRecovery(
+      { animeRiftId: "r2", episode: 8, updatedAt: "2026-11-28T10:37:14.347Z" },
+      1,
+      now,
+    ),
+    false,
+  );
+  assert.equal(
+    isEligibleForRiftBackfillRecovery(
+      { anslayerId: 12006, episode: 9, updatedAt: "2026-11-28" },
+      2,
+      now,
+    ),
+    false,
+  );
+});
+
+test("parseRiftArabicSubSources also reads payload.data fallback", () => {
+  assert.deepEqual(
+    parseRiftArabicSubSources({
+      data: [{ provider: "cr2", sub_title: "ar_sub", qualities: ["1080P"] }],
+    }),
+    { hasArabicSub: true, sites: ["animerift_cr2"], qualities: ["1080P"] },
+  );
 });

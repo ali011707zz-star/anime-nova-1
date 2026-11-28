@@ -10,13 +10,17 @@ import { Router, type Request, type Response } from "express";
 import { checkAppSecret } from "../lib/security.js";
 import { getEmailUser } from "../auth/emailAuth.js";
 import { isWebAdmin } from "./webAdmin.js";
-import { sbInsert, sbSelect , sbUpsert } from "../lib/supabaseClient.js";
+import { sbDelete, sbInsert, sbSelect, sbUpsert } from "../lib/supabaseClient.js";
 import { getEnvOrDb } from "../lib/dbConfig.js";
-import { saveNotification } from "./notifications.js";
+import { hasAnyAnimeEpisodeNotificationRecord, hasEpisodeNotificationRecord, saveNotification } from "./notifications.js";
 import { sendNewEpisodePushDetailed, sendSubscribedAlertPush } from "./push.js";
 import { detectNewEpisodesByWatermark, parseCartoonAlertKey } from "../lib/pushAlertsLogic.mjs";
 import { verifyAnimeRiftEpisodeArabicSubPlayable } from "../lib/animeRiftLatest.js";
-import { isEpisodeDateStaleForNotification } from "../lib/animeRiftLatestLogic.mjs";
+import {
+  isEligibleForRiftBackfillRecovery,
+  isEpisodeDateStaleForNotification,
+  shouldSilentlySeedOnStartup,
+} from "../lib/animeRiftLatestLogic.mjs";
 import {
   formatTemplatesMessage,
   extractAuthorizedAdminIds,
@@ -521,15 +525,21 @@ async function deliverNewEpisodeNotification(
   meta?: EpisodeWatchMeta,
 ): Promise<boolean> {
   const key = `${anilistId}:${ep}`;
-  if (await wasNotified(anilistId, ep)) {
+  if (await wasNotified(anilistId, ep, meta?.secondaryId, meta?.titles)) {
     notifiedEpisodes.add(key);
     return true;
   }
 
+  const realAniListId = meta?.hasRealAniListId === false ? 0 : anilistId;
   // Resolve the poster once and reuse it for the in-app record, remote push,
   // and Telegram. The remote push must receive the same image; otherwise the
   // OS can only display the small app icon while the app is closed.
-  const poster = posterUrl ?? await fetchAnimePoster(anilistId);
+  const poster = posterUrl ?? (realAniListId > 0 ? await fetchAnimePoster(realAniListId) : null);
+  const watchPath = buildEpisodeWatchUrl(anilistId, ep, {
+    ...meta,
+    romaji: meta?.romaji || title,
+    english: meta?.english || title,
+  }).replace(/^https?:\/\/[^/]+/i, "");
 
   // حفظ الإشعار في قاعدة البيانات (داخل التطبيق)
   await saveNotification({
@@ -537,7 +547,7 @@ async function deliverNewEpisodeNotification(
     title,
     body: `الحلقة ${ep} متاحة الآن`,
     image_url: poster ?? undefined,
-    link_path: `/watch?anime=${anilistId}&anilistId=${anilistId}&ep=${ep}&totalEps=${ep}&title=${encodeURIComponent(meta?.romaji || title)}&english=${encodeURIComponent(meta?.english || title)}&fromLatest=1`,
+    link_path: watchPath.startsWith("/") ? watchPath : `/watch?anime=${realAniListId}&anilistId=${realAniListId}&ep=${ep}&totalEps=${ep}&fromLatest=1`,
     anime_id: anilistId,
     episode_num: ep,
   }).catch(() => {});
@@ -582,12 +592,16 @@ async function deliverNewEpisodeNotification(
     anslayerId: meta?.anslayerId,
     site: meta?.site,
     cover: poster || meta?.cover,
+    hasRealAniListId: meta?.hasRealAniListId,
   };
   const caption = buildEpisodeCaption(title, ep, anilistId, watchMeta);
 
   let telegramSent = true;
   if (channelId && tok) {
     telegramSent = await sendTelegramEpisodeOnce(anilistId, ep, caption, poster || undefined, watchMeta);
+    if (!telegramSent) {
+      console.warn(`[scheduler] ⚠️ telegram channel send failed title=${title} episode=${ep}`);
+    }
   }
 
   // Decoupled delivery: Telegram should succeed even if no mobile push tokens are registered yet,
@@ -735,6 +749,28 @@ async function markNotified(
   }
 }
 
+async function clearNotified(
+  id: number | string,
+  ep: number,
+  secondaryId?: number | string,
+  titles?: string[],
+): Promise<void> {
+  const keys = collectEpisodeIdentityKeys(id, ep, secondaryId, titles);
+  notifiedEpisodes.delete(`${id}:${ep}`);
+  telegramNotifiedEpisodes.delete(`${id}:${ep}`);
+  if (secondaryId) {
+    notifiedEpisodes.delete(`${secondaryId}:${ep}`);
+    telegramNotifiedEpisodes.delete(`${secondaryId}:${ep}`);
+  }
+  for (const k of keys) {
+    notifiedEpisodes.delete(k);
+    telegramNotifiedEpisodes.delete(k);
+    try {
+      await sbDelete("app_config", { key: `eq.${k}` });
+    } catch { /* silent */ }
+  }
+}
+
 async function sendTelegramEpisodeOnce(
   anilistId: number,
   ep: number,
@@ -759,7 +795,16 @@ async function sendTelegramEpisodeOnce(
       return true;
     }
 
-    let sent = (poster || anilistId > 0) ? await sendChannelPhoto(poster || "", caption, { anilistId, type: "ANIME" }) : false;
+    const realAniListId = meta?.hasRealAniListId === false ? undefined : (anilistId > 0 ? anilistId : undefined);
+    const hasPosterHint = Boolean(poster || realAniListId || meta?.romaji || meta?.english);
+    let sent = hasPosterHint
+      ? await sendChannelPhoto(poster || "", caption, {
+          anilistId: realAniListId,
+          title: meta?.romaji || meta?.english,
+          englishTitle: meta?.english || meta?.romaji,
+          type: "ANIME",
+        })
+      : false;
     if (!sent) sent = await sendMessage(channelId, caption);
     if (!sent) return false;
 
@@ -874,7 +919,7 @@ async function pollAnimeSlayerDirect(): Promise<void> {
   try {
     const resp = await fetch(`${internalApiBaseUrl()}/api/anime/anslayer-latest`, {
       headers: { "User-Agent": "NovaBot/1.0", Accept: "application/json" },
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(35_000),
     });
     if (!resp.ok) {
       console.warn(`[scheduler] latest episodes feed HTTP ${resp.status}`);
@@ -892,12 +937,60 @@ async function pollAnimeSlayerDirect(): Promise<void> {
       return;
     }
 
-    // عند تشغيل السيرفر لأول مرة، نبذر جميع عناصر أحدث الحلقات الحالية بجميع معرّفاتها وعناوينها
-    // حتى لا نعيد إرسال أي حلقة قديمة عند إعادة تشغيل الخادم.
+    // عند إعادة تشغيل السيرفر، نبذر العناصر القديمة أو خارج المقدمة فقط بدون ابتلاع الحلقات الجديدة الصادرة قبل التحديث.
     if (schedulerFirstRun) {
       schedulerFirstRun = false;
+      const bootRows = await sbSelect("app_config", { key: "eq.tg_scheduler_anime_bootstrapped_v2" }, { limit: 1 }).catch(() => []);
+      const priorCfgRows = bootRows.length
+        ? bootRows
+        : await sbSelect<{ key?: string }>("app_config", {}, { select: "key", limit: 200 }).catch(() => []);
+      const hasConfigHistory = priorCfgRows.some((r) => {
+        const k = String(r?.key || "");
+        return k.startsWith("tg_notify:") || k.startsWith("tg_channel:") || k.startsWith("tg_title:");
+      });
+      const hasPriorHistory = bootRows.length > 0 || hasConfigHistory || (await hasAnyAnimeEpisodeNotificationRecord());
+      await sbUpsert("app_config", { key: "tg_scheduler_anime_bootstrapped_v2", value: String(Date.now()) }, "key").catch(() => {});
+
+      // استرجاع لمرة واحدة فقط لحلقات Anime Rift الحديثة التي بُذرت بالخطأ عند إعادة تشغيل OTA قبل الإشعار.
+      const backfillRows = await sbSelect("app_config", { key: "eq.tg_rift_backfill_v1" }, { limit: 1 }).catch(() => []);
+      if (!backfillRows.length) {
+        await sbUpsert("app_config", { key: "tg_rift_backfill_v1", value: String(Date.now()) }, "key").catch(() => {});
+        let recovered = 0;
+        for (let idx = 0; idx < list.length && idx < 12; idx++) {
+          const item = list[idx];
+          if (!isEligibleForRiftBackfillRecovery(item, idx)) continue;
+          const anilistId = Number(item.animeId || item.anilistId || 0);
+          const anslayerId = Number(item.anslayerId || item.sourceId || 0);
+          const primaryId = anilistId || anslayerId;
+          const ep = Number(item.episode);
+          if (!primaryId || !ep) continue;
+          const titles = [
+            item.name,
+            item.romaji,
+            item.english,
+            item.titleAr,
+            ...(Array.isArray(item.titleVariants) ? item.titleVariants : []),
+          ].filter(Boolean);
+          const alreadySaved = await hasEpisodeNotificationRecord({
+            episode: ep,
+            animeId: primaryId,
+            secondaryId: anslayerId !== primaryId ? anslayerId : undefined,
+            titles,
+          });
+          if (alreadySaved) continue;
+          await clearNotified(primaryId, ep, anslayerId !== primaryId ? anslayerId : undefined, titles);
+          recovered++;
+          if (recovered >= 4) break;
+        }
+        if (recovered > 0) {
+          console.log(`[scheduler] 🔄 أحدث الحلقات backfill: cleared_unnotified=${recovered}`);
+        }
+      }
+
       let seeded = 0;
-      for (const item of list) {
+      for (let idx = 0; idx < list.length; idx++) {
+        const item = list[idx];
+        if (!shouldSilentlySeedOnStartup(item, idx, { hasPriorHistory })) continue;
         const anilistId = Number(item.animeId || item.anilistId || 0);
         const anslayerId = Number(item.anslayerId || item.sourceId || 0);
         const primaryId = anilistId || anslayerId;
@@ -913,8 +1006,7 @@ async function pollAnimeSlayerDirect(): Promise<void> {
         await markNotified(primaryId, ep, anslayerId !== primaryId ? anslayerId : undefined, titles);
         seeded++;
       }
-      console.log(`[scheduler] 🌱 أحدث الحلقات startup: seeded=${seeded}`);
-      return;
+      console.log(`[scheduler] 🌱 أحدث الحلقات startup: seeded=${seeded} priorHistory=${hasPriorHistory}`);
     }
 
     let sent = 0;
@@ -982,6 +1074,7 @@ async function pollAnimeSlayerDirect(): Promise<void> {
       }
 
       // فاصل بين الرسائل لتجنب Telegram rate-limit
+      if (sent >= 6) break;
       await new Promise(r => setTimeout(r, 1_500));
     }
 

@@ -82,6 +82,7 @@ function syntheticRiftSourceId(riftId: string, title: string): number {
 }
 
 let deviceStateMem: RiftServerDeviceState | null = null;
+let preferCfProxy = false;
 let lastRiftCallAt = 0;
 let riftPaceChain: Promise<unknown> = Promise.resolve();
 
@@ -193,13 +194,15 @@ async function registerRiftDeviceIfNeeded(state: RiftServerDeviceState, force = 
   if (Date.now() < state.cooldownUntil) return false;
 
   const order = state.gatewayIndex === 1 ? [1, 0] : [0, 1];
-  const targets: Array<{ url: string; gwIndex?: number; extraHeaders?: Record<string, string> }> = [
-    ...order.map((idx) => ({
-      url: `${ANIME_RIFT_GATEWAYS[idx]}/auth/register/device`,
-      gwIndex: idx,
-    })),
-    ...getCfProxyTargets("/auth/register/device"),
-  ];
+  const directTargets: Array<{ url: string; gwIndex?: number; isCf?: boolean; extraHeaders?: Record<string, string> }> = order.map((idx) => ({
+    url: `${ANIME_RIFT_GATEWAYS[idx]}/auth/register/device`,
+    gwIndex: idx,
+  }));
+  const cfTargets: Array<{ url: string; gwIndex?: number; isCf?: boolean; extraHeaders?: Record<string, string> }> = getCfProxyTargets("/auth/register/device").map((t) => ({
+    ...t,
+    isCf: true,
+  }));
+  const targets = preferCfProxy ? [...cfTargets, ...directTargets] : [...directTargets, ...cfTargets];
 
   let sawAccessDenied = false;
   for (const target of targets) {
@@ -221,6 +224,7 @@ async function registerRiftDeviceIfNeeded(state: RiftServerDeviceState, force = 
       if (res.status >= 200 && res.status < 300) {
         state.registered = true;
         if (target.gwIndex !== undefined) state.gatewayIndex = target.gwIndex;
+        if (target.isCf) preferCfProxy = true;
         persistDeviceState(state);
         return true;
       }
@@ -250,13 +254,15 @@ async function riftGatewayRequest(
   }
 
   const order = state.gatewayIndex === 1 ? [1, 0] : [0, 1];
-  const targets: Array<{ url: string; gwIndex?: number; extraHeaders?: Record<string, string> }> = [
-    ...order.map((idx) => ({
-      url: `${ANIME_RIFT_GATEWAYS[idx]}${path}`,
-      gwIndex: idx,
-    })),
-    ...getCfProxyTargets(path),
-  ];
+  const directTargets: Array<{ url: string; gwIndex?: number; isCf?: boolean; extraHeaders?: Record<string, string> }> = order.map((idx) => ({
+    url: `${ANIME_RIFT_GATEWAYS[idx]}${path}`,
+    gwIndex: idx,
+  }));
+  const cfTargets: Array<{ url: string; gwIndex?: number; isCf?: boolean; extraHeaders?: Record<string, string> }> = getCfProxyTargets(path).map((t) => ({
+    ...t,
+    isCf: true,
+  }));
+  const targets = preferCfProxy ? [...cfTargets, ...directTargets] : [...directTargets, ...cfTargets];
 
   let sawAccessDenied = false;
   let retriedReg = false;
@@ -271,6 +277,7 @@ async function riftGatewayRequest(
           state.gatewayIndex = target.gwIndex;
           persistDeviceState(state);
         }
+        if (target.isCf) preferCfProxy = true;
         return res.json;
       }
 
@@ -586,7 +593,9 @@ export async function verifyAnimeRiftEpisodeArabicSubPlayable(params: {
       ? epsJson.items
       : Array.isArray(epsJson?.episodes)
         ? epsJson.episodes
-        : [];
+        : Array.isArray(epsJson?.data)
+          ? epsJson.data
+          : [];
     const matchedEp =
       episodes.find((e) => Number(e?.episode_number ?? e?.number) === epNum) ||
       (epNum === 1 && episodes.length === 1 ? episodes[0] : null);
