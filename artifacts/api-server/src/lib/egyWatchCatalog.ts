@@ -117,8 +117,8 @@ function saveDiskCache() {
 
 loadDiskCache();
 
-export async function egyWatchApiFetch(path: string, timeoutMs = 8000): Promise<any | null> {
-  for (let attempt = 0; attempt < 4; attempt++) {
+export async function egyWatchApiFetch(path: string, timeoutMs = 8000, maxAttempts = 2): Promise<any | null> {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const base = EGYWATCH_BASES[attempt % EGYWATCH_BASES.length];
     try {
       const res = await fetch(`${base}${path}`, {
@@ -385,8 +385,8 @@ async function indexRegionalCategoryViaTmdbAndEgyWatch(
     }
   }
 
-  const maxCandidates = Math.min(110, Math.max(60, pagesToScan * 18));
-  const verified = await runPool(candidates.slice(0, maxCandidates), 8, async ({ summary, realTmdbId }): Promise<VerifiedFilmItem | null> => {
+  const maxCandidates = Math.min(72, Math.max(48, pagesToScan * 14));
+  const verified = await runPool(candidates.slice(0, maxCandidates), 6, async ({ summary, realTmdbId }): Promise<VerifiedFilmItem | null> => {
     let cleanTitleAr = summary.titleAr;
     let cleanTitleEn = summary.titleEn;
     if (hasUntranslatedCjkTitle(cleanTitleAr)) {
@@ -397,8 +397,8 @@ async function indexRegionalCategoryViaTmdbAndEgyWatch(
       }
     }
     const queries = Array.from(
-      new Set([cleanTitleAr, cleanTitleEn, summary.titleAr, summary.titleEn].map((s) => String(s || "").trim()).filter((s) => s.length >= 2)),
-    ).slice(0, 3);
+      new Set([cleanTitleAr, cleanTitleEn].map((s) => String(s || "").trim()).filter((s) => s.length >= 2)),
+    ).slice(0, 2);
     let match = null;
     for (const q of queries) {
       const sr = await egyWatchApiFetch(`search/${encodeURIComponent(q)}/${EGYWATCH_API_CODE}`, 4500);
@@ -469,17 +469,28 @@ export async function refreshEgyWatchCatalog(force = false): Promise<void> {
       try { cb(); } catch {}
     }
 
-    // Stage B: Arabic Series (Ramadan first + TMDB verified classics), Indian, Turkish Movies, Asian
-    const [arabicSeriesTmdb, indianMovies, turkishMovies, indianSeries, asianMovies, asianSeries] = await Promise.all([
-      indexRegionalCategoryViaTmdbAndEgyWatch("arabic_series", 5).catch(() => []),
-      indexRegionalCategoryViaTmdbAndEgyWatch("indian_movies", 6).catch(() => []),
+    // Stage B: Regional Movies (indian_movies, turkish_movies, asian_movies) — staggered concurrency so EgyWatch API responds fast!
+    const [indianMovies, turkishMovies, asianMovies] = await Promise.all([
+      indexRegionalCategoryViaTmdbAndEgyWatch("indian_movies", 5).catch(() => []),
       indexRegionalCategoryViaTmdbAndEgyWatch("turkish_movies", 5).catch(() => []),
-      indexRegionalCategoryViaTmdbAndEgyWatch("indian_series", 5).catch(() => []),
       indexRegionalCategoryViaTmdbAndEgyWatch("asian_movies", 5).catch(() => []),
-      indexRegionalCategoryViaTmdbAndEgyWatch("asian_series", 5).catch(() => []),
     ]);
+    if (indianMovies.length > 0) _store.categories.indian_movies = indianMovies;
+    if (turkishMovies.length > 0) _store.categories.turkish_movies = turkishMovies;
+    if (asianMovies.length > 0) _store.categories.asian_movies = asianMovies;
+    _store.updatedAt = Date.now();
+    rebuildLookupIndex();
+    saveDiskCache();
+    for (const cb of _readyListeners) {
+      try { cb(); } catch {}
+    }
 
-    // Merge Ramadan 2026 at top of arabic_series without duplicates
+    // Stage C: Regional Series (arabic_series classic merge, asian_series, indian_series)
+    const [arabicSeriesTmdb, asianSeries, indianSeries] = await Promise.all([
+      indexRegionalCategoryViaTmdbAndEgyWatch("arabic_series", 4).catch(() => []),
+      indexRegionalCategoryViaTmdbAndEgyWatch("asian_series", 5).catch(() => []),
+      indexRegionalCategoryViaTmdbAndEgyWatch("indian_series", 4).catch(() => []),
+    ]);
     const seenArS = new Set<number>();
     const mergedArabicSeries: VerifiedFilmItem[] = [];
     for (const item of [...ramadan, ...arabicSeriesTmdb]) {
@@ -488,11 +499,8 @@ export async function refreshEgyWatchCatalog(force = false): Promise<void> {
       mergedArabicSeries.push(item);
     }
     if (mergedArabicSeries.length > 0) _store.categories.arabic_series = mergedArabicSeries;
-    if (indianMovies.length > 0) _store.categories.indian_movies = indianMovies;
-    if (turkishMovies.length > 0) _store.categories.turkish_movies = turkishMovies;
-    if (indianSeries.length > 0) _store.categories.indian_series = indianSeries;
-    if (asianMovies.length > 0) _store.categories.asian_movies = asianMovies;
     if (asianSeries.length > 0) _store.categories.asian_series = asianSeries;
+    if (indianSeries.length > 0) _store.categories.indian_series = indianSeries;
 
     _store.updatedAt = Date.now();
     rebuildLookupIndex();
