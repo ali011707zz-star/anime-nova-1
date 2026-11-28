@@ -468,7 +468,7 @@ export default function MangaDetailScreen() {
     let cancelled = false;
 
     if (showTrailer) {
-      queueOrientationLock(ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT);
+      queueOrientationLock(ScreenOrientation.OrientationLock.LANDSCAPE);
     } else if (readerOpen) {
       const rot = readerSettings.rotation;
       if (rot === "free") {

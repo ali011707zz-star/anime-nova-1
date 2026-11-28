@@ -913,7 +913,7 @@ export function RiftPlayer({
 
   /* ─── Screen orientation lock to landscape ─── */
   useEffect(() => {
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT)
+    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE)
       .then(() => { orientLockRef.current = "right"; })
       .catch(() => {});
     return () => {
@@ -930,7 +930,7 @@ export function RiftPlayer({
   const togglePortrait = useCallback(async () => {
     try {
       if (isPortrait) {
-        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT);
+        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);
       } else {
         await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP);
       }

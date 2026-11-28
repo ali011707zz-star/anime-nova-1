@@ -1130,7 +1130,7 @@ export function RiftPlayer({
     await ScreenOrientation.lockAsync(
       next
         ? ScreenOrientation.OrientationLock.PORTRAIT_UP
-        : ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT,
+        : ScreenOrientation.OrientationLock.LANDSCAPE,
     ).catch(() => {});
   }, [isPortrait]);
 

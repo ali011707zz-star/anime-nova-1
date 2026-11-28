@@ -5,7 +5,8 @@ import * as ScreenOrientation from "expo-screen-orientation";
 type OrientationLock = ScreenOrientation.OrientationLock;
 
 const PORTRAIT_LOCK = ScreenOrientation.OrientationLock.PORTRAIT_UP;
-const LANDSCAPE_LOCK = ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT;
+// Use LANDSCAPE (SENSOR_LANDSCAPE on Android) so the player rotates 180° freely between both horizontal directions
+const LANDSCAPE_LOCK = ScreenOrientation.OrientationLock.LANDSCAPE;
 
 let nextSessionId = 0;
 let activeSessionId: number | null = null;

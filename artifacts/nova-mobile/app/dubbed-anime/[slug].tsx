@@ -375,7 +375,7 @@ export default function DubbedAnimeDetailScreen() {
   useEffect(() => {
     if (tvMode || Platform.OS === "web") return;
     if (showTrailer) {
-      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT).catch(() => {});
+      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
     } else {
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
     }

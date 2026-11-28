@@ -2158,7 +2158,7 @@ function ExpoRiftPlayer({
       requestOrientation(
         nextPortrait
           ? ScreenOrientation.OrientationLock.PORTRAIT_UP
-          : ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT,
+          : ScreenOrientation.OrientationLock.LANDSCAPE,
       );
     }
     schedHideRef.current?.();
@@ -2259,6 +2259,9 @@ function ExpoRiftPlayer({
         o === ScreenOrientation.Orientation.PORTRAIT_UP ||
         o === ScreenOrientation.Orientation.PORTRAIT_DOWN;
       setIsPortrait(prev => (prev === nextP ? prev : nextP));
+      // Re-sync seekbar & gesture bounds after 180° landscape flips (notch side swap)
+      seekBarMeasureGenerationRef.current += 1;
+      seekBarBoundsRef.current = null;
       setTimeout(() => { if (aliveRef.current) measureSeekBar(); }, 120);
     });
     return () => {
