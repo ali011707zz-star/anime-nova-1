@@ -203,3 +203,14 @@ test("decodeSyntheticTmdbId returns null for dedicated EgyWatch fallback & dubbe
   assert.deepEqual(decodeSyntheticTmdbId(1_500_001_726), { realTmdbId: 1726, tmdbType: "movie" });
   assert.deepEqual(decodeSyntheticTmdbId(1_800_095_603), { realTmdbId: 95603, tmdbType: "tv" });
 });
+
+test("trending, latest, foreign, and action produce distinct TMDB discover specs", () => {
+  const tr = buildTmdbDiscoverSpec("trending", { page: 1 });
+  const lt = buildTmdbDiscoverSpec("latest", { page: 1 });
+  const fr = buildTmdbDiscoverSpec("foreign", { page: 1 });
+  const ac = buildTmdbDiscoverSpec("action", { page: 1 });
+  assert.ok(tr && lt && fr && ac);
+  assert.ok(lt.path.includes("primary_release_date.desc"));
+  assert.ok(ac.path.includes("with_genres=28"));
+  assert.equal(fr.categoryLabel, "أفلام أجنبية");
+});

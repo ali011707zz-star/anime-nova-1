@@ -359,6 +359,52 @@ export function buildTmdbDiscoverSpec(category, opts = {}) {
         "vote_count.gte": "30",
       },
     },
+    trending: {
+      tmdbType: "movie",
+      mediaType: "movie",
+      categoryLabel: "الأكثر رواجاً",
+      audioLabel: "مترجم",
+      baseParams: {
+        with_original_language: "en|fr|es|de|it",
+        without_genres: "16",
+        "vote_count.gte": "80",
+      },
+    },
+    latest: {
+      tmdbType: "movie",
+      mediaType: "movie",
+      categoryLabel: "أحدث الأفلام",
+      audioLabel: "مترجم",
+      baseParams: {
+        with_original_language: "en|fr|es|de|it",
+        without_genres: "16",
+        "vote_count.gte": "40",
+        sort_by: "primary_release_date.desc",
+      },
+    },
+    foreign: {
+      tmdbType: "movie",
+      mediaType: "movie",
+      categoryLabel: "أفلام أجنبية",
+      audioLabel: "مترجم",
+      baseParams: {
+        with_original_language: "en|fr|es|de|it",
+        without_genres: "16",
+        "vote_count.gte": "80",
+      },
+    },
+    action: {
+      tmdbType: "movie",
+      mediaType: "movie",
+      categoryLabel: "أفلام أكشن",
+      audioLabel: "مترجم",
+      baseParams: {
+        with_genres: "28",
+        with_original_language: "en|fr|es|de|it",
+        without_genres: "16",
+        "vote_count.gte": "100",
+      },
+    },
     top_rated: {
       tmdbType: "movie",
       mediaType: "movie",
@@ -384,7 +430,7 @@ export function buildTmdbDiscoverSpec(category, opts = {}) {
   const today = new Date().toISOString().slice(0, 10);
   const isTheatricalDigitalMovieCat =
     !isTv &&
-    ["foreign_movies", "western_movies", "movie", "animation_movies", "animation", "asian_movies", "top_rated"].includes(cat);
+    ["foreign_movies", "western_movies", "foreign", "trending", "latest", "action", "movie", "animation_movies", "animation", "asian_movies", "top_rated"].includes(cat);
   const dateCap = isTheatricalDigitalMovieCat ? getDigitalReleaseCutoffIso(45) : today;
   if (!year || year <= Number(today.slice(0, 4))) {
     qs.set(isTv ? "first_air_date.lte" : "primary_release_date.lte", dateCap);
@@ -392,8 +438,8 @@ export function buildTmdbDiscoverSpec(category, opts = {}) {
   if (sortRaw === "rating" || cat === "top_rated") {
     qs.set("sort_by", "vote_average.desc");
     if (!qs.has("vote_count.gte")) qs.set("vote_count.gte", "50");
-  } else if (sortRaw === "year" || sortRaw === "latest") {
-    qs.set("sort_by", isTv ? "first_air_date.desc" : "primary_release_date.desc");
+  } else if (sortRaw === "year" || sortRaw === "latest" || spec.baseParams?.sort_by) {
+    qs.set("sort_by", spec.baseParams?.sort_by || (isTv ? "first_air_date.desc" : "primary_release_date.desc"));
   } else {
     qs.set("sort_by", "popularity.desc");
   }

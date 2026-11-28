@@ -24,7 +24,7 @@ import type { ExternalFilmSummary } from "./filmExternalSources.js";
 
 const TMDB_KEY = process.env.TMDB_API_KEY || "4ef0d7355d9ffb5151e987764708ce96";
 const TMDB_BASE = "https://api.themoviedb.org/3";
-const CACHE_FILE = "/tmp/nova-egywatch-catalog-v4.json";
+const CACHE_FILE = "/tmp/nova-egywatch-catalog-v5.json";
 const REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 export type EgyWatchVerifiedCategory =
@@ -74,6 +74,53 @@ export function onEgyWatchCatalogReady(cb: () => void): void {
   _readyListeners.push(cb);
 }
 
+const _diagnostics = {
+  running: false,
+  stage: "idle",
+  startedAt: 0,
+  finishedAt: 0,
+  durationMs: 0,
+  ewFetchOk: 0,
+  ewFetchFail: 0,
+  tmdbFetchOk: 0,
+  tmdbFetchFail: 0,
+  stageErrors: [] as string[],
+};
+
+export function getEgyWatchCatalogStatus() {
+  return {
+    ..._diagnostics,
+    updatedAt: _store.updatedAt,
+    counts: {
+      dubbed_series: _store.categories.dubbed_series.length,
+      arabic_movies: _store.categories.arabic_movies.length,
+      arabic_series: _store.categories.arabic_series.length,
+      turkish_series: _store.categories.turkish_series.length,
+      turkish_movies: _store.categories.turkish_movies.length,
+      indian_movies: _store.categories.indian_movies.length,
+      indian_series: _store.categories.indian_series.length,
+      asian_movies: _store.categories.asian_movies.length,
+      asian_series: _store.categories.asian_series.length,
+    },
+  };
+}
+
+let _ewInFlight = 0;
+const _ewWaiters: Array<() => void> = [];
+async function withEwSlot<T>(fn: () => Promise<T>): Promise<T> {
+  while (_ewInFlight >= 8) {
+    await new Promise<void>((resolve) => _ewWaiters.push(resolve));
+  }
+  _ewInFlight++;
+  try {
+    return await fn();
+  } finally {
+    _ewInFlight--;
+    const next = _ewWaiters.shift();
+    if (next) next();
+  }
+}
+
 function rebuildLookupIndex() {
   _itemById.clear();
   for (const list of Object.values(_store.categories)) {
@@ -118,24 +165,28 @@ function saveDiskCache() {
 loadDiskCache();
 
 export async function egyWatchApiFetch(path: string, timeoutMs = 8000, maxAttempts = 2): Promise<any | null> {
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const base = EGYWATCH_BASES[attempt % EGYWATCH_BASES.length];
-    try {
-      const res = await fetch(`${base}${path}`, {
-        headers: EGYWATCH_HEADERS,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!res.ok) continue;
-      const text = await res.text();
-      if (!text || text === '{"message":""}') continue;
-      const json = JSON.parse(text);
-      if (json && Object.keys(json).length === 1 && json.message === "") continue;
-      return json;
-    } catch {
-      // Fail over to secondary mirror
+  return withEwSlot(async () => {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const base = EGYWATCH_BASES[attempt % EGYWATCH_BASES.length];
+      try {
+        const res = await fetch(`${base}${path}`, {
+          headers: EGYWATCH_HEADERS,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) continue;
+        const text = await res.text();
+        if (!text || text === '{"message":""}') continue;
+        const json = JSON.parse(text);
+        if (json && Object.keys(json).length === 1 && json.message === "") continue;
+        _diagnostics.ewFetchOk++;
+        return json;
+      } catch {
+        // Fail over to secondary mirror
+      }
     }
-  }
-  return null;
+    _diagnostics.ewFetchFail++;
+    return null;
+  });
 }
 
 function upgradeToFastPoster(url: string | null | undefined, isBackdrop = false): string | null {
@@ -156,14 +207,24 @@ async function fetchTmdbDiscoverRaw(category: string, page: number): Promise<any
   if (!spec) return [];
   const sep = spec.path.includes("?") ? "&" : "?";
   const url = `${TMDB_BASE}${spec.path}${sep}api_key=${TMDB_KEY}&language=ar`;
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data?.results) ? data.results : [];
-  } catch {
-    return [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const data = await res.json();
+        _diagnostics.tmdbFetchOk++;
+        return Array.isArray(data?.results) ? data.results : [];
+      }
+      if (res.status === 429 && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 450));
+        continue;
+      }
+    } catch {
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 250));
+    }
   }
+  _diagnostics.tmdbFetchFail++;
+  return [];
 }
 
 async function runPool<T, R>(
@@ -176,7 +237,11 @@ async function runPool<T, R>(
   const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
     while (cursor < items.length) {
       const idx = cursor++;
-      results[idx] = await worker(items[idx]);
+      try {
+        results[idx] = await worker(items[idx]);
+      } catch {
+        results[idx] = undefined as unknown as R;
+      }
     }
   });
   await Promise.all(runners);
@@ -444,52 +509,78 @@ async function indexRegionalCategoryViaTmdbAndEgyWatch(
 export async function refreshEgyWatchCatalog(force = false): Promise<void> {
   if (_refreshRunning) return;
   const age = Date.now() - _store.updatedAt;
-  const hasCore =
+  const hasAll =
     _store.categories.dubbed_series.length >= 6 &&
     _store.categories.arabic_movies.length >= 6 &&
-    _store.categories.arabic_series.length >= 6;
-  if (!force && hasCore && age < REFRESH_INTERVAL_MS) return;
+    _store.categories.arabic_series.length >= 6 &&
+    _store.categories.turkish_series.length >= 6 &&
+    _store.categories.indian_movies.length >= 6 &&
+    _store.categories.asian_movies.length >= 6;
+  if (!force && hasAll && age < REFRESH_INTERVAL_MS) return;
 
   _refreshRunning = true;
-  try {
-    // Stage A: Dubbed + Ramadan Arabic + Arabic Movies + Turkish Series (highest priority)
-    const [dubbed, ramadan, arabicMovies, turkishSeries] = await Promise.all([
-      indexDubbedSeriesFromEgyWatch().catch(() => []),
-      indexRamadanArabicSeries().catch(() => []),
-      indexRegionalCategoryViaTmdbAndEgyWatch("arabic_movies", 6).catch(() => []),
-      indexRegionalCategoryViaTmdbAndEgyWatch("turkish_series", 6).catch(() => []),
-    ]);
+  _diagnostics.running = true;
+  _diagnostics.stage = "stage_a";
+  _diagnostics.startedAt = Date.now();
+  _diagnostics.finishedAt = 0;
+  _diagnostics.stageErrors = [];
 
-    if (dubbed.length > 0) _store.categories.dubbed_series = dubbed;
-    if (ramadan.length > 0) _store.categories.arabic_series = ramadan;
-    if (arabicMovies.length > 0) _store.categories.arabic_movies = arabicMovies;
-    if (turkishSeries.length > 0) _store.categories.turkish_series = turkishSeries;
-    rebuildLookupIndex();
-    for (const cb of _readyListeners) {
-      try { cb(); } catch {}
+  const runCat = async <T,>(label: string, fn: () => Promise<T[]>): Promise<T[]> => {
+    try {
+      return await fn();
+    } catch (err: any) {
+      _diagnostics.stageErrors.push(`${label}: ${String(err?.message || err)}`);
+      return [];
     }
+  };
 
-    // Stage B: Regional Movies (indian_movies, turkish_movies, asian_movies) — staggered concurrency so EgyWatch API responds fast!
-    const [indianMovies, turkishMovies, asianMovies] = await Promise.all([
-      indexRegionalCategoryViaTmdbAndEgyWatch("indian_movies", 5).catch(() => []),
-      indexRegionalCategoryViaTmdbAndEgyWatch("turkish_movies", 5).catch(() => []),
-      indexRegionalCategoryViaTmdbAndEgyWatch("asian_movies", 5).catch(() => []),
-    ]);
-    if (indianMovies.length > 0) _store.categories.indian_movies = indianMovies;
-    if (turkishMovies.length > 0) _store.categories.turkish_movies = turkishMovies;
-    if (asianMovies.length > 0) _store.categories.asian_movies = asianMovies;
+  const persistProgress = () => {
     _store.updatedAt = Date.now();
     rebuildLookupIndex();
     saveDiskCache();
     for (const cb of _readyListeners) {
       try { cb(); } catch {}
     }
+  };
+
+  try {
+    // Stage A: Dubbed + Ramadan Arabic (pair 1), then Arabic Movies + Turkish Series (pair 2)
+    const [dubbed, ramadan] = await Promise.all([
+      runCat("dubbed_series", () => indexDubbedSeriesFromEgyWatch()),
+      runCat("ramadan_arabic", () => indexRamadanArabicSeries()),
+    ]);
+    if (dubbed.length > 0) _store.categories.dubbed_series = dubbed;
+    if (ramadan.length > 0) _store.categories.arabic_series = ramadan;
+    persistProgress();
+
+    const [arabicMovies, turkishSeries] = await Promise.all([
+      runCat("arabic_movies", () => indexRegionalCategoryViaTmdbAndEgyWatch("arabic_movies", 6)),
+      runCat("turkish_series", () => indexRegionalCategoryViaTmdbAndEgyWatch("turkish_series", 6)),
+    ]);
+    if (arabicMovies.length > 0) _store.categories.arabic_movies = arabicMovies;
+    if (turkishSeries.length > 0) _store.categories.turkish_series = turkishSeries;
+    persistProgress();
+
+    // Stage B: Regional Movies (indian_movies, turkish_movies, asian_movies)
+    _diagnostics.stage = "stage_b";
+    await new Promise((r) => setTimeout(r, 350));
+    const [indianMovies, turkishMovies] = await Promise.all([
+      runCat("indian_movies", () => indexRegionalCategoryViaTmdbAndEgyWatch("indian_movies", 5)),
+      runCat("turkish_movies", () => indexRegionalCategoryViaTmdbAndEgyWatch("turkish_movies", 5)),
+    ]);
+    if (indianMovies.length > 0) _store.categories.indian_movies = indianMovies;
+    if (turkishMovies.length > 0) _store.categories.turkish_movies = turkishMovies;
+    const asianMovies = await runCat("asian_movies", () => indexRegionalCategoryViaTmdbAndEgyWatch("asian_movies", 5));
+    if (asianMovies.length > 0) _store.categories.asian_movies = asianMovies;
+    persistProgress();
 
     // Stage C: Regional Series (arabic_series classic merge, asian_series, indian_series)
+    _diagnostics.stage = "stage_c";
+    await new Promise((r) => setTimeout(r, 350));
     const [arabicSeriesTmdb, asianSeries, indianSeries] = await Promise.all([
-      indexRegionalCategoryViaTmdbAndEgyWatch("arabic_series", 4).catch(() => []),
-      indexRegionalCategoryViaTmdbAndEgyWatch("asian_series", 5).catch(() => []),
-      indexRegionalCategoryViaTmdbAndEgyWatch("indian_series", 4).catch(() => []),
+      runCat("arabic_series_tmdb", () => indexRegionalCategoryViaTmdbAndEgyWatch("arabic_series", 4)),
+      runCat("asian_series", () => indexRegionalCategoryViaTmdbAndEgyWatch("asian_series", 5)),
+      runCat("indian_series", () => indexRegionalCategoryViaTmdbAndEgyWatch("indian_series", 4)),
     ]);
     const seenArS = new Set<number>();
     const mergedArabicSeries: VerifiedFilmItem[] = [];
@@ -501,20 +592,21 @@ export async function refreshEgyWatchCatalog(force = false): Promise<void> {
     if (mergedArabicSeries.length > 0) _store.categories.arabic_series = mergedArabicSeries;
     if (asianSeries.length > 0) _store.categories.asian_series = asianSeries;
     if (indianSeries.length > 0) _store.categories.indian_series = indianSeries;
+    persistProgress();
 
-    _store.updatedAt = Date.now();
-    rebuildLookupIndex();
-    saveDiskCache();
-    for (const cb of _readyListeners) {
-      try { cb(); } catch {}
-    }
+    _diagnostics.stage = "done";
+    _diagnostics.finishedAt = Date.now();
+    _diagnostics.durationMs = _diagnostics.finishedAt - _diagnostics.startedAt;
     console.info(
-      `[egywatch-catalog] Ready: dubbed=${_store.categories.dubbed_series.length}, arM=${_store.categories.arabic_movies.length}, arS=${_store.categories.arabic_series.length}, trS=${_store.categories.turkish_series.length}, inM=${_store.categories.indian_movies.length}, asM=${_store.categories.asian_movies.length}, asS=${_store.categories.asian_series.length}`,
+      `[egywatch-catalog] Ready in ${(_diagnostics.durationMs / 1000).toFixed(1)}s: dubbed=${_store.categories.dubbed_series.length}, arM=${_store.categories.arabic_movies.length}, arS=${_store.categories.arabic_series.length}, trS=${_store.categories.turkish_series.length}, trM=${_store.categories.turkish_movies.length}, inM=${_store.categories.indian_movies.length}, inS=${_store.categories.indian_series.length}, asM=${_store.categories.asian_movies.length}, asS=${_store.categories.asian_series.length}`,
     );
   } catch (err) {
+    _diagnostics.stage = "error";
+    _diagnostics.stageErrors.push(String((err as Error)?.message || err));
     console.warn("[egywatch-catalog] refresh failed:", (err as Error)?.message);
   } finally {
     _refreshRunning = false;
+    _diagnostics.running = false;
   }
 }
 
@@ -523,7 +615,7 @@ export function startEgyWatchCatalogScheduler(): void {
   _schedulerStarted = true;
   setTimeout(() => {
     void refreshEgyWatchCatalog(false);
-  }, 1200);
+  }, 5000);
   setInterval(() => {
     void refreshEgyWatchCatalog(true);
   }, REFRESH_INTERVAL_MS);
@@ -624,7 +716,7 @@ async function verifyAndDetectQuality(
       ...headers,
       ...(kind === "direct" ? { Range: "bytes=0-511" } : {}),
     };
-    const r = await fetch(url, { headers: reqHeaders, signal: AbortSignal.timeout(3200) });
+    const r = await fetch(url, { headers: reqHeaders, signal: AbortSignal.timeout(3800) });
     if (!r.ok && r.status !== 206) return { ok: false, quality: fallbackQuality };
     const ct = String(r.headers.get("content-type") || "").toLowerCase();
     if (kind === "hls") {
@@ -680,8 +772,12 @@ async function extractSingleClassifiedServer(
     } catch {}
   } else {
     // turki_api, json_worker, embed (direct fetch + built-in Dean Edwards JS unpacker)
+    const targetUrl =
+      srv.code === "UQ" && /uqload\.[^/]+\/(?!embed-)([a-z0-9]+)\.html/i.test(srv.link)
+        ? srv.link.replace(/(uqload\.[^/]+\/)([a-z0-9]+\.html)/i, "$1embed-$2")
+        : srv.link;
     try {
-      const r = await fetch(srv.link, { headers: fetchHeaders, signal: AbortSignal.timeout(4000) });
+      const r = await fetch(targetUrl, { headers: fetchHeaders, signal: AbortSignal.timeout(4500) });
       if (r.ok) {
         const body = await r.text();
         candidates = parseExtractedMediaLinks(body);

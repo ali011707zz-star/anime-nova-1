@@ -29,6 +29,7 @@ import {
   normalizeArabicSearchVariants,
 } from "../lib/filmCatalogHelpers.mjs";
 import {
+  getEgyWatchCatalogStatus,
   getEgyWatchSeriesSeasons,
   getVerifiedEgyWatchCategory,
   lookupVerifiedEgyWatchItem,
@@ -1461,6 +1462,10 @@ onEgyWatchCatalogReady(() => {
     .catch(() => {});
 });
 
+router.get("/catalog-status", (_req: Request, res: Response) => {
+  res.json({ ok: true, ...getEgyWatchCatalogStatus() });
+});
+
 router.get("/home", async (_req: Request, res: Response) => {
   try {
     const now = Date.now();
@@ -1562,6 +1567,10 @@ router.get("/browse", async (req: Request, res: Response) => {
       asian: ["asian_movies", "asian_series"],
       dubbed: ["dubbed_series"],
       dubbed_series: ["dubbed_series"],
+      trending: ["foreign_movies"],
+      latest: ["foreign_movies"],
+      foreign: ["foreign_movies"],
+      action: ["foreign_movies"],
       top_rated: ["foreign_movies"],
     };
 
@@ -1587,6 +1596,10 @@ router.get("/browse", async (req: Request, res: Response) => {
       asian: ["asian_movies", "asian_series"],
       dubbed: ["dubbed_series"],
       dubbed_series: ["dubbed_series"],
+      trending: ["trending"],
+      latest: ["latest"],
+      foreign: ["foreign"],
+      action: ["action"],
       top_rated: ["top_rated"],
     };
 
@@ -2439,7 +2452,7 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
             }
           },
         }).catch(() => 0),
-        new Promise((r) => setTimeout(r, 4500)),
+        new Promise((r) => setTimeout(r, 5500)),
       ]),
     );
 
