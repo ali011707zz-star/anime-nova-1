@@ -929,8 +929,8 @@ export async function resolveEgyWatchStreams(params: {
         // so ExoPlayer on Android gets 100% matching IP + UA -> HTTP 200 guaranteed!
         const playUrl = srv.uaBound
           ? media.kind === "hls"
-            ? `/api/anime/hls-proxy?url=${encodeURIComponent(media.url)}`
-            : `/api/anime/video-proxy?url=${encodeURIComponent(media.url)}`
+            ? `/api/anime/hls-proxy?url=${encodeURIComponent(media.url)}&noref=1`
+            : `/api/anime/video-proxy?url=${encodeURIComponent(media.url)}&noref=1`
           : media.url;
         params.onSource({
           id: `${srv.site}-${emitted}`,
