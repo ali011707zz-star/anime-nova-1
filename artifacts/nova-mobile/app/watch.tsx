@@ -1842,7 +1842,7 @@ export default function WatchScreen() {
         if (needAd1 || needRift) {
           const hintCtrl = new AbortController();
           let hintCancelled = false;
-          const mergedHints: AvailabilityHintRows = { ...cachedHints };
+          const mergedHints: AvailabilityHintRows = { ...filteredCachedHints };
           if (needAd1) {
             void probeAd1AvailabilityOnPhone({
               title: titleStr,
@@ -2013,6 +2013,7 @@ export default function WatchScreen() {
       if (!isMountedRef.current) return;
       const filteredStaged: Record<string, Partial<Record<QualityKey, AvailableSlot>>> = {};
       for (const [site, tiers] of Object.entries(stagedSlots)) {
+        if (BLOCKED_SOURCE_SITES.has(site.toLowerCase())) continue;
         if (isDonghuaOriginRef.current && !isAllowedSlotForDonghua(site)) continue;
         filteredStaged[site] = tiers;
       }

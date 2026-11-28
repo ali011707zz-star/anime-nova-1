@@ -24,6 +24,7 @@ import {
   findActiveSubtitleCue,
   resolveStableSubtitleTime,
   resolveDoubleTapSide,
+  evaluatePlayerTap,
   resolveTvBackAction,
   isTvProgressBarFocused,
   resolveTvRingSeekDirection,
@@ -534,6 +535,8 @@ function ExpoRiftPlayer({
 
   const fadeOutRef = useRef<(durationMs?: number) => void>(() => {});
   const playerLayoutWidthRef = useRef<number>(0);
+  const playerLayoutLeftRef = useRef<number>(0);
+  const gestureLayerRef = useRef<View | null>(null);
 
   /* زر الرجوع في الهاتف/التلفاز: يغلق القوائم المفتوحة أولاً، وفي التلفاز يخفي عناصر التحكم قبل الخروج من الحلقة */
   useEffect(() => {
@@ -781,7 +784,7 @@ function ExpoRiftPlayer({
   const feedbackTimer                 = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /* ─── Double tap ─── */
-  const [dblTap, setDblTap]           = useState<{ side: "L" | "R"; id: number } | null>(null);
+  const [dblTap, setDblTap]           = useState<{ side: "L" | "R"; secs: number; id: number } | null>(null);
 
   /* ─── Auto-play countdown ─── */
   const [autoCountdown, setAutoCountdown] = useState(0);
@@ -925,8 +928,17 @@ function ExpoRiftPlayer({
   const isErrorRef        = useRef(false);
   const isEndedRef        = useRef(false);
   const lastTap           = useRef<{ time: number; side: "L" | "R" } | null>(null);
+  const lastDoubleTapRef  = useRef<{ time: number; side: "L" | "R"; count: number } | null>(null);
   const tapTimer          = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTimer    = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const gestureTapXRef    = useRef<number>(0);
+  const touchActiveRef    = useRef<boolean>(false);
+  const didLongPressRef   = useRef<boolean>(false);
+  const isLockedRef       = useRef<boolean>(false);
+  isLockedRef.current     = isLocked;
+  const handleTapRef      = useRef<(physX: number) => void>(() => {});
+  const handleLongPressRef = useRef<() => void>(() => {});
+  const handleLongPressReleaseRef = useRef<() => void>(() => {});
   const unlockTimer       = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gestureSide       = useRef<"L" | "R" | null>(null);
   const gestureStartY     = useRef(0);
@@ -3373,13 +3385,22 @@ function ExpoRiftPlayer({
   }, [whisperStatus, currentSrc?.url, anilistId, episode]);
 
   /* ─── Double tap ripple ─── */
-  const triggerDblTap = useCallback((side: "L" | "R") => {
+  const triggerDblTap = useCallback((side: "L" | "R", chainCount = 1) => {
     const anim = side === "L" ? dblTapLeft : dblTapRight;
-    setDblTap({ side, id: Date.now() });
+    const tapId = Date.now() + chainCount;
+    const step = seekDurationRef.current || 10;
+    const totalSecs = step * Math.max(1, chainCount);
+    setDblTap({ side, secs: totalSecs, id: tapId });
+    anim.stopAnimation();
     anim.setValue(0);
-    Animated.timing(anim, { toValue: 1, duration: 600, useNativeDriver: true }).start(() => setDblTap(null));
-    /* seekSilent: لا نُظهر controls عند الـ double-tap */
-    seekSilent(side === "R" ? positionRef.current + seekDurationRef.current : positionRef.current - seekDurationRef.current);
+    Animated.timing(anim, { toValue: 1, duration: 560, useNativeDriver: true }).start(({ finished }) => {
+      if (finished) {
+        setDblTap((curr) => (curr?.id === tapId ? null : curr));
+      }
+    });
+    /* seekSilent: لا نُظهر controls عند الـ double-tap مع تراكم فوري عند التتابع السريع */
+    const currentBase = pendingSeekRef.current?.target ?? positionRef.current;
+    seekSilent(side === "R" ? currentBase + step : currentBase - step);
   }, [seekSilent, dblTapLeft, dblTapRight]);
 
   /* ─── Show feedback overlay ─── */
@@ -3389,32 +3410,60 @@ function ExpoRiftPlayer({
     feedbackTimer.current = setTimeout(() => setFeedback(null), 900);
   }, []);
 
-  /* ─── PanResponder for gestures ─── */
+  /* ─── Unified PanResponder (tap, double-tap, long-press 2×, swipe) — zero RTL/Pressable conflict ─── */
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: (_, gs) => {
+        if (isLockedRef.current) return false;
         const adx = Math.abs(gs.dx), ady = Math.abs(gs.dy);
-        return (ady > 8 && ady > adx * 1.3) || (adx > 10 && adx > ady * 1.3);
+        return (ady > 12 && ady > adx * 1.35) || (adx > 14 && adx > ady * 1.35);
       },
       onPanResponderGrant: (evt, gs) => {
-        const curW = playerLayoutWidthRef.current || winSizeRef.current.width || W;
-        const side: "L" | "R" = evt.nativeEvent.pageX < curW / 2 ? "L" : "R";
+        const curW = playerLayoutWidthRef.current || winSizeRef.current.width || Dimensions.get("window").width || W;
+        const rawPageX = Number(evt.nativeEvent.pageX);
+        const rawLocX = Number(evt.nativeEvent.locationX);
+        const physX = Number.isFinite(rawPageX) ? (rawPageX - playerLayoutLeftRef.current) : rawLocX;
+        gestureTapXRef.current = Number.isFinite(physX) ? physX : curW / 2;
+        touchActiveRef.current = true;
+        didLongPressRef.current = false;
+        if (longPressTimer.current) {
+          clearTimeout(longPressTimer.current);
+          longPressTimer.current = null;
+        }
+        if (isLockedRef.current) {
+          gestureSide.current = null;
+          gestureTypeRef.current = null;
+          return;
+        }
+        const side: "L" | "R" = resolveDoubleTapSide(undefined, gestureTapXRef.current, curW);
         gestureSide.current = side;
         gestureTypeRef.current = null;
         gestureStartY.current = gs.y0;
         gestureStartXRef.current = gs.x0;
         gestureStartVal.current = side === "R" ? volumeRef.current : brightnessRef.current;
         gestureStartPosRef.current = positionRef.current;
+        longPressTimer.current = setTimeout(() => {
+          longPressTimer.current = null;
+          if (!touchActiveRef.current || gestureTypeRef.current || isLockedRef.current) return;
+          didLongPressRef.current = true;
+          handleLongPressRef.current();
+        }, 440);
       },
       onPanResponderMove: (_, gs) => {
+        if (isLockedRef.current) return;
+        const adx = Math.abs(gs.dx), ady = Math.abs(gs.dy);
+        if ((adx > 10 || ady > 10) && longPressTimer.current) {
+          clearTimeout(longPressTimer.current);
+          longPressTimer.current = null;
+        }
+        if (didLongPressRef.current) return;
         const side = gestureSide.current;
         if (!side) return;
-        const curW = playerLayoutWidthRef.current || winSizeRef.current.width || W;
-        const curH = winSizeRef.current.height || H;
+        const curW = playerLayoutWidthRef.current || winSizeRef.current.width || Dimensions.get("window").width || W;
+        const curH = winSizeRef.current.height || Dimensions.get("window").height || H;
         if (!gestureTypeRef.current) {
-          const adx = Math.abs(gs.dx), ady = Math.abs(gs.dy);
-          if (adx < 8 && ady < 8) return;
+          if (adx < 14 && ady < 14) return;
           gestureTypeRef.current = adx > ady * 1.3 ? "seek"
             : side === "R" ? "vol" : "bri";
         }
@@ -3444,18 +3493,53 @@ function ExpoRiftPlayer({
           Brightness.setBrightnessAsync(newBri).catch(() => {});
         }
       },
-      onPanResponderRelease: (_, gs) => {
-        const curW = winSizeRef.current.width || W;
-        if (gestureTypeRef.current === "seek") {
+      onPanResponderRelease: (evt, gs) => {
+        touchActiveRef.current = false;
+        if (longPressTimer.current) {
+          clearTimeout(longPressTimer.current);
+          longPressTimer.current = null;
+        }
+        if (didLongPressRef.current) {
+          didLongPressRef.current = false;
+          gestureTypeRef.current = null;
+          gestureSide.current = null;
+          handleLongPressReleaseRef.current();
+          return;
+        }
+        const curW = playerLayoutWidthRef.current || winSizeRef.current.width || Dimensions.get("window").width || W;
+        if (!isLockedRef.current && gestureTypeRef.current === "seek") {
           const seekDelta = (gs.dx / curW) * 120;
           const newPos = Math.max(0, Math.min(durationRef.current, gestureStartPosRef.current + seekDelta));
           /* seekSilent: لا نُظهر controls عند إنهاء سحب الـ seek */
           seekSilentRef.current(newPos);
+        } else if (!gestureTypeRef.current) {
+          const rawPageX = Number(evt.nativeEvent.pageX);
+          const rawLocX = Number(evt.nativeEvent.locationX);
+          const physX = Number.isFinite(rawPageX)
+            ? (rawPageX - playerLayoutLeftRef.current)
+            : (Number.isFinite(rawLocX) ? rawLocX : gestureTapXRef.current);
+          handleTapRef.current(Number.isFinite(physX) ? physX : gestureTapXRef.current);
+        }
+        const hadFeedbackGesture = gestureTypeRef.current !== null;
+        gestureTypeRef.current = null;
+        gestureSide.current = null;
+        if (hadFeedbackGesture) {
+          if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
+          feedbackTimer.current = setTimeout(() => setFeedback(null), 900);
+        }
+      },
+      onPanResponderTerminate: () => {
+        touchActiveRef.current = false;
+        if (longPressTimer.current) {
+          clearTimeout(longPressTimer.current);
+          longPressTimer.current = null;
+        }
+        if (didLongPressRef.current) {
+          didLongPressRef.current = false;
+          handleLongPressReleaseRef.current();
         }
         gestureTypeRef.current = null;
         gestureSide.current = null;
-        if (feedbackTimer.current) clearTimeout(feedbackTimer.current);
-        feedbackTimer.current = setTimeout(() => setFeedback(null), 900);
       },
     })
   ).current;
@@ -3724,8 +3808,18 @@ function ExpoRiftPlayer({
     }),
   ).current;
 
-  /* ─── Tap handler with double-tap detection ─── */
-  const handleTap = useCallback((pageX: number, explicitSide?: "L" | "R") => {
+  /* ─── Tap handler with deterministic double-tap & multi-tap detection ─── */
+  const syncGestureLayout = useCallback(() => {
+    try {
+      const target = gestureLayerRef.current ?? rootViewRef.current;
+      target?.measureInWindow?.((wx, _wy, ww) => {
+        if (Number.isFinite(wx)) playerLayoutLeftRef.current = wx;
+        if (Number.isFinite(ww) && ww > 0) playerLayoutWidthRef.current = ww;
+      });
+    } catch {}
+  }, []);
+
+  const handleTap = useCallback((physX: number) => {
     const now = Date.now();
     if (isLocked) {
       if (showUnlock) {
@@ -3759,26 +3853,40 @@ function ExpoRiftPlayer({
       return;
     }
 
-    const curW = playerLayoutWidthRef.current || winSizeRef.current.width || W;
-    const side: "L" | "R" = resolveDoubleTapSide(explicitSide, pageX, curW);
-    if (lastTap.current && now - lastTap.current.time < 260 && lastTap.current.side === side) {
-      if (tapTimer.current) { clearTimeout(tapTimer.current); tapTimer.current = null; }
-      lastTap.current = null;
-      triggerDblTap(side);
-    } else {
-      lastTap.current = { time: now, side };
-      if (tapTimer.current) clearTimeout(tapTimer.current);
-      tapTimer.current = setTimeout(() => {
+    const curW = playerLayoutWidthRef.current || winSizeRef.current.width || Dimensions.get("window").width || W;
+    const side: "L" | "R" = resolveDoubleTapSide(undefined, physX, curW);
+    const tapDecision = evaluatePlayerTap({
+      now,
+      side,
+      lastTap: lastTap.current,
+      lastDoubleTap: lastDoubleTapRef.current,
+      doubleTapWindowMs: 340,
+      chainWindowMs: 680,
+    });
+    lastTap.current = tapDecision.nextLastTap;
+    lastDoubleTapRef.current = tapDecision.nextLastDoubleTap;
+
+    if (tapDecision.action === "double_tap") {
+      if (tapTimer.current) {
+        clearTimeout(tapTimer.current);
         tapTimer.current = null;
-        lastTap.current = null;
-        if (controlsVisibleRef.current && !isHidingControlsRef.current) {
-          fadeOut(160);
-        } else {
-          fadeIn();
-        }
-      }, 145);
+      }
+      triggerDblTap(side, tapDecision.chainCount);
+      return;
     }
+
+    if (tapTimer.current) clearTimeout(tapTimer.current);
+    tapTimer.current = setTimeout(() => {
+      tapTimer.current = null;
+      /* لا نمسح lastTap.current هنا حتى تستجيب الضغطة الثانية ضمن نافذة 340ms فوراً */
+      if (controlsVisibleRef.current && !isHidingControlsRef.current) {
+        fadeOut(160);
+      } else {
+        fadeIn();
+      }
+    }, 265);
   }, [isLocked, showUnlock, showFitMenu, showSpeedMenu, hideUnlockBarSmooth, scheduleUnlockAutoHide, unlockSlideX, unlockRevealAnim, triggerDblTap, fadeIn, fadeOut, schedHide]);
+  handleTapRef.current = handleTap;
 
   /* ─── Long press: 2× speed ─── */
   const handleLongPress = useCallback(() => {
@@ -3787,12 +3895,14 @@ function ExpoRiftPlayer({
     setLongPressSpeed(true);
     try { player.playbackRate = 2; } catch {}
   }, [isLocked, speed, player]);
+  handleLongPressRef.current = handleLongPress;
 
   const handleLongPressRelease = useCallback(() => {
     if (!longPressSpeed) return;
     setLongPressSpeed(false);
     try { player.playbackRate = prevSpeedRef.current; } catch {}
   }, [longPressSpeed, player]);
+  handleLongPressReleaseRef.current = handleLongPressRelease;
 
   /* ─── Progress ─── */
   const progress = (duration > 0 && isFinite(position) && isFinite(duration))
@@ -3855,6 +3965,7 @@ function ExpoRiftPlayer({
       onLayout={(e) => {
         const w = e.nativeEvent.layout.width;
         if (w > 0) playerLayoutWidthRef.current = w;
+        syncGestureLayout();
       }}
       style={[s.root, isFlipped && { transform: [{ rotate: "180deg" }] }]}
     >
@@ -4000,11 +4111,13 @@ function ExpoRiftPlayer({
         </View>
       )}
 
-      {/* ── Double tap ripple — left ── */}
+      {/* ── Double tap ripple — physical left (-secs) ── */}
       {dblTap?.side === "L" && (
         <Animated.View
           pointerEvents="none"
           style={[s.rippleLeft, {
+            [timelineStartEdge]: 0,
+            [timelineEndEdge]: undefined,
             opacity: dblTapLeft.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 0.9, 0] }),
             transform: [{ scale: dblTapLeft.interpolate({ inputRange: [0, 1], outputRange: [0.5, 2.2] }) }],
           }]}
@@ -4012,16 +4125,18 @@ function ExpoRiftPlayer({
           <View style={s.rippleCircleL} />
           <View style={s.rippleLabel}>
             <Ionicons name="play-back" size={26} color="rgba(253,186,116,0.95)" />
-            <Text style={[s.rippleSecs, { color: "rgba(253,186,116,0.95)" }]}>-10ث</Text>
+            <Text style={[s.rippleSecs, { color: "rgba(253,186,116,0.95)" }]}>-{dblTap.secs}ث</Text>
           </View>
         </Animated.View>
       )}
 
-      {/* ── Double tap ripple — right ── */}
+      {/* ── Double tap ripple — physical right (+secs) ── */}
       {dblTap?.side === "R" && (
         <Animated.View
           pointerEvents="none"
           style={[s.rippleRight, {
+            [timelineEndEdge]: 0,
+            [timelineStartEdge]: undefined,
             opacity: dblTapRight.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 0.9, 0] }),
             transform: [{ scale: dblTapRight.interpolate({ inputRange: [0, 1], outputRange: [0.5, 2.2] }) }],
           }]}
@@ -4029,14 +4144,14 @@ function ExpoRiftPlayer({
           <View style={s.rippleCircleR} />
           <View style={s.rippleLabel}>
             <Ionicons name="play-forward" size={26} color="rgba(196,181,253,0.95)" />
-            <Text style={[s.rippleSecs, { color: "rgba(196,181,253,0.95)" }]}>+10ث</Text>
+            <Text style={[s.rippleSecs, { color: "rgba(196,181,253,0.95)" }]}>+{dblTap.secs}ث</Text>
           </View>
         </Animated.View>
       )}
 
-      {/* ── Volume feedback ── */}
+      {/* ── Volume feedback (physical right) ── */}
       {feedback?.type === "volume" && (
-        <View style={s.feedbackRight} pointerEvents="none">
+        <View style={[s.feedbackRight, { [timelineEndEdge]: 18, [timelineStartEdge]: undefined }]} pointerEvents="none">
           <View style={s.feedbackBarWrap}>
             <View style={[
               s.feedbackBarFill,
@@ -4056,9 +4171,9 @@ function ExpoRiftPlayer({
         </View>
       )}
 
-      {/* ── Brightness feedback — النسبة تعكس سطوع الشاشة الحقيقي 0..100% ── */}
+      {/* ── Brightness feedback (physical left) — النسبة تعكس سطوع الشاشة الحقيقي 0..100% ── */}
       {feedback?.type === "brightness" && (
-        <View style={s.feedbackLeft} pointerEvents="none">
+        <View style={[s.feedbackLeft, { [timelineStartEdge]: 18, [timelineEndEdge]: undefined }]} pointerEvents="none">
           <View style={s.feedbackBarWrap}>
             <View style={[s.feedbackBarFillY, { height: `${Math.round(feedback.value * 100)}%` as any }]} />
           </View>
@@ -4265,24 +4380,12 @@ function ExpoRiftPlayer({
       ════════════════════════════════════════ */}
       {!tvMode && (
         <View
-          style={[StyleSheet.absoluteFill, { zIndex: isLocked ? 15 : 5, direction: "ltr" }]}
-          {...(isLocked ? {} : panResponder.panHandlers)}
-        >
-          <RNPressable
-            style={s.halfLeft}
-            onPress={(e) => handleTap(e.nativeEvent.pageX, "L")}
-            onLongPress={handleLongPress}
-            onPressOut={handleLongPressRelease}
-            delayLongPress={500}
-          />
-          <RNPressable
-            style={s.halfRight}
-            onPress={(e) => handleTap(e.nativeEvent.pageX, "R")}
-            onLongPress={handleLongPress}
-            onPressOut={handleLongPressRelease}
-            delayLongPress={500}
-          />
-        </View>
+          ref={gestureLayerRef}
+          collapsable={false}
+          onLayout={syncGestureLayout}
+          style={[StyleSheet.absoluteFill, { zIndex: isLocked ? 15 : 5 }]}
+          {...panResponder.panHandlers}
+        />
       )}
 
       {/* ════════════════════════════════════════
@@ -4349,6 +4452,7 @@ function ExpoRiftPlayer({
             return (
               <>
                 <LinearGradient
+                  pointerEvents="box-none"
                   colors={colors.playerTopGradient}
                   style={[
                     s.topBar,
@@ -4463,6 +4567,7 @@ function ExpoRiftPlayer({
                   pointerEvents="box-none"
                 >
                   <View
+                    pointerEvents="box-none"
                     style={[
                       s.centerRowUnified,
                       isPortrait && s.centerRowPortrait,

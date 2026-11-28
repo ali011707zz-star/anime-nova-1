@@ -4,6 +4,7 @@ import {
   findActiveSubtitleCue,
   resolveStableSubtitleTime,
   resolveDoubleTapSide,
+  evaluatePlayerTap,
   resolveTvBackAction,
   isTvProgressBarFocused,
   resolveTvRingSeekDirection,
@@ -120,4 +121,44 @@ test("resolveTvRootBackExit requires double Back within window on main TV home s
   assert.equal(resolveTvRootBackExit({ isAppRoot: true, now: 1000, lastBackAt: 0, windowMs: 2500 }), "show_exit_hint");
   assert.equal(resolveTvRootBackExit({ isAppRoot: true, now: 2800, lastBackAt: 1000, windowMs: 2500 }), "exit_app");
   assert.equal(resolveTvRootBackExit({ isAppRoot: true, now: 4000, lastBackAt: 1000, windowMs: 2500 }), "show_exit_hint");
+});
+
+test("resolveDoubleTapSide accounts for containerLeft physical coordinates cleanly", () => {
+  assert.equal(resolveDoubleTapSide(undefined, 250, 800, 100), "L"); // 150 < 400
+  assert.equal(resolveDoubleTapSide(undefined, 550, 800, 100), "R"); // 450 >= 400
+});
+
+test("evaluatePlayerTap triggers double-tap reliably within human cadence and chains rapid 3rd taps", () => {
+  const tap1 = evaluatePlayerTap({ now: 1000, side: "R", lastTap: null, lastDoubleTap: null });
+  assert.equal(tap1.action, "schedule_single_tap");
+
+  // 220ms later (previously failed when 145ms timer cleared lastTap!)
+  const tap2 = evaluatePlayerTap({
+    now: 1220,
+    side: "R",
+    lastTap: tap1.nextLastTap,
+    lastDoubleTap: tap1.nextLastDoubleTap,
+  });
+  assert.equal(tap2.action, "double_tap");
+  assert.equal(tap2.chainCount, 1);
+
+  // Rapid 3rd tap chains +20s immediately without needing another double tap
+  const tap3 = evaluatePlayerTap({
+    now: 1500,
+    side: "R",
+    lastTap: tap2.nextLastTap,
+    lastDoubleTap: tap2.nextLastDoubleTap,
+  });
+  assert.equal(tap3.action, "double_tap");
+  assert.equal(tap3.chainCount, 2);
+
+  // Tapping opposite side resets cleanly to schedule_single_tap
+  const opposite = evaluatePlayerTap({
+    now: 1650,
+    side: "L",
+    lastTap: tap3.nextLastTap,
+    lastDoubleTap: tap3.nextLastDoubleTap,
+  });
+  assert.equal(opposite.action, "schedule_single_tap");
+  assert.equal(opposite.side, "L");
 });

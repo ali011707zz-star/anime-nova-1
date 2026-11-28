@@ -26,7 +26,34 @@ export declare function resolveDoubleTapSide(
   explicitSide: "L" | "R" | undefined,
   pageX: number,
   containerWidth: number,
+  containerLeft?: number,
 ): "L" | "R";
+
+export interface PlayerTapRecord {
+  time: number;
+  side: "L" | "R";
+}
+
+export interface PlayerDoubleTapRecord {
+  time: number;
+  side: "L" | "R";
+  count: number;
+}
+
+export declare function evaluatePlayerTap(params: {
+  now: number;
+  side: "L" | "R";
+  lastTap: PlayerTapRecord | null;
+  lastDoubleTap: PlayerDoubleTapRecord | null;
+  doubleTapWindowMs?: number;
+  chainWindowMs?: number;
+}): {
+  action: "double_tap" | "schedule_single_tap";
+  side: "L" | "R";
+  chainCount: number;
+  nextLastTap: PlayerTapRecord | null;
+  nextLastDoubleTap: PlayerDoubleTapRecord | null;
+};
 
 export declare function resolveTvBackAction(state: {
   showSubPanel?: boolean;

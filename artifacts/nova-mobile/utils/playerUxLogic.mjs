@@ -54,12 +54,67 @@ export function resolveStableSubtitleTime(rawCt, lastValidCt, isPlaying) {
  * Explicit physical zone press always wins over pageX math so landscape rotation or
  * RTL layout never causes left-side taps to jump forward.
  */
-export function resolveDoubleTapSide(explicitSide, pageX, containerWidth) {
+export function resolveDoubleTapSide(explicitSide, pageX, containerWidth, containerLeft = 0) {
   if (explicitSide === "L" || explicitSide === "R") return explicitSide;
   const width = Number(containerWidth);
-  const x = Number(pageX);
+  const left = Number.isFinite(Number(containerLeft)) ? Number(containerLeft) : 0;
+  const x = Number(pageX) - left;
   if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(x)) return "R";
   return x < width / 2 ? "L" : "R";
+}
+
+/**
+ * Pure double-tap & rapid-chain tap state machine for RiftPlayer mobile.
+ * - Normal double-taps up to doubleTapWindowMs (default 340ms) trigger immediately
+ *   without being invalidated by the single-tap controls toggle timer.
+ * - Rapid subsequent taps on the same side within chainWindowMs (default 680ms)
+ *   seamlessly chain additional seeks (+20s, +30s, ...).
+ */
+export function evaluatePlayerTap({
+  now,
+  side,
+  lastTap,
+  lastDoubleTap,
+  doubleTapWindowMs = 340,
+  chainWindowMs = 680,
+}) {
+  const t = Number(now) || 0;
+  if (
+    lastTap &&
+    lastTap.side === side &&
+    t >= lastTap.time &&
+    t - lastTap.time <= doubleTapWindowMs
+  ) {
+    return {
+      action: "double_tap",
+      side,
+      chainCount: 1,
+      nextLastTap: null,
+      nextLastDoubleTap: { time: t, side, count: 1 },
+    };
+  }
+  if (
+    lastDoubleTap &&
+    lastDoubleTap.side === side &&
+    t >= lastDoubleTap.time &&
+    t - lastDoubleTap.time <= chainWindowMs
+  ) {
+    const nextCount = (Number(lastDoubleTap.count) || 1) + 1;
+    return {
+      action: "double_tap",
+      side,
+      chainCount: nextCount,
+      nextLastTap: null,
+      nextLastDoubleTap: { time: t, side, count: nextCount },
+    };
+  }
+  return {
+    action: "schedule_single_tap",
+    side,
+    chainCount: 0,
+    nextLastTap: { time: t, side },
+    nextLastDoubleTap: null,
+  };
 }
 
 /**
