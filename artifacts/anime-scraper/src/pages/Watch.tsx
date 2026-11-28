@@ -441,6 +441,14 @@ const BLOCKED_SOURCE_SITES = new Set([
   "anivexa_2dhive",
   "anivexa_senshi",
   "anivexa_kickassanime",
+  "consumet_gogo", "gg",
+  "animekai", "ak",
+  "anineko", "an",
+  "anslayer", "as",
+  "anifox", "fx",
+  "anime4up2", "ad 2",
+  "sanime", "sa",
+  "animeify", "af",
 ]);
 
 /* ── Sources with a confirmed availability row are shown in the picker ── */
@@ -633,9 +641,7 @@ const PRIORITY_FETCH_SITES = new Set([
   "megaplay",
   "animewitcher",
   "dulo_anim",
-  "animeify",
-  "sanime",
-  "anifox", // Japanese providers
+  // animeify/sanime/anifox: معطّلة حالياً مع FX/AD 2/SA/AF
   // shahiid/animelek: أُزيلت — معطّلة بطلب المستخدم 2026-07-14
 ]);
 
@@ -5904,7 +5910,7 @@ export default function WatchPage() {
 
     const applyCheckRow = (row: any) => {
       const site = String(row?.site || "").trim();
-      if (!site || !SCRAPER_DEFS.some((def) => def.site === site)) return;
+      if (!site || BLOCKED_SOURCE_SITES.has(site.toLowerCase()) || !SCRAPER_DEFS.some((def) => def.site === site)) return;
       // Keep this placeholder deliberately URL-free. It is availability
       // metadata only; handleFetchSite() performs the click-time URL fetch.
       const placeholder: FetchedSrc = {

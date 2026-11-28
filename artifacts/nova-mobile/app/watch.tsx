@@ -277,6 +277,8 @@ function getSiteDesc(site: string): string {
 const BLOCKED_SOURCE_SITES = new Set([
   "hianime", "hi",
   "consumet_reanime",
+  "consumet_gogo", "gg",
+  "animedar", "ad",
   "animekai", "ak",
   "anineko", "an",
   "anslayer", "as",
@@ -1802,6 +1804,7 @@ export default function WatchScreen() {
       const filteredCachedHints: Record<string, Partial<Record<QualityKey, AvailableSlot>>> = {};
       const cachedStatus: Record<string, "ready"> = {};
       for (const [site, tiers] of Object.entries(cachedHints)) {
+        if (BLOCKED_SOURCE_SITES.has(site.toLowerCase())) continue;
         if (isDonghuaOriginRef.current && !isAllowedSlotForDonghua(site)) continue;
         filteredCachedHints[site] = tiers;
         for (const quality of Object.keys(tiers) as QualityKey[]) {
@@ -1975,7 +1978,7 @@ export default function WatchScreen() {
       const qk = getAvailabilityQualityKey(row);
       /* Availability identifies a provider/quality candidate only. The
          click-time fetch-source request still resolves this episode's link. */
-      if (!site || !qk) return;
+      if (!site || BLOCKED_SOURCE_SITES.has(site) || !qk) return;
       if (isDonghuaOriginRef.current && !isAllowedSlotForDonghua(site)) return;
       const previous = stagedSlots[site]?.[qk];
       stagedSlots[site] = {

@@ -14356,6 +14356,7 @@ router.get("/anime/sources-stream", scraperQueueMiddleware, async (req, res) => 
     fallback: (hint: CatalogEpisodeHint | null) => Promise<unknown>,
     allowCatalogServers = true,
   ): Promise<void> {
+    if (TEMPORARILY_DISABLED_SOURCE_SITES.has(provider)) return;
     const cacheSite = provider === "sanime" ? "sanime-v2"
       : provider === "anslayer" ? "anslayer-v2"
       : provider;
@@ -14421,7 +14422,7 @@ router.get("/anime/sources-stream", scraperQueueMiddleware, async (req, res) => 
   function sendCheckSrc(s: UnifiedSource) {
     if (closed || availabilityDeadlineReached) return;
     const site = String((s as any).site || "").trim();
-    if (!site) return;
+    if (!site || TEMPORARILY_DISABLED_SOURCE_SITES.has(site.toLowerCase())) return;
     const q = sourceCheckQuality(s);
     if (q.quality === "unknown") return;
     const mirrorKey = `${site}|${s.directUrl || s.url || s.name || s.label || ""}|${q.quality}`;
@@ -15172,7 +15173,7 @@ router.get("/anime/sources-stream", scraperQueueMiddleware, async (req, res) => 
       scheduleForceClose(scanDeadlineMs + 8_000);
       // Smart Early Stop: once healthy servers have appeared, don't keep the server & spinner
       // hanging for 40-60s waiting on slow/stalled providers.
-      const HARDSUB_CHECK_SITES = new Set(["animewitcher", "animeify", "sanime", "anifox", "anime4up2_hard"]);
+      const HARDSUB_CHECK_SITES = new Set(["animewitcher", "anime4up2_hard"]);
       let earlyStopDone = false;
       let earlyStopResolve: ((v: boolean) => void) | null = null;
       const earlyStopPromise = new Promise<boolean>(resolve => { earlyStopResolve = resolve; });
@@ -15188,9 +15189,9 @@ router.get("/anime/sources-stream", scraperQueueMiddleware, async (req, res) => 
           if (HARDSUB_CHECK_SITES.has(s)) hardsubCount++;
         }
         if (
-          (count >= 5 && hardsubCount >= 2 && elapsedSinceFirst >= 4_000) ||
-          (count >= 3 && elapsedSinceFirst >= 8_000) ||
-          (elapsedSinceFirst >= 12_000)
+          (count >= 4 && hardsubCount >= 1 && elapsedSinceFirst >= 4_000) ||
+          (count >= 3 && elapsedSinceFirst >= 7_000) ||
+          (elapsedSinceFirst >= 10_000)
         ) {
           earlyStopDone = true;
           clearInterval(earlyStopPoll);
@@ -15365,9 +15366,8 @@ router.get("/anime/fetch-source", scraperQueueMiddleware, async (req, res) => {
   traceProxyResponse(res, sourceTrace, "source-lookup", sourceTraceSite, sourceTraceStartedAt);
   const DISABLED_SOURCE_SITES = new Set<string>([
     "consumet_reanime",
-    "animekai",
-    "anineko",
-    "anslayer",
+    "hianime",
+    ...TEMPORARILY_DISABLED_SOURCE_SITES,
   ]);
   if (DISABLED_SOURCE_SITES.has(requestedSite)) {
     res.json({ sources: [], disabled: true });
