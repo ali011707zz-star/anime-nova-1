@@ -70,6 +70,7 @@ import {
   saveMangaReadingMode,
 } from "@/utils/mangaReaderStorage";
 import {
+  buildAppendChapterScript,
   buildApplyReaderSettingsScript,
   buildMangaReaderHtml,
   buildReloadReaderPageScript,
@@ -341,6 +342,14 @@ export default function MangaDetailScreen() {
   // Full-screen Reader state (fixed 100% screen width, no zoom)
   const [readerOpen, setReaderOpen] = useState(false);
   const [activeChapter, setActiveChapter] = useState<MangaChapter | null>(null);
+  const [rootChapter, setRootChapter] = useState<MangaChapter | null>(null);
+  const [readerSessionId, setReaderSessionId] = useState(0);
+  const [readerActiveTotalPages, setReaderActiveTotalPages] = useState(0);
+  const readerSessionIdRef = useRef(0);
+  readerSessionIdRef.current = readerSessionId;
+  const appendedSlugsRef = useRef<Set<string>>(new Set());
+  const prefetchInFlightSlugRef = useRef<string | null>(null);
+  const offlineAutoAdvanceSlugRef = useRef<string | null>(null);
   const [chapterPages, setChapterPages] = useState<MangaPageData[]>([]);
   const [offlineLocalPages, setOfflineLocalPages] = useState<string[]>([]);
   const [readingOffline, setReadingOffline] = useState(false);
@@ -725,8 +734,16 @@ export default function MangaDetailScreen() {
 
   const openChapterInApp = useCallback(
     (chapter: MangaChapter) => {
+      const nextSession = readerSessionIdRef.current + 1;
+      readerSessionIdRef.current = nextSession;
+      setReaderSessionId(nextSession);
+      setRootChapter(chapter);
       setActiveChapter(chapter);
       setReaderCurrentPage(1);
+      setReaderActiveTotalPages(0);
+      appendedSlugsRef.current = new Set([chapter.slug]);
+      prefetchInFlightSlugRef.current = null;
+      offlineAutoAdvanceSlugRef.current = null;
       setLongPressPageInfo(null);
       setReaderChromeVisible(!readerSettingsRef.current.fullscreen);
       setReaderOpen(true);
@@ -897,35 +914,169 @@ export default function MangaDetailScreen() {
   const offlineIsPaged = isPagedReadingMode(effectiveReadingMode);
   const offlineIsHorizontal = isHorizontalReadingMode(effectiveReadingMode);
 
-  // Build WebView HTML only when chapter or layout family changes; live settings apply via injectJavaScript
+  const rootChapterNext = useMemo(() => {
+    const base = rootChapter || activeChapter;
+    if (!base) return null;
+    const idx = chaptersAsc.findIndex((c) => c.slug === base.slug);
+    return idx >= 0 && idx < chaptersAsc.length - 1 ? chaptersAsc[idx + 1] : null;
+  }, [rootChapter, activeChapter, chaptersAsc]);
+
+  const handlePrefetchNextChapter = useCallback(
+    async (afterSlug: string) => {
+      if (!readerOpen || readingOffline || chapterContentType !== "images") return;
+      const idx = chaptersAsc.findIndex((c) => c.slug === afterSlug);
+      if (idx < 0 || idx >= chaptersAsc.length - 1) {
+        readerWebViewRef.current?.injectJavaScript(
+          buildAppendChapterScript({
+            chapterSlug: "",
+            pages: [],
+            hasNextChapter: false,
+            noMore: true,
+          })
+        );
+        return;
+      }
+      const nextCh = chaptersAsc[idx + 1];
+      if (
+        appendedSlugsRef.current.has(nextCh.slug) ||
+        prefetchInFlightSlugRef.current === nextCh.slug
+      ) {
+        return;
+      }
+
+      const targetId = manga?.id || decodedId;
+      const targetSource = manga?.source || inferredSource;
+      if (!targetId) return;
+
+      prefetchInFlightSlugRef.current = nextCh.slug;
+      const sessionAtStart = readerSessionIdRef.current;
+
+      try {
+        const qs = new URLSearchParams({
+          id: targetId,
+          chapter: nextCh.slug,
+          source: targetSource,
+        });
+        const res = await fetch(`${getBaseUrl()}/api/manga/chapter?${qs.toString()}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+
+        if (readerSessionIdRef.current !== sessionAtStart) return;
+
+        if (
+          data?.isLocked ||
+          data?.contentType === "text" ||
+          (data?.contentHtml && !data?.pages?.length)
+        ) {
+          readerWebViewRef.current?.injectJavaScript(
+            buildAppendChapterScript({
+              chapterSlug: nextCh.slug,
+              pages: [],
+              hasNextChapter: true,
+              nextChapterLabel: formatChapterNumber(nextCh),
+              failed: true,
+            })
+          );
+          return;
+        }
+
+        const nextPages: string[] = Array.isArray(data?.pages)
+          ? data.pages
+              .map((pg: any) => (typeof pg === "string" ? pg : String(pg?.url || "")))
+              .filter(Boolean)
+          : [];
+
+        if (!nextPages.length) {
+          readerWebViewRef.current?.injectJavaScript(
+            buildAppendChapterScript({
+              chapterSlug: nextCh.slug,
+              pages: [],
+              hasNextChapter: true,
+              nextChapterLabel: formatChapterNumber(nextCh),
+              failed: true,
+            })
+          );
+          return;
+        }
+
+        const hasAfterNext = idx + 2 < chaptersAsc.length;
+        const afterNextLabel = hasAfterNext
+          ? formatChapterNumber(chaptersAsc[idx + 2])
+          : null;
+
+        appendedSlugsRef.current.add(nextCh.slug);
+        readerWebViewRef.current?.injectJavaScript(
+          buildAppendChapterScript({
+            chapterSlug: nextCh.slug,
+            chapterLabel: `الفصل ${formatChapterNumber(nextCh)}`,
+            pages: nextPages,
+            hasNextChapter: hasAfterNext,
+            nextChapterLabel: afterNextLabel,
+          })
+        );
+      } catch {
+        if (readerSessionIdRef.current === sessionAtStart) {
+          readerWebViewRef.current?.injectJavaScript(
+            buildAppendChapterScript({
+              chapterSlug: nextCh.slug,
+              pages: [],
+              hasNextChapter: true,
+              nextChapterLabel: formatChapterNumber(nextCh),
+              failed: true,
+            })
+          );
+        }
+      } finally {
+        if (prefetchInFlightSlugRef.current === nextCh.slug) {
+          prefetchInFlightSlugRef.current = null;
+        }
+      }
+    },
+    [
+      chaptersAsc,
+      chapterContentType,
+      decodedId,
+      inferredSource,
+      manga?.id,
+      manga?.source,
+      readerOpen,
+      readingOffline,
+    ]
+  );
+
+  // Build WebView HTML only when reader session (rootChapter) or layout family changes; live settings & appended chapters apply via injectJavaScript
   const readerWebViewHtml = useMemo(() => {
+    const baseChapter = rootChapter || activeChapter;
     if (chapterContentType === "text") {
       return buildThemedTextReaderHtml({
         contentHtml: chapterTextHtml,
-        chapterLabel: activeChapter
-          ? activeChapter.title || `الفصل ${formatChapterNumber(activeChapter)}`
+        chapterLabel: baseChapter
+          ? baseChapter.title || `الفصل ${formatChapterNumber(baseChapter)}`
           : "الفصل",
-        nextChapterLabel: nextChapter ? formatChapterNumber(nextChapter) : null,
+        nextChapterLabel: rootChapterNext ? formatChapterNumber(rootChapterNext) : null,
         settings: readerSettingsRef.current,
       });
     }
     return buildMangaReaderHtml({
       pages: chapterPages,
-      chapterLabel: activeChapter
-        ? `الفصل ${formatChapterNumber(activeChapter)}`
+      chapterSlug: baseChapter?.slug || "",
+      chapterLabel: baseChapter
+        ? `الفصل ${formatChapterNumber(baseChapter)}`
         : "الفصل",
-      nextChapterLabel: nextChapter ? formatChapterNumber(nextChapter) : null,
+      nextChapterLabel: rootChapterNext ? formatChapterNumber(rootChapterNext) : null,
+      hasNextChapter: Boolean(rootChapterNext),
       apiBase: getBaseUrl(),
       settings: readerSettingsRef.current,
       effectiveMode: effectiveReadingMode,
-      initialPage: readerCurrentPageRef.current,
+      initialPage: 1,
     });
   }, [
-    activeChapter,
+    readerSessionId,
+    rootChapter,
     chapterContentType,
     chapterPages,
     chapterTextHtml,
-    nextChapter,
+    rootChapterNext,
     readerLayoutFamily,
     chapterContentType === "text" ? readerSettings.background : null,
     chapterContentType === "text" ? readerSettings.sidePadding : null,
@@ -2329,6 +2480,19 @@ export default function MangaDetailScreen() {
               removeClippedSubviews={false}
               viewabilityConfig={offlineViewabilityConfig}
               onViewableItemsChanged={handleOfflineViewableItemsChanged}
+              onEndReachedThreshold={0.18}
+              onEndReached={() => {
+                if (
+                  readerSettingsRef.current.continuousChapters &&
+                  nextChapter &&
+                  !offlineIsPaged &&
+                  !offlineIsHorizontal &&
+                  offlineAutoAdvanceSlugRef.current !== activeChapter?.slug
+                ) {
+                  offlineAutoAdvanceSlugRef.current = activeChapter?.slug || "done";
+                  openChapterInApp(nextChapter);
+                }
+              }}
               renderItem={({ item: localUri, index }) => (
                 <OfflinePageImage
                   uri={localUri}
@@ -2347,57 +2511,66 @@ export default function MangaDetailScreen() {
                 />
               )}
               ListFooterComponent={
-                <View
-                  style={{
-                    padding: 28,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 14,
-                    backgroundColor: readerTheme.surface,
-                    minWidth: offlineIsHorizontal ? width : undefined,
-                    minHeight: offlineIsHorizontal ? height : undefined,
-                  }}
-                >
+                readerSettings.continuousChapters &&
+                nextChapter &&
+                !offlineIsPaged &&
+                !offlineIsHorizontal ? (
+                  <View style={{ height: 56, alignItems: "center", justifyContent: "center" }}>
+                    <ActivityIndicator size="small" color={readerTheme.accent} />
+                  </View>
+                ) : (
                   <View
                     style={{
-                      paddingHorizontal: 14,
-                      paddingVertical: 6,
-                      borderRadius: 999,
-                      backgroundColor: "rgba(16,185,129,0.16)",
-                      borderWidth: 1,
-                      borderColor: "rgba(16,185,129,0.4)",
+                      padding: 28,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 14,
+                      backgroundColor: readerTheme.surface,
+                      minWidth: offlineIsHorizontal ? width : undefined,
+                      minHeight: offlineIsHorizontal ? height : undefined,
                     }}
                   >
-                    <Text style={{ color: "#34D399", fontSize: 13, fontFamily: "Cairo_700Bold" }}>
-                      ✓ نهاية{" "}
-                      {activeChapter
-                        ? activeChapter.title || `الفصل ${formatChapterNumber(activeChapter)}`
-                        : "الفصل"}{" "}
-                      (قراءة بدون إنترنت)
-                    </Text>
-                  </View>
-                  {nextChapter ? (
-                    <Pressable
-                      onPress={() => openChapterInApp(nextChapter)}
+                    <View
                       style={{
-                        backgroundColor: "#F59E0B",
-                        paddingHorizontal: 22,
-                        paddingVertical: 11,
-                        borderRadius: 12,
+                        paddingHorizontal: 14,
+                        paddingVertical: 6,
+                        borderRadius: 999,
+                        backgroundColor: "rgba(16,185,129,0.16)",
+                        borderWidth: 1,
+                        borderColor: "rgba(16,185,129,0.4)",
                       }}
                     >
-                      <Text style={{ color: "#09090B", fontSize: 14, fontFamily: "Cairo_700Bold" }}>
-                        الانتقال إلى الفصل التالي ({formatChapterNumber(nextChapter)}) ←
+                      <Text style={{ color: "#34D399", fontSize: 13, fontFamily: "Cairo_700Bold" }}>
+                        ✓ نهاية{" "}
+                        {activeChapter
+                          ? activeChapter.title || `الفصل ${formatChapterNumber(activeChapter)}`
+                          : "الفصل"}{" "}
+                        (قراءة بدون إنترنت)
                       </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
+                    </View>
+                    {nextChapter ? (
+                      <Pressable
+                        onPress={() => openChapterInApp(nextChapter)}
+                        style={{
+                          backgroundColor: "#F59E0B",
+                          paddingHorizontal: 22,
+                          paddingVertical: 11,
+                          borderRadius: 12,
+                        }}
+                      >
+                        <Text style={{ color: "#09090B", fontSize: 14, fontFamily: "Cairo_700Bold" }}>
+                          الانتقال إلى الفصل التالي ({formatChapterNumber(nextChapter)}) ←
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                )
               }
             />
           ) : (
             <WebView
               ref={readerWebViewRef}
-              key={`${activeChapter?.slug || "ch"}-${chapterContentType}-${chapterPages.length}-${chapterTextHtml.length}-${readerLayoutFamily}-${chapterContentType === "text" ? readerSettings.background : "img"}`}
+              key={`session-${readerSessionId}-${rootChapter?.slug || "ch"}-${chapterContentType}-${chapterPages.length}-${chapterTextHtml.length}-${readerLayoutFamily}-${chapterContentType === "text" ? readerSettings.background : "img"}`}
               style={{ flex: 1, backgroundColor: readerTheme.bg }}
               originWhitelist={["*"]}
               source={{
@@ -2436,8 +2609,20 @@ export default function MangaDetailScreen() {
                     openChapterInApp(nextChapter);
                   } else if (parsed?.type === "TOGGLE_CHROME") {
                     handleToggleReaderChrome();
+                  } else if (parsed?.type === "PREFETCH_NEXT_CHAPTER" && typeof parsed.afterSlug === "string") {
+                    void handlePrefetchNextChapter(parsed.afterSlug);
+                  } else if (parsed?.type === "ACTIVE_CHAPTER_CHANGE" && typeof parsed.slug === "string") {
+                    const matched = chaptersAsc.find((c) => c.slug === parsed.slug);
+                    if (matched) setActiveChapter(matched);
+                    if (typeof parsed.page === "number") setReaderCurrentPage(parsed.page);
+                    if (typeof parsed.total === "number" && parsed.total > 0) {
+                      setReaderActiveTotalPages(parsed.total);
+                    }
                   } else if (parsed?.type === "PAGE_CHANGE" && typeof parsed.page === "number") {
                     setReaderCurrentPage(parsed.page);
+                    if (typeof parsed.total === "number" && parsed.total > 0) {
+                      setReaderActiveTotalPages(parsed.total);
+                    }
                   } else if (parsed?.type === "PAGE_LONG_PRESS" && readerSettingsRef.current.longPressInfo) {
                     setLongPressPageInfo({
                       page: Number(parsed.page) || 1,
@@ -2477,7 +2662,10 @@ export default function MangaDetailScreen() {
                 ]}
               >
                 <Text style={[styles.pageNumberBadgeText, { color: readerTheme.badgeText }]}>
-                  {readerCurrentPage} / {readingOffline ? offlineLocalPages.length : chapterPages.length}
+                  {readerCurrentPage} /{" "}
+                  {readingOffline
+                    ? offlineLocalPages.length
+                    : readerActiveTotalPages || chapterPages.length}
                 </Text>
               </View>
             )}

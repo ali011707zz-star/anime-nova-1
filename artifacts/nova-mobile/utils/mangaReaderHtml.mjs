@@ -44,10 +44,36 @@ export function buildScrollReaderScript(direction) {
   return `if (window.__scrollReaderStep) { window.__scrollReaderStep(${delta}); } else { window.scrollBy({ top: ${delta}, behavior: "smooth" }); } true;`;
 }
 
+export function buildAppendChapterScript({
+  chapterSlug = "",
+  chapterLabel = "الفصل التالي",
+  pages = [],
+  hasNextChapter = false,
+  nextChapterLabel = null,
+  failed = false,
+  noMore = false,
+} = {}) {
+  const pageUrls = Array.isArray(pages)
+    ? pages.map((p) => (typeof p === "string" ? p : String(p?.url || ""))).filter(Boolean)
+    : [];
+  const payload = safeJsonForScript({
+    chapterSlug: String(chapterSlug || ""),
+    chapterLabel: String(chapterLabel || "الفصل التالي"),
+    pages: pageUrls,
+    hasNextChapter: !!hasNextChapter,
+    nextChapterLabel: nextChapterLabel ? String(nextChapterLabel) : null,
+    failed: !!failed,
+    noMore: !!noMore,
+  });
+  return `if (window.__appendChapter) { window.__appendChapter(${payload}); } true;`;
+}
+
 export function buildMangaReaderHtml({
   pages = [],
+  chapterSlug = "",
   chapterLabel = "الفصل",
   nextChapterLabel = null,
+  hasNextChapter,
   apiBase = "",
   settings = DEFAULT_GLOBAL_READER_SETTINGS,
   effectiveMode = "webtoon",
@@ -64,6 +90,12 @@ export function buildMangaReaderHtml({
 
   const safeChapterLabel = escapeHtml(chapterLabel || "الفصل");
   const safeNextLabel = nextChapterLabel ? escapeHtml(nextChapterLabel) : "";
+  const resolvedHasNext = typeof hasNextChapter === "boolean" ? hasNextChapter : Boolean(nextChapterLabel);
+  const initialSeamlessHidden =
+    !isPaged &&
+    (mode === "webtoon" || mode === "continuous_vertical") &&
+    !!safeSettings.continuousChapters &&
+    resolvedHasNext;
   const pagesJson = safeJsonForScript(pageUrls);
   const apiBaseJson = safeJsonForScript(String(apiBase || ""));
   const initialConfigJson = safeJsonForScript({
@@ -71,6 +103,10 @@ export function buildMangaReaderHtml({
     effectiveMode: mode,
     palette,
     startPage,
+    chapterSlug: String(chapterSlug || ""),
+    chapterLabel: String(chapterLabel || "الفصل"),
+    hasNextChapter: resolvedHasNext,
+    nextChapterLabel: nextChapterLabel ? String(nextChapterLabel) : null,
   });
 
   const bodyClasses = [
@@ -427,18 +463,68 @@ export function buildMangaReaderHtml({
       font-size: 12.5px;
       cursor: pointer;
     }
+    .end-footer.seamless-hidden {
+      display: none !important;
+    }
+    .seamless-loader {
+      display: none;
+      width: 100%;
+      padding: 18px 16px 32px;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--bg);
+    }
+    .seamless-loader.visible {
+      display: flex;
+    }
+    .seamless-loader .spinner {
+      width: 18px;
+      height: 18px;
+      border-width: 2px;
+    }
+    .chapter-divider {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 8px 16px;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--bg);
+      opacity: 0.62;
+    }
+    .chapter-divider::before,
+    .chapter-divider::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+    body.mode-webtoon .chapter-divider {
+      padding: 5px 14px;
+      opacity: 0.45;
+      font-size: 10.5px;
+    }
   </style>
 </head>
 <body class="${bodyClasses}" data-mode="${escapeHtml(mode)}" data-color-depth="${safeSettings.color32Bit ? "32bit" : "saver"}">
   <div id="reader-container"></div>
-  <div class="end-footer" id="end-footer">
-    <div class="end-badge">✓ نهاية ${safeChapterLabel}</div>
-    <div class="end-sub">${pageUrls.length > 0 ? `${pageUrls.length} صفحة` : ""}</div>
-    ${
-      safeNextLabel
-        ? `<button class="next-btn" id="next-chapter-btn" onclick="goNextChapter()">الانتقال إلى الفصل التالي (${safeNextLabel})</button>`
-        : ""
-    }
+  <div class="seamless-loader" id="seamless-loader">
+    <div class="spinner"></div>
+    <span>جاري تحميل الفصل التالي...</span>
+  </div>
+  <div class="end-footer${initialSeamlessHidden ? " seamless-hidden" : ""}" id="end-footer">
+    <div class="end-badge" id="end-badge">✓ نهاية ${safeChapterLabel}</div>
+    <div class="end-sub" id="end-sub">${pageUrls.length > 0 ? `${pageUrls.length} صفحة` : ""}</div>
+    <button class="next-btn" id="next-chapter-btn" onclick="goNextChapter()" style="${safeNextLabel ? "" : "display:none"}">${
+      safeNextLabel ? `الانتقال إلى الفصل التالي (${safeNextLabel})` : ""
+    }</button>
     ${
       isPaged
         ? `<button class="back-page-btn" onclick="goPrevPage()">العودة لآخر صفحة</button>`
@@ -455,10 +541,81 @@ export function buildMangaReaderHtml({
       const isPaged = ${isPaged ? "true" : "false"};
       const container = document.getElementById("reader-container");
       const endFooter = document.getElementById("end-footer");
+      const endBadge = document.getElementById("end-badge");
+      const endSub = document.getElementById("end-sub");
+      const nextChapterBtn = document.getElementById("next-chapter-btn");
+      const seamlessLoader = document.getElementById("seamless-loader");
       const slotEntries = [];
       let currentPage = initCfg.startPage || 1;
+      let currentChapterPage = currentPage;
       let showingEndScreen = false;
       let wakeLockSentinel = null;
+
+      // Seamless multi-chapter strip state
+      let hasMoreChapters = !!initCfg.hasNextChapter;
+      let seamlessFailed = false;
+      let lastAppendedSlug = String(initCfg.chapterSlug || "");
+      let prefetchRequestedSlug = "";
+      const appendedSlugs = {};
+      if (lastAppendedSlug) appendedSlugs[lastAppendedSlug] = true;
+      const chapterSegments = [
+        {
+          slug: lastAppendedSlug,
+          label: initCfg.chapterLabel || "الفصل",
+          startSlotIdx: 0,
+          pageCount: pages.length,
+        },
+      ];
+      let activeSegIdx = 0;
+
+      function isVerticalStripMode() {
+        return !isPaged && (currentMode === "webtoon" || currentMode === "continuous_vertical");
+      }
+
+      function isSeamlessActive() {
+        return isVerticalStripMode() && !!currentSettings.continuousChapters && hasMoreChapters && !seamlessFailed;
+      }
+
+      function setSeamlessLoading(visible) {
+        if (seamlessLoader) {
+          seamlessLoader.classList.toggle("visible", !!visible);
+        }
+      }
+
+      function maybeTriggerPrefetch() {
+        if (!isSeamlessActive()) return;
+        if (!lastAppendedSlug || prefetchRequestedSlug === lastAppendedSlug) return;
+        const vh = window.innerHeight || 844;
+        const docH = Math.max(document.documentElement.scrollHeight || 0, document.body.scrollHeight || 0);
+        const distToBottom = docH - (window.scrollY + vh);
+        const lastSeg = chapterSegments[chapterSegments.length - 1];
+        const nearBottomPx = Math.max(2200, vh * 2.8);
+        const inLastSegLate =
+          lastSeg &&
+          activeSegIdx === chapterSegments.length - 1 &&
+          lastSeg.pageCount > 0 &&
+          currentChapterPage >= Math.max(1, Math.floor(lastSeg.pageCount * 0.65));
+        if (distToBottom <= nearBottomPx || inLastSegLate) {
+          prefetchRequestedSlug = lastAppendedSlug;
+          setSeamlessLoading(true);
+          postNative({
+            type: "PREFETCH_NEXT_CHAPTER",
+            afterSlug: lastAppendedSlug,
+          });
+        }
+      }
+
+      function syncSeamlessFooterVisibility() {
+        const hide = isSeamlessActive();
+        if (endFooter) {
+          endFooter.classList.toggle("seamless-hidden", hide);
+        }
+        if (!hide) {
+          setSeamlessLoading(false);
+        } else {
+          maybeTriggerPrefetch();
+        }
+      }
 
       function postNative(payload) {
         try {
@@ -574,15 +731,21 @@ export function buildMangaReaderHtml({
         }
       }
 
-      function notifyPageChange(pageNum) {
-        const clamped = Math.min(Math.max(1, pageNum), Math.max(1, pages.length));
-        if (clamped === currentPage && notifyPageChange._sentOnce) return;
+      function notifyPageChange(globalPageNum) {
+        const totalSlots = Math.max(1, slotEntries.length || pages.length);
+        const clamped = Math.min(Math.max(1, globalPageNum), totalSlots);
+        const entry = slotEntries[clamped - 1];
+        const seg = entry ? chapterSegments[entry.segIndex] : chapterSegments[0];
+        const localPage = entry ? entry.localPageNum : clamped;
+        const chapterTotal = seg ? Math.max(1, seg.pageCount) : Math.max(1, pages.length);
+        if (clamped === currentPage && localPage === currentChapterPage && notifyPageChange._sentOnce) return;
         notifyPageChange._sentOnce = true;
         currentPage = clamped;
+        currentChapterPage = localPage;
         postNative({
           type: "PAGE_CHANGE",
-          page: clamped,
-          total: pages.length,
+          page: localPage,
+          total: chapterTotal,
         });
       }
 
@@ -677,36 +840,46 @@ export function buildMangaReaderHtml({
         document.body.classList.toggle("crop-borders", !!currentSettings.cropBorders);
         applyAllCrops();
         syncWakeLock(!!currentSettings.keepScreenOn);
+        if (currentSettings.continuousChapters) {
+          seamlessFailed = false;
+        }
+        syncSeamlessFooterVisibility();
       };
 
       window.__reloadReaderPage = function (pageNumber) {
-        const entry = slotEntries[pageNumber - 1];
+        const activeEntryMatch = slotEntries.find(function (e) {
+          return e.segIndex === activeSegIdx && e.localPageNum === pageNumber;
+        });
+        const entry = activeEntryMatch || slotEntries[pageNumber - 1];
         if (!entry) return;
         entry.forceReload();
       };
 
-      // Build page slots
-      pages.forEach(function (rawUrl, index) {
-        const pageNum = index + 1;
+      // Reusable page slot builder (used for initial chapter AND seamlessly appended chapters)
+      function appendPageSlot(rawUrl, localIndex, chapterTotal, segIndex, chapterSlug) {
+        const globalPageNum = slotEntries.length + 1;
+        const localPageNum = localIndex + 1;
         const url = String(rawUrl || "").replace("://tempsolo.mangalik.net/", "://leksolo.mangalik.net/");
         const slot = document.createElement("div");
         slot.className = "page-slot loading";
-        slot.dataset.page = String(pageNum);
+        slot.dataset.page = String(globalPageNum);
+        slot.dataset.localPage = String(localPageNum);
+        slot.dataset.seg = String(segIndex);
 
         const spinner = document.createElement("div");
         spinner.className = "spinner";
         const status = document.createElement("div");
         status.className = "page-status";
-        status.textContent = "صفحة " + pageNum + " من " + pages.length;
+        status.textContent = "صفحة " + localPageNum + " من " + chapterTotal;
         slot.appendChild(spinner);
         slot.appendChild(status);
 
         const img = document.createElement("img");
         img.className = "page-img";
-        img.alt = "صفحة " + pageNum;
+        img.alt = "صفحة " + localPageNum;
         img.draggable = false;
         img.decoding = "async";
-        img.loading = (currentSettings.color32Bit ? index < 6 : index < 2) ? "eager" : "lazy";
+        img.loading = (segIndex === 0 && (currentSettings.color32Bit ? localIndex < 6 : localIndex < 2)) ? "eager" : "lazy";
         if (url.indexOf("mangatek.com") !== -1) {
           img.referrerPolicy = "no-referrer";
         }
@@ -714,7 +887,11 @@ export function buildMangaReaderHtml({
 
         let retries = 0;
         const entry = {
-          pageNum,
+          pageNum: globalPageNum,
+          localPageNum,
+          chapterTotal,
+          segIndex,
+          chapterSlug,
           url,
           slot,
           img,
@@ -749,7 +926,7 @@ export function buildMangaReaderHtml({
           if (!slot.contains(spinner)) slot.insertBefore(spinner, img);
           if (!slot.contains(status)) slot.insertBefore(status, img);
           spinner.style.display = "block";
-          status.textContent = "جاري إعادة تحميل الصفحة " + pageNum + "...";
+          status.textContent = "جاري إعادة تحميل الصفحة " + localPageNum + "...";
           img.style.display = "none";
           const oldBtn = slot.querySelector(".retry-btn");
           if (oldBtn) oldBtn.remove();
@@ -780,7 +957,7 @@ export function buildMangaReaderHtml({
             return;
           }
           spinner.style.display = "none";
-          status.textContent = "تعذر تحميل الصفحة " + pageNum;
+          status.textContent = "تعذر تحميل الصفحة " + localPageNum;
           let btn = slot.querySelector(".retry-btn");
           if (!btn) {
             btn = document.createElement("button");
@@ -798,31 +975,120 @@ export function buildMangaReaderHtml({
         container.appendChild(slot);
         slotEntries.push(entry);
 
-        if (!isPaged || Math.abs(pageNum - currentPage) <= 2) {
+        if (!isPaged || Math.abs(globalPageNum - currentPage) <= 2) {
           entry.startLoad();
         }
+      }
+
+      // Build initial chapter page slots
+      pages.forEach(function (rawUrl, index) {
+        appendPageSlot(rawUrl, index, pages.length, 0, lastAppendedSlug);
       });
 
-      // Accurate continuous page tracking via viewport-midpoint scroll scan (works even on 12,000px tall strips!)
+      // Seamless append handler invoked by React Native when user scrolls near the end
+      window.__appendChapter = function (payload) {
+        setSeamlessLoading(false);
+        if (!payload) return;
+        if (payload.noMore) {
+          hasMoreChapters = false;
+          prefetchRequestedSlug = "";
+          syncSeamlessFooterVisibility();
+          return;
+        }
+        if (payload.failed || !Array.isArray(payload.pages) || payload.pages.length === 0) {
+          seamlessFailed = true;
+          prefetchRequestedSlug = "";
+          syncSeamlessFooterVisibility();
+          return;
+        }
+        const slug = String(payload.chapterSlug || "");
+        if (slug && appendedSlugs[slug]) {
+          prefetchRequestedSlug = "";
+          return;
+        }
+        if (slug) appendedSlugs[slug] = true;
+
+        const newUrls = payload.pages.filter(Boolean);
+        if (newUrls.length === 0) {
+          seamlessFailed = true;
+          prefetchRequestedSlug = "";
+          syncSeamlessFooterVisibility();
+          return;
+        }
+
+        const label = String(payload.chapterLabel || "الفصل التالي");
+        const nextSegIndex = chapterSegments.length;
+        const divider = document.createElement("div");
+        divider.className = "chapter-divider";
+        divider.textContent = label;
+        container.appendChild(divider);
+
+        chapterSegments.push({
+          slug: slug,
+          label: label,
+          startSlotIdx: slotEntries.length,
+          pageCount: newUrls.length,
+        });
+
+        for (let i = 0; i < newUrls.length; i++) {
+          appendPageSlot(newUrls[i], i, newUrls.length, nextSegIndex, slug);
+        }
+
+        if (slug) lastAppendedSlug = slug;
+        prefetchRequestedSlug = "";
+        hasMoreChapters = !!payload.hasNextChapter;
+        seamlessFailed = false;
+
+        // Keep fallback end-footer synced to the newest loaded chapter
+        if (endBadge) endBadge.textContent = "✓ نهاية " + label;
+        if (endSub) endSub.textContent = newUrls.length + " صفحة";
+        if (nextChapterBtn) {
+          if (payload.hasNextChapter && payload.nextChapterLabel) {
+            nextChapterBtn.textContent = "الانتقال إلى الفصل التالي (" + payload.nextChapterLabel + ")";
+            nextChapterBtn.style.display = "";
+          } else {
+            nextChapterBtn.style.display = "none";
+          }
+        }
+
+        syncSeamlessFooterVisibility();
+      };
+
+      // Accurate continuous page & chapter tracking via viewport-midpoint scroll scan
       if (!isPaged && slotEntries.length > 0) {
         let scrollRaf = null;
         function updateVisiblePageFromScroll() {
           scrollRaf = null;
           const isHoriz = currentMode === "continuous_rtl" || currentMode === "continuous_ltr";
           const mid = isHoriz ? (window.innerWidth || 390) * 0.5 : (window.innerHeight || 844) * 0.42;
-          let found = currentPage;
+          let foundIdx = currentPage - 1;
           for (let i = 0; i < slotEntries.length; i++) {
             const rect = slotEntries[i].slot.getBoundingClientRect();
             const start = isHoriz ? rect.left : rect.top;
             const end = isHoriz ? rect.right : rect.bottom;
             if (start <= mid && end >= mid) {
-              found = i + 1;
+              foundIdx = i;
               break;
             }
           }
-          if (found !== currentPage) {
-            notifyPageChange(found);
+          const entry = slotEntries[foundIdx];
+          if (entry) {
+            const seg = chapterSegments[entry.segIndex];
+            if (entry.segIndex !== activeSegIdx && seg) {
+              activeSegIdx = entry.segIndex;
+              currentPage = foundIdx + 1;
+              currentChapterPage = entry.localPageNum;
+              postNative({
+                type: "ACTIVE_CHAPTER_CHANGE",
+                slug: seg.slug,
+                page: entry.localPageNum,
+                total: Math.max(1, seg.pageCount),
+              });
+            } else if (foundIdx + 1 !== currentPage || entry.localPageNum !== currentChapterPage) {
+              notifyPageChange(foundIdx + 1);
+            }
           }
+          maybeTriggerPrefetch();
         }
         window.addEventListener("scroll", function () {
           if (!scrollRaf) {
@@ -907,8 +1173,8 @@ export function buildMangaReaderHtml({
                 }, 380);
                 postNative({
                   type: "PAGE_LONG_PRESS",
-                  page: captured.pageNum,
-                  total: pages.length,
+                  page: captured.localPageNum || captured.pageNum,
+                  total: captured.chapterTotal || pages.length,
                   url: captured.url,
                   naturalWidth: captured.img.naturalWidth || 0,
                   naturalHeight: captured.img.naturalHeight || 0,
@@ -988,6 +1254,10 @@ export function buildMangaReaderHtml({
       }
       notifyPageChange(currentPage);
       syncWakeLock(!!currentSettings.keepScreenOn);
+      syncSeamlessFooterVisibility();
+      if (isSeamlessActive()) {
+        setTimeout(maybeTriggerPrefetch, 300);
+      }
     })();
   </script>
 </body>

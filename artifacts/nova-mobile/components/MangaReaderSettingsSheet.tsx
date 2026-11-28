@@ -487,7 +487,7 @@ export function MangaReaderSettingsSheet({
               <ToggleRow
                 icon="document-text-outline"
                 title="عرض رقم الصفحة"
-                subtitle="مؤشر عائم أنيق يوضح رقم الصفحة الحالية أثناء التصفح"
+                subtitle="إظهار أو إخفاء عداد الصفحات السفلي (مثل 12/12) أثناء القراءة"
                 value={settings.showPageNumber}
                 onToggle={() =>
                   onUpdateSettings({ showPageNumber: !settings.showPageNumber })
@@ -544,6 +544,16 @@ export function MangaReaderSettingsSheet({
             </View>
 
             <View style={styles.groupCard}>
+              <ToggleRow
+                icon="infinite-outline"
+                title="قراءة مستمرة بين الفصول"
+                subtitle="دمج وتشغيل الفصول متتالية تلقائياً بدون شاشة نهاية الفصل أو زر الانتقال"
+                value={settings.continuousChapters}
+                onToggle={() =>
+                  onUpdateSettings({ continuousChapters: !settings.continuousChapters })
+                }
+                tvMode={tvMode}
+              />
               <ToggleRow
                 icon="crop-outline"
                 title="اقتصاص الحدود"

@@ -17,6 +17,7 @@ import {
   updatePerMangaReadingModesMap,
 } from "./mangaReaderSettings.mjs";
 import {
+  buildAppendChapterScript,
   buildApplyReaderSettingsScript,
   buildMangaReaderHtml,
   buildReloadReaderPageScript,
@@ -100,6 +101,7 @@ test("sanitizeGlobalReaderSettings validates all fields and rejects invalid valu
     color32Bit: false,
     cropBorders: true,
     sidePadding: 20,
+    continuousChapters: false,
   });
 
   const fallback = sanitizeGlobalReaderSettings({
@@ -199,4 +201,39 @@ test("runtime helper scripts and themed text reader emit valid output", () => {
   });
   assert.ok(textHtml.includes("#F5F5F7"));
   assert.ok(textHtml.includes("TOGGLE_CHROME"));
+});
+
+test("sanitizeGlobalReaderSettings preserves continuousChapters boolean and defaults to false", () => {
+  assert.equal(sanitizeGlobalReaderSettings({}).continuousChapters, false);
+  assert.equal(sanitizeGlobalReaderSettings({ continuousChapters: true }).continuousChapters, true);
+  assert.equal(sanitizeGlobalReaderSettings({ continuousChapters: "yes" }).continuousChapters, false);
+});
+
+test("buildAppendChapterScript emits safe chapter append payload and seamless HTML hooks", () => {
+  const html = buildMangaReaderHtml({
+    pages: [{ url: "https://cdn.example.com/1.jpg" }],
+    chapterSlug: "ch-10",
+    chapterLabel: "الفصل 10",
+    nextChapterLabel: "11",
+    hasNextChapter: true,
+    apiBase: "https://api.example.com",
+    settings: { ...DEFAULT_GLOBAL_READER_SETTINGS, continuousChapters: true },
+    effectiveMode: "webtoon",
+  });
+  assert.ok(html.includes("seamless-hidden"));
+  assert.ok(html.includes("window.__appendChapter"));
+  assert.ok(html.includes("PREFETCH_NEXT_CHAPTER"));
+  assert.ok(html.includes("ACTIVE_CHAPTER_CHANGE"));
+
+  const appendJs = buildAppendChapterScript({
+    chapterSlug: "ch-11",
+    chapterLabel: "الفصل 11",
+    pages: [{ url: "https://cdn.example.com/11-1.jpg" }, "https://cdn.example.com/11-2.jpg"],
+    hasNextChapter: true,
+    nextChapterLabel: "12",
+  });
+  assert.ok(appendJs.includes("window.__appendChapter"));
+  assert.ok(appendJs.includes("ch-11"));
+  assert.ok(appendJs.includes("11-2.jpg"));
+  assert.ok(appendJs.endsWith("true;"));
 });

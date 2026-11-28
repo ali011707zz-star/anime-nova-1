@@ -21,6 +21,12 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system";
 import { convertSubtitleToVtt, normalizeAndSortSubtitleCues } from "@/utils/donghuaLogic.mjs";
 import {
+  findActiveSubtitleCue,
+  resolveStableSubtitleTime,
+  resolveDoubleTapSide,
+  resolveTvBackAction,
+} from "@/utils/playerUxLogic.mjs";
+import {
   getHybridBufferProfile,
   resolveHybridLoadTimeoutMs,
   resolveHybridStallTimings,
@@ -523,31 +529,48 @@ function ExpoRiftPlayer({
   const menuOpenRef = useRef(false);
   menuOpenRef.current = showSpeedMenu || showFitMenu || showSubPanel;
 
-  /* أثناء فحص المصادر، زر الرجوع في الهاتف/التلفاز يغلق أي قائمة مفتوحة أولاً قبل الخروج */
+  const fadeOutRef = useRef<(durationMs?: number) => void>(() => {});
+  const playerLayoutWidthRef = useRef<number>(0);
+
+  /* زر الرجوع في الهاتف/التلفاز: يغلق القوائم المفتوحة أولاً، وفي التلفاز يخفي عناصر التحكم قبل الخروج من الحلقة */
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (showSubPanel) {
+      const action = resolveTvBackAction({
+        showSubPanel,
+        showFitMenu,
+        showSpeedMenu,
+        showControls: controlsVisibleRef.current,
+        tvMode,
+        isLocked,
+        error,
+        isEnded,
+      });
+      if (action === "close_sub_panel") {
         setShowSubPanel(false);
         return true;
       }
-      if (showFitMenu) {
+      if (action === "close_fit_menu") {
         suppressProgressAutoFocusUntilRef.current = Date.now() + 450;
         setShowFitMenu(false);
         if (tvMode) setTimeout(() => { try { (tvFitBtnRef.current as any)?.focus?.(); } catch {} }, 90);
         return true;
       }
-      if (showSpeedMenu) {
+      if (action === "close_speed_menu") {
         suppressProgressAutoFocusUntilRef.current = Date.now() + 450;
         setShowSpeedMenu(false);
         if (tvMode) setTimeout(() => { try { (tvSpeedBtnRef.current as any)?.focus?.(); } catch {} }, 90);
+        return true;
+      }
+      if (action === "hide_controls") {
+        fadeOutRef.current(150);
         return true;
       }
       onBack();
       return true;
     });
     return () => subscription.remove();
-  }, [onBack, showSubPanel, showFitMenu, showSpeedMenu]);
+  }, [onBack, showSubPanel, showFitMenu, showSpeedMenu, tvMode, isLocked, error, isEnded]);
 
   /* ─── Source ─── */
   const playableSources = useMemo(() => {
@@ -634,6 +657,7 @@ function ExpoRiftPlayer({
   // and remain D-pad focusable through TvPressable.
   const [showControls, setShowControls] = useState(true);
   const [showTvRevealHint, setShowTvRevealHint] = useState(false);
+  const tvHintOpacity = useRef(new Animated.Value(0)).current;
   const progressFocusedRef = useRef(false);
   const [isTvProgressFocused, setIsTvProgressFocused] = useState(false);
   const lastTvSeekAtRef = useRef(0);
@@ -1812,8 +1836,7 @@ function ExpoRiftPlayer({
     };
   }, [animePlayback, beginSeekRecovery, isLocalPlayback, player, onProgress]); // eslint-disable-line
 
-  /* ─── Subtitle cue lookup via rAF ─── */
-  /* Vidstack technique: pre-sort once → binary search O(log n) at 60fps */
+  /* ─── Subtitle cue lookup (lightweight interval + overlap-safe search + TV zero-glitch guard) ─── */
   const effectiveCues = subtitlesDisabled
     ? []
     : (subCues?.length ? subCues : loadedCues);
@@ -1822,21 +1845,29 @@ function ExpoRiftPlayer({
     if (!effectiveCues.length || !subOn) { setActiveCue(null); return; }
     const sorted = [...effectiveCues].sort((a, b) => a.start - b.start);
     let lastKey = "";
-    const tick = () => {
+    let lastValidCt = positionRef.current || 0;
+    const poll = () => {
       try {
         if (!AppState.currentState || AppState.currentState === "active") {
-          const ct = player.currentTime || 0;
+          const stableCt = resolveStableSubtitleTime(
+            player.currentTime,
+            lastValidCt > 0 ? lastValidCt : positionRef.current,
+            isPlayingRef.current,
+          );
+          if (stableCt === null) return;
+          lastValidCt = stableCt;
           /* Apply user offset: positive offset → look earlier in subtitle timeline (fixes late subs) */
-          const cue = bisectCue(sorted, ct - subOffsetRef.current);
-          const key = cue ? `${cue.start}` : "";
+          const cue = findActiveSubtitleCue(sorted, stableCt - subOffsetRef.current);
+          const key = cue ? `${cue.start}|${cue.end}|${cue.text}` : "";
           if (key !== lastKey) { lastKey = key; setActiveCue(cue); }
         }
       } catch {}
-      subRafRef.current = requestAnimationFrame(tick);
     };
-    subRafRef.current = requestAnimationFrame(tick);
-    return () => { if (subRafRef.current) { cancelAnimationFrame(subRafRef.current); subRafRef.current = null; } };
-  }, [effectiveCues, subOn, player, subtitlesDisabled]);
+    poll();
+    // Lightweight cadence: avoids 60fps native bridge saturation on Android TV while keeping <120ms sync precision
+    const intervalId = setInterval(poll, tvMode ? 120 : 80);
+    return () => { clearInterval(intervalId); };
+  }, [effectiveCues, subOn, player, subtitlesDisabled, tvMode]);
 
   /* ─── VTT loading when source changes ─── */
   /* Cache priority:
@@ -2439,13 +2470,31 @@ function ExpoRiftPlayer({
 
   /* ─── Controls show/hide ─── */
   const showTvRevealHintBriefly = useCallback(() => {
+    if (revealHintTimer.current) {
+      clearTimeout(revealHintTimer.current);
+      revealHintTimer.current = null;
+    }
+    tvHintOpacity.stopAnimation();
+    tvHintOpacity.setValue(0);
     setShowTvRevealHint(true);
-    if (revealHintTimer.current) clearTimeout(revealHintTimer.current);
+    Animated.timing(tvHintOpacity, {
+      toValue: 1,
+      duration: 140,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
     revealHintTimer.current = setTimeout(() => {
       revealHintTimer.current = null;
-      setShowTvRevealHint(false);
-    }, 2200);
-  }, []);
+      Animated.timing(tvHintOpacity, {
+        toValue: 0,
+        duration: 220,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) setShowTvRevealHint(false);
+      });
+    }, 1150);
+  }, [tvHintOpacity]);
 
   const fadeOut = useCallback((durationMs = 175) => {
     if (hideTimer.current) {
@@ -2470,6 +2519,7 @@ function ExpoRiftPlayer({
       if (tvMode) showTvRevealHintBriefly();
     });
   }, [controlsOpacity, showTvRevealHintBriefly, tvMode]);
+  fadeOutRef.current = fadeOut;
 
   const schedHide = useCallback(() => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
@@ -2488,6 +2538,8 @@ function ExpoRiftPlayer({
       clearTimeout(revealHintTimer.current);
       revealHintTimer.current = null;
     }
+    tvHintOpacity.stopAnimation();
+    tvHintOpacity.setValue(0);
     if (showTvRevealHint) setShowTvRevealHint(false);
     // إذا كانت الأدوات ظاهرة بالفعل وبكامل سطوعها وليست قيد الإخفاء، نعيد ضبط المؤقت فقط
     if (controlsVisibleRef.current && !isHidingControlsRef.current && controlsAtFullOpacityRef.current) {
@@ -2953,10 +3005,33 @@ function ExpoRiftPlayer({
       }
     };
     const sub1 = DeviceEventEmitter.addListener("novaTvKeyEvent", handleRemoteKey);
+    // Fallback for Android TV boxes/remotes whose native D-pad events arrive via RN TVEventHandler
+    let tvHandler: any = null;
+    if (tvMode) {
+      try {
+        const RN = require("react-native");
+        const HandlerCtor = RN?.TVEventHandler;
+        if (typeof HandlerCtor === "function") {
+          tvHandler = new HandlerCtor();
+          tvHandler.enable(null, (_cmp: any, evt: any) => {
+            if (!evt || !evt.eventType) return;
+            const t = String(evt.eventType).toLowerCase();
+            if (t === "left" || t === "right" || t === "playpause" || t === "up" || t === "down" || t === "select") {
+              handleRemoteKey({
+                eventType: t,
+                action: evt.eventKeyAction ?? 0,
+                repeatCount: 0,
+              });
+            }
+          });
+        }
+      } catch {}
+    }
     return () => {
       sub1.remove();
+      try { tvHandler?.disable?.(); } catch {}
     };
-  }, [fadeIn, isLocked, markTvProgressFocused, performTvStepSeek, schedHide, showControls, togglePlay]);
+  }, [fadeIn, isLocked, markTvProgressFocused, performTvStepSeek, schedHide, showControls, togglePlay, tvMode]);
 
   /* seekSilent: نفس seek لكن بدون إظهار controls (للـ double-tap والـ gestures) */
   const seekSilentRef = useRef<(s: number) => void>(() => {});
@@ -3187,7 +3262,7 @@ function ExpoRiftPlayer({
         return (ady > 8 && ady > adx * 1.3) || (adx > 10 && adx > ady * 1.3);
       },
       onPanResponderGrant: (evt, gs) => {
-        const curW = winSizeRef.current.width || W;
+        const curW = playerLayoutWidthRef.current || winSizeRef.current.width || W;
         const side: "L" | "R" = evt.nativeEvent.pageX < curW / 2 ? "L" : "R";
         gestureSide.current = side;
         gestureTypeRef.current = null;
@@ -3199,7 +3274,7 @@ function ExpoRiftPlayer({
       onPanResponderMove: (_, gs) => {
         const side = gestureSide.current;
         if (!side) return;
-        const curW = winSizeRef.current.width || W;
+        const curW = playerLayoutWidthRef.current || winSizeRef.current.width || W;
         const curH = winSizeRef.current.height || H;
         if (!gestureTypeRef.current) {
           const adx = Math.abs(gs.dx), ady = Math.abs(gs.dy);
@@ -3508,7 +3583,7 @@ function ExpoRiftPlayer({
   ).current;
 
   /* ─── Tap handler with double-tap detection ─── */
-  const handleTap = useCallback((pageX: number) => {
+  const handleTap = useCallback((pageX: number, explicitSide?: "L" | "R") => {
     const now = Date.now();
     if (isLocked) {
       if (showUnlock) {
@@ -3542,8 +3617,8 @@ function ExpoRiftPlayer({
       return;
     }
 
-    const curW = winSizeRef.current.width || W;
-    const side: "L" | "R" = pageX < curW / 2 ? "L" : "R";
+    const curW = playerLayoutWidthRef.current || winSizeRef.current.width || W;
+    const side: "L" | "R" = resolveDoubleTapSide(explicitSide, pageX, curW);
     if (lastTap.current && now - lastTap.current.time < 260 && lastTap.current.side === side) {
       if (tapTimer.current) { clearTimeout(tapTimer.current); tapTimer.current = null; }
       lastTap.current = null;
@@ -3633,7 +3708,14 @@ function ExpoRiftPlayer({
   );
 
   return (
-    <View ref={rootViewRef} style={[s.root, isFlipped && { transform: [{ rotate: "180deg" }] }]}>
+    <View
+      ref={rootViewRef}
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0) playerLayoutWidthRef.current = w;
+      }}
+      style={[s.root, isFlipped && { transform: [{ rotate: "180deg" }] }]}
+    >
       <StatusBar hidden />
       <Animated.View
         style={[
@@ -3861,10 +3943,13 @@ function ExpoRiftPlayer({
         </View>
       )}
 
-      {/* ── Long press 2× badge ── */}
+      {/* ── Long press 2× badge (compact & tucked at top edge) ── */}
       {longPressSpeed && (
-        <View style={s.longPressBadge} pointerEvents="none">
-          <Ionicons name="flash" size={14} color="#fde68a" />
+        <View
+          style={[s.longPressBadge, { top: Math.max(insets.top + 6, 14) }]}
+          pointerEvents="none"
+        >
+          <Ionicons name="flash" size={11} color="#fde68a" />
           <Text style={s.longPressBadgeText}>تشغيل سريع ×2</Text>
         </View>
       )}
@@ -4038,19 +4123,19 @@ function ExpoRiftPlayer({
       ════════════════════════════════════════ */}
       {!tvMode && (
         <View
-          style={[StyleSheet.absoluteFill, { zIndex: isLocked ? 15 : 5 }]}
+          style={[StyleSheet.absoluteFill, { zIndex: isLocked ? 15 : 5, direction: "ltr" }]}
           {...(isLocked ? {} : panResponder.panHandlers)}
         >
           <RNPressable
             style={s.halfLeft}
-            onPress={(e) => handleTap(e.nativeEvent.pageX)}
+            onPress={(e) => handleTap(e.nativeEvent.pageX, "L")}
             onLongPress={handleLongPress}
             onPressOut={handleLongPressRelease}
             delayLongPress={500}
           />
           <RNPressable
             style={s.halfRight}
-            onPress={(e) => handleTap(e.nativeEvent.pageX)}
+            onPress={(e) => handleTap(e.nativeEvent.pageX, "R")}
             onLongPress={handleLongPress}
             onPressOut={handleLongPressRelease}
             delayLongPress={500}
@@ -4407,8 +4492,8 @@ function ExpoRiftPlayer({
                                 (focused || isTvProgressFocused) && [
                                   s.tvProgressFocus,
                                   {
-                                    borderColor: isNativeTvRingActive() ? "transparent" : colors.accent,
-                                    backgroundColor: colors.overlay,
+                                    borderColor: colors.accent,
+                                    backgroundColor: "rgba(139,92,246,0.16)",
                                     shadowColor: "transparent",
                                     shadowOpacity: 0,
                                     shadowRadius: 0,
@@ -4650,10 +4735,12 @@ function ExpoRiftPlayer({
           style={s.tvRevealTarget}
         >
           {showTvRevealHint && (
-            <View style={s.tvRevealHint}>
-              <Ionicons name="game-controller-outline" size={26} color="#c4b5fd" />
-              <Text style={s.tvRevealText}>اضغط OK لإظهار أدوات المشغل</Text>
-            </View>
+            <Animated.View style={[s.tvRevealHint, { opacity: tvHintOpacity }]} pointerEvents="none">
+              <View style={s.tvRevealKeycap}>
+                <Text style={s.tvRevealKeycapText}>OK</Text>
+              </View>
+              <Text style={s.tvRevealText}>لإظهار الأدوات</Text>
+            </Animated.View>
           )}
         </Pressable>
       )}
@@ -5363,7 +5450,7 @@ const s = StyleSheet.create({
   errorBtnBackText: { color: "rgba(255,255,255,0.6)", fontFamily: "Cairo_600SemiBold", fontSize: 13 },
 
   /* Subtitle */
-  subtitleWrap: { position: "absolute", left: 16, right: 16, alignItems: "stretch", zIndex: 8 },
+  subtitleWrap: { position: "absolute", left: 16, right: 16, alignItems: "stretch", zIndex: 14, elevation: 14 },
   subMoveRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
   subMoveButton: { minWidth: 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, backgroundColor: "rgba(139,92,246,0.14)", borderWidth: 1, borderColor: "rgba(139,92,246,0.28)", alignItems: "center", justifyContent: "center" },
   subMoveLabel: { fontSize: 11, color: "#c4b5fd", fontFamily: "Cairo_700Bold" },
@@ -5405,8 +5492,8 @@ const s = StyleSheet.create({
   seekFeedbackDelta: { color: "rgba(255,255,255,0.40)", fontSize: 12, fontFamily: "Cairo_400Regular" },
 
   /* Long press badge */
-  longPressBadge: { position: "absolute", top: 72, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(0,0,0,0.72)", borderRadius: 20, paddingHorizontal: 16, paddingVertical: 8, borderWidth: 1, borderColor: "rgba(251,191,36,0.28)", zIndex: 30 },
-  longPressBadgeText: { color: "rgba(253,224,71,0.90)", fontSize: 12, fontFamily: "Cairo_700Bold" },
+  longPressBadge: { position: "absolute", top: 14, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(0,0,0,0.68)", borderRadius: 14, paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1, borderColor: "rgba(251,191,36,0.30)", zIndex: 30 },
+  longPressBadgeText: { color: "rgba(253,224,71,0.92)", fontSize: 10.5, fontFamily: "Cairo_700Bold", lineHeight: 15 },
 
   /* Skip buttons */
   skipBtn: { position: "absolute", right: 14, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 14, borderWidth: 1.5, zIndex: 20 },
@@ -5898,24 +5985,39 @@ const s = StyleSheet.create({
   tvRevealTarget: {
     ...StyleSheet.absoluteFillObject,
     alignItems: "center",
-    justifyContent: "center",
+    justifyContent: "flex-end",
+    paddingBottom: 34,
     zIndex: 12,
   },
   tvRevealHint: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 22,
-    paddingVertical: 14,
-    borderRadius: 18,
-    backgroundColor: "rgba(8,7,18,0.72)",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: "rgba(10,10,18,0.72)",
     borderWidth: 1,
-    borderColor: "rgba(167,139,250,0.34)",
+    borderColor: "rgba(255,255,255,0.14)",
+  },
+  tvRevealKeycap: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: "rgba(139,92,246,0.28)",
+    borderWidth: 1,
+    borderColor: "rgba(196,181,253,0.48)",
+  },
+  tvRevealKeycapText: {
+    color: "#ede9fe",
+    fontSize: 11,
+    fontFamily: "Cairo_700Bold",
+    letterSpacing: 0.5,
   },
   tvRevealText: {
-    color: "rgba(255,255,255,0.78)",
-    fontSize: 17,
-    fontFamily: "Cairo_700Bold",
+    color: "rgba(255,255,255,0.82)",
+    fontSize: 13,
+    fontFamily: "Cairo_600SemiBold",
   },
 
   /* ── Center overlay (مرفوع قليلاً للأعلى) ── */

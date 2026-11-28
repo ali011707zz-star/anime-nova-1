@@ -26,6 +26,7 @@ export interface MangaReaderGlobalSettings {
   color32Bit: boolean;
   cropBorders: boolean;
   sidePadding: SidePaddingPercent;
+  continuousChapters: boolean;
 }
 
 export interface ReaderThemePalette {

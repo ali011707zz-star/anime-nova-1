@@ -29,6 +29,7 @@ export const DEFAULT_GLOBAL_READER_SETTINGS = Object.freeze({
   color32Bit: true,
   cropBorders: false,
   sidePadding: 0,
+  continuousChapters: false,
 });
 
 export const READING_MODE_META = Object.freeze([
@@ -269,6 +270,10 @@ export function sanitizeGlobalReaderSettings(raw) {
         ? input.cropBorders
         : DEFAULT_GLOBAL_READER_SETTINGS.cropBorders,
     sidePadding,
+    continuousChapters:
+      typeof input.continuousChapters === "boolean"
+        ? input.continuousChapters
+        : DEFAULT_GLOBAL_READER_SETTINGS.continuousChapters,
   };
 }
 
