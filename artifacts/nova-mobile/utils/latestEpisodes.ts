@@ -18,6 +18,7 @@ export type LatestEpisodeItem = {
   native: string;
   titleVariants: string[];
   year?: string | number;
+  format?: string;
   averageScore?: number | null;
   updatedAt?: string | number | null;
   // Dubbed metadata (present for dubbed-anime / aw-dubbed / sd2 items)
@@ -196,6 +197,8 @@ export function getLatestEpisodeRoute(
       `&titles=${encodeURIComponent(JSON.stringify(titles))}` +
       `&cover=${encodeURIComponent(item.cover || "")}` +
       `&titleAr=${encodeURIComponent(item.titleAr || "")}` +
+      (item.year ? `&year=${encodeURIComponent(String(item.year))}` : "") +
+      (item.format ? `&format=${encodeURIComponent(String(item.format))}` : "") +
       `&site=${encodeURIComponent(item.source)}` +
       `&fromLatest=1&latestSource=${encodeURIComponent(item.source)}`,
   };

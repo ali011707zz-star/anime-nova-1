@@ -15,6 +15,8 @@ import { getEnvOrDb } from "../lib/dbConfig.js";
 import { saveNotification } from "./notifications.js";
 import { sendNewEpisodePushDetailed, sendSubscribedAlertPush } from "./push.js";
 import { detectNewEpisodesByWatermark, parseCartoonAlertKey } from "../lib/pushAlertsLogic.mjs";
+import { verifyAnimeRiftEpisodeArabicSubPlayable } from "../lib/animeRiftLatest.js";
+import { isEpisodeDateStaleForNotification } from "../lib/animeRiftLatestLogic.mjs";
 import {
   formatTemplatesMessage,
   extractAuthorizedAdminIds,
@@ -104,20 +106,25 @@ type EpisodeWatchMeta = {
   anslayerId?: number;
   site?: string;
   cover?: string;
+  hasRealAniListId?: boolean;
+  secondaryId?: number | string;
+  titles?: string[];
 };
 
 function buildEpisodeWatchUrl(anilistId: number, ep: number, meta?: EpisodeWatchMeta): string {
   const base = SITE_URL.replace(/\/+$/, "");
   if (Number.isFinite(anilistId) && anilistId > 0) {
     const safeEp = Math.max(1, ep);
+    const useAniListId = meta?.hasRealAniListId === false ? 0 : anilistId;
     const qs = new URLSearchParams({
-      anime: String(anilistId),
-      anilistId: String(anilistId),
+      anime: String(useAniListId),
+      anilistId: String(useAniListId),
       ep: String(safeEp),
       totalEps: String(safeEp),
       fromLatest: "1",
     });
-    if (meta?.anslayerId && meta.anslayerId > 0) qs.set("anslayerId", String(meta.anslayerId));
+    const asId = meta?.anslayerId && meta.anslayerId > 0 ? meta.anslayerId : (useAniListId === 0 ? anilistId : 0);
+    if (asId > 0) qs.set("anslayerId", String(asId));
     const titleVal = (meta?.romaji || meta?.english || "").trim();
     const engVal = (meta?.english || "").trim();
     if (titleVal) qs.set("title", titleVal);
@@ -591,7 +598,7 @@ async function deliverNewEpisodeNotification(
   }
 
   notifiedEpisodes.add(key);
-  await markNotified(anilistId, ep);
+  await markNotified(anilistId, ep, meta?.secondaryId, meta?.titles);
   console.log(`[scheduler] ✅ episode delivery complete title=${title} episode=${ep} devices=${pushResult?.targets ?? 0}`);
   return true;
 }
@@ -777,7 +784,8 @@ async function sendTelegramEpisodeOnce(
   }
 }
 
-async function verifyEpisodeHasValidPlayableSources(animeId: number, ep: number, title: string): Promise<boolean> {
+async function checkServerPlayableSources(animeId: number, ep: number, title: string): Promise<boolean> {
+  if (!Number.isFinite(animeId) || animeId <= 0) return false;
   try {
     const params = new URLSearchParams({
       anime: String(animeId),
@@ -797,6 +805,53 @@ async function verifyEpisodeHasValidPlayableSources(animeId: number, ep: number,
   }
 }
 
+async function verifyEpisodeHasValidPlayableSources(
+  animeId: number,
+  ep: number,
+  title: string,
+  extra?: { animeRiftId?: string; english?: string; hasRealAniListId?: boolean },
+): Promise<boolean> {
+  const effectiveAniListId = extra?.hasRealAniListId === false ? 0 : animeId;
+  if (extra?.animeRiftId) {
+    // Option A: check server sources & AnimeRift ar_sub in parallel; pass as soon as either confirms playable
+    const serverP = checkServerPlayableSources(effectiveAniListId, ep, title);
+    const riftP = verifyAnimeRiftEpisodeArabicSubPlayable({
+      animeRiftId: extra.animeRiftId,
+      title,
+      english: extra.english,
+      ep,
+    });
+    return await new Promise<boolean>((resolve) => {
+      let remaining = 2;
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        if (ok) {
+          settled = true;
+          resolve(true);
+          return;
+        }
+        remaining -= 1;
+        if (remaining <= 0) {
+          settled = true;
+          resolve(false);
+        }
+      };
+      serverP.then(finish, () => finish(false));
+      riftP.then(finish, () => finish(false));
+    });
+  }
+
+  if (await checkServerPlayableSources(effectiveAniListId, ep, title)) {
+    return true;
+  }
+  return await verifyAnimeRiftEpisodeArabicSubPlayable({
+    title,
+    english: extra?.english,
+    ep,
+  });
+}
+
 /* ── حالة الـ scheduler ──────────────────────────────────────────────── */
 
 let schedulerFirstRun = true;  // أول دورة: بذر الكاش بدون إرسال لتفادي إغراق Telegram
@@ -809,16 +864,8 @@ let schedulerTimer: ReturnType<typeof setTimeout> | null = null;
 const INTERVAL_MS = 10 * 60 * 1000; // كل 10 دقائق
 
 function isStaleEpisodeDate(item: any): boolean {
-  const raw = String(item?.updatedAt ?? item?.updated_at ?? item?.latest_episode_date ?? "").trim();
-  if (!raw || raw.toUpperCase() === "NEW") return false;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
-    const parsed = Date.parse(`${raw}T23:59:59Z`);
-    if (Number.isFinite(parsed)) {
-      // Any YYYY-MM-DD older than 36 hours is an older catalog item, not a new today release
-      return Date.now() - parsed > 36 * 60 * 60 * 1000;
-    }
-  }
-  return false;
+  const raw = item?.updatedAt ?? item?.updated_at ?? item?.latest_episode_date;
+  return isEpisodeDateStaleForNotification(raw);
 }
 
 /* ── poll the same normalized feed shown in the homepage's latest episodes ── */
@@ -902,8 +949,12 @@ async function pollAnimeSlayerDirect(): Promise<void> {
       const name = item.english || item.romaji || item.name || "أنمي";
       const cover = item.cover || "";
 
-      // فحص توفر الحلقة في سيرفرات المشاهدة أولاً قبل الإشعار
-      const isAvail = await verifyEpisodeHasValidPlayableSources(primaryId, ep, name);
+      // فحص توفر الحلقة في سيرفرات المشاهدة أو أنمي ريفت أولاً قبل الإشعار
+      const isAvail = await verifyEpisodeHasValidPlayableSources(primaryId, ep, name, {
+        animeRiftId: item.animeRiftId ? String(item.animeRiftId) : undefined,
+        english: item.english || item.name || name,
+        hasRealAniListId: anilistId > 0,
+      });
       if (!isAvail) {
         console.log(`[scheduler] ⏳ لم تتوفر بعد بسيرفرات التطبيق: ${name} ح${ep} — تخطّي الإشعار`);
         continue;
@@ -918,6 +969,9 @@ async function pollAnimeSlayerDirect(): Promise<void> {
           anslayerId: anslayerId || undefined,
           site: item.source || undefined,
           cover: cover || undefined,
+          hasRealAniListId: anilistId > 0,
+          secondaryId: anslayerId !== primaryId ? anslayerId : undefined,
+          titles,
         })) {
           sent++;
           schedulerSentToday++;

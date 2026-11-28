@@ -80,6 +80,8 @@ import {
 } from "../lib/consumet.js";
 import { sbSelect, sbUpsert, sbPatch } from "../lib/supabaseClient.js";
 import { attachArabicTitles, findArabicAnimeTitles, getArabicAnimeTitleById, resolveArabicAnimeTitle } from "../lib/arabicAnimeTitles.js";
+import { fetchAnimeRiftLatestEpisodes } from "../lib/animeRiftLatest.js";
+import { mergeLatestEpisodesWithAnimeRift } from "../lib/animeRiftLatestLogic.mjs";
 import {
   catalogQualityRank,
   getSourceCatalogHint,
@@ -16346,6 +16348,7 @@ router.get("/anime/check-arabic", async (req, res) => {
 // ════════════════════════════════════════════════════════════════════
 let _anslayerLatestCache: any[] | null = null;
 let _anslayerLatestTs = 0;
+let _anslayerLatestInflight: Promise<any[]> | null = null;
 const ANSLAYER_LATEST_TTL = 2 * 60_000; // 2 دقيقة — المصدر يتغير بعد نشر الحلقة بسرعة
 const ANSLAYER_LATEST_CACHE_PATH = "/opt/nova-cache/anslayer-latest.json";
 const ANSLAYER_LATEST_DISK_MAX_AGE = 24 * 60 * 60_000;
@@ -16589,28 +16592,8 @@ async function fetchLiveFallbackLatestEpisodes(): Promise<any[]> {
   return Array.from(finalById.values());
 }
 
-router.get("/anime/anslayer-latest", async (req, res) => {
+async function fetchAnslayerBaseLatestItems(): Promise<any[]> {
   try {
-    if (!_anslayerLatestCache) {
-      _anslayerLatestCache = readAnslayerLatestDiskCache();
-      if (_anslayerLatestCache) _anslayerLatestTs = 0;
-    }
-    if (_anslayerLatestCache && Date.now() - _anslayerLatestTs < ANSLAYER_LATEST_TTL) {
-      const enrichedCache = await Promise.all(_anslayerLatestCache.map(async (row: any) => {
-        if (row.titleAr && /[\u0600-\u06FF]/.test(row.titleAr)) return { ...row, title_ar: row.title_ar || row.titleAr };
-        const resolved = await getArabicAnimeTitleById(row.animeId || row.anilistId || 0, {
-          english: row.english || row.name,
-          romaji: row.romaji || row.name,
-          native: row.native || "",
-          synonyms: Array.isArray(row.titleVariants) ? row.titleVariants : [],
-        });
-        return { ...row, titleAr: resolved, title_ar: resolved };
-      }));
-      _anslayerLatestCache = enrichedCache;
-      res.setHeader("Cache-Control", "no-store");
-      res.json({ items: enrichedCache });
-      return;
-    }
     const data = await anslayerGet("animes/get-published-animes", { list_type: "latest_updated_episode_new", page: 1 });
     const candidates = [
       data?.response?.data,
@@ -16624,23 +16607,7 @@ router.get("/anime/anslayer-latest", async (req, res) => {
       candidates.find(Array.isArray) ||
       [];
     if (list.length === 0) {
-      const fallbackItems = await fetchLiveFallbackLatestEpisodes();
-      if (fallbackItems.length > 0) {
-        _anslayerLatestCache = fallbackItems;
-        _anslayerLatestTs = Date.now();
-        writeAnslayerLatestDiskCache(fallbackItems);
-        res.setHeader("Cache-Control", "no-store");
-        res.json({ items: fallbackItems });
-        return;
-      }
-      if (_anslayerLatestCache?.length) {
-        res.setHeader("Cache-Control", "no-store");
-        res.json({ items: _anslayerLatestCache, stale: true });
-        return;
-      }
-      res.setHeader("Cache-Control", "no-store");
-      res.status(503).json({ items: [], error: "AnimeSlayer latest feed unavailable" });
-      return;
+      return await fetchLiveFallbackLatestEpisodes();
     }
     const rawItems = list.map((item: any) => {
       const epMatch = String(item.latest_episode_name || "").match(/(\d+)/);
@@ -16683,6 +16650,51 @@ router.get("/anime/anslayer-latest", async (req, res) => {
       };
     }))).filter((item: any) => (item.animeId || item.anslayerId) && item.episode);
 
+    if (items.length > 0) return items;
+  } catch (e: any) {
+    console.warn("[AnimeSlayer] latest feed request failed:", e?.message || String(e));
+  }
+  return await fetchLiveFallbackLatestEpisodes().catch(() => []);
+}
+
+router.get("/anime/anslayer-latest", async (req, res) => {
+  try {
+    if (!_anslayerLatestCache) {
+      _anslayerLatestCache = readAnslayerLatestDiskCache();
+      if (_anslayerLatestCache) _anslayerLatestTs = 0;
+    }
+    if (_anslayerLatestCache && Date.now() - _anslayerLatestTs < ANSLAYER_LATEST_TTL) {
+      const enrichedCache = await Promise.all(_anslayerLatestCache.map(async (row: any) => {
+        if (row.titleAr && /[\u0600-\u06FF]/.test(row.titleAr)) return { ...row, title_ar: row.title_ar || row.titleAr };
+        const resolved = await getArabicAnimeTitleById(row.animeId || row.anilistId || 0, {
+          english: row.english || row.name,
+          romaji: row.romaji || row.name,
+          native: row.native || "",
+          synonyms: Array.isArray(row.titleVariants) ? row.titleVariants : [],
+        });
+        return { ...row, titleAr: resolved, title_ar: resolved };
+      }));
+      _anslayerLatestCache = enrichedCache;
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ items: enrichedCache });
+      return;
+    }
+
+    if (!_anslayerLatestInflight) {
+      _anslayerLatestInflight = (async () => {
+        const [baseRes, riftRes] = await Promise.allSettled([
+          fetchAnslayerBaseLatestItems(),
+          fetchAnimeRiftLatestEpisodes(),
+        ]);
+        const baseItems = baseRes.status === "fulfilled" && Array.isArray(baseRes.value) ? baseRes.value : [];
+        const riftItems = riftRes.status === "fulfilled" && Array.isArray(riftRes.value) ? riftRes.value : [];
+        return mergeLatestEpisodesWithAnimeRift(baseItems, riftItems);
+      })().finally(() => {
+        _anslayerLatestInflight = null;
+      });
+    }
+
+    const items = await _anslayerLatestInflight;
     if (items.length === 0) {
       if (_anslayerLatestCache?.length) {
         res.setHeader("Cache-Control", "no-store");
@@ -16690,7 +16702,7 @@ router.get("/anime/anslayer-latest", async (req, res) => {
         return;
       }
       res.setHeader("Cache-Control", "no-store");
-      res.status(503).json({ items: [], error: "AnimeSlayer latest feed returned no usable episodes" });
+      res.status(503).json({ items: [], error: "Latest episodes feed unavailable" });
       return;
     }
 
@@ -16703,24 +16715,13 @@ router.get("/anime/anslayer-latest", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.json({ items });
   } catch (e: any) {
-    console.warn("[AnimeSlayer] latest feed request failed:", e?.message || String(e));
-    try {
-      const fallbackItems = await fetchLiveFallbackLatestEpisodes();
-      if (fallbackItems.length > 0) {
-        _anslayerLatestCache = fallbackItems;
-        _anslayerLatestTs = Date.now();
-        writeAnslayerLatestDiskCache(fallbackItems);
-        res.setHeader("Cache-Control", "no-store");
-        res.json({ items: fallbackItems });
-        return;
-      }
-    } catch {}
+    console.warn("[Latest] latest feed request failed:", e?.message || String(e));
     res.setHeader("Cache-Control", "no-store");
     if (_anslayerLatestCache?.length) {
       res.json({ items: _anslayerLatestCache, stale: true });
       return;
     }
-    res.status(503).json({ items: [], error: "AnimeSlayer latest feed unavailable" });
+    res.status(503).json({ items: [], error: "Latest episodes feed unavailable" });
   }
 });
 

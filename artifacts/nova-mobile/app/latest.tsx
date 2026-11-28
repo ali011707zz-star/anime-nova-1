@@ -125,7 +125,7 @@ export default function LatestEpisodesScreen() {
             setItems(
               parsed
                 .map((item) => normalizeLatestEpisodeItem(item))
-                .filter((item) => item.source === "anslayer" || Boolean(item.dubbedKind)),
+                .filter((item) => item.source === "anslayer" || item.source === "animerift" || Boolean(item.dubbedKind)),
             );
           }
         }
