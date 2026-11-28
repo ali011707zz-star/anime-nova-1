@@ -6,6 +6,7 @@ import {
   resolveDoubleTapSide,
   resolveTvBackAction,
   isTvProgressBarFocused,
+  resolveTvRingSeekDirection,
   resolveTvRootBackExit,
 } from "./playerUxLogic.mjs";
 
@@ -72,6 +73,46 @@ test("isTvProgressBarFocused detects progress bar via JS focus, native tag, or i
     }),
     false,
   );
+});
+
+test("isTvProgressBarFocused recovers when native tag is stale from previous screen and no player button is focused", () => {
+  assert.equal(
+    isTvProgressBarFocused({
+      progressFocused: false,
+      progressTag: 840,
+      lastNativeFocusTag: 512, // stale tag from picker screen (not in otherControlTags)
+      otherControlTags: [801, 802, 803],
+      allowProgressPreferred: true,
+      controlsShownAt: 2000,
+      lastFocusedOtherAt: 1500,
+    }),
+    true,
+  );
+  assert.equal(
+    isTvProgressBarFocused({
+      progressFocused: false,
+      progressTag: 840,
+      lastNativeFocusTag: 802, // actual player button focused
+      otherControlTags: [801, 802, 803],
+      allowProgressPreferred: true,
+      controlsShownAt: 2000,
+      lastFocusedOtherAt: 1500,
+    }),
+    false,
+  );
+});
+
+test("resolveTvRingSeekDirection supports infinite wrap-around seeking in both directions with zero entry seek", () => {
+  assert.equal(resolveTvRingSeekDirection(null, 1, 3), 0);
+  assert.equal(resolveTvRingSeekDirection(1, 1, 3), 0);
+  // Forward ring: 0 -> 1 -> 2 -> 0
+  assert.equal(resolveTvRingSeekDirection(0, 1, 3), 1);
+  assert.equal(resolveTvRingSeekDirection(1, 2, 3), 1);
+  assert.equal(resolveTvRingSeekDirection(2, 0, 3), 1);
+  // Rewind ring: 0 -> 2 -> 1 -> 0
+  assert.equal(resolveTvRingSeekDirection(0, 2, 3), -1);
+  assert.equal(resolveTvRingSeekDirection(2, 1, 3), -1);
+  assert.equal(resolveTvRingSeekDirection(1, 0, 3), -1);
 });
 
 test("resolveTvRootBackExit requires double Back within window on main TV home screen", () => {

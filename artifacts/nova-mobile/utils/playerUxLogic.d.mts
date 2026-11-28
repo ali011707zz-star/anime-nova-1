@@ -51,6 +51,12 @@ export declare function isTvProgressBarFocused(state: {
   controlsShownAt?: number;
 }): boolean;
 
+export declare function resolveTvRingSeekDirection(
+  prevSlot: number | null | undefined,
+  nextSlot: number | null | undefined,
+  ringSize?: number,
+): 1 | -1 | 0;
+
 export declare function resolveTvRootBackExit(state: {
   isAppRoot: boolean;
   now: number;

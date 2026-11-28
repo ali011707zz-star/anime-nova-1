@@ -89,18 +89,43 @@ export function isTvProgressBarFocused(state) {
   const progressTag = typeof s.progressTag === "number" ? s.progressTag : null;
   const nativeTag = typeof s.lastNativeFocusTag === "number" ? s.lastNativeFocusTag : null;
   const otherTags = Array.isArray(s.otherControlTags) ? s.otherControlTags : [];
-  if (progressTag !== null && nativeTag !== null) {
-    if (nativeTag === progressTag) return true;
-    if (otherTags.includes(nativeTag)) return false;
+  if (nativeTag !== null && otherTags.includes(nativeTag)) {
+    return false;
+  }
+  if (progressTag !== null && nativeTag !== null && nativeTag === progressTag) {
+    return true;
   }
   if (
     s.allowProgressPreferred &&
-    nativeTag === null &&
     (!s.lastFocusedOtherAt || s.lastFocusedOtherAt < (s.controlsShownAt || 0))
   ) {
     return true;
   }
   return false;
+}
+
+/**
+ * Resolve seek direction (+1 forward, -1 rewind, 0 no seek) from a focus
+ * transition inside a wrap-around TV progress ring (default 3 stacked layers:
+ * 0 -> 1 -> 2 -> 0 = right/+1, 0 -> 2 -> 1 -> 0 = left/-1).
+ * Entering from outside the ring (prevSlot === null) always returns 0.
+ */
+export function resolveTvRingSeekDirection(prevSlot, nextSlot, ringSize = 3) {
+  if (
+    typeof prevSlot !== "number" ||
+    typeof nextSlot !== "number" ||
+    !Number.isInteger(prevSlot) ||
+    !Number.isInteger(nextSlot) ||
+    prevSlot === nextSlot ||
+    ringSize < 3
+  ) {
+    return 0;
+  }
+  const forwardDelta = (nextSlot - prevSlot + ringSize) % ringSize;
+  if (forwardDelta === 1) return 1;
+  const backwardDelta = (prevSlot - nextSlot + ringSize) % ringSize;
+  if (backwardDelta === 1) return -1;
+  return 0;
 }
 
 /**
