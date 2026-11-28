@@ -11,6 +11,21 @@ import {
   getTelegramMangaChapterPages,
   getTelegramMangaLatestUpdates,
 } from "../lib/telegramStorage.js";
+import {
+  fetchTeamXCatalog,
+  fetchTeamXDetail,
+  fetchTeamXChapterPages,
+  fetchTeamXLatestUpdates,
+  fetchMangaTukCatalog,
+  fetchMangaTukDetail,
+  fetchMangaTukChapterPages,
+  fetchMangaTukLatestUpdates,
+} from "../lib/mangaExtraSources.js";
+import {
+  isSafeProxyImageUrl,
+  mergeAndDedupeMangaCatalog,
+  mergeAndDedupeMangaLatest,
+} from "../lib/mangaExtraSourcesLogic.mjs";
 
 const router = Router();
 
@@ -1682,6 +1697,9 @@ async function handleMangaImageProxy(req: any, res: any) {
       return res.status(400).send("Invalid image URL");
     }
     const normalizedUrl = normalizeAwMangaImageUrl(rawUrl);
+    if (!isSafeProxyImageUrl(normalizedUrl)) {
+      return res.status(400).send("Blocked image URL");
+    }
     const parsedUrl = new URL(normalizedUrl);
     const host = parsedUrl.hostname.toLowerCase();
 
@@ -1730,6 +1748,9 @@ async function handleMangaImageProxy(req: any, res: any) {
     } else if (host.includes("olympustaff")) {
       addAttempt(normalizedUrl, "https://olympustaff.com/");
       addAttempt(normalizedUrl, "");
+    } else if (host.includes("mangatuk")) {
+      addAttempt(normalizedUrl, "https://mangatuk.com/");
+      addAttempt(normalizedUrl, "");
     } else {
       addAttempt(normalizedUrl, `${parsedUrl.origin}/`);
       addAttempt(normalizedUrl, "https://mangalik.net/");
@@ -1768,8 +1789,8 @@ router.get("/manga/img-proxy", handleMangaImageProxy);
 
 /**
  * GET /api/manga/catalog
- * Manga comes from Anime Witcher (Algolia + Firestore)
- * Manhwa comes from Azorafly (https://azorafly.com/)
+ * Manga merges Anime Witcher + Team X (olympustaff.com) + MangaTuk (api.mangatuk.com)
+ * Manhwa merges Azorafly + Team X (olympustaff.com) + MangaTuk (api.mangatuk.com)
  */
 router.get("/manga/catalog", async (req, res) => {
   try {
@@ -1782,14 +1803,49 @@ router.get("/manga/catalog", async (req, res) => {
     const genre = req.query.genre ? String(req.query.genre).trim() : undefined;
 
     const tgItems = page === 1 ? await getTelegramMangaCatalogItems(source, search) : [];
-    if (source === "manhwa") {
-      const data = await fetchAzoraflyCatalog({ page, status, search });
-      const merged = tgItems.length > 0 ? [...tgItems, ...(data.items || [])] : (data.items || []);
-      return res.json({ ...data, items: merged, media: merged, results: merged });
-    }
-    const data = await fetchMangaDarCatalog({ page, status, search, sort, genre });
-    const merged = tgItems.length > 0 ? [...tgItems, ...(data.items || [])] : (data.items || []);
-    return res.json({ ...data, items: merged, media: merged, results: merged });
+    const primaryPromise =
+      source === "manhwa"
+        ? fetchAzoraflyCatalog({ page, status, search })
+        : fetchMangaDarCatalog({ page, status, search, sort, genre });
+
+    // Skip extra sources only when an AW-specific genre filter is active on manga tab
+    const includeExtra = !(source === "manga" && genre);
+    const [primaryRes, txRes, mtRes] = await Promise.allSettled([
+      primaryPromise,
+      includeExtra
+        ? fetchTeamXCatalog({ source, page, status, search }, translateTitlesBatchToArabic)
+        : Promise.resolve({ items: [], hasNextPage: false }),
+      includeExtra
+        ? fetchMangaTukCatalog({ source, page, status, search }, translateTitlesBatchToArabic)
+        : Promise.resolve({ items: [], hasNextPage: false }),
+    ]);
+
+    const primaryData: any =
+      primaryRes.status === "fulfilled"
+        ? primaryRes.value
+        : { source, page, totalCount: 0, hasNextPage: false, items: [] };
+    const txData = txRes.status === "fulfilled" ? txRes.value : { items: [], hasNextPage: false };
+    const mtData = mtRes.status === "fulfilled" ? mtRes.value : { items: [], hasNextPage: false };
+
+    const combinedCatalog = mergeAndDedupeMangaCatalog(
+      [
+        Array.isArray(primaryData.items) ? primaryData.items : [],
+        Array.isArray(txData.items) ? txData.items : [],
+        Array.isArray(mtData.items) ? mtData.items : [],
+      ],
+      60,
+    );
+    const merged = tgItems.length > 0 ? [...tgItems, ...combinedCatalog] : combinedCatalog;
+    const hasNextPage = Boolean(primaryData.hasNextPage || txData.hasNextPage || mtData.hasNextPage);
+    return res.json({
+      ...primaryData,
+      source,
+      page,
+      hasNextPage,
+      items: merged,
+      media: merged,
+      results: merged,
+    });
   } catch (error: any) {
     logger.error({ err: error.message }, "[manga] Failed to fetch catalog");
     return res.status(500).json({ error: "Failed to fetch manga/manhwa catalog", detail: error.message });
@@ -1812,6 +1868,20 @@ async function handleMangaDetail(req: any, res: any) {
       if (!tgDetail) return res.status(404).json({ error: "Manga/Manhwa not found" });
       return res.json(tgDetail);
     }
+    if (rawId.startsWith("tx--")) {
+      const detail = await fetchTeamXDetail(rawId, {
+        translateTitles: translateTitlesBatchToArabic,
+        resolveExtras: resolveMangaExtras,
+      });
+      return res.json({ ...detail, chaptersList: detail.chapters });
+    }
+    if (rawId.startsWith("mt--")) {
+      const detail = await fetchMangaTukDetail(rawId, {
+        translateTitles: translateTitlesBatchToArabic,
+        resolveExtras: resolveMangaExtras,
+      });
+      return res.json({ ...detail, chaptersList: detail.chapters });
+    }
     if (rawId.startsWith("az--") || rawSource === "manhwa" || rawSource === "azorafly") {
       const detail = await fetchAzoraflyDetail(rawId);
       return res.json({ ...detail, chaptersList: detail.chapters });
@@ -1825,6 +1895,7 @@ async function handleMangaDetail(req: any, res: any) {
 }
 
 router.get("/manga/detail", handleMangaDetail);
+router.get("/manga/details", handleMangaDetail);
 router.get("/manga/info", handleMangaDetail);
 
 /**
@@ -1840,9 +1911,13 @@ router.get("/manga/chapters", async (req, res) => {
     const detail =
       rawId.startsWith("tg-mg-") || rawId.startsWith("tg-mw-")
         ? await getTelegramMangaDetail(rawId)
-        : rawId.startsWith("az--") || rawSource === "manhwa"
-          ? await fetchAzoraflyDetail(rawId)
-          : await fetchMangaDarDetail(rawId);
+        : rawId.startsWith("tx--")
+          ? await fetchTeamXDetail(rawId, { translateTitles: translateTitlesBatchToArabic })
+          : rawId.startsWith("mt--")
+            ? await fetchMangaTukDetail(rawId, { translateTitles: translateTitlesBatchToArabic })
+            : rawId.startsWith("az--") || rawSource === "manhwa"
+              ? await fetchAzoraflyDetail(rawId)
+              : await fetchMangaDarDetail(rawId);
     if (!detail) return res.status(404).json({ error: "Not found", chapters: [] });
     return res.json({
       id: detail.id,
@@ -1864,8 +1939,17 @@ router.get("/manga/chapters", async (req, res) => {
  */
 async function handleMangaChapterPages(req: any, res: any) {
   try {
-    const rawId = String(req.query.id || req.query.mangaId || req.query.slug || "").trim();
-    const chapter = String(req.query.chapter || req.query.chapterId || "").trim();
+    const hasWebSeparateMangaId = Boolean(req.query.mangaId) && !req.query.chapter;
+    const rawId = String(
+      hasWebSeparateMangaId
+        ? req.query.mangaId
+        : (req.query.id || req.query.mangaId || req.query.slug || ""),
+    ).trim();
+    const chapter = String(
+      hasWebSeparateMangaId
+        ? (req.query.id || req.query.chapterId || "")
+        : (req.query.chapter || req.query.chapterId || ""),
+    ).trim();
     const rawSource = String(req.query.source || "").toLowerCase();
     if (!rawId || !chapter) {
       return res.status(400).json({ error: "Missing id or chapter query parameter" });
@@ -1874,6 +1958,14 @@ async function handleMangaChapterPages(req: any, res: any) {
       const tgPages = await getTelegramMangaChapterPages(rawId, chapter);
       if (!tgPages) return res.status(404).json({ error: "Chapter not found" });
       return res.json(tgPages);
+    }
+    if (rawId.startsWith("tx--")) {
+      const data = await fetchTeamXChapterPages(rawId, chapter);
+      return res.json(data);
+    }
+    if (rawId.startsWith("mt--")) {
+      const data = await fetchMangaTukChapterPages(rawId, chapter);
+      return res.json(data);
     }
     if (rawId.startsWith("az--") || rawSource === "manhwa" || rawSource === "azorafly") {
       const data = await fetchAzoraflyChapterPages(rawId, chapter);
@@ -2067,33 +2159,17 @@ async function fetchAzLatestManhwaItems(): Promise<MangaLatestUpdateItem[]> {
 }
 
 async function buildMangaLatestFeed(): Promise<MangaLatestUpdateItem[]> {
-  const [manhwaItems, mangaItems] = await Promise.all([
+  const [azItems, txItems, mtItems, awItems] = await Promise.all([
     fetchAzLatestManhwaItems(),
+    fetchTeamXLatestUpdates(translateTitlesBatchToArabic),
+    fetchMangaTukLatestUpdates(translateTitlesBatchToArabic),
     fetchAwLatestMangaDocs(),
   ]);
-  const sortByDate = (arr: MangaLatestUpdateItem[]) =>
-    [...arr].sort((a, b) => {
-      const ta = a.updatedAt ? Date.parse(a.updatedAt) : 0;
-      const tb = b.updatedAt ? Date.parse(b.updatedAt) : 0;
-      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
-    });
-  const sortedManga = sortByDate(mangaItems);
-  const sortedManhwa = sortByDate(manhwaItems);
-  // Interleave manga & manhwa so both sections are immediately visible in the home rail
-  const combined: MangaLatestUpdateItem[] = [];
-  const maxLen = Math.max(sortedManga.length, sortedManhwa.length);
-  for (let i = 0; i < maxLen; i++) {
-    if (i < sortedManga.length) combined.push(sortedManga[i]);
-    if (i < sortedManhwa.length) combined.push(sortedManhwa[i]);
-  }
-  const seen = new Set<string>();
-  const deduped: MangaLatestUpdateItem[] = [];
-  for (const item of combined) {
-    if (!item.id || seen.has(item.id)) continue;
-    seen.add(item.id);
-    deduped.push(item);
-  }
-  return deduped.slice(0, 30);
+  // Interleave Azorafly, Team X, MangaTuk, and AnimeWitcher newest updates with cross-source dedup
+  return mergeAndDedupeMangaLatest<MangaLatestUpdateItem>(
+    [azItems, txItems, mtItems, awItems],
+    40,
+  );
 }
 
 router.get("/manga/latest-updates", async (req, res) => {

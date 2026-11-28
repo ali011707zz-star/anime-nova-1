@@ -1179,8 +1179,9 @@ function buildDubbedMarkup(): TelegramInlineMarkup {
 }
 
 function buildMangaCaption(item: any, story: string): string {
-  const isManhwa = item?.source === "manhwa" || item?.typeLabel === "مانهوا";
-  const typeBadge = isManhwa ? "🇰🇷 مانهوا ملونة" : "🇯🇵 مانجا مترجمة";
+  const isManhua = item?.typeLabel === "مانها";
+  const isManhwa = item?.source === "manhwa" || item?.typeLabel === "مانهوا" || isManhua;
+  const typeBadge = isManhua ? "🇨🇳 مانها ملونة" : isManhwa ? "🇰🇷 مانهوا ملونة" : "🇯🇵 مانجا مترجمة";
   const titleAr = String(item?.arabicTitle || item?.title || "عمل جديد").trim();
   const titleEn = String(item?.englishTitle || "").trim();
   const chNum = Number(item?.latestChapter || 0);
@@ -1280,7 +1281,8 @@ async function pollDubbedLatest(): Promise<void> {
       if (await hasAnyNotifKeys(keys)) continue;
 
       // أرسل فقط لأحدث العناصر في المقدمة، وبذر البقية بصمت
-      if (idx >= 12) {
+      // Scan top 24 interleaved latest updates across all 4 sources (AW, Azorafly, Team X, MangaTuk), capped at 5 sends per cycle
+      if (idx >= 24) {
         await markNotifKeys(keys);
         continue;
       }
