@@ -5,8 +5,8 @@
  */
 
 export const EGYWATCH_BASES = [
-  "https://gateway.egywatch.live/egywatchapp/public/api/",
   "https://rn62mwg.com/egywatchapp/public/api/",
+  "https://gateway.egywatch.live/egywatchapp/public/api/",
 ];
 
 export const EGYWATCH_API_CODE = "p2lbgWkFrykA4QyUmpHihzmc5BNzIABq";
@@ -264,7 +264,7 @@ export function classifyEgyWatchServer(video) {
       code: "EG",
       site: "egywatch_eg",
       label: "السيرفر EG",
-      priority: 2,
+      priority: 1,
       mode: isDirectMedia ? "direct" : "embed",
       uaBound: true,
       link,
@@ -284,11 +284,12 @@ export function classifyEgyWatchServer(video) {
     host.includes("mp4plus.")
   ) {
     const isUaBound = host.includes("egybestvid");
+    const isFastEb = host.includes("egybestvid") || host.includes("1vid.") || host.includes("mp4plus.");
     return {
       code: "EB",
       site: "egywatch_eb",
       label: "السيرفر EB",
-      priority: host.includes("1vid.") || host.includes("mp4plus.") ? 2 : 3,
+      priority: isFastEb ? 2 : 4,
       mode: isDirectMedia ? "direct" : "embed",
       uaBound: isUaBound,
       link,
@@ -325,11 +326,16 @@ export function classifyEgyWatchServer(video) {
     host.includes("hanerix.") ||
     host.includes("pluss24.")
   ) {
+    const isFastVs =
+      host.includes("vidspeed.") ||
+      host.includes("vidoba.") ||
+      host.includes("anafast.") ||
+      host.includes("arabveturk.");
     return {
       code: "VS",
       site: "egywatch_vs",
       label: "السيرفر VS",
-      priority: 5,
+      priority: isFastVs ? 3 : 5,
       mode: isDirectMedia ? "direct" : "embed",
       uaBound: true,
       link,
@@ -601,4 +607,65 @@ export function isAsianSeriesSummary(item) {
   const text = `${item.titleAr || item.title_ar || ""} ${item.titleEn || item.title_en || ""}`;
   if (/[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(text)) return true;
   return false;
+}
+
+/**
+ * Always use a single consistent Chrome UA across embed fetch, stream verification,
+ * and playback. EgyWatch JSON often sets Chrome/141 in video.useragent while players
+ * send Chrome/124 — that UA mismatch caused HTTP 403 rejections on StreamRuby, Vidoba,
+ * VidSpeed, and EgyBestVid!
+ */
+export function buildConsistentEgyWatchHeaders() {
+  return { "User-Agent": EGYWATCH_BROWSER_UA };
+}
+
+/**
+ * Classify, filter, deduplicate, and priority-sort raw EgyWatch video entries.
+ */
+export function selectEgyWatchServers(rawVideos, options = {}) {
+  const {
+    uaBoundOnly = false,
+    includeUaBound = true,
+    maxPerCode = 2,
+    maxTotal = 7,
+  } = options || {};
+  if (!Array.isArray(rawVideos) || rawVideos.length === 0) return [];
+  const classified = [];
+  const perCode = new Map();
+  const seenLinks = new Set();
+  for (const v of rawVideos) {
+    const c = classifyEgyWatchServer(v);
+    if (!c || seenLinks.has(c.link)) continue;
+    if (uaBoundOnly && !c.uaBound) continue;
+    if (!includeUaBound && c.uaBound) continue;
+    seenLinks.add(c.link);
+    const cnt = perCode.get(c.code) || 0;
+    if (cnt >= maxPerCode) continue;
+    perCode.set(c.code, cnt + 1);
+    classified.push(c);
+  }
+  classified.sort((a, b) => a.priority - b.priority);
+  return classified.slice(0, maxTotal);
+}
+
+/**
+ * Resolve the true TMDB numeric ID even when a movie/series is not in film_vault_titles
+ * (real TMDB IDs are positive integers below 100_000_000).
+ */
+export function resolveEffectiveRealTmdbId(
+  rawTmdbId,
+  decodedRealTmdbId,
+  vaultTmdbId,
+  verifiedRealTmdbId,
+  isExternal = false,
+) {
+  const vaultNum = Number(vaultTmdbId || 0) || 0;
+  if (vaultNum > 0) return vaultNum;
+  const decodedNum = Number(decodedRealTmdbId || 0) || 0;
+  if (decodedNum > 0) return decodedNum;
+  const verifiedNum = Number(verifiedRealTmdbId || 0) || 0;
+  if (verifiedNum > 0) return verifiedNum;
+  const rawNum = Number(rawTmdbId || 0) || 0;
+  if (!isExternal && rawNum > 0 && rawNum < 100_000_000) return rawNum;
+  return null;
 }

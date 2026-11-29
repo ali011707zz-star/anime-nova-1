@@ -68,3 +68,21 @@ export function normalizeQualityLabel(rawQuality?: string, url?: string): string
 export function isJapaneseAnimeRaw(raw: any): boolean;
 export function isUnreleasedDate(dateStr?: string, todayIso?: string): boolean;
 export function isAsianSeriesSummary(item: any): boolean;
+
+export function buildConsistentEgyWatchHeaders(): Record<string, string>;
+export function selectEgyWatchServers(
+  rawVideos: any[],
+  options?: {
+    uaBoundOnly?: boolean;
+    includeUaBound?: boolean;
+    maxPerCode?: number;
+    maxTotal?: number;
+  },
+): ClassifiedEgyWatchServer[];
+export function resolveEffectiveRealTmdbId(
+  rawTmdbId?: number | null,
+  decodedRealTmdbId?: number | null,
+  vaultTmdbId?: number | null,
+  verifiedRealTmdbId?: number | null,
+  isExternal?: boolean,
+): number | null;

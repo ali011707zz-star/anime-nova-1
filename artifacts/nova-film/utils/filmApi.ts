@@ -1,7 +1,7 @@
 import { resolveVixSrcClient } from "./vixsrcClient";
 import { resolveEgyWatchOnPhone } from "./egyWatchClient";
 import { extractDirectStreamOnPhone, type ClientExtractDescriptor } from "./directClientExtractor";
-import { Image } from "react-native";
+import { Image, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl } from "./baseUrl";
 import { secureFetch, secureStreamFetch } from "./secureApi";
@@ -471,6 +471,7 @@ export async function streamFilmSources(params: {
         preferDubbed: Boolean(metaPreferDubbed || params.preferDubbed || effEwType === "anime"),
         egyWatchId: effEwId || null,
         egyWatchType: effEwType,
+        forceRefresh: Boolean(params.forceRefresh),
         signal: params.signal,
         onSource: (srv) => {
           if (!params.signal?.aborted) emitUnique(srv);
@@ -506,6 +507,7 @@ export async function streamFilmSources(params: {
     titleAr: params.titleAr || params.title,
     clientExtract: "1",
     skipServerEw: "1",
+    ...(Platform.OS === "android" ? { ewDirectAll: "1" } : {}),
     ...(params.egyWatchId ? { ewId: String(params.egyWatchId) } : {}),
     ...(params.egyWatchType ? { ewType: params.egyWatchType } : {}),
     ...(params.preferDubbed ? { preferDubbed: "1" } : {}),
@@ -624,6 +626,40 @@ export async function streamFilmSources(params: {
   if (vixPromise) {
     await vixPromise;
   }
+
+  // Safety fallback: if Android direct extraction + SSE returned 0 servers (e.g. local ISP blocked
+  // EgyWatch/XFileSharing domains on the phone), silently retry via VPS proxy once.
+  if (Platform.OS === "android" && collected.length === 0 && !params.signal?.aborted) {
+    try {
+      const fbQs = new URLSearchParams(qs);
+      fbQs.delete("ewDirectAll");
+      fbQs.set("skipServerEw", "0");
+      const fbRes = await secureStreamFetch(`${base}/api/film/sources-stream?${fbQs.toString()}`, {
+        signal: params.signal,
+      });
+      if (fbRes.ok) {
+        const fbState = { currentEvent: "" };
+        if (fbRes.body && typeof fbRes.body.getReader === "function") {
+          const reader = fbRes.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            buffer = processLineBatch(buffer, fbState);
+          }
+          if (buffer.trim()) processLineBatch(`${buffer}\n\n`, fbState);
+        } else {
+          const fullText = await fbRes.text();
+          processLineBatch(`${fullText}\n\n`, fbState);
+        }
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
   const cacheable = collected.filter((item) => !item.clientSideOnly);
   if (cacheable.length > 0) {
     AsyncStorage.setItem(
