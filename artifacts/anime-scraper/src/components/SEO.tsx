@@ -1,13 +1,14 @@
 import { Helmet } from "react-helmet-async";
 
 const SITE_URL = "https://animenovaa.duckdns.org";
-const SITE_NAME = "Anime NOVA";
+const SITE_NAME = "Anime Nova";
 const DEFAULT_IMAGE = `${SITE_URL}/opengraph.jpg`;
 
 interface SEOProps {
   title: string;
   description?: string;
   image?: string;
+  imageAlt?: string;
   path?: string;
   type?: "website" | "video.other" | "video.episode";
   noIndex?: boolean;
@@ -17,20 +18,24 @@ export default function SEO({
   title,
   description,
   image,
+  imageAlt,
   path,
   type = "website",
   noIndex = false,
 }: SEOProps) {
   const fullTitle =
-    title.includes("نوفا") || title.includes(SITE_NAME)
+    title.includes("نوفا") || /animes*nova/i.test(title)
       ? title
-      : `${title} | أنمي نوفا - ${SITE_NAME}`;
+      : `${title} | انمي نوفا - ${SITE_NAME}`;
+
   const desc =
     description ||
-    "موقع وتطبيق أنمي نوفا (Anime NOVA) لمشاهدة وتحميل الأنمي المترجم والمدبلج وقراءة المانجا ومسلسلات سبيستون مجاناً بجودة FHD بدون إعلانات.";
+    "الموقع الرسمي لمنصة انمي نوفا (Anime Nova) لمشاهدة الأنمي المترجم والمدبلج والمانجا وسبيستون وتحميل التطبيق الرسمي للأندرويد مجاناً.";
+
   const cleanPath = !path || path === "/" ? "/" : path.replace(/\/+$/, "");
   const url = cleanPath === "/" ? `${SITE_URL}/` : `${SITE_URL}${cleanPath}`;
   const img = image || DEFAULT_IMAGE;
+  const imgAlt = imageAlt || fullTitle;
   const robots = noIndex
     ? "noindex, follow"
     : "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1";
@@ -41,14 +46,18 @@ export default function SEO({
       <meta name="description" content={desc} />
       <meta name="robots" content={robots} />
       <link rel="canonical" href={url} />
+      {!noIndex && <link rel="alternate" hrefLang="ar" href={url} />}
+      {!noIndex && <link rel="alternate" hrefLang="x-default" href={url} />}
       <meta property="og:title" content={fullTitle} />
       <meta property="og:description" content={desc} />
       <meta property="og:url" content={url} />
       <meta property="og:image" content={img} />
+      <meta property="og:image:alt" content={imgAlt} />
       <meta property="og:type" content={type} />
       <meta name="twitter:title" content={fullTitle} />
       <meta name="twitter:description" content={desc} />
       <meta name="twitter:image" content={img} />
+      <meta name="twitter:image:alt" content={imgAlt} />
     </Helmet>
   );
 }

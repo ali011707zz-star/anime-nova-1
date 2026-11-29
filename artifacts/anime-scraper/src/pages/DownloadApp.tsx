@@ -279,14 +279,6 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
     }
   };
 
-  const goToWebApp = () => {
-    if (onBack) {
-      onBack();
-    } else {
-      window.location.href = "/";
-    }
-  };
-
   return (
     <div
       dir="rtl"
@@ -295,8 +287,9 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
       }`}
     >
       <SEO
-        title="تحميل تطبيق أنمي نوفا APK v1.0.10 للأندرويد والتلفاز | Anime NOVA"
-        description="حمّل تطبيق أنمي نوفا الرسمي (Anime NOVA APK v1.0.10) مجاناً للأندرويد وشاشات Android TV (كود Downloader: 2576388) لمشاهدة الأنمي، الدونغهوا، +193 أنمي مدبلج، كرتون مدبلج 2، والمانجا والمانهوا ببث مباشر وتنزيل أوفلاين بدون إعلانات."
+        title="تحميل تطبيق انمي نوفا الرسمي | Anime Nova APK للأندرويد"
+        description="حمّل تطبيق انمي نوفا الرسمي (Anime Nova APK v1.0.10) للأندرويد وAndroid TV بكود Downloader 2576388 لمشاهدة الأنمي والمانجا وسبيستون مجاناً."
+        imageAlt="تحميل تطبيق انمي نوفا Anime Nova APK الرسمي للأندرويد و Android TV"
         path="/app"
       />
       {/* ── Standalone Top Bar (Independent from Web App) ── */}
@@ -309,9 +302,15 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           {/* Zone 1: Brand Wordmark matching the real app header */}
-          <button
-            type="button"
-            onClick={goToWebApp}
+          <a
+            href="/"
+            onClick={(e) => {
+              if (onBack) {
+                e.preventDefault();
+                onBack();
+              }
+            }}
+            aria-label="موقع انمي نوفا Anime Nova الرسمي"
             className="flex items-center gap-2 shrink-0 select-none"
             dir="ltr"
           >
@@ -319,7 +318,7 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
             <span className="text-lg sm:text-xl font-black tracking-wide">
               ANIME <span className="text-[#06b6d4]">NOVA</span>
             </span>
-          </button>
+          </a>
 
           {/* Zone 2: Clean Single-Line Anchor Links */}
           <nav className="hidden md:flex items-center gap-7 text-xs sm:text-sm font-bold">
@@ -390,9 +389,14 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={goToWebApp}
+            <a
+              href="/"
+              onClick={(e) => {
+                if (onBack) {
+                  e.preventDefault();
+                  onBack();
+                }
+              }}
               className={`h-10 px-3.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition-all active:scale-95 whitespace-nowrap shrink-0 ${
                 lightMode
                   ? "bg-slate-900 text-white border-slate-900 hover:bg-slate-800"
@@ -401,7 +405,7 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
             >
               <Globe className="w-3.5 h-3.5" />
               <span>تصفح الموقع</span>
-            </button>
+            </a>
           </div>
         </div>
       </header>
@@ -429,9 +433,9 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
             </div>
 
             <h1 className="text-[32px] sm:text-[46px] lg:text-[50px] font-black leading-[1.18] tracking-tight">
-              تطبيق انمي نوفا الرسمي — الأنمي والدونغهوا والمدبلج والمانجا في{" "}
+              تحميل تطبيق انمي نوفا الرسمي — الأنمي والمانجا وسبيستون في{" "}
               <span className="text-transparent bg-clip-text bg-gradient-to-l from-[#06b6d4] via-[#0284c7] to-[#7c3aed]">
-                أنمي نوفا
+                Anime Nova
               </span>
             </h1>
 
@@ -1086,6 +1090,54 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
         </div>
       </section>
 
+      {/* ── OFFICIAL FAQ SECTION (Matches FAQPage JSON-LD for Google Rich Snippets) ── */}
+      <section id="faq" aria-label="الأسئلة الشائعة حول تطبيق انمي نوفا" className="py-12 px-4 sm:px-6">
+        <div className="max-w-5xl mx-auto">
+          <div className="text-center mb-8">
+            <h2 className="text-2xl sm:text-3xl font-black">
+              الأسئلة الشائعة حول تطبيق انمي نوفا (Anime Nova)
+            </h2>
+            <p className={`mt-2 text-xs sm:text-sm font-semibold ${lightMode ? "text-slate-600" : "text-slate-400"}`}>
+              إجابات سريعة حول تحميل وتثبيت تطبيق انمي نوفا الرسمي على الأندرويد وشاشات التلفاز الذكية
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              {
+                q: "ما هو موقع وتطبيق انمي نوفا (Anime Nova) الرسمي؟",
+                a: "انمي نوفا (أنمي نوفا - Anime Nova) هو الموقع والتطبيق العربي الرسمي لمشاهدة وتحميل الأنمي المترجم والمدبلج والدونغهوا، وقراءة المانجا والمانهوا، ومسلسلات سبيستون والكرتون بجودة FHD مجاناً وبدون إعلانات.",
+              },
+              {
+                q: "كيف أحمّل تطبيق انمي نوفا APK للأندرويد؟",
+                a: `يمكنك تحميل تطبيق انمي نوفا الرسمي (Anime Nova APK v${APP_VERSION}) مباشرة من هذه الصفحة الرسمية بالضغط على زر تحميل نسخة الهاتف وتثبيت ملف Anime-Nova.apk مجاناً.`,
+              },
+              {
+                q: "ما هو كود Downloader لتثبيت تطبيق انمي نوفا على التلفاز الذكي؟",
+                a: "لتثبيت تطبيق انمي نوفا (Anime Nova) على شاشات Android TV و Google TV و Fire TV، افتح تطبيق Downloader وأدخل الكود الرقمي 2576388 أو افتح الرابط المختصر aftv.news/2576388.",
+              },
+              {
+                q: "هل تطبيق انمي نوفا (Anime Nova) مجاني وبدون إعلانات؟",
+                a: "نعم، تطبيق وموقع انمي نوفا مجاني بالكامل ويوفر بثاً مباشراً سريعاً وتحميلاً أوفلاين لجميع الأقسام وسيرفرات HLS بدون إعلانات منبثقة مزعجة.",
+              },
+            ].map((item) => (
+              <article
+                key={item.q}
+                className={`rounded-2xl p-5 border text-right transition-colors ${
+                  lightMode
+                    ? "bg-white border-slate-200/90 shadow-sm"
+                    : "bg-[#111622] border-white/10"
+                }`}
+              >
+                <h3 className="text-sm sm:text-base font-black mb-2">{item.q}</h3>
+                <p className={`text-xs sm:text-sm leading-relaxed font-semibold ${lightMode ? "text-slate-600" : "text-slate-300"}`}>
+                  {item.a}
+                </p>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* ── QUIET STANDALONE FOOTER ── */}
       <footer
         className={`mt-10 py-10 px-4 border-t text-center text-xs font-bold ${
@@ -1118,9 +1170,27 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
             >
               قناة تيليجرام الرسمية
             </a>
-            <button type="button" onClick={goToWebApp} className="hover:text-[#06b6d4] transition-colors">
-              الدخول لموقع الويب
-            </button>
+            <a
+              href="/"
+              onClick={(e) => {
+                if (onBack) {
+                  e.preventDefault();
+                  onBack();
+                }
+              }}
+              className="hover:text-[#06b6d4] transition-colors"
+            >
+              موقع انمي نوفا الرسمي
+            </a>
+            <a href="/browse" className="hover:text-[#06b6d4] transition-colors">
+              الأنمي المترجم
+            </a>
+            <a href="/manga" className="hover:text-[#06b6d4] transition-colors">
+              المانجا والمانهوا
+            </a>
+            <a href="/spacetoon" className="hover:text-[#06b6d4] transition-colors">
+              سبيستون والمدبلج
+            </a>
           </div>
         </div>
       </footer>

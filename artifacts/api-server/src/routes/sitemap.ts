@@ -1,8 +1,9 @@
 import { Router } from "express";
 import curatedTitlesRaw from "../data/anime-titles-ar.json";
+import { INDEXNOW_KEY, SITE_BASE, buildIndexNowPayload } from "../lib/seoLogic.mjs";
 
 const router = Router();
-const BASE = "https://animenovaa.duckdns.org";
+const BASE = SITE_BASE;
 
 let _cached: string | null = null;
 let _cachedAt = 0;
@@ -17,13 +18,33 @@ function escXml(s: string): string {
     .replace(/'/g, "&apos;");
 }
 
-function url(loc: string, priority = "0.7", changefreq = "weekly", lastmod?: string): string {
+interface SitemapImage {
+  loc: string;
+  title: string;
+}
+
+function url(
+  loc: string,
+  priority = "0.7",
+  changefreq = "weekly",
+  lastmod?: string,
+  images?: SitemapImage[],
+): string {
+  const imageTags = (images || []).map((img) =>
+    [
+      "    <image:image>",
+      `      <image:loc>${escXml(img.loc)}</image:loc>`,
+      `      <image:title>${escXml(img.title)}</image:title>`,
+      "    </image:image>",
+    ].join("\n"),
+  );
   return [
     "  <url>",
     `    <loc>${escXml(loc)}</loc>`,
     lastmod ? `    <lastmod>${lastmod}</lastmod>` : "",
     `    <changefreq>${changefreq}</changefreq>`,
     `    <priority>${priority}</priority>`,
+    ...imageTags,
     "  </url>",
   ].filter(Boolean).join("\n");
 }
@@ -67,10 +88,18 @@ async function fetchDubbedSlugs(): Promise<string[]> {
 
 async function buildSitemap(): Promise<string> {
   const today = new Date().toISOString().split("T")[0];
-
   const staticUrls = [
-    url(`${BASE}/`,           "1.0", "daily",   today),
-    url(`${BASE}/app`,        "1.0", "daily",   today),
+    url(`${BASE}/`,           "1.0", "daily",   today, [
+      { loc: `${BASE}/opengraph.jpg`, title: "انمي نوفا Anime Nova — الموقع الرسمي" },
+      { loc: `${BASE}/icon-512.png`,  title: "شعار تطبيق وموقع انمي نوفا Anime Nova" },
+    ]),
+    url(`${BASE}/app`,        "1.0", "daily",   today, [
+      { loc: `${BASE}/icon-512.png`,                    title: "أيقونة تطبيق انمي نوفا Anime Nova APK" },
+      { loc: `${BASE}/app-screens/screen-home.png`,     title: "واجهة تطبيق انمي نوفا الرئيسية" },
+      { loc: `${BASE}/app-screens/screen-detail.png`,   title: "صفحة تفاصيل ومشاهدة الأنمي في انمي نوفا" },
+      { loc: `${BASE}/app-screens/screen-manga.png`,    title: "قارئ المانجا والمانهوا في تطبيق انمي نوفا" },
+      { loc: `${BASE}/app-screens/screen-spacetoon.png`, title: "قسم سبيستون والمدبلج في تطبيق انمي نوفا" },
+    ]),
     url(`${BASE}/browse`,     "0.9", "daily",   today),
     url(`${BASE}/manga`,      "0.9", "daily",   today),
     url(`${BASE}/dubbed`,     "0.9", "daily",   today),
@@ -85,7 +114,6 @@ async function buildSitemap(): Promise<string> {
   const [p1, p2] = await Promise.all([fetchAnilistTrending(1), fetchAnilistTrending(2)]);
   const seenAnimeIds = new Set<number>();
   const animeUrls: string[] = [];
-
   for (const a of [...p1, ...p2]) {
     if (!a?.id || seenAnimeIds.has(a.id)) continue;
     seenAnimeIds.add(a.id);
@@ -113,6 +141,7 @@ async function buildSitemap(): Promise<string> {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset
   xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+  xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9
     http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd">
@@ -138,6 +167,32 @@ router.get(["/sitemap.xml", "/sitemap-nova.xml"], async (_req, res) => {
     res.status(500).send("sitemap error: " + e.message);
   }
 });
+
+// IndexNow domain ownership verification file (Bing, DuckDuckGo, Yandex, Naver, Seznam)
+router.get(`/${INDEXNOW_KEY}.txt`, (_req, res) => {
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.send(INDEXNOW_KEY);
+});
+
+// Fire-and-forget IndexNow submission once per boot in production (non-blocking)
+let _indexNowPinged = false;
+async function submitIndexNowOnce(): Promise<void> {
+  if (_indexNowPinged || process.env.NODE_ENV === "test") return;
+  _indexNowPinged = true;
+  try {
+    const payload = buildIndexNowPayload(BASE);
+    await fetch("https://api.indexnow.org/indexnow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    // non-fatal background SEO ping
+  }
+}
+setTimeout(() => { void submitIndexNowOnce(); }, 25_000).unref?.();
 
 router.get("/robots.txt", (_req, res) => {
   res.setHeader("Content-Type", "text/plain; charset=utf-8");

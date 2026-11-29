@@ -1,7 +1,7 @@
 {
-  "name": "أنمي نوفا | Anime NOVA",
-  "short_name": "Anime NOVA",
-  "description": "مشاهدة وتحميل الأنمي المترجم والمدبلج وقراءة المانجا والمانهوا ومسلسلات سبيستون مجاناً بجودة FHD.",
+  "name": "انمي نوفا | Anime Nova",
+  "short_name": "Anime Nova",
+  "description": "الموقع الرسمي لمنصة انمي نوفا (Anime Nova) لمشاهدة الأنمي المترجم والمدبلج والمانجا وسبيستون مجاناً بجودة FHD.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#09090b",

@@ -1,4 +1,4 @@
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { Menu, Search, Download } from "lucide-react";
 
 interface HeaderProps {
@@ -45,14 +45,15 @@ export function Header({ onMenuClick }: HeaderProps) {
           <Menu className="w-[21px] h-[21px]" />
         </button>
 
-        {/* App Download Page Quick Button */}
-        <button
-          onClick={() => navigate("/app")}
+        {/* App Download Page Quick Link (crawlable <a> for SEO internal link equity) */}
+        <Link
+          href="/app"
+          aria-label="تحميل تطبيق انمي نوفا APK"
           className="h-[38px] px-3 rounded-[13px] bg-[#FF6B00] text-white text-[11px] font-black font-[Cairo] flex items-center gap-1.5 shrink-0 shadow-sm active:scale-95 transition-transform"
         >
           <Download className="w-3.5 h-3.5" />
           <span>التطبيق</span>
-        </button>
+        </Link>
 
         {/* Right Group: Compact Search Trigger + Brand Logo */}
         <div className="flex items-center gap-2.5 flex-1 justify-end">
@@ -77,8 +78,9 @@ export function Header({ onMenuClick }: HeaderProps) {
             />
           </button>
 
-          <button
-            onClick={() => navigate("/")}
+          <Link
+            href="/"
+            aria-label="انمي نوفا Anime Nova — الصفحة الرئيسية"
             className="flex items-center gap-[5px] shrink-0 active:opacity-80 transition-opacity"
           >
             <span
@@ -97,7 +99,7 @@ export function Header({ onMenuClick }: HeaderProps) {
               className="w-[3px] h-[22px] rounded-full ml-1"
               style={{ backgroundColor: "var(--accent-home, #06b6d4)" }}
             />
-          </button>
+          </Link>
         </div>
       </div>
     </header>

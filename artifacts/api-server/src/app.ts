@@ -23,8 +23,11 @@ import { setupSession, registerEmailAuthRoutes, registerGoogleAuthRoutes, regist
 import sitemapRouter from "./routes/sitemap.js";
 import {
   APP_VERSION,
+  OFFICIAL_FAQ_ITEMS,
+  SEO_DEFAULTS,
   SITE_BASE,
   buildCanonicalUrl,
+  buildHreflangTags,
   buildPageJsonLd,
   classifySpaRoute,
   needsTrailingSlashRedirect,
@@ -396,12 +399,12 @@ export async function createApp(): Promise<Express> {
   app.get("/api/apk-info", (_req, res) => {
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     res.json({
-      version: "1.0.7",
-      versionCode: 8,
+      version: APP_VERSION,
+      versionCode: 11,
       downloaderCode: "2576388",
       downloaderShortUrl: "https://aftv.news/2576388",
-      tvDirectUrl: "https://animenovaa.duckdns.org/nova.apk?v=1.0.7",
-      mobileDirectUrl: "https://animenovaa.duckdns.org/Anime-Nova.apk?v=1.0.7",
+      tvDirectUrl: `${SITE_BASE}/nova.apk?v=${APP_VERSION}`,
+      mobileDirectUrl: `${SITE_BASE}/Anime-Nova.apk?v=${APP_VERSION}`,
     });
   });
 
@@ -472,11 +475,13 @@ export async function createApp(): Promise<Express> {
       let status = routeInfo.status;
       let robots = routeInfo.robots;
 
-      let title = "أنمي نوفا | Anime NOVA — مشاهدة الأنمي والمانجا وسبيستون";
-      let desc = "موقع وتطبيق أنمي نوفا (Anime NOVA) لمشاهدة وتحميل الأنمي المترجم والمدبلج، وقراءة المانجا والمانهوا، ومسلسلات سبيستون مجاناً بجودة FHD بدون إعلانات.";
+      let title = SEO_DEFAULTS.home.title;
+      let desc = SEO_DEFAULTS.home.description;
       let ogImage = `${SITE_BASE}/opengraph.jpg`;
+      let ogImageAlt = SEO_DEFAULTS.home.imageAlt;
       let rootSeoHtml = "";
       let animeName = "";
+      const faqHtmlBlock = `<section aria-label="الأسئلة الشائعة"><h2>الأسئلة الشائعة حول انمي نوفا (Anime Nova)</h2>${OFFICIAL_FAQ_ITEMS.map((item) => `<article><h3>${escHtmlAttr(item.question)}</h3><p>${escHtmlAttr(item.answer)}</p></article>`).join("")}</section>`;
 
       const navFooter = `<nav aria-label="أقسام أنمي نوفا"><ul>
         <li><a href="${SITE_BASE}/">الرئيسية - أنمي نوفا</a></li>
@@ -497,12 +502,13 @@ export async function createApp(): Promise<Express> {
           ${navFooter}
         </main>`;
       } else if (cleanPath === "/app") {
-        title = `تحميل تطبيق أنمي نوفا APK v${APP_VERSION} للأندرويد والتلفاز | Anime NOVA`;
-        desc = `حمّل تطبيق أنمي نوفا الرسمي (Anime NOVA APK v${APP_VERSION}) مجاناً للأندرويد وشاشات Android TV (كود Downloader: 2576388) لمشاهدة الأنمي، الدونغهوا، +193 أنمي مدبلج، كرتون مدبلج 2، والمانجا والمانهوا ببث مباشر وتنزيل أوفلاين بدون إعلانات.`;
+        title = SEO_DEFAULTS.app.title;
+        desc = SEO_DEFAULTS.app.description;
+        ogImageAlt = SEO_DEFAULTS.app.imageAlt;
         rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
-          <h1>تحميل تطبيق أنمي نوفا الرسمي للأندرويد والتلفاز الذكي (APK v${APP_VERSION})</h1>
-          <p>حمّل <strong>تطبيق أنمي نوفا (Anime NOVA)</strong> الأصلي مجاناً لهواتف الأندرويد وشاشات Android TV و Google TV و Fire TV عبر <strong>كود Downloader: 2576388</strong> أو الرابط المباشر <a href="https://aftv.news/2576388">aftv.news/2576388</a>.</p>
-          <h2>مميزات تطبيق أنمي نوفا للهاتف والتلفاز الذكي</h2>
+          <h1>تحميل تطبيق انمي نوفا الرسمي للأندرويد والتلفاز الذكي (Anime Nova APK v${APP_VERSION})</h1>
+          <p>حمّل <strong>تطبيق انمي نوفا (أنمي نوفا - Anime Nova)</strong> الرسمي مجاناً لهواتف الأندرويد وشاشات Android TV و Google TV و Fire TV عبر <strong>كود Downloader: 2576388</strong> أو الرابط المباشر <a href="https://aftv.news/2576388">aftv.news/2576388</a>.</p>
+          <h2>مميزات تطبيق انمي نوفا (Anime Nova) للهاتف والتلفاز الذكي</h2>
           <ul>
             <li>قسم الدونغهوا (الأنمي الصيني) الجديد بسيرفرات مخصصة سريعة (DX 1 / DX 2 / DX 3) وترجمة عربية واضحة.</li>
             <li>مكتبة الأنمي المدبلج للعربية (+193 عمل) وقسم كرتون مدبلج 2 لأحدث أعمال 2026، بالإضافة إلى سبيستون والأنيميشن.</li>
@@ -510,7 +516,8 @@ export async function createApp(): Promise<Express> {
             <li>مكتبة المانجا اليابانية والمانهوا الكورية الملونة المترجمة بالكامل مع قارئ عمودي ذكي وتحميل الفصول أوفلاين.</li>
             <li>دعم فائق الاستجابة لشاشات التلفاز الذكية Android TV والتحكم بالريموت (D-Pad) في جميع الأقسام.</li>
           </ul>
-          <p><a href="${SITE_BASE}/Anime-Nova.apk">تحميل تطبيق أنمي نوفا للهاتف (APK)</a> | <a href="${SITE_BASE}/nova.apk">تحميل نسخة التلفاز الذكي (Android TV APK)</a></p>
+          <p><a href="${SITE_BASE}/Anime-Nova.apk">تحميل تطبيق انمي نوفا للهاتف (Anime-Nova.apk)</a> | <a href="${SITE_BASE}/nova.apk">تحميل نسخة التلفاز الذكي (nova.apk)</a></p>
+          ${faqHtmlBlock}
           ${navFooter}
         </main>`;
       } else if (animeMatch) {
@@ -582,22 +589,34 @@ export async function createApp(): Promise<Express> {
       const safeDesc = escHtmlAttr(desc);
       const safeCanonical = escHtmlAttr(canonicalUrl);
       const safeOgImg = escHtmlAttr(ogImage);
+      const safeOgImgAlt = escHtmlAttr(ogImageAlt || title);
       const safeRobots = escHtmlAttr(robots);
+      const hreflangHtml =
+        status === 404
+          ? ""
+          : buildHreflangTags(cleanPath, SITE_BASE)
+              .map((h) => `<link data-rh="true" rel="alternate" hreflang="${h.hrefLang}" href="${escHtmlAttr(h.href)}" />`)
+              .join("\n    ");
 
       let html = rawHtml
         .replace(/<title[^>]*>[\s\S]*?<\/title>/i, () => `<title data-rh="true">${safeTitle}</title>`)
         .replace(/<meta[^>]+name="description"[^>]*>/i, () => `<meta data-rh="true" name="description" content="${safeDesc}" />`)
         .replace(/<meta[^>]+name="robots"[^>]*>/i, () => `<meta data-rh="true" name="robots" content="${safeRobots}" />`)
+        .replace(/<link[^>]+rel="alternate"[^>]+hreflang="[^"]+"[^>]*>\s*/gi, "")
         .replace(/<link[^>]+rel="canonical"[^>]*>/i, () =>
-          status === 404 ? "" : `<link data-rh="true" rel="canonical" href="${safeCanonical}" />`
+          status === 404
+            ? ""
+            : `<link data-rh="true" rel="canonical" href="${safeCanonical}" />\n    ${hreflangHtml}`
         )
         .replace(/<meta[^>]+property="og:title"[^>]*>/i, () => `<meta data-rh="true" property="og:title" content="${safeTitle}" />`)
         .replace(/<meta[^>]+property="og:description"[^>]*>/i, () => `<meta data-rh="true" property="og:description" content="${safeDesc}" />`)
         .replace(/<meta[^>]+property="og:url"[^>]*>/i, () => `<meta data-rh="true" property="og:url" content="${safeCanonical}" />`)
         .replace(/<meta[^>]+property="og:image"[^>]*>/i, () => `<meta data-rh="true" property="og:image" content="${safeOgImg}" />`)
+        .replace(/<meta[^>]+property="og:image:alt"[^>]*>/i, () => `<meta data-rh="true" property="og:image:alt" content="${safeOgImgAlt}" />`)
         .replace(/<meta[^>]+name="twitter:title"[^>]*>/i, () => `<meta data-rh="true" name="twitter:title" content="${safeTitle}" />`)
         .replace(/<meta[^>]+name="twitter:description"[^>]*>/i, () => `<meta data-rh="true" name="twitter:description" content="${safeDesc}" />`)
-        .replace(/<meta[^>]+name="twitter:image"[^>]*>/i, () => `<meta data-rh="true" name="twitter:image" content="${safeOgImg}" />`);
+        .replace(/<meta[^>]+name="twitter:image"[^>]*>/i, () => `<meta data-rh="true" name="twitter:image" content="${safeOgImg}" />`)
+        .replace(/<meta[^>]+name="twitter:image:alt"[^>]*>/i, () => `<meta data-rh="true" name="twitter:image:alt" content="${safeOgImgAlt}" />`);
 
       if (status !== 404) {
         const jsonLd = buildPageJsonLd({
@@ -608,7 +627,8 @@ export async function createApp(): Promise<Express> {
           ogImage,
           animeName,
         });
-        const ldScript = `<script type="application/ld+json">\n${JSON.stringify(jsonLd)}\n    </script>`;
+        const safeJsonLd = JSON.stringify(jsonLd).replace(/</g, "\\u003c");
+        const ldScript = `<script type="application/ld+json">\n${safeJsonLd}\n    </script>`;
         html = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/i, () => ldScript);
       } else {
         html = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/i, "");

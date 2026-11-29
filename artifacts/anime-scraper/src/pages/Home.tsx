@@ -496,8 +496,9 @@ export default function Home() {
       dir="rtl"
     >
       <SEO
-        title="أنمي نوفا | Anime NOVA — مشاهدة الأنمي والمانجا وسبيستون"
-        description="موقع وتطبيق أنمي نوفا (Anime NOVA) لمشاهدة وتحميل الأنمي المترجم والمدبلج، وقراءة المانجا والمانهوا، ومسلسلات سبيستون مجاناً بجودة FHD بدون إعلانات."
+        title="انمي نوفا | Anime Nova — الموقع الرسمي للأنمي والمانجا"
+        description="الموقع الرسمي لمنصة انمي نوفا (Anime Nova) لمشاهدة الأنمي المترجم والمدبلج والمانجا وسبيستون وتحميل التطبيق الرسمي للأندرويد مجاناً."
+        imageAlt="انمي نوفا Anime Nova — الموقع والتطبيق الرسمي للأنمي والمانجا"
         path="/"
       />
 
@@ -581,7 +582,7 @@ export default function Home() {
                 </div>
 
                 {/* Title */}
-                <h1
+                <h2
                   dir="rtl"
                   className="text-[20px] sm:text-[26px] font-bold text-white text-right leading-7 line-clamp-2 mb-1 font-['Cairo']"
                   style={{ textShadow: "0 2px 6px rgba(0,0,0,0.8)" }}
@@ -589,7 +590,7 @@ export default function Home() {
                   {currentHero.title_ar ||
                     currentHero.title?.english ||
                     currentHero.title?.romaji}
-                </h1>
+                </h2>
 
                 {currentHero.title?.english &&
                   currentHero.title?.romaji &&
@@ -1214,6 +1215,24 @@ export default function Home() {
           <p className="text-xs sm:text-sm leading-relaxed text-zinc-400 mb-4">
             يمكنك تحميل <strong>تطبيق انمي نوفا</strong> الرسمي لهواتف الأندرويد وشاشات التلفاز الذكية (Android TV / Google TV / Fire TV) عبر صفحة التحميل الرسمية أو بإدخال كود تطبيق Downloader رقم <strong>2576388</strong> مباشرة على التلفاز.
           </p>
+          <div className="mb-4 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            <details className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+              <summary className="cursor-pointer text-xs sm:text-sm font-extrabold text-white">
+                ما هو موقع وتطبيق انمي نوفا (Anime Nova) الرسمي؟
+              </summary>
+              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+                انمي نوفا (أنمي نوفا - Anime Nova) هو الموقع والتطبيق العربي الرسمي لمشاهدة وتحميل الأنمي المترجم والمدبلج والدونغهوا، وقراءة المانجا والمانهوا، ومسلسلات سبيستون والكرتون بجودة FHD مجاناً وبدون إعلانات.
+              </p>
+            </details>
+            <details className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+              <summary className="cursor-pointer text-xs sm:text-sm font-extrabold text-white">
+                كيف أحمّل تطبيق انمي نوفا APK للأندرويد والتلفاز الذكي؟
+              </summary>
+              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+                يمكنك تحميل تطبيق انمي نوفا الرسمي (Anime Nova APK v1.0.10) مباشرة من صفحة التحميل الرسمية /app، أو عبر تطبيق Downloader على Android TV بإدخال الكود 2576388.
+              </p>
+            </details>
+          </div>
           <nav aria-label="روابط سريعة في انمي نوفا" className="flex flex-wrap gap-2 text-xs font-bold">
             <a href="/app" className="rounded-lg bg-cyan-500/15 border border-cyan-400/30 px-3 py-1.5 text-cyan-300 hover:bg-cyan-500/25">
               تحميل تطبيق انمي نوفا APK
