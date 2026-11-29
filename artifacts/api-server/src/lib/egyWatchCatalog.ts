@@ -5,10 +5,12 @@ import {
   EGYWATCH_BROWSER_UA,
   EGYWATCH_HEADERS,
   EGYWATCH_SCRAPER_BASE,
+  buildConsistentEgyWatchHeaders,
   classifyEgyWatchServer,
   detectQualityFromM3u8,
   parseExtractedMediaLinks,
   pickBestEgyWatchMatch,
+  selectEgyWatchServers,
   type ClassifiedEgyWatchServer,
   type EgyWatchServerCode,
 } from "./egyWatchLogic.mjs";
@@ -164,29 +166,182 @@ function saveDiskCache() {
 
 loadDiskCache();
 
+const EW_MATCH_TTL_MS = 20 * 60_000;
+const EW_DETAIL_TTL_MS = 15 * 60_000;
+const EW_STREAMS_TTL_MS = 3 * 60_000;
+
+const _ewMatchCache = new Map<string, { ts: number; id: number; ewType: "movie" | "serie" | "anime" }>();
+const _ewMovieVideosCache = new Map<number, { ts: number; videos: any[] }>();
+const _ewShowDetCache = new Map<string, { ts: number; det: any }>();
+const _ewSeasonEpsCache = new Map<string, { ts: number; episodes: any[] }>();
+const _ewStreamsCache = new Map<string, { ts: number; items: ServerEgyWatchSource[] }>();
+
+const _ewInflightMovie = new Map<number, Promise<any[]>>();
+const _ewInflightShow = new Map<string, Promise<any | null>>();
+const _ewInflightSeason = new Map<string, Promise<any[]>>();
+
+function putBounded<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.size >= maxSize) {
+    const firstKey = map.keys().next().value;
+    if (firstKey !== undefined) map.delete(firstKey);
+  }
+  map.set(key, value);
+}
+
+async function fetchOneEgyMirror(base: string, path: string, timeoutMs: number, outerSignal?: AbortSignal): Promise<any | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const onAbort = () => ctrl.abort();
+  outerSignal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    const res = await fetch(`${base}${path}`, {
+      headers: EGYWATCH_HEADERS,
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (!text || text === '{"message":""}') return null;
+    const json = JSON.parse(text);
+    if (json && Object.keys(json).length === 1 && json.message === "") return null;
+    return json;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    outerSignal?.removeEventListener("abort", onAbort);
+  }
+}
+
 export async function egyWatchApiFetch(path: string, timeoutMs = 8000, maxAttempts = 2): Promise<any | null> {
   return withEwSlot(async () => {
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const base = EGYWATCH_BASES[attempt % EGYWATCH_BASES.length];
-      try {
-        const res = await fetch(`${base}${path}`, {
-          headers: EGYWATCH_HEADERS,
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        if (!res.ok) continue;
-        const text = await res.text();
-        if (!text || text === '{"message":""}') continue;
-        const json = JSON.parse(text);
-        if (json && Object.keys(json).length === 1 && json.message === "") continue;
+    const bases = EGYWATCH_BASES.slice(0, Math.max(1, Math.min(maxAttempts, EGYWATCH_BASES.length)));
+    if (bases.length === 1) {
+      const single = await fetchOneEgyMirror(bases[0], path, timeoutMs);
+      if (single) {
         _diagnostics.ewFetchOk++;
-        return json;
-      } catch {
-        // Fail over to secondary mirror
+        return single;
       }
+      _diagnostics.ewFetchFail++;
+      return null;
     }
-    _diagnostics.ewFetchFail++;
-    return null;
+
+    // Hedged mirror fetch: start fastest mirror immediately, race secondary after 850ms
+    const winnerCtrl = new AbortController();
+    let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const result = await new Promise<any | null>((resolve) => {
+        let settled = false;
+        let finishedCount = 0;
+        const finish = (val: any | null) => {
+          if (settled) return;
+          if (val) {
+            settled = true;
+            if (hedgeTimer) clearTimeout(hedgeTimer);
+            winnerCtrl.abort();
+            resolve(val);
+            return;
+          }
+          finishedCount++;
+          if (finishedCount === 1 && bases.length > 1 && !hedgeStarted) {
+            // Primary failed fast — immediately fire secondary without waiting for hedge delay
+            if (hedgeTimer) clearTimeout(hedgeTimer);
+            startSecondary();
+            return;
+          }
+          if (finishedCount >= bases.length) {
+            settled = true;
+            resolve(null);
+          }
+        };
+
+        let hedgeStarted = false;
+        const startSecondary = () => {
+          if (hedgeStarted || settled) return;
+          hedgeStarted = true;
+          void fetchOneEgyMirror(bases[1], path, timeoutMs, winnerCtrl.signal).then(finish);
+        };
+
+        void fetchOneEgyMirror(bases[0], path, timeoutMs, winnerCtrl.signal).then(finish);
+        hedgeTimer = setTimeout(startSecondary, 850);
+      });
+
+      if (result) {
+        _diagnostics.ewFetchOk++;
+        return result;
+      }
+      _diagnostics.ewFetchFail++;
+      return null;
+    } finally {
+      if (hedgeTimer) clearTimeout(hedgeTimer);
+      winnerCtrl.abort();
+    }
   });
+}
+
+async function getCachedMovieVideos(ewId: number): Promise<any[]> {
+  const hit = _ewMovieVideosCache.get(ewId);
+  if (hit && Date.now() - hit.ts < EW_DETAIL_TTL_MS) return hit.videos;
+  const inflight = _ewInflightMovie.get(ewId);
+  if (inflight) return inflight;
+  const job = (async () => {
+    const det = await egyWatchApiFetch(`media/detail/${ewId}/${EGYWATCH_API_CODE}`, 4200);
+    const vids: any[] = Array.isArray(det?.videos) ? det.videos : [];
+    if (vids.length > 0) {
+      putBounded(_ewMovieVideosCache, ewId, { ts: Date.now(), videos: vids }, 500);
+    }
+    return vids;
+  })().finally(() => {
+    _ewInflightMovie.delete(ewId);
+  });
+  _ewInflightMovie.set(ewId, job);
+  return job;
+}
+
+async function getCachedShowDet(ewType: "serie" | "anime", ewId: number): Promise<any | null> {
+  const key = `${ewType}:${ewId}`;
+  const hit = _ewShowDetCache.get(key);
+  if (hit && Date.now() - hit.ts < EW_DETAIL_TTL_MS) return hit.det;
+  const inflight = _ewInflightShow.get(key);
+  if (inflight) return inflight;
+  const job = (async () => {
+    const showPath = ewType === "anime" ? `animes/show/${ewId}` : `series/show/${ewId}`;
+    const det = await egyWatchApiFetch(`${showPath}/${EGYWATCH_API_CODE}`, 4200);
+    if (det && Array.isArray(det?.seasons)) {
+      putBounded(_ewShowDetCache, key, { ts: Date.now(), det }, 500);
+      return det;
+    }
+    return null;
+  })().finally(() => {
+    _ewInflightShow.delete(key);
+  });
+  _ewInflightShow.set(key, job);
+  return job;
+}
+
+async function getCachedSeasonEpisodes(ewType: "serie" | "anime", seasonId: number): Promise<any[]> {
+  const key = `${ewType}:s:${seasonId}`;
+  const hit = _ewSeasonEpsCache.get(key);
+  if (hit && Date.now() - hit.ts < EW_DETAIL_TTL_MS) return hit.episodes;
+  const inflight = _ewInflightSeason.get(key);
+  if (inflight) return inflight;
+  const job = (async () => {
+    const seasonPath = ewType === "anime" ? "animes/season" : "series/season";
+    const sData = await egyWatchApiFetch(`${seasonPath}/${seasonId}/${EGYWATCH_API_CODE}`, 4200);
+    const eps: any[] = Array.isArray(sData?.episodes) ? sData.episodes : [];
+    if (eps.length > 0) {
+      putBounded(_ewSeasonEpsCache, key, { ts: Date.now(), episodes: eps }, 800);
+    }
+    return eps;
+  })().finally(() => {
+    _ewInflightSeason.delete(key);
+  });
+  _ewInflightSeason.set(key, job);
+  return job;
+}
+
+export function prewarmEgyWatchMovie(ewId: number): void {
+  if (!ewId || ewId <= 0) return;
+  void getCachedMovieVideos(ewId).catch(() => {});
 }
 
 function upgradeToFastPoster(url: string | null | undefined, isBackdrop = false): string | null {
@@ -650,9 +805,7 @@ export async function getEgyWatchSeriesSeasons(
   parentId: number,
   seasonNumber = 1,
 ): Promise<{ seasons: any[]; episodes: any[] } | null> {
-  const showPath = ewType === "anime" ? `animes/show/${ewId}` : `series/show/${ewId}`;
-  const seasonPath = ewType === "anime" ? "animes/season" : "series/season";
-  const det = await egyWatchApiFetch(`${showPath}/${EGYWATCH_API_CODE}`, 4500);
+  const det = await getCachedShowDet(ewType, ewId);
   const rawSeasons = Array.isArray(det?.seasons) ? det.seasons : [];
   if (rawSeasons.length === 0) return null;
 
@@ -671,10 +824,9 @@ export async function getEgyWatchSeriesSeasons(
     seasons[Math.max(0, Math.min(seasons.length - 1, seasonNumber - 1))] ||
     seasons[0];
 
-  const sData = targetSeason?._ewSeasonId
-    ? await egyWatchApiFetch(`${seasonPath}/${targetSeason._ewSeasonId}/${EGYWATCH_API_CODE}`, 4500)
-    : null;
-  const rawEps = Array.isArray(sData?.episodes) ? sData.episodes : [];
+  const rawEps = targetSeason?._ewSeasonId
+    ? await getCachedSeasonEpisodes(ewType, Number(targetSeason._ewSeasonId))
+    : [];
 
   if (rawEps.length > 0 && targetSeason) {
     targetSeason.episodeCount = Math.max(targetSeason.episodeCount, rawEps.length);
@@ -716,7 +868,7 @@ async function verifyAndDetectQuality(
       ...headers,
       ...(kind === "direct" ? { Range: "bytes=0-511" } : {}),
     };
-    const r = await fetch(url, { headers: reqHeaders, signal: AbortSignal.timeout(3800) });
+    const r = await fetch(url, { headers: reqHeaders, signal: AbortSignal.timeout(2600) });
     if (!r.ok && r.status !== 206) return { ok: false, quality: fallbackQuality };
     const ct = String(r.headers.get("content-type") || "").toLowerCase();
     if (kind === "hls") {
@@ -741,12 +893,9 @@ async function verifyAndDetectQuality(
 async function extractSingleClassifiedServer(
   srv: ClassifiedEgyWatchServer,
 ): Promise<Array<{ url: string; quality: string; kind: "hls" | "direct"; headers: Record<string, string> }>> {
-  const fetchHeaders: Record<string, string> = {
-    "User-Agent": srv.headers["User-Agent"] || EGYWATCH_BROWSER_UA,
-  };
-  const playHeaders: Record<string, string> = {
-    "User-Agent": EGYWATCH_BROWSER_UA,
-  };
+  // CRITICAL: Use the exact same Chrome UA for embed fetch, verification, AND playback
+  // so XFileSharing token hashes (IP + UA) never mismatch (fixes Chrome/141 vs Chrome/124 403s!).
+  const consistentHeaders = buildConsistentEgyWatchHeaders();
 
   let candidates: Array<{ url: string; quality: string; kind: "hls" | "direct" }> = [];
 
@@ -761,9 +910,9 @@ async function extractSingleClassifiedServer(
   } else if (srv.mode === "redirect_worker") {
     try {
       const r = await fetch(srv.link, {
-        headers: fetchHeaders,
+        headers: consistentHeaders,
         redirect: "manual",
-        signal: AbortSignal.timeout(3800),
+        signal: AbortSignal.timeout(3200),
       });
       const loc = r.headers.get("location");
       if (loc && /^https?:\/\//i.test(loc)) {
@@ -777,7 +926,7 @@ async function extractSingleClassifiedServer(
         ? srv.link.replace(/(uqload\.[^/]+\/)([a-z0-9]+\.html)/i, "$1embed-$2")
         : srv.link;
     try {
-      const r = await fetch(targetUrl, { headers: fetchHeaders, signal: AbortSignal.timeout(4500) });
+      const r = await fetch(targetUrl, { headers: consistentHeaders, signal: AbortSignal.timeout(3600) });
       if (r.ok) {
         const body = await r.text();
         candidates = parseExtractedMediaLinks(body);
@@ -787,19 +936,16 @@ async function extractSingleClassifiedServer(
 
   if (candidates.length === 0) return [];
 
-  const verified: Array<{ url: string; quality: string; kind: "hls" | "direct"; headers: Record<string, string> }> = [];
-  for (const c of candidates.slice(0, 2)) {
-    const check = await verifyAndDetectQuality(c.url, c.kind, c.quality, playHeaders);
-    if (check.ok) {
-      verified.push({
-        url: c.url,
-        kind: c.kind,
-        quality: check.quality,
-        headers: playHeaders,
-      });
-    }
-  }
-  return verified;
+  // Verify candidates in parallel instead of sequentially
+  const checks = await Promise.all(
+    candidates.slice(0, 2).map(async (c) => {
+      const check = await verifyAndDetectQuality(c.url, c.kind, c.quality, consistentHeaders);
+      return check.ok
+        ? { url: c.url, kind: c.kind, quality: check.quality, headers: consistentHeaders }
+        : null;
+    }),
+  );
+  return checks.filter((x): x is NonNullable<typeof x> => Boolean(x));
 }
 
 export interface ServerEgyWatchSource {
@@ -841,50 +987,71 @@ export async function resolveEgyWatchStreams(params: {
   let ewId = Number(params.egyWatchId || 0) || 0;
   let ewType: "movie" | "serie" | "anime" | null = params.egyWatchType || null;
 
+  const matchKey = `${params.tmdbType}|${params.tmdbId || 0}|${params.titleAr || ""}|${params.titleEn || ""}|${params.preferDubbed ? "dub" : "sub"}`;
+  if (!ewId) {
+    const cachedMatch = _ewMatchCache.get(matchKey);
+    if (cachedMatch && Date.now() - cachedMatch.ts < EW_MATCH_TTL_MS) {
+      ewId = cachedMatch.id;
+      ewType = cachedMatch.ewType;
+    }
+  }
+
   if (!ewId) {
     const queries = Array.from(
       new Set([params.titleAr, params.titleEn].map((q) => String(q || "").trim()).filter((q) => q.length >= 2)),
     );
-    for (const q of queries) {
-      const sr = await egyWatchApiFetch(`search/${encodeURIComponent(q)}/${EGYWATCH_API_CODE}`, 4500);
-      const list = Array.isArray(sr?.search) ? sr.search : Array.isArray(sr?.data) ? sr.data : [];
-      if (list.length === 0) continue;
-      const best = pickBestEgyWatchMatch(list, {
-        tmdbId: params.tmdbId,
-        tmdbType: params.tmdbType,
-        titleAr: params.titleAr,
-        titleEn: params.titleEn,
-        year: params.year,
-        preferDubbed: params.preferDubbed,
-      });
-      if (best) {
-        ewId = best.id;
-        ewType = best.ewType;
-        if (best.score >= 900) break;
-      }
+    // Run Arabic & English searches in parallel instead of serially
+    const results = await Promise.all(
+      queries.slice(0, 2).map(async (q) => {
+        const sr = await egyWatchApiFetch(`search/${encodeURIComponent(q)}/${EGYWATCH_API_CODE}`, 4000);
+        const list = Array.isArray(sr?.search) ? sr.search : Array.isArray(sr?.data) ? sr.data : [];
+        if (list.length === 0) return null;
+        return pickBestEgyWatchMatch(list, {
+          tmdbId: params.tmdbId,
+          tmdbType: params.tmdbType,
+          titleAr: params.titleAr,
+          titleEn: params.titleEn,
+          year: params.year,
+          preferDubbed: params.preferDubbed,
+        });
+      }),
+    );
+    let bestMatch = null as ReturnType<typeof pickBestEgyWatchMatch>;
+    for (const r of results) {
+      if (r && (!bestMatch || r.score > bestMatch.score)) bestMatch = r;
+    }
+    if (bestMatch) {
+      ewId = bestMatch.id;
+      ewType = bestMatch.ewType;
+      putBounded(_ewMatchCache, matchKey, { ts: Date.now(), id: ewId, ewType }, 500);
     }
   }
 
   if (!ewId || !ewType) return 0;
 
+  const seasonNum = Math.max(1, Number(params.season || 1));
+  const epNum = Math.max(1, Number(params.ep || 1));
+  const streamCacheKey = `${ewType}:${ewId}:s${seasonNum}:e${epNum}:${params.uaBoundOnly ? "ua" : "all"}`;
+  const cachedStreams = _ewStreamsCache.get(streamCacheKey);
+  if (cachedStreams && Date.now() - cachedStreams.ts < EW_STREAMS_TTL_MS && cachedStreams.items.length > 0) {
+    for (const item of cachedStreams.items) {
+      params.onSource(item);
+    }
+    return cachedStreams.items.length;
+  }
+
   let rawVideos: any[] = [];
   if (ewType === "movie") {
-    const det = await egyWatchApiFetch(`media/detail/${ewId}/${EGYWATCH_API_CODE}`, 4500);
-    rawVideos = Array.isArray(det?.videos) ? det.videos : [];
+    rawVideos = await getCachedMovieVideos(ewId);
   } else {
-    const showPath = ewType === "anime" ? `animes/show/${ewId}` : `series/show/${ewId}`;
-    const seasonPath = ewType === "anime" ? "animes/season" : "series/season";
-    const det = await egyWatchApiFetch(`${showPath}/${EGYWATCH_API_CODE}`, 4500);
+    const det = await getCachedShowDet(ewType, ewId);
     const seasons = Array.isArray(det?.seasons) ? det.seasons : [];
-    const seasonNum = Math.max(1, Number(params.season || 1));
-    const epNum = Math.max(1, Number(params.ep || 1));
     const targetSeason =
       seasons.find((s: any) => Number(s?.season_number) === seasonNum) ||
       seasons[Math.min(seasons.length - 1, seasonNum - 1)] ||
       seasons[0];
     if (targetSeason?.id) {
-      const sData = await egyWatchApiFetch(`${seasonPath}/${targetSeason.id}/${EGYWATCH_API_CODE}`, 4500);
-      const eps = Array.isArray(sData?.episodes) ? sData.episodes : [];
+      const eps = await getCachedSeasonEpisodes(ewType, Number(targetSeason.id));
       const targetEp =
         eps.find((e: any) => Number(e?.episode_number) === epNum) ||
         eps[Math.min(eps.length - 1, epNum - 1)] ||
@@ -895,44 +1062,31 @@ export async function resolveEgyWatchStreams(params: {
 
   if (rawVideos.length === 0) return 0;
 
-  // Classify & pick up to 2 best servers per code (EG, TK, UQ, EB, VS) sorted by priority
-  const classified: ClassifiedEgyWatchServer[] = [];
-  const perCode = new Map<EgyWatchServerCode, number>();
-  const seenLinks = new Set<string>();
-
-  for (const v of rawVideos) {
-    const c = classifyEgyWatchServer(v);
-    if (!c || seenLinks.has(c.link)) continue;
-    if (params.uaBoundOnly && !c.uaBound) continue;
-    seenLinks.add(c.link);
-    const count = perCode.get(c.code) || 0;
-    if (count >= 2) continue;
-    perCode.set(c.code, count + 1);
-    classified.push(c);
-  }
-
-  classified.sort((a, b) => a.priority - b.priority);
+  const classified = selectEgyWatchServers(rawVideos, {
+    uaBoundOnly: Boolean(params.uaBoundOnly),
+    includeUaBound: true,
+    maxPerCode: 2,
+    maxTotal: 7,
+  });
 
   let emitted = 0;
   const seenResolved = new Set<string>();
+  const collectedForCache: ServerEgyWatchSource[] = [];
 
   await Promise.all(
-    classified.slice(0, 7).map(async (srv) => {
+    classified.map(async (srv) => {
       const extracted = await extractSingleClassifiedServer(srv);
       for (const media of extracted.slice(0, 2)) {
         const key = media.url.includes(".m3u8") ? media.url.split("?")[0] : media.url;
         if (seenResolved.has(key)) continue;
         seenResolved.add(key);
         emitted++;
-        // UA+IP-bound XFileSharing CDNs (egybestvid, stmruby, vidspeed, anafast, vidoba, v.vidsp)
-        // are extracted with VPS IP + Chrome/124 and served via /api/anime/hls-proxy (NO Referer!)
-        // so ExoPlayer on Android gets 100% matching IP + UA -> HTTP 200 guaranteed!
         const playUrl = srv.uaBound
           ? media.kind === "hls"
             ? `/api/anime/hls-proxy?url=${encodeURIComponent(media.url)}&noref=1`
             : `/api/anime/video-proxy?url=${encodeURIComponent(media.url)}&noref=1`
           : media.url;
-        params.onSource({
+        const outSrc: ServerEgyWatchSource = {
           id: `${srv.site}-${emitted}`,
           site: srv.site,
           serverCode: srv.code,
@@ -948,10 +1102,16 @@ export async function resolveEgyWatchStreams(params: {
           isArabic: true,
           hardsubbed: true,
           downloadableOnPhone: true,
-        });
+        };
+        collectedForCache.push(outSrc);
+        params.onSource(outSrc);
       }
     }),
   );
+
+  if (collectedForCache.length > 0) {
+    putBounded(_ewStreamsCache, streamCacheKey, { ts: Date.now(), items: collectedForCache }, 300);
+  }
 
   return emitted;
 }

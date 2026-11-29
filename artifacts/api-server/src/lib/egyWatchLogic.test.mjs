@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  EGYWATCH_BROWSER_UA,
+  buildConsistentEgyWatchHeaders,
   classifyEgyWatchServer,
   detectQualityFromM3u8,
   isAsianSeriesSummary,
@@ -10,6 +12,8 @@ import {
   normalizeEgyTitle,
   parseExtractedMediaLinks,
   pickBestEgyWatchMatch,
+  resolveEffectiveRealTmdbId,
+  selectEgyWatchServers,
   unpackPackedJs,
 } from "./egyWatchLogic.mjs";
 
@@ -115,4 +119,42 @@ test("classifyEgyWatchServer marks UA-independent vs UA-bound hosts accurately a
   assert.ok(vs);
   assert.equal(vs.code, "VS");
   assert.equal(vs.uaBound, true);
+});
+
+test("buildConsistentEgyWatchHeaders returns a single consistent Chrome UA without Referer", () => {
+  const h = buildConsistentEgyWatchHeaders();
+  assert.equal(h["User-Agent"], EGYWATCH_BROWSER_UA);
+  assert.equal("Referer" in h, false);
+});
+
+test("selectEgyWatchServers sorts fastest hosts ahead of slow hosts and honors uaBound filters", () => {
+  const raw = [
+    { server: "Server Okhd", link: "https://mp5.okhd.site/embed-1.html" },
+    { server: "Server Film77", link: "https://rty1.film77.xyz/embed-2.html" },
+    { server: "Server Egybest", link: "https://egybestvid.com/embed-3.html" },
+    { server: "StreamRuby", link: "https://stmruby.com/e/4" },
+    { server: "VidSpeed", link: "https://vidspeed.org/embed-5.html" },
+    { server: "Server Turki", link: "https://eisk.badmoussi.com/api/servers?id=1" },
+  ];
+  const all = selectEgyWatchServers(raw, { includeUaBound: true, maxPerCode: 3, maxTotal: 8 });
+  assert.equal(all[0].code === "TK" || all[0].code === "EG", true);
+  const ebIdx = all.findIndex((s) => s.link.includes("egybestvid"));
+  const film77Idx = all.findIndex((s) => s.link.includes("film77"));
+  const vsFastIdx = all.findIndex((s) => s.link.includes("vidspeed"));
+  const okhdIdx = all.findIndex((s) => s.link.includes("okhd"));
+  assert.ok(ebIdx < film77Idx, "egybestvid should be prioritized ahead of slower film77");
+  assert.ok(vsFastIdx < okhdIdx, "vidspeed should be prioritized ahead of okhd");
+
+  const nonUa = selectEgyWatchServers(raw, { includeUaBound: false });
+  assert.equal(nonUa.every((s) => !s.uaBound), true);
+
+  const uaOnly = selectEgyWatchServers(raw, { uaBoundOnly: true });
+  assert.equal(uaOnly.every((s) => s.uaBound), true);
+});
+
+test("resolveEffectiveRealTmdbId preserves direct real TMDB IDs like 27205", () => {
+  assert.equal(resolveEffectiveRealTmdbId(27205, null, null, null, false), 27205);
+  assert.equal(resolveEffectiveRealTmdbId(1500011211, null, null, null, false), null);
+  assert.equal(resolveEffectiveRealTmdbId(1500011211, 11211, null, null, false), 11211);
+  assert.equal(resolveEffectiveRealTmdbId(900001, null, null, null, true), null);
 });

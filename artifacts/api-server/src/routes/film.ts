@@ -34,10 +34,11 @@ import {
   getVerifiedEgyWatchCategory,
   lookupVerifiedEgyWatchItem,
   onEgyWatchCatalogReady,
+  prewarmEgyWatchMovie,
   resolveEgyWatchStreams,
   startEgyWatchCatalogScheduler,
 } from "../lib/egyWatchCatalog.js";
-import { isAsianSeriesSummary } from "../lib/egyWatchLogic.mjs";
+import { isAsianSeriesSummary, resolveEffectiveRealTmdbId } from "../lib/egyWatchLogic.mjs";
 
 const router = Router();
 
@@ -842,7 +843,7 @@ async function resolveDivHardServer(
         Origin: "https://ex.divhard.com",
         Accept: "application/json, */*",
       },
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(4000),
     });
     if (!apiResp.ok) return { sources: outSources, tracks: outTracks };
     const data: any = await apiResp.json().catch(() => null);
@@ -959,7 +960,7 @@ async function resolveMoviztimeServer(
           Referer: "https://moviztime.top/",
           Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
         },
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.timeout(4500),
       });
       if (resp.ok) {
         const html = await resp.text();
@@ -1934,6 +1935,9 @@ router.get("/detail", async (req: Request, res: Response) => {
 
     const verifiedEwItem = lookupVerifiedEgyWatchItem(rawId);
     if (verifiedEwItem && !decodeSyntheticTmdbId(rawId)) {
+      if (verifiedEwItem.tmdbType === "movie" && verifiedEwItem.egyWatchId) {
+        prewarmEgyWatchMovie(verifiedEwItem.egyWatchId);
+      }
       const ewSeasonData =
         verifiedEwItem.tmdbType === "tv"
           ? await getEgyWatchSeriesSeasons(
@@ -2372,48 +2376,16 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
       return;
     }
 
-    const resolved = await resolveEpisodeFromVault(tmdbId, type, season, ep);
+    // Resolve EgyWatch & TMDB metadata synchronously FIRST so `meta` emits in <5ms
+    // and EgyWatch never waits behind Vault DB / Moviztime / TMDB / Telegram!
     const decodedId = decodeSyntheticTmdbId(tmdbId);
-    const effectiveRealTmdbId = resolved.tmdbId || decodedId?.realTmdbId || null;
-    let effectiveTitleEn = resolved.titleEn || titleParam;
-    if (effectiveRealTmdbId && (!effectiveTitleEn || !/[A-Za-z]{2,}/.test(effectiveTitleEn))) {
-      const tmdbEn = await resolveTmdbTitleEn(effectiveRealTmdbId, type).catch(() => "");
-      if (tmdbEn) effectiveTitleEn = tmdbEn;
-    }
-    const metaVerifiedEw = lookupVerifiedEgyWatchItem(tmdbId);
-    if (effectiveRealTmdbId || metaVerifiedEw) {
-      sendEvent("meta", {
-        realTmdbId: effectiveRealTmdbId,
-        titleEn: effectiveTitleEn,
-        egyWatchId: metaVerifiedEw?.egyWatchId || null,
-        egyWatchType: metaVerifiedEw?.egyWatchType || null,
-        preferDubbed: metaVerifiedEw?.egyWatchType === "anime" || metaVerifiedEw?.audioLabel === "مدبلج عربي",
-      });
-    }
-    let emitted = 0;
-    const tgFilmSources = await getTelegramFilmSources({
-      tmdbId: resolved.vaultId || effectiveRealTmdbId || tmdbId,
-      title: effectiveTitleEn,
-      season,
-      ep,
-    });
-    for (const src of tgFilmSources) {
-      sendEvent("source", src);
-      emitted++;
-    }
-    for (const src of resolved.sources) {
-      sendEvent("source", src);
-      emitted++;
-    }
-    // Run EgyWatch (if requested by server) AND Multi-CDN (/api/animation/sources-stream) IN PARALLEL!
-    // Mobile client v2+ passes skipServerEw=1 because the phone extracts EgyWatch directly using its own IP.
-    const skipServerEw = String(req.query.skipServerEw || "") === "1";
     const verifiedEw = lookupVerifiedEgyWatchItem(tmdbId);
+    const skipServerEw = String(req.query.skipServerEw || "") === "1";
+    const ewDirectAll = String(req.query.ewDirectAll || "") === "1";
     const ewIdParam = Number.parseInt(String(req.query.ewId || "0"), 10) || verifiedEw?.egyWatchId || 0;
     const ewTypeParam = (String(req.query.ewType || "").trim() || verifiedEw?.egyWatchType || "") as "movie" | "serie" | "anime" | "";
     const preferDubbed = String(req.query.preferDubbed || "") === "1" || ewTypeParam === "anime" || verifiedEw?.audioLabel === "مدبلج عربي";
     const titleArParam = String(req.query.titleAr || verifiedEw?.titleAr || titleParam || "").trim();
-
     const origLangParam = String(req.query.origLang || verifiedEw?.originalLanguage || "").trim().toLowerCase();
     const isRegionalEwOnly =
       preferDubbed ||
@@ -2424,90 +2396,175 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
           !["en", "fr", "es", "de", "it", "pt"].includes(String(verifiedEw.originalLanguage || "").toLowerCase()),
       );
 
+    let effectiveRealTmdbId = resolveEffectiveRealTmdbId(
+      tmdbId,
+      decodedId?.realTmdbId,
+      null,
+      verifiedEw?.realTmdbId,
+      false,
+    );
+    let effectiveTitleEn = verifiedEw?.titleEn || titleParam;
+
+    if (effectiveRealTmdbId || verifiedEw || ewIdParam) {
+      sendEvent("meta", {
+        realTmdbId: effectiveRealTmdbId,
+        titleEn: effectiveTitleEn,
+        egyWatchId: ewIdParam || verifiedEw?.egyWatchId || null,
+        egyWatchType: ewTypeParam || verifiedEw?.egyWatchType || null,
+        preferDubbed,
+      });
+    }
+
+    let emitted = 0;
     const parallelTasks: Array<Promise<unknown>> = [];
 
-    // ALWAYS run VPS EgyWatch extraction:
-    // - When phone sends skipServerEw=1, phone extracts UA-independent hosts (TK, EG liiivideo, EB mp4plus)
-    //   directly (0% VPS), while VPS extracts ONLY IP+UA-bound hosts (EG stmruby, EB egybestvid, VS vidspeed/anafast/vidoba)
-    //   with Chrome/124 and serves them via /api/anime/hls-proxy (NO Referer!) -> 100% HTTP 200 on Android!
-    // - When skipServerEw=0 (older clients/web), VPS extracts all EgyWatch servers.
+    // 1) Telegram cached film sources (fast DB lookup — runs in parallel)
     parallelTasks.push(
-      Promise.race([
-        resolveEgyWatchStreams({
-          tmdbId: effectiveRealTmdbId,
-          tmdbType: type,
-          titleAr: titleArParam,
-          titleEn: effectiveTitleEn || verifiedEw?.titleEn || titleParam,
-          year: verifiedEw?.year,
-          season,
-          ep,
-          preferDubbed,
-          egyWatchId: ewIdParam || null,
-          egyWatchType: ewTypeParam || null,
-          uaBoundOnly: skipServerEw,
-          onSource: (ewSrc) => {
+      getTelegramFilmSources({
+        tmdbId: effectiveRealTmdbId || tmdbId,
+        title: effectiveTitleEn,
+        season,
+        ep,
+      })
+        .then((tgFilmSources) => {
+          for (const s of tgFilmSources) {
             if (!res.writableEnded) {
-              sendEvent("source", ewSrc);
+              sendEvent("source", s);
               emitted++;
             }
-          },
-        }).catch(() => 0),
-        new Promise((r) => setTimeout(r, 5500)),
-      ]),
+          }
+        })
+        .catch(() => {}),
     );
 
-    // Skip slow English-only multi-CDN scrapers on Arabic/Turkish/Dubbed/Indian titles!
-    // Eliminates 5.5-9.5s wait AND prevents wrong English servers from polluting Arabic/Dubbed shows.
-    if (effectiveTitleEn && !isRegionalEwOnly) {
+    // 2) VPS EgyWatch extraction:
+    // - New Android OTA sends ewDirectAll=1: phone extracts ALL 5 codes (TK, EG, EB, UQ, VS) directly
+    //   with matching Chrome/124 UA (0% VPS bandwidth, 50-370x faster segments!), so VPS skips duplicate work.
+    // - Older clients / iOS send skipServerEw=1 without ewDirectAll: VPS extracts only uaBound hosts.
+    // - Fallback / web sends skipServerEw=0: VPS extracts all EgyWatch servers.
+    if (!ewDirectAll) {
+      parallelTasks.push(
+        Promise.race([
+          resolveEgyWatchStreams({
+            tmdbId: effectiveRealTmdbId,
+            tmdbType: type,
+            titleAr: titleArParam,
+            titleEn: effectiveTitleEn,
+            year: verifiedEw?.year,
+            season,
+            ep,
+            preferDubbed,
+            egyWatchId: ewIdParam || null,
+            egyWatchType: ewTypeParam || null,
+            uaBoundOnly: skipServerEw,
+            onSource: (ewSrc) => {
+              if (!res.writableEnded) {
+                sendEvent("source", ewSrc);
+                emitted++;
+              }
+            },
+          }).catch(() => 0),
+          new Promise((r) => setTimeout(r, 4800)),
+        ]),
+      );
+    }
+
+    // 3) Western/Foreign titles ONLY: run Vault + TMDB title resolution + Multi-CDN in parallel
+    // (Skipped completely on Arabic/Turkish/Dubbed/Indian titles!)
+    if (!isRegionalEwOnly) {
+      const runMultiCdn = async (titleForCdn: string, realIdForCdn: number | null) => {
+        if (!titleForCdn || res.writableEnded) return;
+        try {
+          const port = Number(process.env.PORT || 5000);
+          const tok = issueAnonToken().token;
+          const qs = new URLSearchParams({
+            tmdbId: String(realIdForCdn || ""),
+            type,
+            season: String(season),
+            ep: String(ep),
+            title: titleForCdn,
+            mobile: "1",
+          });
+          const up = await fetch(`http://127.0.0.1:${port}/api/animation/sources-stream?${qs.toString()}`, {
+            headers: {
+              "x-app-token": tok,
+              "x-nova-client": "nova-anime-mobile-v1",
+              "x-nova-package": "com.nova.anime",
+              "x-nova-version": "1.0.0",
+            },
+            signal: AbortSignal.timeout(5500),
+          });
+          if (up.ok && up.body) {
+            const reader = up.body.getReader();
+            const dec = new TextDecoder();
+            let buf = "";
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buf += dec.decode(value, { stream: true });
+              const blocks = buf.split("\n\n");
+              buf = blocks.pop() || "";
+              for (const blk of blocks) {
+                const evMatch = blk.match(/^event:\s*(\S+)/m);
+                const dtMatch = blk.match(/^data:\s*(.+)$/m);
+                if (evMatch?.[1] === "source" && dtMatch?.[1]) {
+                  try {
+                    const sObj = JSON.parse(dtMatch[1]);
+                    if (sObj && (sObj.url || sObj.directUrl || sObj.proxyUrl) && !/dahmer/i.test(String(sObj.label || sObj.site || ""))) {
+                      const direct = toDirectOnlySource(sObj);
+                      if (direct && !res.writableEnded) {
+                        sendEvent("source", direct);
+                        emitted++;
+                      }
+                    }
+                  } catch {}
+                }
+              }
+            }
+          }
+        } catch {}
+      };
+
+      const hasLatinTitleNow = Boolean(effectiveTitleEn && /[A-Za-z]{2,}/.test(effectiveTitleEn));
+      if (hasLatinTitleNow) {
+        parallelTasks.push(runMultiCdn(effectiveTitleEn, effectiveRealTmdbId));
+      }
+
       parallelTasks.push(
         (async () => {
           try {
-            const port = Number(process.env.PORT || 5000);
-            const tok = issueAnonToken().token;
-            const qs = new URLSearchParams({
-              tmdbId: String(effectiveRealTmdbId || ""),
-              type,
-              season: String(season),
-              ep: String(ep),
-              title: effectiveTitleEn,
-              mobile: "1",
-            });
-            const up = await fetch(`http://127.0.0.1:${port}/api/animation/sources-stream?${qs.toString()}`, {
-              headers: {
-                "x-app-token": tok,
-                "x-nova-client": "nova-anime-mobile-v1",
-                "x-nova-package": "com.nova.anime",
-                "x-nova-version": "1.0.0",
-              },
-              signal: AbortSignal.timeout(6000),
-            });
-            if (up.ok && up.body) {
-              const reader = up.body.getReader();
-              const dec = new TextDecoder();
-              let buf = "";
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buf += dec.decode(value, { stream: true });
-                const blocks = buf.split("\n\n");
-                buf = blocks.pop() || "";
-                for (const blk of blocks) {
-                  const evMatch = blk.match(/^event:\s*(\S+)/m);
-                  const dtMatch = blk.match(/^data:\s*(.+)$/m);
-                  if (evMatch?.[1] === "source" && dtMatch?.[1]) {
-                    try {
-                      const sObj = JSON.parse(dtMatch[1]);
-                      if (sObj && (sObj.url || sObj.directUrl || sObj.proxyUrl) && !/dahmer/i.test(String(sObj.label || sObj.site || ""))) {
-                        const direct = toDirectOnlySource(sObj);
-                        if (direct && !res.writableEnded) {
-                          sendEvent("source", direct);
-                          emitted++;
-                        }
-                      }
-                    } catch {}
-                  }
-                }
+            const resolved = await resolveEpisodeFromVault(tmdbId, type, season, ep);
+            const nextRealId = resolveEffectiveRealTmdbId(
+              tmdbId,
+              decodedId?.realTmdbId,
+              resolved.tmdbId,
+              verifiedEw?.realTmdbId,
+              false,
+            );
+            let nextTitleEn = resolved.titleEn || effectiveTitleEn;
+            if (nextRealId && (!nextTitleEn || !/[A-Za-z]{2,}/.test(nextTitleEn))) {
+              const tmdbEn = await resolveTmdbTitleEn(nextRealId, type).catch(() => "");
+              if (tmdbEn) nextTitleEn = tmdbEn;
+            }
+            if (nextRealId && nextRealId !== effectiveRealTmdbId) {
+              effectiveRealTmdbId = nextRealId;
+              sendEvent("meta", {
+                realTmdbId: effectiveRealTmdbId,
+                titleEn: nextTitleEn,
+                egyWatchId: ewIdParam || verifiedEw?.egyWatchId || null,
+                egyWatchType: ewTypeParam || verifiedEw?.egyWatchType || null,
+                preferDubbed,
+              });
+            }
+            if (nextTitleEn) effectiveTitleEn = nextTitleEn;
+            for (const src of resolved.sources) {
+              if (!res.writableEnded) {
+                sendEvent("source", src);
+                emitted++;
               }
+            }
+            if (!hasLatinTitleNow && nextTitleEn && /[A-Za-z]{2,}/.test(nextTitleEn)) {
+              await runMultiCdn(nextTitleEn, effectiveRealTmdbId);
             }
           } catch {}
         })(),
