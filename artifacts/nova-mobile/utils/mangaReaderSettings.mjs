@@ -15,7 +15,7 @@ export const READING_MODES = [
 
 export const ROTATION_MODES = ["free", "locked", "portrait", "landscape"];
 
-export const BACKGROUND_MODES = ["black", "gray", "white"];
+export const BACKGROUND_MODES = ["amoled", "black", "gray", "white"];
 
 export const SIDE_PADDING_OPTIONS = [0, 10, 15, 20, 25];
 
@@ -91,6 +91,12 @@ export const ROTATION_META = Object.freeze([
 ]);
 
 export const BACKGROUND_META = Object.freeze([
+  {
+    value: "amoled",
+    label: "AMOLED",
+    swatch: "#000000",
+    ring: "rgba(167,139,250,0.45)",
+  },
   {
     value: "black",
     label: "أسود",
@@ -175,6 +181,24 @@ export function getReadingModeLabel(mode) {
 }
 
 export function getReaderThemePalette(background) {
+  if (background === "amoled") {
+    return {
+      bg: "#000000",
+      surface: "#000000",
+      surfaceElevated: "#09090C",
+      chromeBg: "rgba(0, 0, 0, 0.96)",
+      text: "#F5F6FA",
+      muted: "#8C93A0",
+      border: "rgba(255, 255, 255, 0.08)",
+      spinnerTrack: "rgba(245, 158, 11, 0.20)",
+      accent: "#F59E0B",
+      accentText: "#000000",
+      badgeBg: "rgba(0, 0, 0, 0.88)",
+      badgeText: "#F5F6FA",
+      badgeBorder: "rgba(255, 255, 255, 0.14)",
+      isLight: false,
+    };
+  }
   if (background === "white") {
     return {
       bg: "#F5F5F7",

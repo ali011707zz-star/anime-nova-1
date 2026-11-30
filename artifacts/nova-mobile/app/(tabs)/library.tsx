@@ -15,6 +15,7 @@ import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv
 import { getGridColumnCount, getRailCardWidth } from "@/components/AnimeCard";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
+import { CustomListsTabPanel } from "@/components/CustomListsTabPanel";
 import {
   WATCHLIST_STATUSES,
   WatchlistFilter,
@@ -67,6 +68,7 @@ const TABS = [
   { label: "السجل",     icon: "time-outline" as const,        activeIcon: "time" as const },
   { label: "المحفوظة",  icon: "bookmark-outline" as const,    activeIcon: "bookmark" as const },
   { label: "الشخصيات",  icon: "people-outline" as const,      activeIcon: "people" as const },
+  { label: "قوائمي",    icon: "folder-outline" as const,      activeIcon: "folder" as const },
 ];
 const LIBRARY_YEARS = ["", "2026", "2025", "2024", "2023", "2022", "2021", "2020"];
 
@@ -83,7 +85,7 @@ export default function LibraryScreen() {
     : Math.min(Math.max(width - 24, 0), 900);
   const tvSearchWidth = Math.min(Math.max(Math.round(width * 0.22), 175), 250);
   const router = useRouter();
-  const { watchHistory, favorites, removeFromHistory, setFavoriteStatus, removeFavorite, updateFavorite, syncAccountNow } = useApp();
+  const { watchHistory, favorites, customLists, removeFromHistory, setFavoriteStatus, removeFavorite, updateFavorite, syncAccountNow } = useApp();
   useFocusEffect(useCallback(() => {
     void syncAccountNow(true);
   }, [syncAccountNow]));
@@ -203,7 +205,7 @@ export default function LibraryScreen() {
     return sq ? favChars.filter(c => c.name.toLowerCase().includes(sq)) : favChars;
   }, [favChars, search]);
 
-  const counts = [continueItems.length, historyItems.length, filteredFavs.length, filteredChars.length];
+  const counts = [continueItems.length, historyItems.length, filteredFavs.length, filteredChars.length, customLists.length];
 
   /* ── Remove character ── */
   const removeChar = useCallback(async (id: number) => {
@@ -679,6 +681,9 @@ export default function LibraryScreen() {
           />
         )
       )}
+
+      {/* ── Tab 4: قوائمي المخصصة ── */}
+      {activeTab === 4 && <CustomListsTabPanel />}
     </View>
   );
 }

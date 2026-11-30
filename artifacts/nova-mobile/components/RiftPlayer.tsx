@@ -225,6 +225,14 @@ type Props = {
   downloadProgress?: number;
   /** وسم الجودة/السيرفر لعرضه في إشعار بدء التنزيل */
   downloadQualityLabel?: string;
+  /** زر ذكي يظهر بعد انتهاء الحلقة للانتقال مباشرة إلى الفصل المقابل في المانجا/المانهوا */
+  mangaBridge?: {
+    title: string;
+    chapter?: number | null;
+    mediaKind?: string;
+    chapterNote?: string;
+    onOpen: () => void;
+  } | null;
   /** Overlay opaque backdrop and raise bottom offset slightly when source has burned-in Chinese subs. */
   hardsubOverlap?: boolean;
 };
@@ -508,6 +516,7 @@ function ExpoRiftPlayer({
   autoPlayNext = true,
   animePlayback = false,
   hardsubOverlap = false,
+  mangaBridge = null,
   /* Unknown totals must be fail-closed. A synthetic 999 allowed automatic
      and manual navigation into episodes that do not exist. */
   totalEps = 0,
@@ -4452,6 +4461,38 @@ function ExpoRiftPlayer({
               </Pressable>
             )}
           </View>
+
+          {/* زر الانتقال الذكي إلى المانجا / المانهوا */}
+          {mangaBridge && (
+            <Pressable
+              onPress={() => {
+                setAutoCountdown(0);
+                setIsEnded(false);
+                aliveRef.current = false;
+                mangaBridge.onOpen();
+              }}
+              style={{
+                marginTop: 12,
+                flexDirection: "row-reverse",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                paddingHorizontal: 18,
+                paddingVertical: 11,
+                borderRadius: 12,
+                backgroundColor: "rgba(18, 184, 230, 0.18)",
+                borderWidth: 1,
+                borderColor: "rgba(18, 184, 230, 0.55)",
+              }}
+            >
+              <Ionicons name="book-outline" size={17} color="#38BDF8" />
+              <Text style={{ color: "#E0F2FE", fontSize: 13.5, fontFamily: "Cairo_700Bold" }}>
+                {mangaBridge.chapter
+                  ? `أكمل في ${mangaBridge.mediaKind === "manhwa" ? "المانهوا" : "المانجا"} (فصل ${mangaBridge.chapter})`
+                  : `أكمل القصة في ${mangaBridge.mediaKind === "manhwa" ? "المانهوا" : "المانجا"}`}
+              </Text>
+            </Pressable>
+          )}
 
           {/* إلغاء التشغيل التلقائي */}
           {autoCountdown > 0 && (

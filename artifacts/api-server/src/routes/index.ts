@@ -10,6 +10,7 @@ import adsRouter      from "./ads";
 import sourceCatalogRouter from "./sourceCatalog.js";
 import pushRouter from "./push.js";
 import mangaRouter from "./manga.js";
+import discoverRouter from "./discover.js";
 
 const router: IRouter = Router();
 
@@ -24,5 +25,6 @@ router.use(adsRouter);
 router.use(sourceCatalogRouter);
 router.use(pushRouter);
 router.use(mangaRouter);
+router.use(discoverRouter);
 
 export default router;

@@ -27,6 +27,7 @@ import WebView from "react-native-webview";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getWatchContentId, useApp } from "@/context/AppContext";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
+import { CustomListPickerModal } from "@/components/CustomListPickerModal";
 import { getWatchlistStatusMeta, WatchlistStatus } from "@/utils/watchlistStatus";
 import { useColors } from "@/hooks/useColors";
 import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
@@ -303,6 +304,7 @@ export default function MangaDetailScreen() {
     chapters?: string;
     score?: string;
     source?: string;
+    jumpChapter?: string;
     offlineChapter?: string;
   }>();
   const router = useRouter();
@@ -770,6 +772,23 @@ export default function MangaDetailScreen() {
     }
   }, [params.offlineChapter, downloadedMap, openChapterInApp]);
 
+  const jumpChapterHandledRef = useRef<string | null>(null);
+  useEffect(() => {
+    const rawJump = String(params.jumpChapter || "").trim();
+    if (!rawJump || !manga?.chapters || manga.chapters.length === 0) return;
+    const key = `${decodedId}:${rawJump}`;
+    if (jumpChapterHandledRef.current === key) return;
+    const targetNum = parseFloat(rawJump);
+    if (!Number.isFinite(targetNum) || targetNum <= 0) return;
+    const sorted = [...manga.chapters].sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
+    const exact = sorted.find((c) => Math.floor(Number(c.number ?? -1)) === Math.floor(targetNum));
+    const closest = exact || sorted.find((c) => Number(c.number ?? 0) >= targetNum) || sorted[sorted.length - 1];
+    if (closest) {
+      jumpChapterHandledRef.current = key;
+      openChapterInApp(closest);
+    }
+  }, [params.jumpChapter, manga?.chapters, decodedId, openChapterInApp]);
+
   // Chapters sorted ascending by numeric order (falls back to locally downloaded chapters when offline!)
   const chaptersAsc = useMemo(() => {
     const raw: MangaChapter[] =
@@ -1132,6 +1151,7 @@ export default function MangaDetailScreen() {
   const currentWatchStatus = getFavoriteStatus(favNumericId);
   const watchStatusMeta = isFav ? getWatchlistStatusMeta(currentWatchStatus) : null;
   const [showWatchlist, setShowWatchlist] = useState(false);
+  const [showCustomLists, setShowCustomLists] = useState(false);
 
   const handleChapterDownload = useCallback(
     async (ch: MangaChapter) => {
@@ -1300,6 +1320,14 @@ export default function MangaDetailScreen() {
               <Ionicons name="arrow-forward" size={21} color="#fff" />
             </Pressable>
 
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Pressable
+              onPress={() => setShowCustomLists(true)}
+              style={styles.favTopBtn}
+            >
+              <Ionicons name="folder-outline" size={18} color="#fff" />
+              <Text style={styles.favTopBtnText}>مجلداتي</Text>
+            </Pressable>
             <Pressable
               onPress={() => setShowWatchlist(true)}
               style={[
@@ -1319,6 +1347,7 @@ export default function MangaDetailScreen() {
                 {watchStatusMeta ? watchStatusMeta.shortLabel : "قائمتي"}
               </Text>
             </Pressable>
+            </View>
           </View>
 
           <View style={styles.heroContent}>
@@ -2805,6 +2834,19 @@ export default function MangaDetailScreen() {
         onSelect={handleSelectWatchStatus}
         onRemove={isFav ? () => void removeFavorite(favNumericId) : undefined}
         onClose={() => setShowWatchlist(false)}
+      />
+      <CustomListPickerModal
+        visible={showCustomLists}
+        onClose={() => setShowCustomLists(false)}
+        item={{
+          itemId: String(decodedId || manga?.id || ""),
+          mediaType: inferredSource === "manhwa" ? "manhwa" : "manga",
+          title: primaryTitle || "",
+          titleAr: arabicTitle || undefined,
+          cover: cover || "",
+          score: manga?.score ? Number(manga.score) : null,
+          route: `/manga/${encodeURIComponent(String(decodedId || manga?.id || ""))}`,
+        }}
       />
     </View>
   );

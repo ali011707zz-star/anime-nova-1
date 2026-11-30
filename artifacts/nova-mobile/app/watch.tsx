@@ -1461,6 +1461,30 @@ export default function WatchScreen() {
   const saveProgressRef   = useRef<(() => Promise<void>) | null>(null);
   const autoRetriedAvailabilityRef = useRef(false);
   const [scanSlow, setScanSlow] = useState(false);
+  const [mangaBridgeInfo, setMangaBridgeInfo] = useState<{
+    found: boolean;
+    mediaKind?: string;
+    manga: { id: string; title: string; cover: string; type: string } | null;
+    targetChapter: number | null;
+    chapterNote?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (isAwDubbed || !sourceAnimeId || !Number.isFinite(Number(sourceAnimeId))) {
+      setMangaBridgeInfo(null);
+      return;
+    }
+    let cancelled = false;
+    secureFetch(`${getBaseUrl()}/api/anime/${encodeURIComponent(sourceAnimeId)}/manga-bridge?episode=${epNum}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.found && d?.manga?.id) {
+          setMangaBridgeInfo(d);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isAwDubbed, sourceAnimeId, epNum]);
   const isMountedRef      = useRef(true);
   const fetchEpochRef     = useRef(0);
   const inFlightSitesRef  = useRef<Set<string>>(new Set());
@@ -4386,6 +4410,29 @@ export default function WatchScreen() {
         downloadState={playingDownloadMeta ? (downloadStates[playingDownloadMeta.stateKey] || "idle") : "idle"}
         downloadProgress={playingDownloadMeta ? (downloadProgress[playingDownloadMeta.stateKey] ?? 0) : 0}
         downloadQualityLabel={playingDownloadMeta?.quality}
+        mangaBridge={
+          mangaBridgeInfo?.found && mangaBridgeInfo.manga
+            ? {
+                title: mangaBridgeInfo.manga.title,
+                chapter: mangaBridgeInfo.targetChapter,
+                mediaKind: mangaBridgeInfo.mediaKind,
+                chapterNote: mangaBridgeInfo.chapterNote,
+                onOpen: () => {
+                  const m = mangaBridgeInfo.manga!;
+                  router.replace({
+                    pathname: "/manga/[id]" as any,
+                    params: {
+                      id: m.id,
+                      title: m.title,
+                      cover: m.cover,
+                      source: mangaBridgeInfo.mediaKind === "manhwa" ? "manhwa" : "manga",
+                      ...(mangaBridgeInfo.targetChapter ? { jumpChapter: String(mangaBridgeInfo.targetChapter) } : {}),
+                    },
+                  });
+                },
+              }
+            : null
+        }
       />
     );
   }

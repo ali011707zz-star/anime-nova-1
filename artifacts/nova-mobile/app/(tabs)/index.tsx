@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { DrawerMenu } from "@/components/DrawerMenu";
+import { RandomPickerModal } from "@/components/RandomPickerModal";
 import { HeroSection } from "@/components/HeroSection";
 import { SectionHeader } from "@/components/SectionHeader";
 import { SectionRow, SkeletonRow } from "@/components/SectionRow";
@@ -94,6 +95,7 @@ export default function HomeScreen() {
   }, [syncAccountNow]));
   const { width, height } = useWindowDimensions();
   const [showDrawer, setShowDrawer] = useState(false);
+  const [showRandomPicker, setShowRandomPicker] = useState(false);
   const [headerSearch, setHeaderSearch] = useState("");
   const [activeTvSectionIdx, setActiveTvSectionIdx] = useState(-1);
   const { tv: isTvLayout, size: scaleSize } = useTvMetrics();
@@ -2017,6 +2019,32 @@ export default function HomeScreen() {
           <View style={styles.headerBrandGroup}>
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel="فاجئني بعمل عشوائي"
+              onPress={() => setShowRandomPicker(true)}
+              focusable={isTvLayout && headerTvFocusable}
+              nativeFocusOnly
+              style={({ focused }) => [
+                {
+                  height: scaleSize(38, 48),
+                  paddingHorizontal: scaleSize(10, 14),
+                  borderRadius: scaleSize(13, 16),
+                  backgroundColor: colors.accentSurface,
+                  borderWidth: 1,
+                  borderColor: colors.accentBorder,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 5,
+                },
+                isTvLayout && tvFocusStyle(focused),
+              ]}
+            >
+              <Ionicons name="dice-outline" size={scaleSize(16, 20)} color={colors.accent} />
+              <Text style={{ fontFamily: "Cairo_700Bold", fontSize: scaleSize(11.5, 15), color: colors.accent }}>
+                فاجئني
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
               accessibilityLabel="البحث عن أنمي"
               testID="nova-tv-header-action"
               onPress={() => router.push("/(tabs)/search" as any)}
@@ -2092,6 +2120,7 @@ export default function HomeScreen() {
         windowSize={isTvLayout ? 11 : 11}
       />
       <DrawerMenu visible={showDrawer} onClose={() => setShowDrawer(false)} />
+      <RandomPickerModal visible={showRandomPicker} onClose={() => setShowRandomPicker(false)} />
 
       {/* نافذة تفاصيل الخبر */}
       <Modal

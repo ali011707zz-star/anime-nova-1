@@ -12,7 +12,7 @@ export type EffectiveReadingMode = Exclude<ReadingMode, "default">;
 
 export type ReaderRotation = "free" | "locked" | "portrait" | "landscape";
 
-export type ReaderBackground = "black" | "gray" | "white";
+export type ReaderBackground = "amoled" | "black" | "gray" | "white";
 
 export type SidePaddingPercent = 0 | 10 | 15 | 20 | 25;
 
