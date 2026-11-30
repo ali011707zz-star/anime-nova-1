@@ -711,7 +711,7 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
           },
           {
             paddingBottom: 0,
-            backgroundColor: isWhite ? "#FFFFFF" : "#0E0C1A",
+            backgroundColor: isWhite ? "#FFFFFF" : theme === "amoled" ? "#000000" : "#0E0C1A",
             borderColor: isWhite ? "#E2E8F0" : "rgba(255,255,255,0.08)",
           },
           tvMode && {
@@ -2325,11 +2325,8 @@ export default function SettingsScreen() {
                     >
                       <View style={[ts.themeDot, {
                         backgroundColor: t.dot,
-                        shadowColor: active ? t.dot : "transparent",
-                        shadowOpacity: active ? 0.9 : 0,
-                        shadowRadius: active ? 8 : 0,
-                        shadowOffset: { width: 0, height: 0 },
-                        elevation: active ? 6 : 0,
+                        borderWidth: 1.5,
+                        borderColor: t.value === "white" ? "rgba(0,0,0,0.18)" : "rgba(255,255,255,0.24)",
                       }]}>
                         {active && (
                           <View style={ts.themeCheck}>
@@ -3065,7 +3062,7 @@ const ts = StyleSheet.create({
   themeBtn: { flex: 1, alignItems: "center", gap: 6, paddingVertical: 12, borderRadius: 16, borderWidth: 1 },
   themeDot: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   themeCheck: { position: "absolute", inset: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)", borderRadius: 14 },
-  themeLabel: { fontSize: 9, fontFamily: "Cairo_800ExtraBold" },
+  themeLabel: { fontSize: 10.5, fontFamily: "Cairo_800ExtraBold", textAlign: "center", paddingHorizontal: 4 },
 
   /* Confirm Sheet */
   overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.76)" },

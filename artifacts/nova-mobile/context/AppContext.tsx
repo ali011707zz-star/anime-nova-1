@@ -1088,10 +1088,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setTheme = useCallback(async (t: Theme) => {
-    // Normalize stale callers and older persisted values to the two supported themes.
-    const nextTheme: Theme = (t as string) === "white" || (t as string) === "light"
-      ? "white"
-      : "black";
+    const nextTheme: Theme =
+      (t as string) === "white" || (t as string) === "light"
+        ? "white"
+        : (t as string) === "amoled"
+          ? "amoled"
+          : "black";
     setThemeState(nextTheme);
     setActiveThemeIsWhite(nextTheme === "white");
     await AsyncStorage.setItem("nova-theme", nextTheme);

@@ -1994,32 +1994,70 @@ export default function HomeScreen() {
       <View>
         {/* Header */}
         <View style={[styles.header, { paddingTop: topPad + 6, paddingHorizontal: scaleSize(14, 40), flexDirection: I18nManager.isRTL ? "row-reverse" : "row" }]}>
-          <Pressable
-            accessibilityLabel="فتح القائمة"
-            testID="nova-tv-header-action"
-            onPress={() => setShowDrawer(true)}
-            focusable={isTvLayout && headerTvFocusable}
+          <View style={{ flexDirection: I18nManager.isRTL ? "row-reverse" : "row", alignItems: "center", gap: scaleSize(7, 12), flexShrink: 1 }}>
+            <Pressable
+              accessibilityLabel="فتح القائمة"
+              testID="nova-tv-header-action"
+              onPress={() => setShowDrawer(true)}
+              focusable={isTvLayout && headerTvFocusable}
               nativeFocusOnly
-            hitSlop={isTvLayout ? 10 : 6}
-            style={({ focused }) => [
-              styles.iconBtn,
-              {
-                width: scaleSize(42, 54),
-                height: scaleSize(42, 54),
-                borderRadius: scaleSize(13, 16),
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-              },
-              isTvLayout && tvFocusStyle(focused),
-            ]}
-          >
-            <Ionicons name="menu" size={scaleSize(21, 28)} color={colors.text} />
-          </Pressable>
-          <View style={styles.headerSpacer} />
-          <View style={styles.headerBrandGroup}>
+              hitSlop={isTvLayout ? 10 : 6}
+              style={({ focused }) => [
+                styles.iconBtn,
+                {
+                  width: scaleSize(38, 54),
+                  height: scaleSize(38, 54),
+                  borderRadius: scaleSize(12, 16),
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+                isTvLayout && tvFocusStyle(focused),
+              ]}
+            >
+              <Ionicons name="menu" size={scaleSize(20, 28)} color={colors.text} />
+            </Pressable>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="فاجئني بعمل عشوائي"
+              accessibilityLabel="البحث عن أنمي"
+              testID="nova-tv-header-action"
+              onPress={() => router.push("/(tabs)/search" as any)}
+              focusable={isTvLayout && headerTvFocusable}
+              nativeFocusOnly
+              style={({ focused }) => [
+                isTvLayout
+                  ? [
+                      styles.headerSearch,
+                      {
+                        height: scaleSize(38, 48),
+                        width: scaleSize(116, 180),
+                        borderRadius: scaleSize(13, 16),
+                        backgroundColor: colors.input,
+                        borderColor: colors.border,
+                      },
+                    ]
+                  : [
+                      styles.iconBtn,
+                      {
+                        width: 38,
+                        height: 38,
+                        borderRadius: 12,
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                      },
+                    ],
+                isTvLayout && tvFocusStyle(focused),
+              ]}
+            >
+              <Ionicons name="search" size={scaleSize(18, 20)} color={colors.text} />
+              {isTvLayout && (
+                <Text style={[styles.headerSearchInput, { fontSize: scaleSize(12, 16), color: colors.textMuted }]} numberOfLines={1}>
+                  ...بحث
+                </Text>
+              )}
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="اقتراحات عشوائية"
               onPress={() => setShowRandomPicker(true)}
               focusable={isTvLayout && headerTvFocusable}
               nativeFocusOnly
@@ -2027,7 +2065,7 @@ export default function HomeScreen() {
                 {
                   height: scaleSize(38, 48),
                   paddingHorizontal: scaleSize(10, 14),
-                  borderRadius: scaleSize(13, 16),
+                  borderRadius: scaleSize(12, 16),
                   backgroundColor: colors.accentSurface,
                   borderWidth: 1,
                   borderColor: colors.accentBorder,
@@ -2038,41 +2076,18 @@ export default function HomeScreen() {
                 isTvLayout && tvFocusStyle(focused),
               ]}
             >
-              <Ionicons name="dice-outline" size={scaleSize(16, 20)} color={colors.accent} />
-              <Text style={{ fontFamily: "Cairo_700Bold", fontSize: scaleSize(11.5, 15), color: colors.accent }}>
-                فاجئني
+              <Ionicons name="sparkles-outline" size={scaleSize(15, 20)} color={colors.accent} />
+              <Text style={{ fontFamily: "Cairo_700Bold", fontSize: scaleSize(11.5, 15), color: colors.accent }} numberOfLines={1}>
+                اقتراحات
               </Text>
             </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="البحث عن أنمي"
-              testID="nova-tv-header-action"
-              onPress={() => router.push("/(tabs)/search" as any)}
-              focusable={isTvLayout && headerTvFocusable}
-              nativeFocusOnly
-              style={({ focused }) => [
-                styles.headerSearch,
-                {
-                  height: scaleSize(38, 48),
-                  width: scaleSize(116, 180),
-                  borderRadius: scaleSize(13, 16),
-                  backgroundColor: colors.input,
-                  borderColor: colors.border,
-                },
-                isTvLayout && tvFocusStyle(focused),
-              ]}
-            >
-              <Ionicons name="search" size={scaleSize(14, 18)} color={colors.textMuted} />
-              <Text style={[styles.headerSearchInput, { fontSize: scaleSize(12, 16), color: colors.textMuted }]} numberOfLines={1}>
-                ...بحث
-              </Text>
-            </Pressable>
-            <View style={styles.logoRow}>
-              <View style={[styles.logoAccent, { height: scaleSize(22, 30), backgroundColor: "#06b6d4" }]} />
-              <Text style={[styles.logoText, { fontSize: scaleSize(15, 22), color: colors.text }]}>
-                ANIME <Text style={{ color: "#06b6d4" }}>NOVA</Text>
-              </Text>
-            </View>
+          </View>
+          <View style={styles.headerSpacer} />
+          <View style={[styles.logoRow, { flexShrink: 0 }]}>
+            <View style={[styles.logoAccent, { height: scaleSize(20, 30), backgroundColor: "#06b6d4" }]} />
+            <Text style={[styles.logoText, { fontSize: scaleSize(15, 22), color: colors.text }]} numberOfLines={1}>
+              ANIME <Text style={{ color: "#06b6d4" }}>NOVA</Text>
+            </Text>
           </View>
         </View>
 
@@ -2097,7 +2112,7 @@ export default function HomeScreen() {
         )}
       </View>
     ),
-    [colors.card, colors.border, colors.input, colors.surface, colors.text, colors.textMuted, headerTvFocusable, heroItems, heroTvFocusable, isLoading, isTvLayout, ready, router, scaleSize, topPad],
+    [colors.accent, colors.accentBorder, colors.accentSurface, colors.card, colors.border, colors.input, colors.surface, colors.text, colors.textMuted, headerTvFocusable, heroItems, heroTvFocusable, isLoading, isTvLayout, ready, router, scaleSize, topPad],
   );
 
   return (

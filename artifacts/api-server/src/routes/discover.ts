@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { logger } from "../lib/logger.js";
+import { getKnownArabicAnimeTitle } from "../lib/arabicAnimeTitles.js";
 import { checkRateLimit, getClientIp } from "../lib/security.js";
 import {
   buildSpoilerFreeRecap,
@@ -74,28 +75,63 @@ async function translateToArabicLight(rawText: string): Promise<string> {
   const clean = stripHtml(rawText).slice(0, 700);
   if (!clean) return "";
   if (/[\u0600-\u06FF]/.test(clean) && !/[a-zA-Z]{20,}/.test(clean)) return clean;
+
   const cached = arTranslateCache.get(clean);
   if (cached) return cached;
+
+  const storeCache = (val: string): string => {
+    if (arTranslateCache.size > 500) {
+      const first = arTranslateCache.keys().next().value;
+      if (first) arTranslateCache.delete(first);
+    }
+    arTranslateCache.set(clean, val);
+    return val;
+  };
+
+  // Provider 1: Local multi-provider /api/anime/translate (Postgres cache + node-google-translator + googletrans + MyMemory)
+  try {
+    const qs = new URLSearchParams({ from: "en", to: "ar", kind: "synopsis", text: clean });
+    const res = await fetch(`http://127.0.0.1:${LOCAL_PORT}/api/anime/translate?${qs.toString()}`, {
+      headers: { "x-internal": "1", Accept: "application/json" },
+      signal: AbortSignal.timeout(7_000),
+    });
+    if (res.ok) {
+      const data: any = await res.json();
+      const t = String(data?.translated || "").trim();
+      if (t && /[\u0600-\u06FF]/.test(t)) return storeCache(t);
+    }
+  } catch {}
+
+  // Provider 2: Google Translate direct
   try {
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q=${encodeURIComponent(clean)}`;
     const res = await fetch(url, {
       headers: { "User-Agent": "Mozilla/5.0" },
-      signal: AbortSignal.timeout(6_000),
+      signal: AbortSignal.timeout(5_500),
     });
-    if (!res.ok) return clean;
-    const data: any = await res.json();
-    const translated = Array.isArray(data?.[0])
-      ? data[0].map((part: any) => (Array.isArray(part) ? String(part[0] || "") : "")).join("").trim()
-      : "";
-    if (translated) {
-      if (arTranslateCache.size > 500) {
-        const first = arTranslateCache.keys().next().value;
-        if (first) arTranslateCache.delete(first);
-      }
-      arTranslateCache.set(clean, translated);
-      return translated;
+    if (res.ok) {
+      const data: any = await res.json();
+      const translated = Array.isArray(data?.[0])
+        ? data[0].map((part: any) => (Array.isArray(part) ? String(part[0] || "") : "")).join("").trim()
+        : "";
+      if (translated && /[\u0600-\u06FF]/.test(translated)) return storeCache(translated);
     }
   } catch {}
+
+  // Provider 3: MyMemory fallback
+  try {
+    const mm = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean.slice(0, 480))}&langpair=en|ar`;
+    const res = await fetch(mm, {
+      headers: { "User-Agent": "Mozilla/5.0" },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (res.ok) {
+      const data: any = await res.json();
+      const translated = String(data?.responseData?.translatedText || "").trim();
+      if (translated && /[\u0600-\u06FF]/.test(translated)) return storeCache(translated);
+    }
+  } catch {}
+
   return clean;
 }
 
@@ -129,13 +165,13 @@ const ALLOWED_ANIME_GENRES = new Set([
 ]);
 
 const ANIME_RANDOM_QUERY = `
-query ($page: Int, $genre: String) {
-  Page(page: $page, perPage: 30) {
+query ($page: Int, $genre: String, $minScore: Int) {
+  Page(page: $page, perPage: 50) {
     media(
       type: ANIME,
       genre: $genre,
       isAdult: false,
-      averageScore_greater: 68,
+      averageScore_greater: $minScore,
       sort: [POPULARITY_DESC, SCORE_DESC]
     ) {
       id
@@ -150,11 +186,37 @@ query ($page: Int, $genre: String) {
       description(asHtml: false)
     }
   }
-}`;
+}
+`;
+
+const CURATED_FALLBACK_ANIME = [
+  { id: 16498, title: "Attack on Titan", titleAr: "هجوم العمالقة", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx16498-73IhOXpJZiMF.jpg", score: 8.5, episodes: 25, year: 2013, genres: ["Action", "Drama", "Fantasy", "Mystery"], synopsisAr: "يعيش البشر خلف أسوار شاهقة لحماية أنفسهم من عمالقة غامضين، حتى ينهار السور ويبدأ إيرين رحلة كشف الحقيقة والانتقام." },
+  { id: 1535, title: "Death Note", titleAr: "مذكرة الموت", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1535-4r88a1tsBEIz.jpg", score: 8.4, episodes: 37, year: 2006, genres: ["Mystery", "Psychological", "Supernatural", "Thriller"], synopsisAr: "يعثر الطالب العبقري لايت ياغامي على مذكرة غامضة تقتل كل من يُكتب اسمه فيها، لتبدأ معركة ذكاء مشوقة مع المحقق الأسطوري إل." },
+  { id: 113415, title: "JUJUTSU KAISEN", titleAr: "جوجوتسو كايسن", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx113415-bbBWj4pEFseh.jpg", score: 8.5, episodes: 24, year: 2020, genres: ["Action", "Drama", "Supernatural"], synopsisAr: "يبتلع يوجي إيتادوري إصبعاً ملعوناً لحماية أصدقائه فيتشارك جسده مع ملك اللعنات سوكونا، وينضم إلى مدرسة السحرة لمواجهة الأرواح الملعونة." },
+  { id: 151807, title: "Solo Leveling", titleAr: "سولو ليفلينغ (ارتقاء منفرد)", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx151807-it355ZgzquSi.png", score: 8.3, episodes: 12, year: 2024, genres: ["Action", "Adventure", "Fantasy"], synopsisAr: "بعد نجاته من زنزانة مزدوجة قاتلة، يحصل أضعف صياد في العالم سونغ جين-وو على نظام غامض يسمح له وحدَه برفع مستواه بلا حدود." },
+  { id: 154587, title: "Frieren: Beyond Journey's End", titleAr: "فريرن: ما بعد نهاية الرحلة", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587-g5a21462511f.jpg", score: 9.1, episodes: 28, year: 2023, genres: ["Adventure", "Drama", "Fantasy"], synopsisAr: "بعد هزيمة ملك الشياطين، تنطلق الساحرة الخالدة فريرن في رحلة هادئة ومؤثرة لفهم معنى الحياة والوقت والذكريات مع رفاق جدد." },
+  { id: 9253, title: "Steins;Gate", titleAr: "شتاينز غيت", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx9253-7pdcVzQSkTiT.jpg", score: 8.9, episodes: 24, year: 2011, genres: ["Drama", "Psychological", "Sci-Fi", "Thriller"], synopsisAr: "يكتشف عالم غريب الأطوار وأصدقاؤه طريقة لإرسال رسائل إلى الماضي، لكن العبث بالزمن يجرّهم إلى مؤامرة خطيرة تهدد حياة من يحبون." },
+  { id: 101922, title: "Demon Slayer: Kimetsu no Yaiba", titleAr: "قاتل الشياطين", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101922-PEn1CTc93blC.jpg", score: 8.4, episodes: 26, year: 2019, genres: ["Action", "Adventure", "Drama", "Fantasy", "Supernatural"], synopsisAr: "بعد مقتل عائلته وتحوّل أخته نيزوكو إلى شيطانة، ينضم تانجيرو إلى فيلق قاتلي الشياطين بحثاً عن علاج يعيدها بشرية." },
+  { id: 11061, title: "Hunter x Hunter (2011)", titleAr: "القناص (هانتر × هانتر)", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx11061-sIpBprNRfzCe.png", score: 8.9, episodes: 148, year: 2011, genres: ["Action", "Adventure", "Fantasy"], synopsisAr: "ينطلق الفتى غون في مغامرة كبرى لاجتياز اختبار الصيادين والعثور على والده، برفقة أصدقاء أوفياء في عالم مليء بالقدرات والأسرار." },
+  { id: 5114, title: "Fullmetal Alchemist: Brotherhood", titleAr: "الخيميائي الفولاذي: الأخوة", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx5114-KJTQz9AIm6Wk.jpg", score: 9.0, episodes: 64, year: 2009, genres: ["Action", "Adventure", "Drama", "Fantasy"], synopsisAr: "يبحث الشقيقان إدوارد وألفونس إلريك عن حجر الفلاسفة لاستعادة جسديهما بعد محاولة خيميائية محرّمة، ليكتشفا مؤامرة تهز الدولة." },
+  { id: 140960, title: "SPY x FAMILY", titleAr: "عائلة الجاسوس", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx140960-vN39AmOWrVB5.jpg", score: 8.4, episodes: 12, year: 2022, genres: ["Action", "Comedy", "Slice of Life"], synopsisAr: "لتنفيذ مهمة سرية تحفظ السلام، يكوّن جاسوس محترف عائلة مزيفة مع قاتلة مأجورة وطفلة تقرأ الأفكار دون أن يعلم أحد سر الآخر." },
+  { id: 101348, title: "Vinland Saga", titleAr: "فينلاند ساغا", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101348-2b1yB64J2jT1.jpg", score: 8.7, episodes: 24, year: 2019, genres: ["Action", "Adventure", "Drama"], synopsisAr: "ملحمة تاريخية مؤثرة عن الفتى ثورفين الذي يكرّس حياته للانتقام من قاتل والده بين الفايكنغ، قبل أن يكتشف معنى السلام الحقيقي." },
+  { id: 20954, title: "A Silent Voice", titleAr: "صوت صامت", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20954-UMb6Kl7ZL8Ke.jpg", score: 8.8, episodes: 1, year: 2016, genres: ["Drama", "Romance"], synopsisAr: "يحاول شاب نادم على تنمره القديم التكفير عن خطئه وبناء صداقة صادقة مع فتاة صمّاء في قصة إنسانية مؤثرة عن التسامح." },
+  { id: 19, title: "Monster", titleAr: "الوحش (مونستر)", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx19-ham53GsLjBSv.jpg", score: 8.8, episodes: 74, year: 2004, genres: ["Drama", "Horror", "Mystery", "Psychological", "Thriller"], synopsisAr: "ينقذ الجرّاح العبقري كينزو تينما حياة طفل صغير، ليكتشف بعد سنوات أن ذلك الطفل أصبح قاتلاً متسلسلاً غامضاً يطارده في أنحاء ألمانيا." },
+  { id: 20464, title: "Haikyuu!!", titleAr: "هايكيو!!", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20464-eW7Zbyxr74XG.jpg", score: 8.4, episodes: 25, year: 2014, genres: ["Comedy", "Drama", "Sports"], synopsisAr: "رغم قصر قامته، يحلم هيناتا بأن يصبح نجم كرة الطائرة وينضم إلى فريق كاراسونو بجانب منافسه العبقري كاغياما." },
+  { id: 137822, title: "BLUE LOCK", titleAr: "القفل الأزرق (بلو لوك)", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx137822-4d04628c1607.jpg", score: 8.1, episodes: 24, year: 2022, genres: ["Action", "Drama", "Sports"], synopsisAr: "يجمع مشروع سري 300 مهاجم شاب في منشأة مغلقة لصناعة أعظم مهاجم أناني يقود اليابان للفوز بكأس العالم." },
+  { id: 11111, title: "Another", titleAr: "آخر (أناذر)", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx11111-Y4QqxX8j1445.jpg", score: 7.4, episodes: 12, year: 2012, genres: ["Horror", "Mystery", "Supernatural", "Thriller"], synopsisAr: "ينتقل طالب جديد إلى فصل دراسي تحيط به لعنة غامضة ووفيات مرعبة، ويحاول مع فتاة غامضة كشف سر الطالب الإضافي قبل فوات الأوان." },
+  { id: 21519, title: "Your Name.", titleAr: "اسمك (كيمي نو نا وا)", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21519-XIr3PeczUjjF.png", score: 8.6, episodes: 1, year: 2016, genres: ["Drama", "Romance", "Supernatural"], synopsisAr: "يتبادل شاب من طوكيو وفتاة من قرية ريفية جسديهما بشكل غامض أثناء النوم، وتقودهما الرسائل المتبادلة لاكتشاف سر يتعلق بالزمن." },
+  { id: 145139, title: "Blue Box", titleAr: "الصندوق الأزرق", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx145139-930797848195.jpg", score: 8.2, episodes: 25, year: 2024, genres: ["Romance", "Slice of Life", "Sports"], synopsisAr: "تجمع الصدفة لاعب كرة الريشة تايكي ونجمة كرة السلة تشيناتسو تحت سقف واحد في قصة شبابية دافئة بين الطموح الرياضي والمشاعر الصادقة." },
+  { id: 21087, title: "One-Punch Man", titleAr: "رجل اللكمة الواحدة", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21087-2OkwiCCgSC4F.jpg", score: 8.3, episodes: 12, year: 2015, genres: ["Action", "Comedy", "Sci-Fi", "Supernatural"], synopsisAr: "سايتاما بطل خارق بلغ من القوة حداً يجعله يهزم أي خصم بلكمة واحدة فقط، فيبحث بملل عن خصم حقيقي يعيد إليه حماس القتال." },
+  { id: 1575, title: "Code Geass", titleAr: "كود غياس", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1575-ZJYlg8gnvM6I.jpg", score: 8.6, episodes: 25, year: 2006, genres: ["Action", "Drama", "Psychological", "Sci-Fi", "Thriller"], synopsisAr: "يحصل الأمير المنفي لولوش على قوة غامضة تفرض الطاعة المطلقة، فيقود ثورة ذكية متخفياً لتحرير اليابان وتغيير العالم." },
+  { id: 101921, title: "Kaguya-sama: Love is War", titleAr: "كاغويا-ساما: الحب حرب", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx101921-Vcdoy2d26d1c.jpg", score: 8.3, episodes: 12, year: 2019, genres: ["Comedy", "Psychological", "Romance"], synopsisAr: "معركة عقول كوميدية بين رئيس مجلس الطلبة ونائبته، حيث يحاول كل منهما إجبار الآخر على الاعتراف بحبه أولاً." },
+  { id: 21355, title: "Re:ZERO", titleAr: "ري:زيرو - بدء الحياة في عالم آخر", cover: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21355-I37iK5T2A6sI.jpg", score: 8.1, episodes: 25, year: 2016, genres: ["Action", "Adventure", "Drama", "Fantasy", "Psychological", "Thriller"], synopsisAr: "ينتقل سوبارو فجأة إلى عالم خيالي ويكتشف قدرته المؤلمة على العودة بالزمن عند الموت، فيستخدمها لإنقاذ من يحب من مصائر قاتلة." },
+];
 
 router.get("/discover/random", async (req: Request, res: Response) => {
   const ip = getClientIp(req);
-  if (!checkRateLimit(`disc_rand:${ip}`, 45, 60_000)) {
+  if (!checkRateLimit(`disc_rand:${ip}`, 60, 60_000)) {
     res.status(429).json({ error: "طلبات كثيرة، حاول بعد لحظات" });
     return;
   }
@@ -162,8 +224,10 @@ router.get("/discover/random", async (req: Request, res: Response) => {
   const rawType = String(req.query.mediaType || "all").toLowerCase();
   const mediaType: "all" | "anime" | "manhwa" | "manga" =
     rawType === "anime" || rawType === "manhwa" || rawType === "manga" ? rawType : "all";
+
   const rawGenre = String(req.query.genre || "").trim();
   const genre = ALLOWED_ANIME_GENRES.has(rawGenre) ? rawGenre : undefined;
+
   const excludeSet = new Set(
     String(req.query.exclude || "")
       .split(",")
@@ -172,44 +236,106 @@ router.get("/discover/random", async (req: Request, res: Response) => {
       .slice(0, 50),
   );
 
-  // Decide concrete bucket when mediaType === "all"
-  const pickedType: "anime" | "manhwa" | "manga" =
+  let pickedType: "anime" | "manhwa" | "manga" =
     mediaType === "all"
       ? (["anime", "anime", "manhwa", "manga"][Math.floor(Math.random() * 4)] as any)
       : mediaType;
 
   try {
-    if (pickedType === "anime") {
-      const poolKey = `anime:${genre || "ALL"}`;
+    if (pickedType === "manga" || pickedType === "manhwa") {
+      const poolKey = `${pickedType}:${genre || "ALL"}`;
       let pool = getBoundedCache(randomPoolCache, poolKey);
-      if (!pool || pool.length < 10) {
-        const randomPage = genre ? Math.floor(Math.random() * 4) + 1 : Math.floor(Math.random() * 8) + 1;
-        const data = await queryAniList(ANIME_RANDOM_QUERY, { page: randomPage, genre: genre || undefined });
-        const list = Array.isArray(data?.Page?.media) ? data.Page.media : [];
-        // Fallback to page 1 if sparse genre
-        const finalList =
-          list.length > 0
-            ? list
-            : (await queryAniList(ANIME_RANDOM_QUERY, { page: 1, genre: genre || undefined }))?.Page?.media || [];
-        pool = finalList;
+      if (!pool || pool.length < 5) {
+        const randPage = Math.floor(Math.random() * 3) + 1;
+        let items = await fetchLocalMangaCatalog({ source: pickedType, page: randPage, genre });
+        if (items.length === 0 && genre) {
+          items = await fetchLocalMangaCatalog({ source: pickedType, page: 1, genre });
+        }
+        if (items.length === 0) {
+          items = await fetchLocalMangaCatalog({ source: pickedType, page: 1 });
+        }
+        if (genre && items.length > 0) {
+          const gLow = genre.toLowerCase();
+          const filtered = items.filter((it: any) => {
+            const gs = Array.isArray(it.genres) ? it.genres.map((x: any) => String(x).toLowerCase()) : [];
+            return gs.some((x: string) => x.includes(gLow));
+          });
+          if (filtered.length >= 2) items = filtered;
+        }
+        pool = items.filter((it: any) => it && it.id && (it.title || it.titleAr));
         if (pool.length > 0) setBoundedCache(randomPoolCache, poolKey, pool, CACHE_TTL_15M);
       }
 
-      if (!pool || pool.length === 0) {
-        res.status(404).json({ error: "لم يُعثر على عمل مطابق حالياً، جرّب تصنيفاً آخر" });
+      if (pool && pool.length > 0) {
+        const candidates = pool.filter((m: any) => !excludeSet.has(String(m.id)));
+        const sourcePool = candidates.length > 0 ? candidates : pool;
+        const picked = sourcePool[Math.floor(Math.random() * sourcePool.length)];
+        const rawDesc = String(picked.descriptionAr || picked.description || "");
+        const descAr = rawDesc ? await translateToArabicLight(rawDesc) : "";
+        res.json({
+          item: {
+            id: String(picked.id),
+            mediaType: pickedType,
+            title: String(picked.title || picked.name || ""),
+            titleAr: String(picked.titleAr || picked.title || picked.name || ""),
+            romaji: String(picked.title || ""),
+            cover: String(picked.cover || picked.image || picked.poster || ""),
+            banner: String(picked.banner || ""),
+            score: typeof picked.score === "number" ? Number(picked.score.toFixed(1)) : null,
+            episodes: picked.chaptersCount || picked.chapters || null,
+            year: picked.year || null,
+            format: pickedType === "manhwa" ? "مانهوا" : "مانجا",
+            genres: Array.isArray(picked.genres) ? picked.genres.slice(0, 4) : [],
+            synopsisAr: descAr,
+            route: `/manga/${encodeURIComponent(String(picked.id))}`,
+          },
+        });
         return;
       }
 
+      if (mediaType === "all") {
+        pickedType = "anime";
+      } else {
+        res.status(404).json({ error: "لم يُعثر على عمل مطابق حالياً، جرّب تصنيفاً آخر" });
+        return;
+      }
+    }
+
+    const poolKey = `anime:${genre || "ALL"}`;
+    let pool = getBoundedCache(randomPoolCache, poolKey);
+    if (!pool || pool.length < 10) {
+      const randomPage = genre ? Math.floor(Math.random() * 3) + 1 : Math.floor(Math.random() * 6) + 1;
+      let list: any[] = [];
+      const r1 = await queryAniList(ANIME_RANDOM_QUERY, { page: randomPage, genre: genre || undefined, minScore: 68 });
+      if (Array.isArray(r1?.Page?.media)) list = r1.Page.media;
+      if (list.length === 0 && randomPage !== 1) {
+        const r2 = await queryAniList(ANIME_RANDOM_QUERY, { page: 1, genre: genre || undefined, minScore: 65 });
+        if (Array.isArray(r2?.Page?.media)) list = r2.Page.media;
+      }
+      if (list.length === 0 && genre) {
+        const r3 = await queryAniList(ANIME_RANDOM_QUERY, { page: 1, genre, minScore: 50 });
+        if (Array.isArray(r3?.Page?.media)) list = r3.Page.media;
+      }
+      if (list.length > 0) {
+        pool = list;
+        setBoundedCache(randomPoolCache, poolKey, pool, CACHE_TTL_15M);
+      }
+    }
+
+    if (pool && pool.length > 0) {
       const candidates = pool.filter((m: any) => !excludeSet.has(String(m.id)));
       const sourcePool = candidates.length > 0 ? candidates : pool;
       const picked = sourcePool[Math.floor(Math.random() * sourcePool.length)];
+      const engTitle = picked.title?.english || picked.title?.romaji || "";
+      const arTitle = getKnownArabicAnimeTitle(Number(picked.id), picked.title?.english, picked.title?.romaji) || engTitle;
       const descAr = picked.description ? await translateToArabicLight(picked.description) : "";
 
       res.json({
         item: {
           id: String(picked.id),
           mediaType: "anime",
-          title: picked.title?.english || picked.title?.romaji || "",
+          title: engTitle,
+          titleAr: arTitle,
           romaji: picked.title?.romaji || "",
           cover: picked.coverImage?.extraLarge || picked.coverImage?.large || "",
           banner: picked.bannerImage || "",
@@ -225,59 +351,52 @@ router.get("/discover/random", async (req: Request, res: Response) => {
       return;
     }
 
-    // Manga or Manhwa random pick from live catalog
-    const poolKey = `${pickedType}:${genre || "ALL"}`;
-    let pool = getBoundedCache(randomPoolCache, poolKey);
-    if (!pool || pool.length < 5) {
-      const randPage = Math.floor(Math.random() * 3) + 1;
-      let items = await fetchLocalMangaCatalog({ source: pickedType, page: randPage, genre });
-      if (items.length === 0) {
-        items = await fetchLocalMangaCatalog({ source: pickedType, page: 1 });
-      }
-      // Optional local genre filter if upstream ignored genre
-      if (genre && items.length > 0) {
-        const gLow = genre.toLowerCase();
-        const filtered = items.filter((it: any) => {
-          const gs = Array.isArray(it.genres) ? it.genres.map((x: any) => String(x).toLowerCase()) : [];
-          return gs.some((x: string) => x.includes(gLow));
-        });
-        if (filtered.length >= 3) items = filtered;
-      }
-      pool = items.filter((it: any) => it && it.id && (it.title || it.titleAr));
-      if (pool.length > 0) setBoundedCache(randomPoolCache, poolKey, pool, CACHE_TTL_15M);
-    }
-
-    if (!pool || pool.length === 0) {
-      res.status(404).json({ error: "لم يُعثر على عمل مطابق حالياً، جرّب تصنيفاً آخر" });
-      return;
-    }
-
-    const candidates = pool.filter((m: any) => !excludeSet.has(String(m.id)));
-    const sourcePool = candidates.length > 0 ? candidates : pool;
-    const picked = sourcePool[Math.floor(Math.random() * sourcePool.length)];
-    const rawDesc = String(picked.descriptionAr || picked.description || "");
-    const descAr = rawDesc ? await translateToArabicLight(rawDesc) : "";
-
+    const genreMatched = genre
+      ? CURATED_FALLBACK_ANIME.filter((a) => a.genres.includes(genre))
+      : CURATED_FALLBACK_ANIME;
+    const baseFallback = genreMatched.length > 0 ? genreMatched : CURATED_FALLBACK_ANIME;
+    const unSeen = baseFallback.filter((a) => !excludeSet.has(String(a.id)));
+    const finalList = unSeen.length > 0 ? unSeen : baseFallback;
+    const fb = finalList[Math.floor(Math.random() * finalList.length)];
     res.json({
       item: {
-        id: String(picked.id),
-        mediaType: pickedType,
-        title: String(picked.titleAr || picked.title || picked.name || ""),
-        romaji: String(picked.title || ""),
-        cover: String(picked.cover || picked.image || picked.poster || ""),
-        banner: String(picked.banner || ""),
-        score: typeof picked.score === "number" ? Number(picked.score.toFixed(1)) : null,
-        episodes: picked.chaptersCount || picked.chapters || null,
-        year: picked.year || null,
-        format: pickedType === "manhwa" ? "مانهوا" : "مانجا",
-        genres: Array.isArray(picked.genres) ? picked.genres.slice(0, 4) : [],
-        synopsisAr: descAr,
-        route: `/manga/${encodeURIComponent(String(picked.id))}`,
+        id: String(fb.id),
+        mediaType: "anime",
+        title: fb.title,
+        titleAr: fb.titleAr,
+        romaji: fb.title,
+        cover: fb.cover,
+        banner: "",
+        score: fb.score,
+        episodes: fb.episodes,
+        year: fb.year,
+        format: "TV",
+        genres: fb.genres.slice(0, 4),
+        synopsisAr: fb.synopsisAr,
+        route: `/anime/${fb.id}`,
       },
     });
   } catch (err: any) {
     logger.error({ err: err?.message }, "[discover/random] failed");
-    res.status(500).json({ error: "تعذر اقتراح عمل عشوائي حالياً" });
+    const fb = CURATED_FALLBACK_ANIME[Math.floor(Math.random() * CURATED_FALLBACK_ANIME.length)];
+    res.json({
+      item: {
+        id: String(fb.id),
+        mediaType: "anime",
+        title: fb.title,
+        titleAr: fb.titleAr,
+        romaji: fb.title,
+        cover: fb.cover,
+        banner: "",
+        score: fb.score,
+        episodes: fb.episodes,
+        year: fb.year,
+        format: "TV",
+        genres: fb.genres.slice(0, 4),
+        synopsisAr: fb.synopsisAr,
+        route: `/anime/${fb.id}`,
+      },
+    });
   }
 });
 

@@ -1,5 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
+  ActivityIndicator,
+  I18nManager,
   Modal,
   Pressable,
   ScrollView,
@@ -10,47 +12,105 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
-import { type CustomListItem, useApp } from "@/context/AppContext";
+import { useApp, type CustomListItem } from "@/context/AppContext";
 
-const LIST_COLORS = ["#8B5CF6", "#06B6D4", "#EC4899", "#F59E0B", "#10B981", "#EF4444", "#3B82F6"];
-const LIST_ICONS: (keyof typeof Ionicons.glyphMap)[] = [
-  "folder-outline",
-  "heart-outline",
-  "star-outline",
-  "flame-outline",
-  "bookmark-outline",
-  "sparkles-outline",
-  "trophy-outline",
-  "book-outline",
+const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
+
+const LIST_COLORS = [
+  "#8B5CF6", "#06B6D4", "#EC4899", "#F59E0B", "#10B981", "#EF4444", "#3B82F6", "#6366F1",
+];
+const LIST_ICONS: Array<keyof typeof Ionicons.glyphMap> = [
+  "folder-outline", "heart-outline", "star-outline", "flame-outline",
+  "sparkles-outline", "bookmark-outline", "trophy-outline", "moon-outline",
 ];
 
-export function CustomListPickerModal({
-  visible,
-  onClose,
-  item,
-}: {
+type Props = {
   visible: boolean;
   onClose: () => void;
   item: Omit<CustomListItem, "addedAt"> | null;
-}) {
+};
+
+export function CustomListPickerModal({ visible, onClose, item }: Props) {
   const colors = useColors();
   const { customLists, createCustomList, toggleItemInCustomList, getItemCustomListIds } = useApp();
+
   const [creating, setCreating] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [newName, setNewName] = useState("");
   const [newColor, setNewColor] = useState(LIST_COLORS[0]);
-  const [newIcon, setNewIcon] = useState<keyof typeof Ionicons.glyphMap>(LIST_ICONS[0]);
+  const [newIcon, setNewIcon] = useState<keyof typeof Ionicons.glyphMap>("folder-outline");
+  const [feedback, setFeedback] = useState<{ text: string; ok: boolean } | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const memberIds = item ? new Set(getItemCustomListIds(item.itemId, item.mediaType)) : new Set<string>();
+  const showFeedback = (text: string, ok = true) => {
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    setFeedback({ text, ok });
+    feedbackTimerRef.current = setTimeout(() => setFeedback(null), 2600);
+  };
+
+  useEffect(() => {
+    if (!visible) {
+      setCreating(false);
+      setSubmitting(false);
+      setFeedback(null);
+    }
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    };
+  }, [visible]);
+
+  const memberIds = new Set(
+    item ? getItemCustomListIds(item.itemId, item.mediaType) : [],
+  );
+
+  const handleToggleList = async (listId: string, listName: string) => {
+    if (!item || submitting) return;
+    const alreadyIn = memberIds.has(listId);
+    await toggleItemInCustomList(listId, item);
+    showFeedback(
+      alreadyIn ? `تمت الإزالة من قائمة «${listName}»` : `تم الحفظ في قائمة «${listName}»`,
+      true,
+    );
+  };
 
   const handleCreate = async () => {
-    const clean = newName.trim();
-    if (!clean) return;
-    const created = await createCustomList(clean, newIcon, newColor);
-    if (created && item) {
-      await toggleItemInCustomList(created.id, item);
+    if (submitting) return;
+    const trimmed = newName.trim();
+    if (!trimmed) {
+      showFeedback("اكتب اسم القائمة أولاً", false);
+      return;
     }
-    setNewName("");
-    setCreating(false);
+
+    // Prevent accidental double creation if list name already exists
+    const existing = customLists.find(
+      (l) => l.name.trim().toLowerCase() === trimmed.toLowerCase(),
+    );
+    if (existing) {
+      setNewName("");
+      setCreating(false);
+      if (item && !memberIds.has(existing.id)) {
+        await toggleItemInCustomList(existing.id, item);
+        showFeedback(`تم الحفظ في قائمة «${existing.name}» الموجودة`, true);
+      } else {
+        showFeedback(`القائمة «${existing.name}» موجودة مسبقاً`, true);
+      }
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const created = await createCustomList(trimmed, newIcon, newColor);
+      setNewName("");
+      setCreating(false);
+      if (created && item) {
+        await toggleItemInCustomList(created.id, item);
+        showFeedback(`تم إنشاء قائمة «${created.name}» وحفظ العمل فيها`, true);
+      } else if (created) {
+        showFeedback(`تم إنشاء قائمة «${created.name}» بنجاح`, true);
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -72,6 +132,27 @@ export function CustomListPickerModal({
             </View>
           </View>
 
+          {feedback && (
+            <View
+              style={[
+                s.feedbackBanner,
+                {
+                  backgroundColor: feedback.ok ? "rgba(16,185,129,0.16)" : "rgba(239,68,68,0.16)",
+                  borderColor: feedback.ok ? "rgba(16,185,129,0.45)" : "rgba(239,68,68,0.45)",
+                },
+              ]}
+            >
+              <Ionicons
+                name={feedback.ok ? "checkmark-circle" : "alert-circle"}
+                size={18}
+                color={feedback.ok ? "#34D399" : "#F87171"}
+              />
+              <Text style={[s.feedbackText, { color: colors.textPrimary }]} numberOfLines={2}>
+                {feedback.text}
+              </Text>
+            </View>
+          )}
+
           <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
             {customLists.length === 0 && !creating && (
               <View style={[s.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -81,13 +162,12 @@ export function CustomListPickerModal({
                 </Text>
               </View>
             )}
-
             {customLists.map((list) => {
               const checked = memberIds.has(list.id);
               return (
                 <Pressable
                   key={list.id}
-                  onPress={() => item && toggleItemInCustomList(list.id, item)}
+                  onPress={() => void handleToggleList(list.id, list.name)}
                   style={[
                     s.listRow,
                     {
@@ -127,6 +207,7 @@ export function CustomListPickerModal({
                 placeholder="اسم القائمة (مثلاً: أنميات الغموض المفضلة)"
                 placeholderTextColor={colors.textMuted}
                 maxLength={40}
+                editable={!submitting}
                 style={[s.input, { color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.surface }]}
               />
               <View style={s.pickRow}>
@@ -159,11 +240,23 @@ export function CustomListPickerModal({
                 ))}
               </View>
               <View style={s.createActions}>
-                <Pressable onPress={() => setCreating(false)} style={[s.cancelBtn, { backgroundColor: colors.surfaceElevated }]}>
+                <Pressable
+                  onPress={() => !submitting && setCreating(false)}
+                  disabled={submitting}
+                  style={[s.cancelBtn, { backgroundColor: colors.surfaceElevated, opacity: submitting ? 0.6 : 1 }]}
+                >
                   <Text style={[s.cancelText, { color: colors.textSecondary }]}>إلغاء</Text>
                 </Pressable>
-                <Pressable onPress={handleCreate} style={[s.saveBtn, { backgroundColor: newColor }]}>
-                  <Text style={s.saveText}>إنشاء وإضافة</Text>
+                <Pressable
+                  onPress={handleCreate}
+                  disabled={submitting || !newName.trim()}
+                  style={[s.saveBtn, { backgroundColor: newColor, opacity: submitting || !newName.trim() ? 0.65 : 1 }]}
+                >
+                  {submitting ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={s.saveText}>إنشاء وإضافة</Text>
+                  )}
                 </Pressable>
               </View>
             </View>
@@ -217,6 +310,21 @@ const s = StyleSheet.create({
     fontFamily: "Cairo_400Regular",
     fontSize: 12,
   },
+  feedbackBanner: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  feedbackText: {
+    flex: 1,
+    fontFamily: "Cairo_700Bold",
+    fontSize: 12.5,
+    textAlign: "right",
+  },
   emptyBox: {
     borderRadius: 14,
     borderWidth: 1,
@@ -269,7 +377,7 @@ const s = StyleSheet.create({
     textAlign: "right",
   },
   pickRow: {
-    flexDirection: "row-reverse",
+    flexDirection: ROW_RTL,
     justifyContent: "space-between",
     alignItems: "center",
     gap: 6,
@@ -288,7 +396,7 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   createActions: {
-    flexDirection: "row-reverse",
+    flexDirection: ROW_RTL,
     gap: 8,
     marginTop: 2,
   },
@@ -307,6 +415,7 @@ const s = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 11,
     alignItems: "center",
+    justifyContent: "center",
   },
   saveText: {
     fontFamily: "Cairo_700Bold",
@@ -314,7 +423,7 @@ const s = StyleSheet.create({
     color: "#FFFFFF",
   },
   newBtn: {
-    flexDirection: "row-reverse",
+    flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "center",
     gap: 7,

@@ -155,9 +155,9 @@ const black: Palette = {
 
 const amoled: Palette = {
   background: "#000000",
-  surface: "#050507",
-  surfaceElevated: "#0D0E12",
-  card: "#070709",
+  surface: "#000000",
+  surfaceElevated: "#0C0D12",
+  card: "#050507",
   textPrimary: "#F5F6FA",
   textSecondary: "#B4BAC6",
   textMuted: "#868D9B",

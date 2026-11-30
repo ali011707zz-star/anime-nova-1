@@ -1,6 +1,7 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  I18nManager,
   Image,
   Modal,
   Pressable,
@@ -12,43 +13,46 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
-import { getBaseUrl } from "@/utils/api";
+import { getBaseUrl } from "@/utils/baseUrl";
 import { secureFetch } from "@/utils/secureApi";
+import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
+
+const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
 type MediaBucket = "all" | "anime" | "manhwa" | "manga";
 
-interface RandomPickItem {
+type RandomPick = {
   id: string;
   mediaType: "anime" | "manhwa" | "manga";
   title: string;
+  titleAr?: string;
   romaji?: string;
   cover: string;
   score: number | null;
-  episodes: number | null;
-  year: number | null;
-  format: string;
-  genres: string[];
-  synopsisAr: string;
-  route: string;
-}
+  episodes?: number | null;
+  year?: number | null;
+  genres?: string[];
+  synopsisAr?: string;
+  route?: string;
+};
 
-const MEDIA_BUCKETS: { key: MediaBucket; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+const MEDIA_BUCKETS: Array<{ key: MediaBucket; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
   { key: "all", label: "الكل", icon: "sparkles-outline" },
   { key: "anime", label: "أنمي", icon: "tv-outline" },
   { key: "manhwa", label: "مانهوا", icon: "book-outline" },
   { key: "manga", label: "مانجا", icon: "library-outline" },
 ];
 
-const GENRE_OPTIONS: { key: string; label: string }[] = [
+const GENRE_OPTIONS: Array<{ key: string; label: string }> = [
   { key: "", label: "أي تصنيف" },
   { key: "Action", label: "أكشن" },
   { key: "Mystery", label: "غموض" },
   { key: "Fantasy", label: "فانتازيا" },
-  { key: "Adventure", label: "مغامرات" },
-  { key: "Romance", label: "رومانسي" },
-  { key: "Comedy", label: "كوميديا" },
-  { key: "Drama", label: "دراما" },
+  { key: "Adventure", label: "مغامرة" },
   { key: "Psychological", label: "نفسي" },
+  { key: "Drama", label: "دراما" },
+  { key: "Comedy", label: "كوميديا" },
+  { key: "Romance", label: "رومانسي" },
   { key: "Sci-Fi", label: "خيال علمي" },
   { key: "Supernatural", label: "خارق للطبيعة" },
   { key: "Thriller", label: "إثارة" },
@@ -56,106 +60,127 @@ const GENRE_OPTIONS: { key: string; label: string }[] = [
   { key: "Sports", label: "رياضة" },
 ];
 
-export function RandomPickerModal({
-  visible,
-  onClose,
-}: {
+type Props = {
   visible: boolean;
   onClose: () => void;
-}) {
+};
+
+export function RandomPickerModal({ visible, onClose }: Props) {
   const colors = useColors();
   const router = useRouter();
-  const [mediaType, setMediaType] = useState<MediaBucket>("all");
+  const [bucket, setBucket] = useState<MediaBucket>("all");
   const [genre, setGenre] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pick, setPick] = useState<RandomPickItem | null>(null);
+  const [pick, setPick] = useState<RandomPick | null>(null);
   const seenIdsRef = useRef<string[]>([]);
 
-  const rollRandom = useCallback(async (overrideType?: MediaBucket, overrideGenre?: string) => {
-    const t = overrideType ?? mediaType;
-    const g = overrideGenre !== undefined ? overrideGenre : genre;
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams();
-      qs.set("mediaType", t);
-      if (g) qs.set("genre", g);
-      if (seenIdsRef.current.length > 0) {
-        qs.set("exclude", seenIdsRef.current.slice(-25).join(","));
-      }
-      const resp = await secureFetch(`${getBaseUrl()}/api/discover/random?${qs.toString()}`);
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok || !data?.item) {
-        setError(data?.error || "تعذر جلب اقتراح عشوائي، حاول مجدداً");
-      } else {
-        const item = data.item as RandomPickItem;
-        seenIdsRef.current = [...seenIdsRef.current.slice(-24), item.id];
+  const rollRandom = useCallback(
+    async (overrideBucket?: MediaBucket, overrideGenre?: string) => {
+      const targetBucket = overrideBucket ?? bucket;
+      const targetGenre = overrideGenre ?? genre;
+      setLoading(true);
+      setError(null);
+      try {
+        const qs = new URLSearchParams();
+        qs.set("mediaType", targetBucket);
+        if (targetGenre) qs.set("genre", targetGenre);
+        if (seenIdsRef.current.length > 0) {
+          qs.set("exclude", seenIdsRef.current.slice(-25).join(","));
+        }
+        const res = await secureFetch(`${getBaseUrl()}/api/discover/random?${qs.toString()}`);
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.item) {
+          setError(data?.error || "تعذّر جلب اقتراح الآن، اضغط للمحاولة مرة أخرى");
+          setPick(null);
+          return;
+        }
+        const item = data.item as RandomPick;
         setPick(item);
+        seenIdsRef.current = [...seenIdsRef.current.slice(-24), String(item.id)];
+      } catch {
+        setError("تعذّر الاتصال بالخادم، حاول مرة أخرى");
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      setError("تحقق من اتصالك بالإنترنت وحاول مرة أخرى");
-    } finally {
-      setLoading(false);
+    },
+    [bucket, genre],
+  );
+
+  useEffect(() => {
+    if (visible && !pick && !loading) {
+      void rollRandom();
     }
-  }, [mediaType, genre]);
+  }, [visible, pick, loading, rollRandom]);
 
   const handleOpenPick = () => {
     if (!pick) return;
     onClose();
     if (pick.mediaType === "anime") {
-      router.push(`/anime/${pick.id}` as any);
+      router.push({ pathname: "/anime/[id]" as any, params: { id: pick.id } });
     } else {
       router.push({
         pathname: "/manga/[id]" as any,
         params: {
           id: pick.id,
-          title: pick.title,
+          title: pick.titleAr || pick.title,
           cover: pick.cover,
-          source: pick.mediaType,
+          source: pick.mediaType === "manhwa" ? "manhwa" : "manga",
         },
       });
     }
   };
+
+  const displayTitle = pick
+    ? pick.titleAr ||
+      (pick.mediaType === "anime"
+        ? getKnownArabicAnimeTitle(Number(pick.id) || undefined, pick.title, pick.romaji) || pick.title
+        : pick.title)
+    : "";
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={s.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[s.sheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          {/* Header */}
           <View style={s.headerRow}>
-            <Pressable onPress={onClose} style={[s.closeBtn, { backgroundColor: colors.surfaceElevated }]}>
+            <Pressable
+              onPress={onClose}
+              style={[s.closeBtn, { backgroundColor: colors.surfaceElevated }]}
+              hitSlop={10}
+            >
               <Ionicons name="close" size={20} color={colors.textPrimary} />
             </Pressable>
             <View style={{ flex: 1, alignItems: "flex-end" }}>
-              <Text style={[s.title, { color: colors.textPrimary }]}>فاجئني بعمل</Text>
+              <Text style={[s.title, { color: colors.textPrimary }]}>اقتراحات ذكية</Text>
               <Text style={[s.subtitle, { color: colors.textMuted }]}>
                 اختر النوع والتصنيف ودعنا نقترح لك عملاً رائعاً
               </Text>
             </View>
             <View style={[s.diceBadge, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}>
-              <Ionicons name="dice-outline" size={22} color={colors.accent} />
+              <Ionicons name="sparkles" size={20} color={colors.accent} />
             </View>
           </View>
 
-          {/* Media Type Pills */}
+          {/* Media Type Selector */}
           <View style={s.bucketRow}>
             {MEDIA_BUCKETS.map((b) => {
-              const active = mediaType === b.key;
+              const active = bucket === b.key;
               return (
                 <Pressable
                   key={b.key}
-                  onPress={() => setMediaType(b.key)}
+                  onPress={() => setBucket(b.key)}
                   style={[
                     s.bucketBtn,
                     {
-                      backgroundColor: active ? colors.button : colors.surfaceElevated,
+                      backgroundColor: active ? colors.button : colors.card,
                       borderColor: active ? colors.button : colors.border,
                     },
                   ]}
                 >
                   <Ionicons name={b.icon} size={15} color={active ? colors.buttonText : colors.textSecondary} />
-                  <Text style={[s.bucketLabel, { color: active ? colors.buttonText : colors.textPrimary }]}>
+                  <Text style={[s.bucketLabel, { color: active ? colors.buttonText : colors.textSecondary }]}>
                     {b.label}
                   </Text>
                 </Pressable>
@@ -163,12 +188,12 @@ export function RandomPickerModal({
             })}
           </View>
 
-          {/* Genre Horizontal Chips */}
+          {/* Genre Chips — ample height so Arabic letters never clip */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={s.genreRow}
-            style={{ maxHeight: 42, marginBottom: 12 }}
+            style={s.genreScroll}
           >
             {GENRE_OPTIONS.map((g) => {
               const active = genre === g.key;
@@ -184,7 +209,10 @@ export function RandomPickerModal({
                     },
                   ]}
                 >
-                  <Text style={[s.genreText, { color: active ? colors.accent : colors.textSecondary }]}>
+                  <Text
+                    style={[s.genreText, { color: active ? colors.accent : colors.textSecondary }]}
+                    numberOfLines={1}
+                  >
                     {g.label}
                   </Text>
                 </Pressable>
@@ -196,7 +224,7 @@ export function RandomPickerModal({
           {loading ? (
             <View style={[s.resultBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <ActivityIndicator size="large" color={colors.accent} />
-              <Text style={[s.loadingText, { color: colors.textSecondary }]}>جارٍ البحث عن عمل مميز لك...</Text>
+              <Text style={[s.loadingText, { color: colors.textSecondary }]}>جارٍ اختيار عمل مميز لك...</Text>
             </View>
           ) : error ? (
             <View style={[s.resultBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -224,8 +252,13 @@ export function RandomPickerModal({
                     )}
                   </View>
                   <Text style={[s.pickTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-                    {pick.title}
+                    {displayTitle}
                   </Text>
+                  {displayTitle !== pick.title && !!pick.title && (
+                    <Text style={[s.pickOrigTitle, { color: colors.textMuted }]} numberOfLines={1}>
+                      {pick.title}
+                    </Text>
+                  )}
                   {!!pick.episodes && (
                     <Text style={[s.metaSmall, { color: colors.textSecondary, marginTop: 4 }]}>
                       {pick.mediaType === "anime" ? `${pick.episodes} حلقة` : `${pick.episodes} فصل`}
@@ -246,7 +279,7 @@ export function RandomPickerModal({
             <View style={[s.resultBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <Ionicons name="sparkles" size={34} color={colors.accent} />
               <Text style={[s.loadingText, { color: colors.textSecondary }]}>
-                اضغط الزر بالأسفل لنختار لك أنمي أو مانهوا عشوائياً
+                اضغط الزر بالأسفل لنقترح لك أنمي أو مانهوا مميزاً
               </Text>
             </View>
           )}
@@ -260,13 +293,13 @@ export function RandomPickerModal({
               </Pressable>
             )}
             <Pressable
-              onPress={() => rollRandom()}
+              onPress={() => void rollRandom()}
               disabled={loading}
               style={[s.rollBtn, { backgroundColor: colors.button, opacity: loading ? 0.65 : 1 }]}
             >
               <Ionicons name="shuffle" size={19} color={colors.buttonText} />
               <Text style={[s.rollBtnText, { color: colors.buttonText }]}>
-                {pick ? "جرّب غيره" : "فاجئني الآن"}
+                {pick ? "اقتراح آخر" : "اقترح لي عملاً"}
               </Text>
             </Pressable>
           </View>
@@ -320,13 +353,13 @@ const s = StyleSheet.create({
     fontSize: 12,
   },
   bucketRow: {
-    flexDirection: "row-reverse",
+    flexDirection: ROW_RTL,
     gap: 8,
     marginBottom: 10,
   },
   bucketBtn: {
     flex: 1,
-    flexDirection: "row-reverse",
+    flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "center",
     gap: 5,
@@ -338,21 +371,29 @@ const s = StyleSheet.create({
     fontFamily: "Cairo_700Bold",
     fontSize: 12,
   },
+  genreScroll: {
+    flexGrow: 0,
+    marginBottom: 12,
+  },
   genreRow: {
-    flexDirection: "row-reverse",
-    gap: 7,
-    paddingVertical: 2,
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 4,
   },
   genreChip: {
-    paddingHorizontal: 12,
+    minHeight: 38,
+    paddingHorizontal: 14,
     paddingVertical: 6,
-    borderRadius: 10,
+    borderRadius: 11,
     borderWidth: 1,
     justifyContent: "center",
+    alignItems: "center",
   },
   genreText: {
     fontFamily: "Cairo_600SemiBold",
-    fontSize: 12,
+    fontSize: 12.5,
+    lineHeight: 22,
   },
   resultBox: {
     minHeight: 150,
@@ -391,7 +432,7 @@ const s = StyleSheet.create({
     backgroundColor: "#18181B",
   },
   badgeRow: {
-    flexDirection: "row-reverse",
+    flexDirection: ROW_RTL,
     alignItems: "center",
     gap: 8,
     marginBottom: 6,
@@ -423,20 +464,26 @@ const s = StyleSheet.create({
     fontSize: 16,
     textAlign: "right",
   },
+  pickOrigTitle: {
+    fontFamily: "Cairo_400Regular",
+    fontSize: 11,
+    textAlign: "right",
+    marginTop: 1,
+  },
   pickDesc: {
     fontFamily: "Cairo_400Regular",
     fontSize: 12.5,
-    lineHeight: 20,
+    lineHeight: 21,
     textAlign: "right",
     marginTop: 10,
   },
   actionsRow: {
-    flexDirection: "row-reverse",
+    flexDirection: ROW_RTL,
     gap: 10,
   },
   rollBtn: {
     flex: 1,
-    flexDirection: "row-reverse",
+    flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "center",
     gap: 7,
@@ -449,7 +496,7 @@ const s = StyleSheet.create({
   },
   openBtn: {
     flex: 1,
-    flexDirection: "row-reverse",
+    flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "center",
     gap: 7,
