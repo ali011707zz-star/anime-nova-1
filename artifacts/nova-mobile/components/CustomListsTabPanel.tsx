@@ -30,7 +30,7 @@ const LIST_ICONS: Array<keyof typeof Ionicons.glyphMap> = [
 export function CustomListsTabPanel() {
   const colors = useColors();
   const router = useRouter();
-  const { customLists, createCustomList, renameCustomList, deleteCustomList, toggleItemInCustomList } = useApp();
+  const { customLists, createCustomList, updateCustomList, deleteCustomList, toggleItemInCustomList } = useApp();
 
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -99,7 +99,7 @@ export function CustomListsTabPanel() {
     setSaving(true);
     try {
       if (editingList) {
-        await renameCustomList(editingList.id, { name: trimmed, color: colorInput, icon: iconInput });
+        await updateCustomList(editingList.id, { name: trimmed, color: colorInput, icon: iconInput });
         setEditorOpen(false);
         showFeedback(`تم تحديث قائمة «${trimmed}» بنجاح`, true);
       } else {
