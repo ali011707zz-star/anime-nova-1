@@ -41,6 +41,7 @@ import {
   useDubbedCatalogFeed,
 } from "@/hooks/useDubbedCatalogFeed";
 import {
+  dedupeLatestEpisodeItems,
   fetchLatestEpisodes,
   fetchMangaLatestUpdates,
   getLatestEpisodeRoute,
@@ -191,8 +192,9 @@ export default function HomeScreen() {
     fetchLatestEpisodes(signal)
       .then((normalized) => {
         if (signal?.aborted) return;
-        setTodayEps(normalized);
-        AsyncStorage.setItem("nova-latest-episodes", JSON.stringify(normalized)).catch(() => {});
+        const uniqueLatest = dedupeLatestEpisodeItems(normalized);
+        setTodayEps(uniqueLatest);
+        AsyncStorage.setItem("nova-latest-episodes", JSON.stringify(uniqueLatest)).catch(() => {});
       })
       .catch(() => {})
       .finally(() => {
@@ -219,9 +221,11 @@ export default function HomeScreen() {
       try {
         const parsed = JSON.parse(stored || "[]");
         if (Array.isArray(parsed) && parsed.length) {
-          const cachedItems = parsed
-            .map((item) => normalizeLatestEpisodeItem(item))
-            .filter((item) => item.source === "anslayer" || Boolean(item.dubbedKind));
+          const cachedItems = dedupeLatestEpisodeItems(
+            parsed
+              .map((item) => normalizeLatestEpisodeItem(item))
+              .filter((item) => item.source === "anslayer" || Boolean(item.dubbedKind)),
+          );
           if (cachedItems.length) setTodayEps(cachedItems);
         }
       } catch {}
@@ -676,9 +680,13 @@ export default function HomeScreen() {
                   </Pressable>
                 );
               }}
-              initialNumToRender={isTvLayout ? 5 : 5}
-              maxToRenderPerBatch={isTvLayout ? 4 : 5}
-              windowSize={isTvLayout ? 5 : 3}
+              nestedScrollEnabled
+              onScrollToIndexFailed={({ index }) => {
+                continueListRef.current?.scrollToOffset({ offset: Math.max(0, index * (historyCardWidth + 10)), animated: true });
+              }}
+              initialNumToRender={isTvLayout ? 12 : 5}
+              maxToRenderPerBatch={isTvLayout ? 8 : 5}
+              windowSize={isTvLayout ? 11 : 3}
               removeClippedSubviews={false}
             />
           </View>
@@ -761,8 +769,12 @@ export default function HomeScreen() {
               ) : (
                 <FlatList
                   ref={todayEpsListRef}
-                  data={todayEps}
+                  data={isTvLayout ? todayEps.slice(0, 24) : todayEps}
                   horizontal
+                  nestedScrollEnabled
+                  onScrollToIndexFailed={({ index }) => {
+                    todayEpsListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                  }}
                   getItemLayout={getRailItemLayout}
                   onViewableItemsChanged={todayEpsFocusScroll.onViewableItemsChanged}
                   viewabilityConfig={todayEpsFocusScroll.viewabilityConfig}
@@ -869,9 +881,9 @@ export default function HomeScreen() {
                       })()}
                     </Pressable>
                   )}
-                  initialNumToRender={5}
-                  maxToRenderPerBatch={5}
-                  windowSize={isTvLayout ? 5 : 3}
+                  initialNumToRender={isTvLayout ? 14 : 5}
+                  maxToRenderPerBatch={isTvLayout ? 10 : 5}
+                  windowSize={isTvLayout ? 11 : 3}
                   removeClippedSubviews={false}
                 />
               )
@@ -979,9 +991,9 @@ export default function HomeScreen() {
                     </Pressable>
                   );
                 }}
-                initialNumToRender={5}
-                maxToRenderPerBatch={5}
-                windowSize={isTvLayout ? 5 : 3}
+                initialNumToRender={isTvLayout ? 14 : 5}
+                maxToRenderPerBatch={isTvLayout ? 10 : 5}
+                windowSize={isTvLayout ? 11 : 3}
                 removeClippedSubviews={false}
               />
             )}
@@ -1116,9 +1128,13 @@ export default function HomeScreen() {
                       }}
                     />
                   )}
-                  initialNumToRender={isTvLayout ? 6 : 4}
-                  maxToRenderPerBatch={isTvLayout ? 5 : 3}
-                  windowSize={isTvLayout ? 7 : 3}
+                  nestedScrollEnabled
+                  onScrollToIndexFailed={({ index }) => {
+                    animeUnifiedListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                  }}
+                  initialNumToRender={isTvLayout ? 14 : 4}
+                  maxToRenderPerBatch={isTvLayout ? 10 : 3}
+                  windowSize={isTvLayout ? 11 : 3}
                   removeClippedSubviews={false}
                 />
                 </TvFocusGuideView>
@@ -1281,9 +1297,13 @@ export default function HomeScreen() {
                   </Pressable>
                 );
               }}
-              initialNumToRender={4}
-              maxToRenderPerBatch={4}
-              windowSize={3}
+              nestedScrollEnabled
+              onScrollToIndexFailed={({ index }) => {
+                newsRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * (isTvLayout ? 356 : 288)), animated: true });
+              }}
+              initialNumToRender={isTvLayout ? 10 : 4}
+              maxToRenderPerBatch={isTvLayout ? 8 : 4}
+              windowSize={isTvLayout ? 11 : 3}
               removeClippedSubviews={false}
             />
             )}
@@ -1432,9 +1452,13 @@ export default function HomeScreen() {
                       </Pressable>
                     );
                   }}
-                  initialNumToRender={5}
-                  maxToRenderPerBatch={5}
-                  windowSize={3}
+                  nestedScrollEnabled
+                  onScrollToIndexFailed={({ index }) => {
+                    dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                  }}
+                  initialNumToRender={isTvLayout ? 14 : 5}
+                  maxToRenderPerBatch={isTvLayout ? 10 : 5}
+                  windowSize={isTvLayout ? 11 : 3}
                   removeClippedSubviews={false}
                 />
               ) : dubbedTabLoading ? (
@@ -1530,9 +1554,13 @@ export default function HomeScreen() {
                       </Pressable>
                     );
                   }}
-                  initialNumToRender={5}
-                  maxToRenderPerBatch={5}
-                  windowSize={3}
+                  nestedScrollEnabled
+                  onScrollToIndexFailed={({ index }) => {
+                    dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                  }}
+                  initialNumToRender={isTvLayout ? 14 : 5}
+                  maxToRenderPerBatch={isTvLayout ? 10 : 5}
+                  windowSize={isTvLayout ? 11 : 3}
                   removeClippedSubviews={false}
                 />
               ) : (dubbedTabLoading || stardimaAnimation.loading) ? (
@@ -1600,9 +1628,13 @@ export default function HomeScreen() {
                       </Pressable>
                     );
                   }}
-                  initialNumToRender={5}
-                  maxToRenderPerBatch={5}
-                  windowSize={3}
+                  nestedScrollEnabled
+                  onScrollToIndexFailed={({ index }) => {
+                    dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                  }}
+                  initialNumToRender={isTvLayout ? 14 : 5}
+                  maxToRenderPerBatch={isTvLayout ? 10 : 5}
+                  windowSize={isTvLayout ? 11 : 3}
                   removeClippedSubviews={false}
                 />
               ) : dubbedTabLoading ? (
@@ -1682,9 +1714,13 @@ export default function HomeScreen() {
                       </Pressable>
                     );
                   }}
-                  initialNumToRender={5}
-                  maxToRenderPerBatch={5}
-                  windowSize={3}
+                  nestedScrollEnabled
+                  onScrollToIndexFailed={({ index }) => {
+                    dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                  }}
+                  initialNumToRender={isTvLayout ? 14 : 5}
+                  maxToRenderPerBatch={isTvLayout ? 10 : 5}
+                  windowSize={isTvLayout ? 11 : 3}
                   removeClippedSubviews={false}
                 />
               ) : (dubbedTabLoading || stardimaCartoon.loading) ? (
@@ -1757,9 +1793,13 @@ export default function HomeScreen() {
                       </Pressable>
                     );
                   }}
-                  initialNumToRender={5}
-                  maxToRenderPerBatch={5}
-                  windowSize={3}
+                  nestedScrollEnabled
+                  onScrollToIndexFailed={({ index }) => {
+                    dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                  }}
+                  initialNumToRender={isTvLayout ? 14 : 5}
+                  maxToRenderPerBatch={isTvLayout ? 10 : 5}
+                  windowSize={isTvLayout ? 11 : 3}
                   removeClippedSubviews={false}
                 />
               ) : dubbedTabLoading ? (

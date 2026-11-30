@@ -68,15 +68,22 @@ export const SectionRow = React.memo(function SectionRow({
       viewabilityConfig={focusScroll.viewabilityConfig}
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={[styles.scroll, { paddingHorizontal: sidePadding }]}
-      initialNumToRender={tvMode ? 8 : 4}
-      maxToRenderPerBatch={tvMode ? 5 : 2}
-      updateCellsBatchingPeriod={50}
-      windowSize={tvMode ? 7 : 3}
+      nestedScrollEnabled
+      initialNumToRender={tvMode ? 12 : 4}
+      maxToRenderPerBatch={tvMode ? 8 : 2}
+      updateCellsBatchingPeriod={40}
+      windowSize={tvMode ? 11 : 3}
       getItemLayout={(_, index) => ({
         length: cardWidth + 14,
         offset: (cardWidth + 14) * index,
         index,
       })}
+      onScrollToIndexFailed={({ index }) => {
+        railRef.current?.scrollToOffset({
+          offset: Math.max(0, index * (cardWidth + 14)),
+          animated: true,
+        });
+      }}
       removeClippedSubviews={false}
     />
   );

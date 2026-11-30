@@ -168,6 +168,9 @@ export default function DubbedDetailScreen() {
   const [selSeason, setSelSeason] = useState(0);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [epLoading, setEpLoading] = useState(false);
+  const [epUpcoming, setEpUpcoming] = useState(false);
+  const [epError, setEpError] = useState<string | null>(null);
+  const [epRetryTick, setEpRetryTick] = useState(0);
   const [showSeasonDrop, setShowSeasonDrop] = useState(false);
   const episodeListRef = useRef<FlatList<Episode>>(null);
   const episodeFocusScroll = useTvListFocusScroll(episodeListRef, 0.35);
@@ -175,10 +178,13 @@ export default function DubbedDetailScreen() {
   const curSeason = seasons[selSeason];
 
   useEffect(() => {
-    if (!isSd2Entry) return;
+    if (!isSd2Entry || !sd2Slug) return;
     const ctrl = new AbortController();
+    const forceRefresh = epRetryTick > 0;
     const cacheKey = `sd2:${sd2Slug}`;
-    const cached = _dubbedEpMemCache.get(cacheKey);
+    const cached = !forceRefresh ? _dubbedEpMemCache.get(cacheKey) : undefined;
+    setEpError(null);
+    setEpUpcoming(false);
     if (cached?.seasons?.length) {
       setSd2Seasons(cached.seasons);
       setEpisodes(cached.seasons[0].episodes || []);
@@ -189,9 +195,15 @@ export default function DubbedDetailScreen() {
       setSd2Seasons([]);
     }
     setSelSeason(0);
-    const endpoint = `${apiBase()}/api/dubbed/sd2/episodes?slug=${encodeURIComponent(sd2Slug)}&mediaType=${isMovie ? "movie" : "series"}`;
+    const endpoint = `${apiBase()}/api/dubbed/sd2/episodes?slug=${encodeURIComponent(sd2Slug)}&mediaType=${isMovie ? "movie" : "series"}${forceRefresh ? "&refresh=1" : ""}`;
     fetch(endpoint, { signal: ctrl.signal })
-      .then(r => { if (!r.ok) throw new Error(`sd2_episodes_${r.status}`); return r.json(); })
+      .then(async (r) => {
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok && !body?.upcoming) {
+          throw new Error(body?.error || `sd2_episodes_${r.status}`);
+        }
+        return body;
+      })
       .then(d => {
         if (ctrl.signal.aborted) return;
         const rawSeasons = Array.isArray(d.seasons) ? d.seasons : [];
@@ -210,19 +222,29 @@ export default function DubbedDetailScreen() {
             arabicToonsId: `sd2:${sd2Slug}:s${s.seasonNumber ?? sIdx + 1}`,
             episodes: mappedEps,
           };
-        });
+        }).filter((s) => s.episodes.length > 0);
         if (mappedSeasons.length > 0) {
-          _dubbedEpMemCache.set(`sd2:${sd2Slug}`, { seasons: mappedSeasons, episodes: mappedSeasons[0].episodes || [] });
+          _dubbedEpMemCache.set(cacheKey, { seasons: mappedSeasons, episodes: mappedSeasons[0].episodes || [] });
           setSd2Seasons(mappedSeasons);
           setEpisodes(mappedSeasons[0].episodes || []);
+          setEpUpcoming(false);
+          setEpError(null);
         } else {
+          setSd2Seasons([]);
           setEpisodes([]);
+          setEpUpcoming(Boolean(d?.upcoming));
+          setEpError(d?.upcoming ? null : (typeof d?.error === "string" && d.error.trim() ? d.error.trim() : null));
         }
         setEpLoading(false);
       })
-      .catch((e) => { if (e?.name !== "AbortError") setEpLoading(false); });
+      .catch((e) => {
+        if (e?.name !== "AbortError") {
+          setEpError("تعذّر تحميل الحلقات حالياً، تحقق من الاتصال وحاول مجدداً");
+          setEpLoading(false);
+        }
+      });
     return () => ctrl.abort();
-  }, [isSd2Entry, sd2Slug, isMovie]);
+  }, [isSd2Entry, sd2Slug, isMovie, epRetryTick]);
 
   useEffect(() => {
     if (isSd2Entry) {
@@ -233,8 +255,11 @@ export default function DubbedDetailScreen() {
     }
     if (!curSeason) return;
     const ctrl = new AbortController();
+    const forceRefresh = epRetryTick > 0;
     const cacheKey = isCarateenEntry ? `${carateenProvider}:${showId}` : `at:${curSeason.arabicToonsId}`;
-    const cached = _dubbedEpMemCache.get(cacheKey);
+    const cached = !forceRefresh ? _dubbedEpMemCache.get(cacheKey) : undefined;
+    setEpError(null);
+    setEpUpcoming(false);
     if (cached?.episodes?.length) {
       setEpisodes(cached.episodes);
       setEpLoading(false);
@@ -243,8 +268,8 @@ export default function DubbedDetailScreen() {
       setEpisodes([]);
     }
     const endpoint = isCarateenEntry
-      ? `${apiBase()}/api/dubbed/carateen/episodes?provider=${carateenProvider}&showId=${showId}`
-      : `${apiBase()}/api/dubbed/episodes?series=${encodeURIComponent(curSeason.arabicToonsId)}`;
+      ? `${apiBase()}/api/dubbed/carateen/episodes?provider=${carateenProvider}&showId=${showId}${forceRefresh ? "&refresh=1" : ""}`
+      : `${apiBase()}/api/dubbed/episodes?series=${encodeURIComponent(curSeason.arabicToonsId)}${forceRefresh ? "&refresh=1" : ""}`;
     fetch(endpoint, { signal: ctrl.signal })
       .then(r => { if (!r.ok) throw new Error(`episodes_${r.status}`); return r.json(); })
       .then(d => {
@@ -259,14 +284,23 @@ export default function DubbedDetailScreen() {
             const pref = String(raw.pref || raw.title || "").trim();
             return { number, epId, url, thumbnail, videoId, pref };
           });
-          _dubbedEpMemCache.set(cacheKey, { episodes: normalized });
+          if (normalized.length > 0) {
+            _dubbedEpMemCache.set(cacheKey, { episodes: normalized });
+          }
           setEpisodes(normalized);
+          setEpUpcoming(Boolean(d?.upcoming));
+          setEpError(null);
           setEpLoading(false);
         }
       })
-      .catch((e) => { if (e?.name !== "AbortError") setEpLoading(false); });
+      .catch((e) => {
+        if (e?.name !== "AbortError") {
+          setEpError("تعذّر تحميل الحلقات حالياً، تحقق من الاتصال وحاول مجدداً");
+          setEpLoading(false);
+        }
+      });
     return () => ctrl.abort();
-  }, [curSeason?.arabicToonsId, isCarateenEntry, isSd2Entry, sd2Seasons, selSeason, carateenProvider, showId]);
+  }, [curSeason?.arabicToonsId, isCarateenEntry, isSd2Entry, sd2Seasons, selSeason, carateenProvider, showId, epRetryTick]);
 
   const displayedEpisodes = epDescOrder ? [...episodes].reverse() : episodes;
 
@@ -611,7 +645,51 @@ export default function DubbedDetailScreen() {
         )}
           contentContainerStyle={[{ paddingBottom: 100 }, tvMode && styles.tvListContent]}
           ListEmptyComponent={!epLoading ? (
-            <Text style={[styles.emptyText, { color: colors.textMuted }]}>لا توجد حلقات</Text>
+            <View style={{ alignItems: "center", paddingHorizontal: 24, paddingVertical: 32, gap: 10 }}>
+              <Ionicons
+                name={epUpcoming ? "time-outline" : epError ? "cloud-offline-outline" : "film-outline"}
+                size={34}
+                color={epUpcoming ? "#F59E0B" : colors.textMuted}
+              />
+              <Text style={[styles.emptyText, { color: colors.textPrimary, paddingTop: 0, fontSize: 15 }]}>
+                {epUpcoming
+                  ? "غير متوفر للمشاهدة بعد"
+                  : epError
+                    ? "تعذّر تحميل الحلقات"
+                    : isMovie
+                      ? "المشغّل غير متوفر حالياً"
+                      : "لا توجد حلقات متاحة حالياً"}
+              </Text>
+              <Text style={{ color: colors.textMuted, fontSize: 12.5, textAlign: "center", fontFamily: "Cairo_500Medium", lineHeight: 20 }}>
+                {epUpcoming
+                  ? "لم يتم رفع مشغّل أو حلقات هذا العمل من المصدر بعد، وسيظهر تلقائياً فور توفره."
+                  : epError || "لم تُضف حلقات قابلة للتشغيل من المصدر بعد."}
+              </Text>
+              <Pressable
+                onPress={() => setEpRetryTick((v) => v + 1)}
+                focusable={tvMode}
+                style={({ focused }) => [
+                  {
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    marginTop: 6,
+                    paddingHorizontal: 16,
+                    paddingVertical: 9,
+                    borderRadius: 12,
+                    backgroundColor: "rgba(16,185,129,0.14)",
+                    borderWidth: 1,
+                    borderColor: "rgba(16,185,129,0.35)",
+                  },
+                  tvMode && tvFocusStyle(focused),
+                ]}
+              >
+                <Ionicons name="refresh" size={15} color="#10B981" />
+                <Text style={{ color: "#10B981", fontSize: 13, fontFamily: "Cairo_700Bold" }}>
+                  إعادة المحاولة
+                </Text>
+              </Pressable>
+            </View>
           ) : null}
         />
       </TvFocusGuideView>

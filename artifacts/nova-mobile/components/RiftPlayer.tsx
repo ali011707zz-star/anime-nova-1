@@ -28,6 +28,9 @@ import {
   resolveTvBackAction,
   isTvProgressBarFocused,
   resolveTvRingSeekDirection,
+  computeTvSeekStep,
+  shouldAcceptTvSeekEvent,
+  getTvSeekCommitDelayMs,
 } from "@/utils/playerUxLogic.mjs";
 import {
   getHybridBufferProfile,
@@ -2757,6 +2760,11 @@ function ExpoRiftPlayer({
   }, [applySeek, fadeIn, player, schedHide]);
 
   const tvHoldCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tvSeekKeyHeldRef = useRef(false);
+  const tvSeekStreakRef = useRef(0);
+  const tvSeekLastDirRef = useRef<1 | -1 | 0>(0);
+  const tvSeekLastSourceRef = useRef<string>("");
+  const tvSeekPendingTargetRef = useRef<number | null>(null);
   const syncTvProgressHandles = useCallback(() => {
     if (!tvMode) return;
     try {
@@ -2934,21 +2942,75 @@ function ExpoRiftPlayer({
     };
   }, [tvMode, showControls, showFitMenu, showSpeedMenu, showSubPanel, syncTvProgressHandles]);
 
-  const performTvStepSeek = useCallback((direction: 1 | -1, repeatCount = 0) => {
+  const commitPendingTvSeek = useCallback((fromKeyUp = false) => {
+    tvSeekKeyHeldRef.current = false;
+    if (tvHoldCommitTimerRef.current) {
+      clearTimeout(tvHoldCommitTimerRef.current);
+      tvHoldCommitTimerRef.current = null;
+    }
+    const target = tvSeekPendingTargetRef.current;
+    if (target === null) return;
+    const executeCommit = () => {
+      tvHoldCommitTimerRef.current = null;
+      const finalTarget = tvSeekPendingTargetRef.current;
+      tvSeekPendingTargetRef.current = null;
+      tvSeekStreakRef.current = 0;
+      if (finalTarget !== null) {
+        applySeek(finalTarget);
+      }
+    };
+    if (fromKeyUp) {
+      const delayMs = getTvSeekCommitDelayMs({ hasKeyUpEvent: true, isKeyHeld: false, isRapid: false });
+      tvHoldCommitTimerRef.current = setTimeout(executeCommit, delayMs);
+    } else {
+      executeCommit();
+    }
+  }, [applySeek]);
+
+  const performTvStepSeek = useCallback((
+    direction: 1 | -1,
+    repeatCount = 0,
+    source: "native" | "keydown" | "tv_handler" | "ring" = "native",
+  ) => {
     const maxDuration = durationRef.current || duration || Number((player as any)?.duration) || 0;
     if (!Number.isFinite(maxDuration) || maxDuration <= 0) return;
     if (durationRef.current <= 0) durationRef.current = maxDuration;
     const now = Date.now();
-    const isRapid = repeatCount > 0 || (now - lastTvSeekExecAtRef.current < 450);
+    if (
+      !shouldAcceptTvSeekEvent({
+        now,
+        lastEventAt: lastTvSeekAtRef.current,
+        lastEventSource: tvSeekLastSourceRef.current,
+        source,
+        direction,
+        lastDirection: tvSeekLastDirRef.current,
+        repeatCount,
+      })
+    ) {
+      return;
+    }
+    lastTvSeekAtRef.current = now;
+    tvSeekLastSourceRef.current = source;
+
+    const sameDirRapid =
+      tvSeekLastDirRef.current === direction &&
+      (repeatCount > 0 || (now - lastTvSeekExecAtRef.current < 560));
+    if (sameDirRapid) {
+      tvSeekStreakRef.current = Math.min(tvSeekStreakRef.current + 1, 20);
+    } else {
+      tvSeekStreakRef.current = 0;
+      tvSeekBurstStartRef.current = null;
+    }
+    tvSeekLastDirRef.current = direction;
     lastTvSeekExecAtRef.current = now;
 
-    const currentBase = pendingSeekRef.current?.target ?? positionRef.current;
-    if (!isRapid || tvSeekBurstStartRef.current === null) {
+    const currentBase = tvSeekPendingTargetRef.current ?? pendingSeekRef.current?.target ?? positionRef.current;
+    if (tvSeekBurstStartRef.current === null) {
       tvSeekBurstStartRef.current = currentBase;
     }
 
     const baseStep = Math.max(5, Number(seekDurationRef.current) || 10);
-    const step = repeatCount > 8 ? baseStep * 3 : repeatCount > 3 ? baseStep * 2 : baseStep;
+    const step = computeTvSeekStep({ baseStep, streakSteps: tvSeekStreakRef.current });
     const target = Math.min(Math.max(currentBase + direction * step, 0), maxDuration);
     const totalDelta = target - (tvSeekBurstStartRef.current ?? currentBase);
 
@@ -2957,6 +3019,7 @@ function ExpoRiftPlayer({
     } else {
       fadeIn();
     }
+    tvSeekPendingTargetRef.current = target;
     pendingSeekRef.current = { target, expiresAt: now + 8000 };
     positionRef.current = target;
     setPosition(target);
@@ -2969,14 +3032,27 @@ function ExpoRiftPlayer({
     }, 950);
 
     if (tvHoldCommitTimerRef.current) clearTimeout(tvHoldCommitTimerRef.current);
+    const commitDelayMs = getTvSeekCommitDelayMs({
+      hasKeyUpEvent: false,
+      isKeyHeld: tvSeekKeyHeldRef.current,
+      isRapid: sameDirRapid || repeatCount > 0,
+    });
     tvHoldCommitTimerRef.current = setTimeout(() => {
       tvHoldCommitTimerRef.current = null;
-      applySeek(target);
-    }, isRapid ? 180 : 120);
+      tvSeekKeyHeldRef.current = false;
+      const finalTarget = tvSeekPendingTargetRef.current;
+      tvSeekPendingTargetRef.current = null;
+      tvSeekStreakRef.current = 0;
+      if (finalTarget !== null) {
+        applySeek(finalTarget);
+      }
+    }, commitDelayMs);
   }, [applySeek, duration, fadeIn, player, schedHide]);
 
   useEffect(() => {
     return () => {
+      tvSeekKeyHeldRef.current = false;
+      tvSeekPendingTargetRef.current = null;
       if (tvHoldCommitTimerRef.current) clearTimeout(tvHoldCommitTimerRef.current);
       if (tvProgressBlurTimerRef.current) clearTimeout(tvProgressBlurTimerRef.current);
       if (btnSeekCommitTimerRef.current) clearTimeout(btnSeekCommitTimerRef.current);
@@ -2999,15 +3075,13 @@ function ExpoRiftPlayer({
       return;
     }
     const now = Date.now();
-    if (now - lastTvSeekAtRef.current < 70) return;
-    lastTvSeekAtRef.current = now;
-    if (now - tvRingLastStepAtRef.current < 380) {
+    if (now - tvRingLastStepAtRef.current < 420) {
       tvRingRepeatCountRef.current = Math.min(tvRingRepeatCountRef.current + 1, 12);
     } else {
       tvRingRepeatCountRef.current = 0;
     }
     tvRingLastStepAtRef.current = now;
-    performTvStepSeek(direction, tvRingRepeatCountRef.current);
+    performTvStepSeek(direction, tvRingRepeatCountRef.current, "ring");
   }, [markTvProgressFocused, performTvStepSeek, schedHide, syncTvProgressHandles]);
 
   /* مزامنة التركيز الفعلي من نظام Android TV مباشرةً (يدعم شريط التقدم الأحادي وحلقة الـ 3 طبقات لنسخة v1.0.10) */
@@ -3101,7 +3175,7 @@ function ExpoRiftPlayer({
     if (!tvMode || !showControls || !checkIsOnTvProgressBar()) return;
     const nativeEvent = event?.nativeEvent || {};
     const rawAction = nativeEvent.action ?? nativeEvent.eventKeyAction;
-    if (rawAction !== undefined && rawAction !== null && Number(rawAction) !== 0) return;
+    const actionNum = rawAction !== undefined && rawAction !== null ? Number(rawAction) : 0;
     const keyCode = Number(nativeEvent.keyCode ?? nativeEvent.keycode);
     const repeatCount = Number(nativeEvent.repeatCount ?? 0);
     const eventName = String(
@@ -3111,40 +3185,49 @@ function ExpoRiftPlayer({
       keyCode === 21 || eventName.includes("left") ? -1 :
       keyCode === 22 || eventName.includes("right") ? 1 : 0;
     if (!direction) return;
-    const now = Date.now();
-    if (now - lastTvSeekAtRef.current < 70) return;
-    lastTvSeekAtRef.current = now;
+    if (actionNum === 1) {
+      commitPendingTvSeek(true);
+      event?.preventDefault?.();
+      return;
+    }
+    if (actionNum !== 0) return;
     markTvProgressFocused();
-    performTvStepSeek(direction, repeatCount);
+    performTvStepSeek(direction, repeatCount, "keydown");
     event?.preventDefault?.();
-  }, [markTvProgressFocused, performTvStepSeek, showControls, tvMode]);
+  }, [checkIsOnTvProgressBar, commitPendingTvSeek, markTvProgressFocused, performTvStepSeek, showControls, tvMode]);
 
   useEffect(() => {
     if (Platform.OS !== "android" || isLocked) return;
-    const handleRemoteKey = (evt: any) => {
+    const handleRemoteKey = (evt: any, source: "native" | "tv_handler" = "native") => {
       const rawAction = evt?.action ?? evt?.eventKeyAction;
-      if (rawAction !== undefined && rawAction !== null && Number(rawAction) !== 0) {
-        return;
-      }
+      const actionNum = rawAction !== undefined && rawAction !== null ? Number(rawAction) : 0;
       const keyCode = Number(evt?.keyCode ?? evt?.keycode ?? 0);
       const repeatCount = Number(evt?.repeatCount ?? 0);
       const eventType = String(evt?.eventType ?? evt?.key ?? "").toLowerCase();
       const isRight = keyCode === 22 || keyCode === 90 || eventType === "right" || eventType === "fastforward";
       const isLeft = keyCode === 21 || keyCode === 89 || eventType === "left" || eventType === "rewind";
       if (isRight || isLeft) {
+        if (actionNum === 1) {
+          if (tvSeekPendingTargetRef.current !== null || tvSeekKeyHeldRef.current) {
+            commitPendingTvSeek(true);
+          }
+          return;
+        }
+        if (actionNum !== 0) return;
         // Seek ONLY when controls are visible, no menu is open, and cursor is on the progress bar (شريط التقدم).
         const onProgressBar = checkIsOnTvProgressBar();
         if (showControls && !menuOpenRef.current && onProgressBar) {
-          const now = Date.now();
-          if (now - lastTvSeekAtRef.current < 85) return;
-          lastTvSeekAtRef.current = now;
+          if (source === "native") {
+            tvSeekKeyHeldRef.current = true;
+          }
           markTvProgressFocused();
-          performTvStepSeek(isRight ? 1 : -1, repeatCount);
+          performTvStepSeek(isRight ? 1 : -1, repeatCount, source);
         } else if (showControls && !menuOpenRef.current) {
           schedHide();
         }
         return;
       }
+      if (actionNum !== 0) return;
       if (keyCode === 85 || keyCode === 126 || keyCode === 127 || eventType === "playpause") {
         togglePlay();
         return;
@@ -3156,7 +3239,7 @@ function ExpoRiftPlayer({
         fadeIn();
       }
     };
-    const sub1 = DeviceEventEmitter.addListener("novaTvKeyEvent", handleRemoteKey);
+    const sub1 = DeviceEventEmitter.addListener("novaTvKeyEvent", (evt: any) => handleRemoteKey(evt, "native"));
     // Fallback for Android TV boxes/remotes whose native D-pad events arrive via RN TVEventHandler
     let tvHandler: any = null;
     if (tvMode) {
@@ -3173,7 +3256,7 @@ function ExpoRiftPlayer({
                 eventType: t,
                 action: evt.eventKeyAction ?? 0,
                 repeatCount: 0,
-              });
+              }, "tv_handler");
             }
           });
         }
@@ -3183,7 +3266,7 @@ function ExpoRiftPlayer({
       sub1.remove();
       try { tvHandler?.disable?.(); } catch {}
     };
-  }, [checkIsOnTvProgressBar, fadeIn, isLocked, markTvProgressFocused, performTvStepSeek, schedHide, showControls, togglePlay, tvMode]);
+  }, [checkIsOnTvProgressBar, commitPendingTvSeek, fadeIn, isLocked, markTvProgressFocused, performTvStepSeek, schedHide, showControls, togglePlay, tvMode]);
 
   /* seekSilent: نفس seek لكن بدون إظهار controls (للـ double-tap والـ gestures) */
   const seekSilentRef = useRef<(s: number) => void>(() => {});

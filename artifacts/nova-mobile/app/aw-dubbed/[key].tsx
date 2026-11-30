@@ -74,6 +74,8 @@ export default function AwDubbedDetailScreen() {
   const [epDescOrder, setEpDescOrder] = useState(false);
   const [episodes,   setEpisodes]   = useState<Episode[]>([]);
   const [epLoading,  setEpLoading]  = useState(false);
+  const [epError,    setEpError]    = useState<string | null>(null);
+  const [epRetryTick, setEpRetryTick] = useState(0);
   const [imgError,   setImgError]   = useState(false);
   const tabsRef = useRef<ScrollView>(null);
   const episodeListRef = useRef<FlatList<Episode>>(null);
@@ -113,13 +115,28 @@ export default function AwDubbedDetailScreen() {
 
   useEffect(() => {
     if (!curSeason?.animeId) return;
+    const ctrl = new AbortController();
     setEpLoading(true);
+    setEpError(null);
     setEpisodes([]);
-    fetch(`${BASE}/api/aw-dubbed/episodes?series=${encodeURIComponent(curSeason.animeId)}&order=asc`)
-      .then(r => r.json())
-      .then(d => { setEpisodes(d.episodes || []); setEpLoading(false); })
-      .catch(() => setEpLoading(false));
-  }, [curSeason?.animeId]);
+    fetch(
+      `${BASE}/api/aw-dubbed/episodes?series=${encodeURIComponent(curSeason.animeId)}&order=asc${epRetryTick > 0 ? "&refresh=1" : ""}`,
+      { signal: ctrl.signal },
+    )
+      .then(r => { if (!r.ok) throw new Error(`aw_episodes_${r.status}`); return r.json(); })
+      .then(d => {
+        if (ctrl.signal.aborted) return;
+        setEpisodes(Array.isArray(d.episodes) ? d.episodes : []);
+        setEpLoading(false);
+      })
+      .catch((e) => {
+        if (e?.name !== "AbortError") {
+          setEpError("تعذّر تحميل الحلقات حالياً، تحقق من الاتصال وحاول مجدداً");
+          setEpLoading(false);
+        }
+      });
+    return () => ctrl.abort();
+  }, [curSeason?.animeId, epRetryTick]);
 
   const watchedStorageKey = `watched-awdub:${favKey}:s${selSeason}`;
   const [watchedSet, setWatchedSet] = useState<Set<number>>(new Set());
@@ -394,8 +411,42 @@ export default function AwDubbedDetailScreen() {
               <ActivityIndicator color="#10B981" />
             </View>
           ) : (
-            <View style={styles.center}>
-              <Text style={[styles.emptyText, { color: colors.textMuted }]}>لا توجد حلقات</Text>
+            <View style={[styles.center, { paddingHorizontal: 24, gap: 10 }]}>
+              <Ionicons
+                name={epError ? "cloud-offline-outline" : "film-outline"}
+                size={32}
+                color={colors.textMuted}
+              />
+              <Text style={[styles.emptyText, { color: colors.textPrimary, fontSize: 15 }]}>
+                {epError ? "تعذّر تحميل الحلقات" : "لا توجد حلقات متاحة حالياً"}
+              </Text>
+              <Text style={{ color: colors.textMuted, fontSize: 12.5, textAlign: "center", fontFamily: "Cairo_500Medium" }}>
+                {epError || "لم تُضف حلقات لهذا العمل من المصدر بعد."}
+              </Text>
+              <Pressable
+                onPress={() => setEpRetryTick((v) => v + 1)}
+                focusable={tvMode}
+                style={({ focused }) => [
+                  {
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    marginTop: 4,
+                    paddingHorizontal: 16,
+                    paddingVertical: 9,
+                    borderRadius: 12,
+                    backgroundColor: "rgba(16,185,129,0.14)",
+                    borderWidth: 1,
+                    borderColor: "rgba(16,185,129,0.35)",
+                  },
+                  tvMode && tvFocusStyle(focused),
+                ]}
+              >
+                <Ionicons name="refresh" size={15} color="#10B981" />
+                <Text style={{ color: "#10B981", fontSize: 13, fontFamily: "Cairo_700Bold" }}>
+                  إعادة المحاولة
+                </Text>
+              </Pressable>
             </View>
           )
           }

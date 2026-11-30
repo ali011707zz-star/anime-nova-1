@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as cheerio from "cheerio";
+import { extractStardimaV2WatchUrlFromHtml, hasPlayableEpisodesPayload } from "./dubbedLatestLogic.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STARDIMA_BASE = "https://watch-79.stardima.com.im";
@@ -300,6 +301,20 @@ let cachedPublicCatalog: StardimaV2CatalogItem[] | null = null;
 
 const detailCache = new Map<string, { expiresAt: number; value: StardimaV2Detail }>();
 const detailInFlight = new Map<string, Promise<StardimaV2Detail>>();
+const UNPLAYABLE_TTL_MS = 30 * 60_000;
+const unplayableSlugsCache = new Map<string, number>();
+
+export function isStardimaV2SlugKnownUnplayable(slug: string): boolean {
+  const key = cleanText(slug);
+  if (!key) return false;
+  const exp = unplayableSlugsCache.get(key);
+  if (!exp) return false;
+  if (Date.now() > exp) {
+    unplayableSlugsCache.delete(key);
+    return false;
+  }
+  return true;
+}
 const serverListCache = new Map<string, { expiresAt: number; value: StardimaV2Server[] }>();
 const resolvedStreamCache = new Map<string, { expiresAt: number; value: StardimaV2ResolvedStream }>();
 const streamWarmupInFlight = new Map<string, Promise<void>>();
@@ -776,8 +791,208 @@ export function findStardimaV2ByIdOrSlug(slugOrId: string): StardimaV2CatalogIte
 }
 
 function extractFirstHyperwatchingUrl(html: string): string {
-  const m = html.match(/https?:\/\/v2\.hyperwatching\.com\/watch\/[a-zA-Z0-9_-]+/);
-  return m ? m[0] : "";
+  return extractStardimaV2WatchUrlFromHtml(html);
+}
+
+async function resolveStardimaV2MovieDetail(
+  slug: string,
+  known: StardimaV2CatalogItem | null,
+): Promise<StardimaV2Detail | null> {
+  const playHtml = await fetchText(STARDIMA_BASE + "/play/" + encodeURIComponent(slug));
+  const $ = cheerio.load(playHtml);
+  let watchUrl =
+    safeUrlOrEmpty($("iframe[src*=\"hyperwatching\"]").attr("src")) ||
+    safeUrlOrEmpty($("iframe[data-src*=\"hyperwatching\"]").attr("data-src")) ||
+    extractFirstHyperwatchingUrl(playHtml);
+
+  let pageTitle =
+    known?.title ||
+    cleanText($("h1").first().text()) ||
+    extractEnglishCandidateFromPageTitle(cleanText($("title").text())) ||
+    slug;
+  let poster = toPublicPosterUrl(known?.image || $("meta[property=\"og:image\"]").attr("content"));
+
+  if (!watchUrl) {
+    // Fallback: check /movie/{slug} page in case an embed or alternate play link is exposed there
+    try {
+      const movieHtml = await fetchText(STARDIMA_BASE + "/movie/" + encodeURIComponent(slug));
+      const $m = cheerio.load(movieHtml);
+      watchUrl =
+        safeUrlOrEmpty($m("iframe[src*=\"hyperwatching\"]").attr("src")) ||
+        safeUrlOrEmpty($m("iframe[data-src*=\"hyperwatching\"]").attr("data-src")) ||
+        extractFirstHyperwatchingUrl(movieHtml);
+      if (!poster) {
+        poster = toPublicPosterUrl($m("meta[property=\"og:image\"]").attr("content"));
+      }
+    } catch {}
+  }
+
+  if (!watchUrl) return null;
+
+  return {
+    slug,
+    title: pageTitle,
+    mediaType: "movie",
+    image: poster,
+    year: known?.year || "",
+    languageLabel: known?.languageLabel || "مدبلج",
+    seasons: [
+      {
+        seasonId: "movie-" + slug,
+        seasonNumber: 1,
+        label: "الفيلم",
+        episodes: [
+          {
+            epId: "movie-" + slug,
+            number: 1,
+            title: pageTitle,
+            watchUrl,
+            thumbnail: poster,
+            seasonNumber: 1,
+            seasonLabel: "الفيلم",
+          },
+        ],
+      },
+    ],
+  };
+}
+
+async function resolveStardimaV2SeriesDetail(
+  slug: string,
+  known: StardimaV2CatalogItem | null,
+): Promise<StardimaV2Detail | null> {
+  const showUrl = STARDIMA_BASE + "/tvshow/" + encodeURIComponent(slug);
+  const showHtml = await fetchText(showUrl);
+  const $show = cheerio.load(showHtml);
+  const title =
+    known?.title ||
+    cleanText($show("meta[property=\"og:title\"]").attr("content")) ||
+    slug;
+  const poster = toPublicPosterUrl(
+    known?.image || $show("meta[property=\"og:image\"]").attr("content"),
+  );
+
+  let playPageUrl =
+    safeUrlOrEmpty($show("meta[property=\"og:video\"]").attr("content")) ||
+    safeUrlOrEmpty($show("a[href*=\"/play/\"]").first().attr("href"), STARDIMA_BASE);
+
+  if (!playPageUrl) {
+    const m = showHtml.match(/\/tvshow\/[^"\s]+\/play\/\d+/);
+    if (m) playPageUrl = STARDIMA_BASE + m[0];
+  }
+  if (!playPageUrl) return null;
+
+  const playHtml = await fetchText(playPageUrl, { Referer: showUrl });
+  const $play = cheerio.load(playHtml);
+
+  const seasonMeta: { seasonId: string; label: string; seasonNumber: number }[] = [];
+  const seenSeasons = new Set<string>();
+  $play("[data-season-id]").each((idx, el) => {
+    const sid = cleanText($play(el).attr("data-season-id"));
+    if (!sid || !/^\d+$/.test(sid) || seenSeasons.has(sid)) return;
+    seenSeasons.add(sid);
+    const rawLabel = cleanText($play(el).text()) || "الموسم " + (idx + 1);
+    const numMatch = rawLabel.match(/(\d+)/);
+    seasonMeta.push({
+      seasonId: sid,
+      label: rawLabel,
+      seasonNumber: numMatch ? Number.parseInt(numMatch[1], 10) : idx + 1,
+    });
+  });
+
+  const seasons: StardimaV2Season[] = [];
+  const isSeriesDubbed = known ? known.isDubbed : !playHtml.includes("مترجم");
+
+  if (seasonMeta.length > 0) {
+    const seasonResults = await mapConcurrent(seasonMeta, 4, async (meta) => {
+      try {
+        const jsonText = await fetchText(
+          STARDIMA_BASE + "/series/season/" + meta.seasonId,
+          {
+            "X-Requested-With": "XMLHttpRequest",
+            Referer: playPageUrl,
+            Accept: "application/json, text/plain, */*",
+          },
+        );
+        const data = JSON.parse(jsonText) as {
+          episodes?: {
+            id?: number | string;
+            episode_number?: number | string;
+            title?: string;
+            is_exclusive?: boolean;
+            watch_url?: string;
+          }[];
+        };
+        const eps: StardimaV2Episode[] = [];
+        for (let i = 0; i < (data.episodes || []).length; i++) {
+          const ep = data.episodes![i];
+          if (ep.is_exclusive) continue;
+          const watchUrl = safeUrlOrEmpty(ep.watch_url);
+          if (!watchUrl) continue;
+          const epTitle = cleanText(ep.title) || "الحلقة " + (ep.episode_number ?? i + 1);
+          if (isSeriesDubbed && /مترجم/.test(epTitle) && !/مدبلج/.test(epTitle)) continue;
+          const num = Number.parseInt(String(ep.episode_number ?? ""), 10);
+          eps.push({
+            epId: String(ep.id ?? i + 1),
+            number: Number.isFinite(num) && num > 0 ? num : i + 1,
+            title: epTitle,
+            watchUrl,
+            thumbnail: poster,
+            seasonNumber: meta.seasonNumber,
+            seasonLabel: meta.label,
+          });
+        }
+        eps.sort((a, b) => a.number - b.number);
+        if (!eps.length) return null;
+        return {
+          seasonId: meta.seasonId,
+          seasonNumber: meta.seasonNumber,
+          label: meta.label,
+          episodes: eps,
+        } satisfies StardimaV2Season;
+      } catch {
+        return null;
+      }
+    });
+    for (const s of seasonResults) {
+      if (s) seasons.push(s);
+    }
+    seasons.sort((a, b) => a.seasonNumber - b.seasonNumber);
+  }
+
+  if (!seasons.length) {
+    const fallbackWatchUrl =
+      safeUrlOrEmpty($play("iframe[src*=\"hyperwatching\"]").attr("src")) ||
+      safeUrlOrEmpty($play("iframe[data-src*=\"hyperwatching\"]").attr("data-src")) ||
+      extractFirstHyperwatchingUrl(playHtml);
+    if (!fallbackWatchUrl) return null;
+    seasons.push({
+      seasonId: "1",
+      seasonNumber: 1,
+      label: "الموسم 1",
+      episodes: [
+        {
+          epId: "1",
+          number: 1,
+          title: "الحلقة 1",
+          watchUrl: fallbackWatchUrl,
+          thumbnail: poster,
+          seasonNumber: 1,
+          seasonLabel: "الموسم 1",
+        },
+      ],
+    });
+  }
+
+  return {
+    slug,
+    title,
+    mediaType: "series",
+    image: poster,
+    year: known?.year || "",
+    languageLabel: known?.languageLabel || "مدبلج",
+    seasons,
+  };
 }
 
 export async function getStardimaV2Episodes(
@@ -794,199 +1009,57 @@ export async function getStardimaV2Episodes(
   if (!forceRefresh) {
     const cached = detailCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
+    if (isStardimaV2SlugKnownUnplayable(slug)) {
+      const err: any = new Error(
+        mediaType === "movie" ? "لم يتم رفع مشغّل هذا الفيلم من المصدر بعد" : "لم يتم رفع حلقات هذا العمل من المصدر بعد",
+      );
+      err.code = "UPCOMING_NO_PLAYER";
+      throw err;
+    }
+  } else {
+    unplayableSlugsCache.delete(slug);
   }
 
   const inFlight = detailInFlight.get(cacheKey);
   if (inFlight) return inFlight;
 
   const task = (async (): Promise<StardimaV2Detail> => {
+    let detail: StardimaV2Detail | null = null;
     if (mediaType === "movie") {
-      const playHtml = await fetchText(STARDIMA_BASE + "/play/" + encodeURIComponent(slug));
-      const $ = cheerio.load(playHtml);
-      const watchUrl =
-        safeUrlOrEmpty($("iframe[src*=\"hyperwatching\"]").attr("src")) ||
-        extractFirstHyperwatchingUrl(playHtml);
-      const pageTitle =
-        known?.title ||
-        cleanText($("h1").first().text()) ||
-        extractEnglishCandidateFromPageTitle(cleanText($("title").text())) ||
-        slug;
-      const poster = toPublicPosterUrl(known?.image || $("meta[property=\"og:image\"]").attr("content"));
-      if (!watchUrl) {
-        throw new Error("لم يتم العثور على مشغل هذا الفيلم");
-      }
-      const detail: StardimaV2Detail = {
-        slug,
-        title: pageTitle,
-        mediaType: "movie",
-        image: poster,
-        year: known?.year || "",
-        languageLabel: known?.languageLabel || "مدبلج",
-        seasons: [
-          {
-            seasonId: "movie-" + slug,
-            seasonNumber: 1,
-            label: "الفيلم",
-            episodes: [
-              {
-                epId: "movie-" + slug,
-                number: 1,
-                title: pageTitle,
-                watchUrl,
-                thumbnail: poster,
-                seasonNumber: 1,
-                seasonLabel: "الفيلم",
-              },
-            ],
-          },
-        ],
-      };
-      detailCache.set(cacheKey, { expiresAt: Date.now() + DETAIL_TTL_MS, value: detail });
-      scheduleSaveDetailsDiskCache();
-      void warmStardimaV2Streams(watchUrl);
-      return detail;
-    }
-
-    // Series flow: /tvshow/{slug} -> /tvshow/{slug}/play/{firstEpId} -> /series/season/{seasonId}
-    const showUrl = STARDIMA_BASE + "/tvshow/" + encodeURIComponent(slug);
-    const showHtml = await fetchText(showUrl);
-    const $show = cheerio.load(showHtml);
-    const title =
-      known?.title ||
-      cleanText($show("meta[property=\"og:title\"]").attr("content")) ||
-      slug;
-    const poster = toPublicPosterUrl(
-      known?.image || $show("meta[property=\"og:image\"]").attr("content"),
-    );
-
-    let playPageUrl =
-      safeUrlOrEmpty($show("meta[property=\"og:video\"]").attr("content")) ||
-      safeUrlOrEmpty($show("a[href*=\"/play/\"]").first().attr("href"), STARDIMA_BASE);
-
-    if (!playPageUrl) {
-      const m = showHtml.match(/\/tvshow\/[^"\s]+\/play\/\d+/);
-      if (m) playPageUrl = STARDIMA_BASE + m[0];
-    }
-    if (!playPageUrl) {
-      throw new Error("لم يتم العثور على حلقات هذا المسلسل");
-    }
-
-    const playHtml = await fetchText(playPageUrl, { Referer: showUrl });
-    const $play = cheerio.load(playHtml);
-
-    const seasonMeta: { seasonId: string; label: string; seasonNumber: number }[] = [];
-    const seenSeasons = new Set<string>();
-    $play("[data-season-id]").each((idx, el) => {
-      const sid = cleanText($play(el).attr("data-season-id"));
-      if (!sid || !/^\d+$/.test(sid) || seenSeasons.has(sid)) return;
-      seenSeasons.add(sid);
-      const rawLabel = cleanText($play(el).text()) || "الموسم " + (idx + 1);
-      const numMatch = rawLabel.match(/(\d+)/);
-      seasonMeta.push({
-        seasonId: sid,
-        label: rawLabel,
-        seasonNumber: numMatch ? Number.parseInt(numMatch[1], 10) : idx + 1,
-      });
-    });
-
-    const seasons: StardimaV2Season[] = [];
-    const isSeriesDubbed = known ? known.isDubbed : !playHtml.includes("مترجم");
-
-    if (seasonMeta.length > 0) {
-      const seasonResults = await mapConcurrent(seasonMeta, 4, async (meta) => {
+      try {
+        detail = await resolveStardimaV2MovieDetail(slug, known);
+      } catch {}
+      // Cross-fallback: some movies/specials on upstream are structured as /tvshow/{slug}
+      if (!detail || !hasPlayableEpisodesPayload(detail)) {
         try {
-          const jsonText = await fetchText(
-            STARDIMA_BASE + "/series/season/" + meta.seasonId,
-            {
-              "X-Requested-With": "XMLHttpRequest",
-              Referer: playPageUrl,
-              Accept: "application/json, text/plain, */*",
-            },
-          );
-          const data = JSON.parse(jsonText) as {
-            episodes?: {
-              id?: number | string;
-              episode_number?: number | string;
-              title?: string;
-              is_exclusive?: boolean;
-              watch_url?: string;
-            }[];
-          };
-          const eps: StardimaV2Episode[] = [];
-          for (let i = 0; i < (data.episodes || []).length; i++) {
-            const ep = data.episodes![i];
-            if (ep.is_exclusive) continue;
-            const watchUrl = safeUrlOrEmpty(ep.watch_url);
-            if (!watchUrl) continue;
-            const epTitle = cleanText(ep.title) || "الحلقة " + (ep.episode_number ?? i + 1);
-            // If series is dubbed, exclude isolated non-dubbed anime episodes explicitly labeled مترجم
-            if (isSeriesDubbed && /مترجم/.test(epTitle) && !/مدبلج/.test(epTitle)) continue;
-            const num = Number.parseInt(String(ep.episode_number ?? ""), 10);
-            eps.push({
-              epId: String(ep.id ?? i + 1),
-              number: Number.isFinite(num) && num > 0 ? num : i + 1,
-              title: epTitle,
-              watchUrl,
-              thumbnail: poster,
-              seasonNumber: meta.seasonNumber,
-              seasonLabel: meta.label,
-            });
-          }
-          eps.sort((a, b) => a.number - b.number);
-          if (!eps.length) return null;
-          return {
-            seasonId: meta.seasonId,
-            seasonNumber: meta.seasonNumber,
-            label: meta.label,
-            episodes: eps,
-          } satisfies StardimaV2Season;
-        } catch {
-          return null;
-        }
-      });
-      for (const s of seasonResults) {
-        if (s) seasons.push(s);
+          detail = await resolveStardimaV2SeriesDetail(slug, known);
+        } catch {}
       }
-      seasons.sort((a, b) => a.seasonNumber - b.seasonNumber);
+    } else {
+      try {
+        detail = await resolveStardimaV2SeriesDetail(slug, known);
+      } catch {}
+      // Cross-fallback: single-episode specials/movies categorized as series
+      if (!detail || !hasPlayableEpisodesPayload(detail)) {
+        try {
+          detail = await resolveStardimaV2MovieDetail(slug, known);
+        } catch {}
+      }
     }
 
-    if (!seasons.length) {
-      const fallbackWatchUrl =
-        safeUrlOrEmpty($play("iframe[src*=\"hyperwatching\"]").attr("src")) ||
-        extractFirstHyperwatchingUrl(playHtml);
-      if (!fallbackWatchUrl) {
-        throw new Error("لم يتم العثور على حلقات متاحة");
-      }
-      seasons.push({
-        seasonId: "1",
-        seasonNumber: 1,
-        label: "الموسم 1",
-        episodes: [
-          {
-            epId: "1",
-            number: 1,
-            title: "الحلقة 1",
-            watchUrl: fallbackWatchUrl,
-            thumbnail: poster,
-            seasonNumber: 1,
-            seasonLabel: "الموسم 1",
-          },
-        ],
-      });
+    if (!detail || !hasPlayableEpisodesPayload(detail)) {
+      unplayableSlugsCache.set(slug, Date.now() + UNPLAYABLE_TTL_MS);
+      const err: any = new Error(
+        mediaType === "movie" ? "لم يتم رفع مشغّل هذا الفيلم من المصدر بعد" : "لم يتم رفع حلقات هذا العمل من المصدر بعد",
+      );
+      err.code = "UPCOMING_NO_PLAYER";
+      throw err;
     }
 
-    const detail: StardimaV2Detail = {
-      slug,
-      title,
-      mediaType: "series",
-      image: poster,
-      year: known?.year || "",
-      languageLabel: known?.languageLabel || "مدبلج",
-      seasons,
-    };
+    unplayableSlugsCache.delete(slug);
     detailCache.set(cacheKey, { expiresAt: Date.now() + DETAIL_TTL_MS, value: detail });
     scheduleSaveDetailsDiskCache();
-    const firstEpWatchUrl = seasons[0]?.episodes?.[0]?.watchUrl;
+    const firstEpWatchUrl = detail.seasons[0]?.episodes?.[0]?.watchUrl;
     if (firstEpWatchUrl) {
       void warmStardimaV2Streams(firstEpWatchUrl);
     }
@@ -998,6 +1071,41 @@ export async function getStardimaV2Episodes(
     return await task;
   } finally {
     detailInFlight.delete(cacheKey);
+  }
+}
+
+export async function verifyStardimaV2Playable(
+  slug: string,
+  mediaType?: StardimaV2MediaType,
+  timeoutMs = 4000,
+): Promise<{ playable: boolean; latestEpNum: number }> {
+  const clean = cleanText(slug);
+  if (!clean) return { playable: false, latestEpNum: 0 };
+  if (isStardimaV2SlugKnownUnplayable(clean)) {
+    return { playable: false, latestEpNum: 0 };
+  }
+  try {
+    const detail = await Promise.race([
+      getStardimaV2Episodes(clean, mediaType, false),
+      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), timeoutMs)),
+    ]);
+    if (detail === "timeout") {
+      // Transient slowness: keep optimistic only if not known unplayable
+      return { playable: true, latestEpNum: 1 };
+    }
+    if (!hasPlayableEpisodesPayload(detail)) {
+      return { playable: false, latestEpNum: 0 };
+    }
+    const lastSeason = detail.seasons[detail.seasons.length - 1];
+    const eps = Array.isArray(lastSeason?.episodes) ? lastSeason.episodes : [];
+    const maxEp = eps.reduce((m, e) => Math.max(m, Number(e.number) || 0), 0);
+    return { playable: true, latestEpNum: maxEp > 0 ? maxEp : Math.max(1, eps.length) };
+  } catch (err: any) {
+    if (err?.code === "UPCOMING_NO_PLAYER" || isStardimaV2SlugKnownUnplayable(clean)) {
+      return { playable: false, latestEpNum: 0 };
+    }
+    // Non-404 transient network error: do not falsely drop established items
+    return { playable: true, latestEpNum: 1 };
   }
 }
 

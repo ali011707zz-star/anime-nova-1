@@ -1,3 +1,4 @@
+import { dedupeLatestEpisodeItems } from "./tvNavigationLogic.mjs";
 import { getBaseUrl } from "./baseUrl";
 
 export type DubbedLatestKind = "dubbed-anime" | "aw-dubbed" | "sd2";
@@ -254,19 +255,21 @@ export async function fetchLatestEpisodes(signal?: AbortSignal): Promise<LatestE
   if (!subbedRes.length && !dubbedItems.length) {
     return [];
   }
-  if (!dubbedItems.length) return subbedRes;
-  if (!subbedRes.length) return dubbedItems;
+  const cleanSubbed = dedupeLatestEpisodeItems(subbedRes);
+  const cleanDubbed = dedupeLatestEpisodeItems(dubbedItems);
+  if (!cleanDubbed.length) return cleanSubbed;
+  if (!cleanSubbed.length) return cleanDubbed;
 
   // Interleave smoothly: every 2 subbed episodes, insert 1 dubbed release so both are prominent right away
   const merged: LatestEpisodeItem[] = [];
   let sIdx = 0;
   let dIdx = 0;
-  while (sIdx < subbedRes.length || dIdx < dubbedItems.length) {
-    if (sIdx < subbedRes.length) merged.push(subbedRes[sIdx++]);
-    if (sIdx < subbedRes.length) merged.push(subbedRes[sIdx++]);
-    if (dIdx < dubbedItems.length) merged.push(dubbedItems[dIdx++]);
+  while (sIdx < cleanSubbed.length || dIdx < cleanDubbed.length) {
+    if (sIdx < cleanSubbed.length) merged.push(cleanSubbed[sIdx++]);
+    if (sIdx < cleanSubbed.length) merged.push(cleanSubbed[sIdx++]);
+    if (dIdx < cleanDubbed.length) merged.push(cleanDubbed[dIdx++]);
   }
-  return merged;
+  return dedupeLatestEpisodeItems(merged);
 }
 
 export async function fetchMangaLatestUpdates(signal?: AbortSignal): Promise<MangaLatestItem[]> {
@@ -283,3 +286,5 @@ export async function fetchMangaLatestUpdates(signal?: AbortSignal): Promise<Man
     return [];
   }
 }
+
+export { dedupeLatestEpisodeItems };

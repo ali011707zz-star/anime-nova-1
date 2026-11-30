@@ -90,3 +90,26 @@ export declare function resolveTvRootBackExit(state: {
   lastBackAt: number;
   windowMs?: number;
 }): TvRootBackExitAction;
+
+export function computeTvSeekStep(params: {
+  baseStep?: number;
+  streakSteps?: number;
+}): number;
+
+export function shouldAcceptTvSeekEvent(params: {
+  now: number;
+  lastEventAt?: number;
+  lastEventSource?: string;
+  source?: string;
+  direction: 1 | -1 | 0;
+  lastDirection?: 1 | -1 | 0;
+  repeatCount?: number;
+  minRepeatIntervalMs?: number;
+  crossSourceDedupMs?: number;
+}): boolean;
+
+export function getTvSeekCommitDelayMs(params: {
+  hasKeyUpEvent?: boolean;
+  isKeyHeld?: boolean;
+  isRapid?: boolean;
+}): number;

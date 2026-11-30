@@ -197,3 +197,70 @@ export function resolveTvRootBackExit({ isAppRoot, now, lastBackAt, windowMs = 2
   }
   return "show_exit_hint";
 }
+
+/**
+ * Smooth, predictable TV D-pad seek step size (seconds).
+ * Prevents runaway acceleration on continuous remote holds (previously +30s
+ * every 70ms = ~6 minutes/sec), keeping fine 10s precision for taps and
+ * gentle predictable ramping on long holds.
+ */
+export function computeTvSeekStep({ baseStep = 10, streakSteps = 0 }) {
+  const safeBase = Math.max(5, Number(baseStep) || 10);
+  const steps = Math.max(0, Number(streakSteps) || 0);
+  if (steps >= 18) return Math.round(safeBase * 2);
+  if (steps >= 8) return Math.round(safeBase * 1.5);
+  return safeBase;
+}
+
+/**
+ * Single-source throttle & duplicate-event guard for TV D-pad seeking.
+ * Prevents double-firing when Android delivers the same key via novaTvKeyEvent,
+ * Pressable.onKeyDown, RN TVEventHandler, or ring focus, and enforces a smooth
+ * cadence during continuous holds so queued events never overshoot after release.
+ */
+export function shouldAcceptTvSeekEvent({
+  now,
+  lastEventAt = 0,
+  lastEventSource = "",
+  source = "",
+  direction = 0,
+  lastDirection = 0,
+  repeatCount = 0,
+  minRepeatIntervalMs = 145,
+  crossSourceDedupMs = 135,
+}) {
+  if (direction !== 1 && direction !== -1) return false;
+  const t = Number(now) || 0;
+  const elapsed = t - (Number(lastEventAt) || 0);
+  if (elapsed < 0) return false;
+  // Drop duplicate delivery from another listener for the same press
+  if (source && lastEventSource && source !== lastEventSource && direction === lastDirection && elapsed < crossSourceDedupMs) {
+    return false;
+  }
+  // Smooth cadence for rapid holds / repeats
+  if (Number(repeatCount) > 0 && elapsed < minRepeatIntervalMs) {
+    return false;
+  }
+  // Prevent accidental double-tap bounce within 95ms from the same source
+  if (elapsed < 95 && direction === lastDirection) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Choose when to commit the accumulated preview seek position to ExoPlayer.
+ * - On key release (ACTION_UP): commit almost immediately (25ms) for snappy feel.
+ * - While key is actively held: wait 560ms (safely past Android's ~450ms initial
+ *   key-repeat delay) so ExoPlayer NEVER stalls/freezes mid-hold!
+ * - Fallback when native ACTION_UP is unavailable: 230ms single press, 340ms rapid.
+ */
+export function getTvSeekCommitDelayMs({
+  hasKeyUpEvent = false,
+  isKeyHeld = false,
+  isRapid = false,
+}) {
+  if (hasKeyUpEvent) return 25;
+  if (isKeyHeld) return 560;
+  return isRapid ? 340 : 230;
+}

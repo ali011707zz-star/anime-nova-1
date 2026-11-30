@@ -162,3 +162,90 @@ test("evaluatePlayerTap triggers double-tap reliably within human cadence and ch
   assert.equal(opposite.action, "schedule_single_tap");
   assert.equal(opposite.side, "L");
 });
+
+import {
+  computeTvSeekStep,
+  shouldAcceptTvSeekEvent,
+  getTvSeekCommitDelayMs,
+} from "./playerUxLogic.mjs";
+
+test("computeTvSeekStep keeps exact 10s step for taps/short holds and ramps gently without runaway overshoot", () => {
+  assert.equal(computeTvSeekStep({ baseStep: 10, streakSteps: 0 }), 10);
+  assert.equal(computeTvSeekStep({ baseStep: 10, streakSteps: 5 }), 10);
+  assert.equal(computeTvSeekStep({ baseStep: 10, streakSteps: 8 }), 15);
+  assert.equal(computeTvSeekStep({ baseStep: 10, streakSteps: 18 }), 20);
+  assert.equal(computeTvSeekStep({ baseStep: 10, streakSteps: 50 }), 20);
+});
+
+test("shouldAcceptTvSeekEvent drops cross-source duplicates and throttles rapid holds smoothly", () => {
+  // First event accepted
+  assert.equal(
+    shouldAcceptTvSeekEvent({
+      now: 1000,
+      lastEventAt: 0,
+      source: "native",
+      direction: 1,
+      repeatCount: 0,
+    }),
+    true,
+  );
+  // Duplicate from onKeyDown 20ms later dropped
+  assert.equal(
+    shouldAcceptTvSeekEvent({
+      now: 1020,
+      lastEventAt: 1000,
+      lastEventSource: "native",
+      source: "keydown",
+      direction: 1,
+      lastDirection: 1,
+      repeatCount: 0,
+    }),
+    false,
+  );
+  // Rapid hold repeat too fast (90ms < 145ms) dropped
+  assert.equal(
+    shouldAcceptTvSeekEvent({
+      now: 1090,
+      lastEventAt: 1000,
+      lastEventSource: "native",
+      source: "native",
+      direction: 1,
+      lastDirection: 1,
+      repeatCount: 2,
+    }),
+    false,
+  );
+  // Rapid hold repeat after 150ms accepted
+  assert.equal(
+    shouldAcceptTvSeekEvent({
+      now: 1150,
+      lastEventAt: 1000,
+      lastEventSource: "native",
+      source: "native",
+      direction: 1,
+      lastDirection: 1,
+      repeatCount: 2,
+    }),
+    true,
+  );
+  // Immediate direction reversal accepted cleanly
+  assert.equal(
+    shouldAcceptTvSeekEvent({
+      now: 1180,
+      lastEventAt: 1150,
+      lastEventSource: "native",
+      source: "native",
+      direction: -1,
+      lastDirection: 1,
+      repeatCount: 0,
+    }),
+    true,
+  );
+});
+
+test("getTvSeekCommitDelayMs commits immediately on key-up and avoids mid-hold stalls during initial repeat gap", () => {
+  assert.equal(getTvSeekCommitDelayMs({ hasKeyUpEvent: true, isKeyHeld: false }), 25);
+  assert.ok(getTvSeekCommitDelayMs({ hasKeyUpEvent: false, isKeyHeld: true }) >= 500);
+  assert.equal(getTvSeekCommitDelayMs({ hasKeyUpEvent: false, isKeyHeld: false, isRapid: false }), 230);
+  assert.equal(getTvSeekCommitDelayMs({ hasKeyUpEvent: false, isKeyHeld: false, isRapid: true }), 340);
+});

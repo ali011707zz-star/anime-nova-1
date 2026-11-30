@@ -1,3 +1,4 @@
+import { computeTvRailScrollPlan } from "./tvNavigationLogic.mjs";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React from "react";
 import {
@@ -339,28 +340,21 @@ export function useTvListFocusScroll<T>(
   }, []);
 
   const scrollToFocusedIndex = React.useCallback((index: number) => {
-    if (isNativeTvRingActive()) return;
     if (!listRef?.current || typeof index !== "number" || index < 0) return;
 
     const prevIndex = lastIndexRef.current;
     lastIndexRef.current = index;
-
-    // Never scroll horizontally if the focused card is already fully visible!
-    const viewable = viewableSetRef.current;
-    if (viewable.size > 0) {
-      if (viewable.has(index)) return;
-    } else if (index <= 3) {
-      return;
-    }
-
     if (prevIndex === index) return;
 
-    // Scroll minimally toward the revealed edge instead of violently re-centering
-    let edgePosition = viewPosition;
-    if (viewable.size > 0) {
-      if (index > maxViewableRef.current) edgePosition = 0.85;
-      else if (index < minViewableRef.current) edgePosition = 0.12;
-    }
+    const plan = computeTvRailScrollPlan({
+      index,
+      prevIndex,
+      viewableIndices: viewableSetRef.current,
+      minViewable: minViewableRef.current,
+      maxViewable: maxViewableRef.current,
+      defaultViewPosition: viewPosition,
+    });
+    if (!plan.shouldScroll) return;
 
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
@@ -373,7 +367,7 @@ export function useTvListFocusScroll<T>(
         listRef.current.scrollToIndex({
           index,
           animated: true,
-          viewPosition: edgePosition,
+          viewPosition: plan.viewPosition,
         });
       } catch {
         try {

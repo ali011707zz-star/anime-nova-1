@@ -23,6 +23,11 @@ import {
 } from "../lib/nova-media3";
 import { openIsolatedPlayer } from "../lib/isolatedPlayer";
 import { tvFocusStyle, useTvMetrics, TvPressable } from "../utils/tv";
+import {
+  computeTvSeekStep,
+  shouldAcceptTvSeekEvent,
+  getTvSeekCommitDelayMs,
+} from "../utils/playerUxLogic.mjs";
 import type { PlayerSource, SubCue } from "./RiftPlayer";
 const Pressable = TvPressable;
 
@@ -922,8 +927,14 @@ export function RiftPlayer({
       if (!restoredInitialPosition.current && initialPosition > 3 && nextPosition < 2) {
         return;
       }
-      setPosition(nextPosition);
-      setDuration(nextDuration);
+      if (nextDuration > 0) {
+        durationRef.current = nextDuration;
+        setDuration(nextDuration);
+      }
+      if (tvHoldPositionRef.current === null && Date.now() >= tvSeekLockUntilRef.current) {
+        positionRef.current = nextPosition;
+        setPosition(nextPosition);
+      }
       if (Math.abs(nextPosition - lastProgress.current) >= 2 && nextPosition > 0) {
         lastProgress.current = nextPosition;
         onProgress?.(nextPosition, nextDuration);
@@ -1008,53 +1019,127 @@ export function RiftPlayer({
     [playableSources, player, scheduleHide],
   );
 
+  const positionRef = useRef<number>(position);
+  const durationRef = useRef<number>(duration);
+  positionRef.current = position;
+  durationRef.current = duration;
+
   const tvHoldPositionRef = useRef<number | null>(null);
   const tvHoldCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tvSeekKeyHeldRef = useRef<boolean>(false);
+  const tvSeekLastAtRef = useRef<number>(0);
+  const tvSeekLastExecAtRef = useRef<number>(0);
+  const tvSeekLastSourceRef = useRef<string>("");
+  const tvSeekLastDirRef = useRef<-1 | 0 | 1>(0);
+  const tvSeekStreakRef = useRef<number>(0);
+  const tvSeekLockUntilRef = useRef<number>(0);
 
   const seek = useCallback(
     (next: number) => {
-      const target = Math.max(0, Math.min(duration || next, next));
-      tvHoldPositionRef.current = target;
+      const maxDur = durationRef.current || duration || next;
+      const target = Math.max(0, Math.min(maxDur, next));
+      tvHoldPositionRef.current = null;
+      tvSeekLockUntilRef.current = Date.now() + 450;
+      positionRef.current = target;
       player.currentTime = target;
       setPosition(target);
-      onProgress?.(target, duration);
+      onProgress?.(target, maxDur);
       scheduleHide();
     },
     [duration, onProgress, player, scheduleHide],
   );
 
-  const performTvStepSeek = useCallback(
-    (direction: -1 | 1, repeatCount = 0) => {
-      const basePos = tvHoldPositionRef.current ?? position;
-      const step = 10;
-      const next = Math.max(0, Math.min(duration || basePos + direction * step, basePos + direction * step));
-      tvHoldPositionRef.current = next;
-      setPosition(next);
-      scheduleHide();
+  const commitPendingTvSeek = useCallback(
+    (fromKeyUp = false) => {
+      tvSeekKeyHeldRef.current = false;
       if (tvHoldCommitTimerRef.current) {
         clearTimeout(tvHoldCommitTimerRef.current);
         tvHoldCommitTimerRef.current = null;
       }
-      if (repeatCount === 0) {
-        player.currentTime = next;
-        onProgress?.(next, duration);
-        tvHoldCommitTimerRef.current = setTimeout(() => {
-          tvHoldPositionRef.current = null;
-          tvHoldCommitTimerRef.current = null;
-        }, 300);
+      if (tvHoldPositionRef.current === null) return;
+      const execute = () => {
+        tvHoldCommitTimerRef.current = null;
+        const target = tvHoldPositionRef.current;
+        tvHoldPositionRef.current = null;
+        tvSeekStreakRef.current = 0;
+        if (target != null) {
+          tvSeekLockUntilRef.current = Date.now() + 500;
+          positionRef.current = target;
+          player.currentTime = target;
+          onProgress?.(target, durationRef.current || target);
+        }
+      };
+      if (fromKeyUp) {
+        const delayMs = getTvSeekCommitDelayMs({ hasKeyUpEvent: true, isKeyHeld: false, isRapid: false });
+        tvHoldCommitTimerRef.current = setTimeout(execute, delayMs);
       } else {
-        tvHoldCommitTimerRef.current = setTimeout(() => {
-          const target = tvHoldPositionRef.current;
-          tvHoldPositionRef.current = null;
-          tvHoldCommitTimerRef.current = null;
-          if (target != null) {
-            player.currentTime = target;
-            onProgress?.(target, duration);
-          }
-        }, 160);
+        execute();
       }
     },
-    [duration, onProgress, player, position, scheduleHide],
+    [onProgress, player],
+  );
+
+  const performTvStepSeek = useCallback(
+    (direction: -1 | 1, repeatCount = 0, source = "native") => {
+      const now = Date.now();
+      if (
+        !shouldAcceptTvSeekEvent({
+          now,
+          lastEventAt: tvSeekLastAtRef.current,
+          lastEventSource: tvSeekLastSourceRef.current,
+          source,
+          direction,
+          lastDirection: tvSeekLastDirRef.current,
+          repeatCount,
+        })
+      ) {
+        return;
+      }
+      tvSeekLastAtRef.current = now;
+      tvSeekLastSourceRef.current = source;
+
+      const sameDirRapid =
+        tvSeekLastDirRef.current === direction &&
+        (repeatCount > 0 || now - tvSeekLastExecAtRef.current < 560);
+      tvSeekStreakRef.current = sameDirRapid ? Math.min(tvSeekStreakRef.current + 1, 20) : 0;
+      tvSeekLastDirRef.current = direction;
+      tvSeekLastExecAtRef.current = now;
+
+      const maxDur = durationRef.current || Number(player.duration) || 0;
+      const basePos = tvHoldPositionRef.current ?? positionRef.current;
+      const step = computeTvSeekStep({ baseStep: 10, streakSteps: tvSeekStreakRef.current });
+      const rawNext = basePos + direction * step;
+      const next = Math.max(0, maxDur > 0 ? Math.min(maxDur, rawNext) : rawNext);
+
+      tvHoldPositionRef.current = next;
+      positionRef.current = next;
+      setPosition(next);
+      scheduleHide();
+
+      if (tvHoldCommitTimerRef.current) {
+        clearTimeout(tvHoldCommitTimerRef.current);
+        tvHoldCommitTimerRef.current = null;
+      }
+      const delayMs = getTvSeekCommitDelayMs({
+        hasKeyUpEvent: false,
+        isKeyHeld: tvSeekKeyHeldRef.current,
+        isRapid: sameDirRapid || repeatCount > 0,
+      });
+      tvHoldCommitTimerRef.current = setTimeout(() => {
+        tvHoldCommitTimerRef.current = null;
+        tvSeekKeyHeldRef.current = false;
+        const target = tvHoldPositionRef.current;
+        tvHoldPositionRef.current = null;
+        tvSeekStreakRef.current = 0;
+        if (target != null) {
+          tvSeekLockUntilRef.current = Date.now() + 500;
+          positionRef.current = target;
+          player.currentTime = target;
+          onProgress?.(target, durationRef.current || target);
+        }
+      }, delayMs);
+    },
+    [onProgress, player, scheduleHide],
   );
 
   const progressFocusedRef = useRef(false);
@@ -1067,42 +1152,51 @@ export function RiftPlayer({
     const handleEvent = (evt: any) => {
       if (!evt) return;
       const rawAction = evt.action ?? evt.eventKeyAction;
-      if (rawAction !== undefined && rawAction !== null && Number(rawAction) !== 0) return;
+      const actionNum = rawAction !== undefined && rawAction !== null ? Number(rawAction) : 0;
       const eventType = String(evt.eventType || "");
       const keyCode = Number(evt.keyCode || 0);
       const repeatCount = Number(evt.repeatCount || 0);
       if (showSources || showSpeeds || showSubtitleSettings) return;
-      if (eventType === "left" || keyCode === 21 || keyCode === 89) {
-        if (controlsVisible && progressFocusedRef.current) {
-          performTvStepSeek(-1, repeatCount);
+      const isLeft = eventType === "left" || keyCode === 21 || keyCode === 89;
+      const isRight = eventType === "right" || keyCode === 22 || keyCode === 90;
+      if (isLeft || isRight) {
+        if (actionNum === 1) {
+          if (tvHoldPositionRef.current !== null || tvSeekKeyHeldRef.current) {
+            commitPendingTvSeek(true);
+          }
+          return;
         }
-      } else if (eventType === "right" || keyCode === 22 || keyCode === 90) {
+        if (actionNum !== 0) return;
         if (controlsVisible && progressFocusedRef.current) {
-          performTvStepSeek(1, repeatCount);
+          tvSeekKeyHeldRef.current = true;
+          performTvStepSeek(isRight ? 1 : -1, repeatCount, "native");
         }
       } else if (
-        eventType === "playPause" ||
+        actionNum === 0 &&
+        (eventType === "playPause" ||
         keyCode === 85 ||
         keyCode === 126 ||
-        keyCode === 127
+        keyCode === 127)
       ) {
         if (isPlaying) player.pause();
         else player.play();
         setIsPlaying((value) => !value);
         scheduleHide();
-      } else if (eventType === "up" || eventType === "down" || eventType === "select") {
+      } else if (actionNum === 0 && (eventType === "up" || eventType === "down" || eventType === "select")) {
         if (!controlsVisible) scheduleHide();
       }
     };
     const sub1 = DeviceEventEmitter.addListener("novaTvKeyEvent", handleEvent);
     return () => {
       sub1.remove();
+      tvSeekKeyHeldRef.current = false;
       if (tvHoldCommitTimerRef.current) {
         clearTimeout(tvHoldCommitTimerRef.current);
         tvHoldCommitTimerRef.current = null;
       }
     };
   }, [
+    commitPendingTvSeek,
     controlsVisible,
     isPlaying,
     performTvStepSeek,

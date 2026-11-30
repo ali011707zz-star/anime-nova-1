@@ -9,15 +9,14 @@ import { getTelegramDubbedCatalogItems, getTelegramDubbedEpisodes, getTelegramSd
 import { streamMultiRangeMediaVPS } from "../lib/multiRangeStreamer.js";
 import { mergeAwSourceRows } from "../lib/awSourceRows.mjs";
 import { parseCarateenEpisodeUrl } from "../lib/carateenEpisodeRef.mjs";
-import {
-  findStardimaV2ByIdOrSlug,
+import { findStardimaV2ByIdOrSlug,
   getStardimaV2Catalog,
   getStardimaV2Episodes,
   getStardimaV2Servers,
   isAllowedHyperwatchingUrl,
   warmStardimaV2CatalogSlice,
-  resolveStardimaV2Stream,
-} from "../lib/stardimaV2Source.js";
+  resolveStardimaV2Stream, verifyStardimaV2Playable, isStardimaV2SlugKnownUnplayable } from "../lib/stardimaV2Source.js";
+import { dedupeDubbedLatestItems, getDubbedSeriesKey } from "../lib/dubbedLatestLogic.mjs";
 import {
   getCarateenCatalog,
   getCarateenEpisodes,
@@ -792,7 +791,8 @@ router.get("/dubbed/sd2/catalog", async (req, res) => {
   const typeFilter = String(req.query.type || "all").toLowerCase();
   const order = req.query.order === "oldest" ? "oldest" : req.query.order === "title" ? "title" : "newest";
   try {
-    const all = await getStardimaV2Catalog(req.query.refresh === "1");
+    const allRaw = await getStardimaV2Catalog(req.query.refresh === "1");
+    const all = allRaw.filter((e) => !isStardimaV2SlugKnownUnplayable(e.slug));
     const byType = typeFilter === "series" ? all.filter((e) => e.mediaType === "series") : typeFilter === "movie" ? all.filter((e) => e.mediaType === "movie") : all;
     const filtered = query ? byType.filter((e) => normalizeCarateenText(e.title + " " + e.languageLabel + " " + e.category).includes(query)) : byType;
     const sorted = [...filtered].sort((a, b) => {
@@ -850,8 +850,19 @@ router.get("/dubbed/sd2/episodes", async (req, res) => {
     const flatEpisodes = seasons.flatMap((s) => s.episodes);
     res.setHeader("Cache-Control", req.query.refresh === "1" ? "no-store" : "public, max-age=900");
     res.json({ slug: detail.slug, title: detail.title, mediaType: detail.mediaType, image: detail.image, year: detail.year, languageLabel: detail.languageLabel, seasons, episodes: flatEpisodes });
-  } catch (error) {
+  } catch (error: any) {
     logger.warn({ err: error, slug: slugParam }, "dubbed: StarDima V2 episodes unavailable");
+    if (error?.code === "UPCOMING_NO_PLAYER") {
+      res.setHeader("Cache-Control", "public, max-age=300");
+      res.status(200).json({
+        slug: slugParam,
+        upcoming: true,
+        error: error.message || "لم يتم رفع مشغّل أو حلقات هذا العمل من المصدر بعد",
+        seasons: [],
+        episodes: [],
+      });
+      return;
+    }
     res.status(502).json({ error: error?.message || "تعذر تحميل حلقات هذا العمل" });
   }
 });
@@ -2941,12 +2952,17 @@ async function fetchAnimeZidLatestRows(): Promise<DubbedLatestItem[]> {
     const data: any = await getAnimeZidCatalog({ page: 1, sort: "newest" });
     const rows: any[] = Array.isArray(data?.results) ? data.results : [];
     const out: DubbedLatestItem[] = [];
-    for (const r of rows.slice(0, 12)) {
+    for (const r of rows.slice(0, 16)) {
       const slug = String(r?.slug || r?.id || "").trim();
       const title = String(r?.title || "").trim();
       if (!slug || !title) continue;
       const isMovie = String(r?.mediaType || "").toLowerCase() === "movie";
-      const epCount = Math.max(1, Number(r?.episodesCount || 1) || 1);
+      const rawEpCount = r?.episodesCount;
+      // Skip titles that explicitly report 0 episodes (upcoming / empty entries)
+      if (!isMovie && rawEpCount !== undefined && rawEpCount !== null && Number(rawEpCount) === 0) {
+        continue;
+      }
+      const epCount = Math.max(1, Number(rawEpCount || 1) || 1);
       out.push({
         id: `dubbed-anime:${slug}:${epCount}`,
         dubbedKind: "dubbed-anime",
@@ -2963,7 +2979,7 @@ async function fetchAnimeZidLatestRows(): Promise<DubbedLatestItem[]> {
         dubbedSlug: slug,
       });
     }
-    return out;
+    return dedupeDubbedLatestItems(out).slice(0, 12);
   } catch (err: any) {
     logger.warn({ err: err?.message || String(err) }, "dubbed: animezid latest fetch failed");
     return [];
@@ -2975,32 +2991,19 @@ async function fetchSd2LatestRows(): Promise<DubbedLatestItem[]> {
     const catalog = await getStardimaV2Catalog(false);
     const newest = [...catalog]
       .sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0))
-      .slice(0, 12);
+      .slice(0, 16);
 
-    // For top 6 series, try to read cached/live latest episode count without blocking long
+    // Verify playability for ALL candidates (both movies & series) so upcoming/empty
+    // entries without an uploaded player (e.g. blank iframe) never enter Latest Episodes.
     const enriched = await Promise.all(
-      newest.map(async (item, idx): Promise<DubbedLatestItem | null> => {
+      newest.map(async (item): Promise<DubbedLatestItem | null> => {
         const slug = String(item.slug || "").trim();
         const title = String(item.title || "").trim();
         if (!slug || !title) return null;
         const isMovie = Boolean(item.isMovie || item.mediaType === "movie");
-        let epNum = 1;
-        if (!isMovie && idx < 6) {
-          try {
-            const detail = await Promise.race([
-              getStardimaV2Episodes(slug, "series"),
-              new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
-            ]);
-            if (detail?.seasons?.length) {
-              const lastSeason = detail.seasons[detail.seasons.length - 1];
-              const eps = Array.isArray(lastSeason?.episodes) ? lastSeason.episodes : [];
-              if (eps.length > 0) {
-                const maxEp = eps.reduce((m, e) => Math.max(m, Number(e.number) || 0), 0);
-                epNum = maxEp > 0 ? maxEp : eps.length;
-              }
-            }
-          } catch {}
-        }
+        const check = await verifyStardimaV2Playable(slug, isMovie ? "movie" : "series", 3800);
+        if (!check.playable) return null;
+        const epNum = isMovie ? 1 : Math.max(1, check.latestEpNum || 1);
         return {
           id: `sd2:${slug}:${epNum}`,
           dubbedKind: "sd2",
@@ -3020,7 +3023,9 @@ async function fetchSd2LatestRows(): Promise<DubbedLatestItem[]> {
         };
       }),
     );
-    return enriched.filter((x): x is DubbedLatestItem => Boolean(x));
+    return dedupeDubbedLatestItems(
+      enriched.filter((x): x is DubbedLatestItem => Boolean(x)),
+    ).slice(0, 12);
   } catch (err: any) {
     logger.warn({ err: err?.message || String(err) }, "dubbed: sd2 latest fetch failed");
     return [];
@@ -3036,6 +3041,25 @@ function isWithinRecentWindow(iso: string | null | undefined): boolean {
   if (!Number.isFinite(ts)) return false;
   const age = Date.now() - ts;
   return age >= -24 * 60 * 60 * 1000 && age <= DUBBED_RECENT_WINDOW_MS;
+}
+
+async function writeRecordedDubbedReleases(items: DubbedLatestItem[]): Promise<void> {
+  const SB_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
+  const SB_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  if (!SB_URL || !SB_KEY) return;
+  try {
+    await fetch(`${SB_URL}/rest/v1/app_config`, {
+      method: "POST",
+      headers: {
+        apikey: SB_KEY,
+        Authorization: `Bearer ${SB_KEY}`,
+        "Content-Type": "application/json",
+        Prefer: "resolution=merge-duplicates",
+      },
+      body: JSON.stringify({ key: DUBBED_RECENT_CONFIG_KEY, value: JSON.stringify(items.slice(0, 30)) }),
+      signal: AbortSignal.timeout(8_000),
+    });
+  } catch {}
 }
 
 async function readRecordedDubbedReleases(): Promise<DubbedLatestItem[]> {
@@ -3067,29 +3091,32 @@ export async function recordDubbedRecentRelease(item: any): Promise<void> {
   const SB_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
   if (!SB_URL || !SB_KEY || !item?.id) return;
   try {
+    // Reject unplayable sd2 placeholders (movies/series whose upstream iframe is still empty)
+    if (item?.dubbedKind === "sd2" && item?.sd2Slug) {
+      const check = await verifyStardimaV2Playable(
+        String(item.sd2Slug),
+        item.isMovie ? "movie" : "series",
+        3800,
+      );
+      if (!check.playable) return;
+    }
+
     const existing = await readRecordedDubbedReleases();
     const stamped: DubbedLatestItem = {
       ...item,
       updatedAt: new Date().toISOString(),
     };
-    const next = [
+    const stampedSeriesKey = getDubbedSeriesKey(stamped);
+    const next = dedupeDubbedLatestItems([
       stamped,
-      ...existing.filter((x) => x.id !== stamped.id),
-    ]
+      ...existing.filter(
+        (x) => x.id !== stamped.id && getDubbedSeriesKey(x) !== stampedSeriesKey,
+      ),
+    ])
       .filter((x) => isWithinRecentWindow(x.updatedAt))
       .slice(0, 30);
 
-    await fetch(`${SB_URL}/rest/v1/app_config`, {
-      method: "POST",
-      headers: {
-        apikey: SB_KEY,
-        Authorization: `Bearer ${SB_KEY}`,
-        "Content-Type": "application/json",
-        Prefer: "resolution=merge-duplicates",
-      },
-      body: JSON.stringify({ key: DUBBED_RECENT_CONFIG_KEY, value: JSON.stringify(next) }),
-      signal: AbortSignal.timeout(8_000),
-    });
+    await writeRecordedDubbedReleases(next);
     _dubbedRecentCache = null;
   } catch (err: any) {
     logger.warn({ err: err?.message || String(err) }, "dubbed: failed to record recent release");
@@ -3113,7 +3140,7 @@ async function buildDubbedLatestFeed(): Promise<DubbedLatestItem[]> {
     if (awItems[i]) merged.push(awItems[i]);
     if (sd2Items[i]) merged.push(sd2Items[i]);
   }
-  return merged;
+  return dedupeDubbedLatestItems(merged);
 }
 
 async function buildStrictlyRecentDubbedFeed(): Promise<DubbedLatestItem[]> {
@@ -3131,14 +3158,36 @@ async function buildStrictlyRecentDubbedFeed(): Promise<DubbedLatestItem[]> {
     const tb = b.updatedAt ? Date.parse(b.updatedAt) : 0;
     return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
   });
-  const seen = new Set<string>();
-  const deduped: DubbedLatestItem[] = [];
-  for (const item of combined) {
-    if (!item.id || seen.has(item.id)) continue;
-    seen.add(item.id);
-    deduped.push(item);
+
+  // Deduplicate by canonical series identity (1 card per show with latest episode!)
+  const dedupedBySeries = dedupeDubbedLatestItems(combined);
+
+  // Filter out confirmed unplayable sd2 entries (e.g., upcoming movies with blank iframe)
+  const checked = await Promise.all(
+    dedupedBySeries.map(async (item): Promise<DubbedLatestItem | null> => {
+      if (item.dubbedKind === "sd2" && item.sd2Slug) {
+        const res = await verifyStardimaV2Playable(
+          item.sd2Slug,
+          item.isMovie ? "movie" : "series",
+          3200,
+        );
+        if (!res.playable) return null;
+      }
+      return item;
+    }),
+  );
+
+  const playable = checked.filter((x): x is DubbedLatestItem => Boolean(x));
+
+  // Self-heal Supabase recorded list in background if duplicates or unplayable items were pruned
+  const recordedClean = playable.filter((p) =>
+    recorded.some((r) => getDubbedSeriesKey(r) === getDubbedSeriesKey(p)),
+  );
+  if (recorded.length > 0 && recordedClean.length < recorded.length) {
+    void writeRecordedDubbedReleases(recordedClean);
   }
-  return deduped.slice(0, 24);
+
+  return playable.slice(0, 24);
 }
 
 router.get("/dubbed/latest-episodes", async (req, res) => {
