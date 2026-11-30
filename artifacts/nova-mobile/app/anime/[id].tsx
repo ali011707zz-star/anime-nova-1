@@ -1021,20 +1021,28 @@ export default function AnimeDetailScreen() {
           {/* Tab nav */}
           <View style={[d.tabNav, tvMode && d.tvTabNav]}>
             {([
-              { key: "chars" as const, label: "الشخصيات" },
-              ...(watchOrderData ? [{ key: "order" as const, label: "الترتيب" }] : []),
-              { key: "related" as const, label: "ذات صلة" },
-              { key: "similar" as const, label: "مشابهة" },
+              { key: "chars" as const, label: "الشخصيات", weight: 1.22 },
+              ...(watchOrderData ? [{ key: "order" as const, label: "الترتيب", weight: 0.94 }] : []),
+              { key: "related" as const, label: "ذات صلة", weight: 1 },
+              { key: "similar" as const, label: "مشابهة", weight: 0.94 },
             ]).map(t => (
-               <Pressable key={t.key} onPress={() => setTab(t.key)} focusable={tvMode} nativeFocusOnly
-                 onFocus={() => rememberDetailFocus(`tab:${t.key}`)}
+              <Pressable key={t.key} onPress={() => setTab(t.key)} focusable={tvMode} nativeFocusOnly
+                onFocus={() => rememberDetailFocus(`tab:${t.key}`)}
                 style={({ focused }) => [
                   d.tabBtn,
+                  !tvMode && watchOrderData ? { flex: t.weight } : null,
                   tab === t.key && d.tabBtnActive,
                   tvMode && d.tvTabBtn,
                   tvMode && tvFocusStyle(focused),
                 ]}>
-                <Text style={[d.tabBtnText, tvMode && d.tvTabBtnText, tab === t.key && d.tabBtnTextActive]}>{t.label}</Text>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.82}
+                  style={[d.tabBtnText, tvMode && d.tvTabBtnText, tab === t.key && d.tabBtnTextActive]}
+                >
+                  {t.label}
+                </Text>
               </Pressable>
             ))}
           </View>
@@ -1382,10 +1390,10 @@ function createDetailStyles(colors: ThemePalette) {
   trailerSheetHeader: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: colors.surface },
   trailerModalTitle: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
   trailerCloseBtn: { width: 36, height: 36, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated, borderRadius: 12 },
-  tabNav: { flexDirection: "row", gap: 4, padding: 4, borderRadius: 14, backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border, marginBottom: 14 },
-  tabBtn: { flex: 1, minHeight: 40, alignItems: "center", justifyContent: "center", paddingHorizontal: 5, borderRadius: 10, position: "relative" },
+  tabNav: { flexDirection: "row", gap: 3, padding: 3, borderRadius: 14, backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border, marginBottom: 14 },
+  tabBtn: { flex: 1, height: 38, alignItems: "center", justifyContent: "center", paddingHorizontal: 3, borderRadius: 10, position: "relative" },
   tabBtnActive: { backgroundColor: colors.accent },
-  tabBtnText: { fontSize: 13, fontFamily: "Cairo_700Bold", color: colors.textMuted },
+  tabBtnText: { fontSize: 11.5, lineHeight: 18, fontFamily: "Cairo_700Bold", color: colors.textMuted, textAlign: "center" },
   tabBtnTextActive: { color: colors.primaryForeground },
   tabSubTitle: { fontSize: 10, color: colors.textSecondary, fontFamily: "Cairo_700Bold", marginBottom: 10, textAlign: "right" },
   charGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", columnGap: 12, rowGap: 12 },
