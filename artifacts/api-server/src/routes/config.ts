@@ -3,6 +3,7 @@ import { sbSelect, sbUpsert } from "../lib/supabaseClient.js";
 import { getDbConfig, setDbConfig } from "../lib/dbConfig.js";
 import { getEmailUser } from "../auth/emailAuth.js";
 import { isWebAdmin } from "./webAdmin.js";
+import { isSafeAnnouncementLink } from "../lib/security.js";
 
 const router = Router();
 const REMOTE_CONFIG_KEY = "remote_config";
@@ -221,13 +222,18 @@ router.get("/config/announcements", async (_req, res) => {
 /* ── POST /api/config/announcements ── add/replace announcements ── */
 /* Body: { announcements: [{id,message,type,link?}] }               */
 router.post("/config/announcements", async (req, res) => {
-  const userId = (req.session as any)?.userId || (req.session as any)?.emailUserId;
-  if (!userId) return res.status(401).json({ error: "يجب تسجيل الدخول" });
+  if (!(await isAdmin(req))) return res.status(403).json({ error: "صلاحية المدير مطلوبة" });
 
   try {
     const { announcements } = req.body as { announcements: any[] };
-    if (!Array.isArray(announcements))
-      return res.status(400).json({ error: "announcements يجب أن تكون مصفوفة" });
+    if (!Array.isArray(announcements) || announcements.length > 50)
+      return res.status(400).json({ error: "announcements يجب أن تكون مصفوفة صالحة" });
+
+    for (const item of announcements) {
+      if (!item || typeof item !== "object" || !isSafeAnnouncementLink(item.link)) {
+        return res.status(400).json({ error: "رابط الإعلان غير صالح" });
+      }
+    }
 
     await sbUpsert("app_config", { key: "announcements", value: JSON.stringify(announcements) }, "key");
     return res.json({ ok: true, count: announcements.length });
@@ -239,8 +245,7 @@ router.post("/config/announcements", async (req, res) => {
 
 /* ── DELETE /api/config/announcements/:id ── remove one by id ── */
 router.delete("/config/announcements/:id", async (req, res) => {
-  const userId = (req.session as any)?.userId || (req.session as any)?.emailUserId;
-  if (!userId) return res.status(401).json({ error: "يجب تسجيل الدخول" });
+  if (!(await isAdmin(req))) return res.status(403).json({ error: "صلاحية المدير مطلوبة" });
 
   try {
     const rows = await sbSelect("app_config", { key: "eq.announcements" }, { limit: 1 });

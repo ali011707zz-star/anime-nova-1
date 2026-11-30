@@ -13,6 +13,7 @@ CF Proxy — خادم Flask يستخدم curl_cffi + primp لتجاوز Cloudfla
   → يشمل كل أنمي وكل حلقة وكل مستخدم على نفس الـ domain
 """
 
+import ipaddress
 import json
 import os
 import random
@@ -32,6 +33,36 @@ except ImportError:
 app = Flask(__name__)
 
 CF_PROXY_KEY = os.environ.get("CF_PROXY_KEY", "")
+
+
+def _is_safe_external_url(raw: str) -> bool:
+    try:
+        p = urllib.parse.urlparse(raw)
+    except Exception:
+        return False
+    if p.scheme not in ("http", "https"):
+        return False
+    if p.username or p.password:
+        return False
+    host = (p.hostname or "").lower().rstrip(".")
+    if not host or host in ("localhost", "0.0.0.0", "::", "::1", "metadata.google.internal"):
+        return False
+    if host.endswith(".localhost") or host.endswith(".local") or host.endswith(".internal"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            return False
+    except ValueError:
+        pass
+    return True
 
 # ── بصمات curl_cffi ────────────────────────────────────────────────────────────
 CURL_IMPERSONATES = [
@@ -302,6 +333,8 @@ def fetch_url():
     url = request.args.get("url", "").strip()
     if not url:
         return {"error": "url param required"}, 400
+    if not _is_safe_external_url(url):
+        return {"error": "invalid external url"}, 400
 
     referer      = request.args.get("ref", "").strip() or None
     method       = request.args.get("method", "GET").upper()
@@ -444,6 +477,8 @@ def fetch_json():
     url = request.args.get("url", "").strip()
     if not url:
         return {"error": "url param required"}, 400
+    if not _is_safe_external_url(url):
+        return {"error": "invalid external url"}, 400
 
     referer = request.args.get("ref", "").strip() or None
     timeout = int(request.args.get("timeout", "15"))
@@ -496,8 +531,8 @@ def stream_url():
     ref    = request.args.get("ref", "").strip()
     if not target:
         return "url param required", 400
-    if not target.startswith(("http://", "https://")):
-        return "invalid url", 400
+    if not _is_safe_external_url(target):
+        return "invalid external url", 400
 
     origin = ""
     if ref:
@@ -564,6 +599,8 @@ def chain_fetch():
 
     if not url1 or not url2:
         return {"error": "url1 and url2 params required"}, 400
+    if not _is_safe_external_url(url1) or not _is_safe_external_url(url2):
+        return {"error": "invalid external url"}, 400
 
     domain    = _get_domain(url1)
     cached    = _load_cookies(domain)
@@ -612,7 +649,9 @@ def chain_fetch():
 
 @app.route("/cookies")
 def list_cookies():
-    """فحص الكوكيز المخزّنة حالياً — لأغراض الـ debug"""
+    """فحص الكوكيز المخزّنة حالياً — محمي بمفتاح داخلي"""
+    if not check_key():
+        return {"error": "Unauthorized"}, 401
     now = time.time()
     with _cookie_lock:
         result = {
@@ -633,4 +672,5 @@ if __name__ == "__main__":
     print(f"[cf-proxy] curl_cffi: {len(CURL_IMPERSONATES)} fingerprints", flush=True)
     print(f"[cf-proxy] primp:     {'✅ ' + str(len(PRIMP_IMPERSONATES)) + ' fingerprints' if PRIMP_AVAILABLE else '❌ not installed'}", flush=True)
     print(f"[cf-proxy] cookie_cache: ✅ TTL={COOKIE_TTL//60}min | strip_html: ✅", flush=True)
-    app.run(host="0.0.0.0", port=port, debug=False)
+    bind_host = os.environ.get("CF_PROXY_HOST", "127.0.0.1")
+    app.run(host=bind_host, port=port, debug=False)

@@ -1,6 +1,13 @@
 import type { Express, Request, Response } from "express";
 import { sbSelect, sbInsert, sbPatch } from "../lib/supabaseClient.js";
-import { issueUserToken } from "../lib/security.js";
+import { issueUserToken, checkRateLimit, getClientIp } from "../lib/security.js";
+
+const ALLOWED_GOOGLE_CLIENT_IDS = new Set([
+  process.env.GOOGLE_CLIENT_ID || "",
+  process.env.GOOGLE_ANDROID_CLIENT_ID || "",
+  "413058110781-r8otf4jg4v1e7akp4ujii01brj3hv8kg.apps.googleusercontent.com",
+  "413058110781-cbielvl5jhrf2bje392f8l9fnulvegp7.apps.googleusercontent.com",
+].map((s) => s.trim()).filter(Boolean));
 import { approveTvSessionForUser, recordPendingTvCodeFromRequest } from "../routes/deviceLink.js";
 
 async function generateUniqueUsername(base: string): Promise<string> {
@@ -43,23 +50,41 @@ export function registerGoogleAuthRoutes(app: Express): void {
 
   app.post("/api/auth/google/token", async (req: Request, res: Response) => {
     try {
+      const ip = getClientIp(req);
+      if (!checkRateLimit(`auth-google:${ip}`, 20, 15 * 60_000)) {
+        return res.status(429).json({ error: "محاولات كثيرة، انتظر قليلاً" });
+      }
       const { accessToken, tvCode } = req.body || {};
-      if (!accessToken)
+      if (!accessToken || typeof accessToken !== "string")
         return res.status(400).json({ error: "accessToken مطلوب" });
 
-      const userRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-        headers: { "Authorization": `Bearer ${accessToken}` },
-      });
+      const [userRes, infoRes] = await Promise.all([
+        fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+          headers: { "Authorization": `Bearer ${accessToken}` },
+          signal: AbortSignal.timeout(10_000),
+        }),
+        fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`, {
+          signal: AbortSignal.timeout(10_000),
+        }),
+      ]);
 
-      if (!userRes.ok) {
-        console.error("[google-auth] Google userinfo failed:", userRes.status);
+      if (!userRes.ok || !infoRes.ok) {
+        console.error("[google-auth] Google token verification failed:", userRes.status, infoRes.status);
         return res.status(401).json({ error: "token غير صالح، حاول مرة أخرى" });
       }
 
-      const googleUser = await userRes.json() as any;
+      const tokenInfo = await infoRes.json() as any;
+      const tokenAud = String(tokenInfo?.aud || tokenInfo?.azp || "").trim();
+      if (ALLOWED_GOOGLE_CLIENT_IDS.size > 0 && (!tokenAud || !ALLOWED_GOOGLE_CLIENT_IDS.has(tokenAud))) {
+        console.warn("[google-auth] Rejected Google token with unexpected audience");
+        return res.status(401).json({ error: "رمز Google غير صالح لهذا التطبيق" });
+      }
 
-      if (!googleUser?.email) {
-        return res.status(401).json({ error: "لم نتمكن من الحصول على بريدك من Google" });
+      const googleUser = await userRes.json() as any;
+      const emailVerified = googleUser?.email_verified === true || googleUser?.email_verified === "true";
+
+      if (!googleUser?.email || !emailVerified) {
+        return res.status(401).json({ error: "يجب أن يكون بريد Google موثقاً لتسجيل الدخول" });
       }
 
       const email     = googleUser.email.toLowerCase().trim();
@@ -71,11 +96,18 @@ export function registerGoogleAuthRoutes(app: Express): void {
 
       if (existing.length > 0) {
         user = existing[0];
+        const patch: Record<string, any> = {};
         if (avatarUrl && user.profile_image_url !== avatarUrl) {
-          const updated = await sbPatch("users", { id: `eq.${user.id}` }, {
-            profile_image_url: avatarUrl,
-            updated_at:        new Date().toISOString(),
-          });
+          patch.profile_image_url = avatarUrl;
+        }
+        // Defend against pre-account squatting: revoke unverified password when verified Google owner claims email.
+        if (!user.email_verified) {
+          patch.email_verified = true;
+          if (user.password_hash) patch.password_hash = null;
+        }
+        if (Object.keys(patch).length > 0) {
+          patch.updated_at = new Date().toISOString();
+          const updated = await sbPatch("users", { id: `eq.${user.id}` }, patch);
           if (updated) user = updated;
         }
       } else {

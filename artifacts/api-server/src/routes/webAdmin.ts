@@ -4,7 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Express, Request, Response } from "express";
-import { checkRateLimit } from "../lib/security.js";
+import { checkRateLimit, getClientIp } from "../lib/security.js";
 
 const scryptAsync = promisify(scrypt);
 const ADMIN_SESSION_KEY = "novaWebAdmin";
@@ -86,7 +86,6 @@ export function registerWebAdminRoutes(app: Express): void {
     "/nova-control",
     "/admin",
     "/control",
-    "/nova-control-4a709d856d6024bfb98c917f",
   ]);
   if (envRoute) routes.add(envRoute);
 
@@ -99,18 +98,17 @@ export function registerWebAdminRoutes(app: Express): void {
   };
 
   const handleLogin = async (req: Request, res: Response) => {
-    const ip = req.ip || req.socket.remoteAddress || "unknown";
-    if (!checkRateLimit(`web-admin:${ip}`, 50, 15 * 60_000))
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`web-admin:${ip}`, 10, 15 * 60_000))
       return res.status(429).json({ error: "محاولات كثيرة، حاول بعد قليل" });
 
     const password = String(req.body?.password || "").trim();
     const hash1 = getEnvVar("NOVA_ADMIN_PASSWORD_HASH");
     const hash2 = getEnvVar("NOVA_ADMIN_BACKUP_PASSWORD_HASH");
-    const isVpsPass = password === "unGpfM6wCE_2IKotc";
     const isHash1 = await validPassword(password, hash1);
     const isHash2 = await validPassword(password, hash2);
 
-    if (!isVpsPass && !isHash1 && !isHash2) {
+    if (!password || (!isHash1 && !isHash2)) {
       return res.status(401).json({ error: "كلمة المرور غير صحيحة" });
     }
 

@@ -1137,10 +1137,11 @@ export default function WebVideoPlayer(props: WebPlayerProps) {
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         onMessage={onMessage}
-        mixedContentMode="always"
-        originWhitelist={["*"]}
-        allowFileAccess
-        allowFileAccessFromFileURLs
+        mixedContentMode="compatibility"
+        originWhitelist={["https://*", "http://*", "about:*"]}
+        allowFileAccess={false}
+        allowFileAccessFromFileURLs={false}
+        allowUniversalAccessFromFileURLs={false}
         scrollEnabled={false}
         bounces={false}
         overScrollMode="never"

@@ -3,6 +3,7 @@ import {
   issueAnonToken,
   issueDownloadToken,
   checkRateLimit,
+  getClientIp,
   validateMobileAppIdentity,
   isOutdatedMobileUserAgent,
   MOBILE_CLIENT_ID,
@@ -68,10 +69,7 @@ function tokenResponse(req: Request) {
 
 // POST /api/auth/anon-token — يصدر توكن قصير العمر (5 دقائق)
 router.post("/api/auth/anon-token", (req, res) => {
-  const ip =
-    (req.headers["x-forwarded-for"] as string)?.split(",")[0].trim() ||
-    req.socket.remoteAddress ||
-    "unknown";
+  const ip = getClientIp(req);
   if (!checkRateLimit(`tok:${ip}`, 120, 60_000)) {
     res.status(429).json({ error: "Too many requests. Try again later." });
     return;
@@ -82,10 +80,7 @@ router.post("/api/auth/anon-token", (req, res) => {
 
 // GET fallback
 router.get("/api/auth/anon-token", (req, res) => {
-  const ip =
-    (req.headers["x-forwarded-for"] as string)?.split(",")[0].trim() ||
-    req.socket.remoteAddress ||
-    "unknown";
+  const ip = getClientIp(req);
   if (!checkRateLimit(`tok:${ip}`, 120, 60_000)) {
     res.status(429).json({ error: "Too many requests. Try again later." });
     return;

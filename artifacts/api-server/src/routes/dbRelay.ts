@@ -11,9 +11,16 @@ const SUPABASE_URL = process.env.SUPABASE_URL || "";
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY || "";
 import { checkAppSecret } from "../lib/security.js";
 
+const SAFE_TABLE_RE = /^[a-z][a-z0-9_]{0,62}$/;
+
 function authOk(req: Request): boolean {
   const h = req.headers["x-relay-secret"] as string | undefined;
   return checkAppSecret(h);
+}
+
+function validTable(table: string | undefined): string | null {
+  const t = String(table || "").trim();
+  return SAFE_TABLE_RE.test(t) ? t : null;
 }
 
 function sbHeaders(extra: Record<string, string> = {}) {
@@ -30,7 +37,8 @@ router.get("/db-relay/:table", async (req: Request, res: Response) => {
   if (!authOk(req))   return res.status(401).json({ error: "unauthorized" });
   if (!SUPABASE_URL)  return res.status(503).json({ error: "Supabase not configured on this server" });
 
-  const { table } = req.params;
+  const table = validTable(req.params.table);
+  if (!table)         return res.status(400).json({ error: "invalid table name" });
   const qs = new URLSearchParams(req.query as Record<string, string>).toString();
   const url = `${SUPABASE_URL}/rest/v1/${table}${qs ? "?" + qs : ""}`;
 
@@ -48,7 +56,8 @@ router.post("/db-relay/:table", async (req: Request, res: Response) => {
   if (!authOk(req))   return res.status(401).json({ error: "unauthorized" });
   if (!SUPABASE_URL)  return res.status(503).json({ error: "Supabase not configured on this server" });
 
-  const { table } = req.params;
+  const table = validTable(req.params.table);
+  if (!table)         return res.status(400).json({ error: "invalid table name" });
   const qs = new URLSearchParams(req.query as Record<string, string>).toString();
   const url = `${SUPABASE_URL}/rest/v1/${table}${qs ? "?" + qs : ""}`;
   const prefer = (req.headers["prefer"] as string) || "return=representation";
@@ -72,7 +81,8 @@ router.patch("/db-relay/:table", async (req: Request, res: Response) => {
   if (!authOk(req))   return res.status(401).json({ error: "unauthorized" });
   if (!SUPABASE_URL)  return res.status(503).json({ error: "Supabase not configured on this server" });
 
-  const { table } = req.params;
+  const table = validTable(req.params.table);
+  if (!table)         return res.status(400).json({ error: "invalid table name" });
   const qs = new URLSearchParams(req.query as Record<string, string>).toString();
   const url = `${SUPABASE_URL}/rest/v1/${table}${qs ? "?" + qs : ""}`;
 
@@ -95,7 +105,8 @@ router.delete("/db-relay/:table", async (req: Request, res: Response) => {
   if (!authOk(req))   return res.status(401).json({ error: "unauthorized" });
   if (!SUPABASE_URL)  return res.status(503).json({ error: "Supabase not configured on this server" });
 
-  const { table } = req.params;
+  const table = validTable(req.params.table);
+  if (!table)         return res.status(400).json({ error: "invalid table name" });
   const qs = new URLSearchParams(req.query as Record<string, string>).toString();
   const url = `${SUPABASE_URL}/rest/v1/${table}${qs ? "?" + qs : ""}`;
 

@@ -4,6 +4,13 @@
 import { Router, type Request, type Response } from "express";
 import pg from "pg";
 import { sendMobilePushDetailed } from "./push.js";
+import { isWebAdmin } from "./webAdmin.js";
+import { checkAppSecret, isTrustedInternalRequest } from "../lib/security.js";
+
+function canMutateGlobalNotifications(req: Request): boolean {
+  const secret = req.headers["x-admin-secret"] as string | undefined;
+  return isWebAdmin(req) || isTrustedInternalRequest(req) || checkAppSecret(secret);
+}
 
 const router = Router();
 
@@ -160,7 +167,10 @@ router.get("/notifications/unread-count", async (_req: Request, res: Response) =
 });
 
 // ── POST /api/notifications/mark-all-read ─────────────────────────────
-router.post("/notifications/mark-all-read", async (_req: Request, res: Response) => {
+router.post("/notifications/mark-all-read", async (req: Request, res: Response) => {
+  if (!canMutateGlobalNotifications(req)) {
+    return res.json({ ok: true, scope: "local" });
+  }
   const pool = getPool();
   if (!pool) return res.json({ ok: true });
   try {
@@ -173,6 +183,9 @@ router.post("/notifications/mark-all-read", async (_req: Request, res: Response)
 
 // ── POST /api/notifications/mark-read/:id ─────────────────────────────
 router.post("/notifications/mark-read/:id", async (req: Request, res: Response) => {
+  if (!canMutateGlobalNotifications(req)) {
+    return res.json({ ok: true, scope: "local" });
+  }
   const pool = getPool();
   if (!pool) return res.json({ ok: true });
   try {
@@ -183,8 +196,11 @@ router.post("/notifications/mark-read/:id", async (req: Request, res: Response) 
   }
 });
 
-// ── POST /api/notifications/delete-old — تنظيف الإشعارات القديمة ──────
-router.post("/notifications/delete-old", async (_req: Request, res: Response) => {
+// ── POST /api/notifications/delete-old — تنظيف الإشعارات القديمة (للمدير فقط) ──────
+router.post("/notifications/delete-old", async (req: Request, res: Response) => {
+  if (!canMutateGlobalNotifications(req)) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
   const pool = getPool();
   if (!pool) return res.json({ ok: true });
   try {

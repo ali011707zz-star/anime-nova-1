@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { sbDelete, sbInsertIgnore, sbPatch, sbSelect, sbUpsert } from "../lib/supabaseClient.js";
-import { getMobileUserId } from "../lib/security.js";
+import { getMobileUserId, checkRateLimit, getClientIp } from "../lib/security.js";
 import { sendFcmMessage } from "../lib/fcm.js";
 import { resolveDeviceChannelId, sanitizeChannelId } from "../lib/pushAlertsLogic.mjs";
 
@@ -355,6 +355,10 @@ router.post(["/push/alerts/toggle", "/alerts/toggle"], async (req: Request, res:
 const testPushCooldown = new Map<string, number>();
 
 router.get(["/push/diagnostics", "/diagnostics"], async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`push-diag:${ip}`, 30, 5 * 60_000)) {
+    return res.status(429).json({ error: "Too many diagnostics requests" });
+  }
   const token = typeof req.query.token === "string" ? req.query.token.trim() : "";
   if (!validToken(token)) {
     return res.status(400).json({ error: "Invalid push token" });
@@ -384,6 +388,10 @@ router.get(["/push/diagnostics", "/diagnostics"], async (req: Request, res: Resp
 });
 
 router.post(["/push/test-delayed", "/test-delayed"], async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`push-test:${ip}`, 10, 10 * 60_000)) {
+    return res.status(429).json({ error: "محاولات اختبار كثيرة، انتظر قليلاً" });
+  }
   const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
   if (!validToken(token)) {
     return res.status(400).json({ error: "Invalid push token" });

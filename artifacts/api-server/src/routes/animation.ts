@@ -10,6 +10,7 @@ import {
   shouldRefreshCache,
 } from "../lib/sourceCache.js";
 import { getTelegramAnimationSources } from "../lib/telegramStorage.js";
+import { unpackPackedJs } from "../lib/egyWatchLogic.mjs";
 
 const router = Router();
 
@@ -3086,16 +3087,10 @@ router.get("/animation/sources-stream", scraperQueueMiddleware, async (req: Requ
                 html = await hopxProxyGet(embedUrl, ICE_BASE + "/", 14_000) ?? "";
               }
               if (!html) return;
-              // unpack Dean-Edwards إذا وُجد
+              // Safe pure-JS Dean-Edwards unpack (never execute untrusted remote JS with new Function/eval)
               let body = html;
-              const packM = html.match(/\beval\s*\(\s*function\s*\(\s*p\s*,\s*a\s*,\s*c\s*,\s*k\s*,\s*e\s*[,)]/);
-              if (packM) {
-                try {
-                  const unpackFn = new Function("return (" + html.slice(html.indexOf(packM[0])).match(/eval\s*\((.+)\)\s*;?\s*$/s)?.[1] + ")") as () => string;
-                  const unpacked = unpackFn();
-                  if (typeof unpacked === "string" && unpacked.length > 20) body = html + " " + unpacked;
-                } catch {}
-              }
+              const unpacked = unpackPackedJs(html);
+              if (unpacked && unpacked.length > 20) body = html + " " + unpacked;
               const m = body.match(/"file"\s*:\s*"(https?:\/\/[^"]+\.m3u8[^"]*)"/)
                      || body.match(/"file":\s*"(https?:\/\/[^"]+\.mp4[^"]*)"/);
               if (!m?.[1]) return;
@@ -5127,14 +5122,8 @@ router.get("/animation/sources-stream", scraperQueueMiddleware, async (req: Requ
           // مساعد: استخراج m3u8/mp4 من HTML مع unpack Dean-Edwards
           const extractMediaUrl = (raw: string): string | null => {
             let html = raw;
-            const packM = raw.match(/\beval\s*\(\s*function\s*\(\s*p\s*,\s*a\s*,\s*c\s*,\s*k\s*,\s*e\s*[,)]/);
-            if (packM) {
-              try {
-                const unpackFn = new Function("return (" + raw.slice(raw.indexOf(packM[0])).match(/eval\s*\((.+)\)\s*;?\s*$/s)?.[1] + ")") as () => string;
-                const unpacked = unpackFn();
-                if (typeof unpacked === "string" && unpacked.length > 20) html = raw + " " + unpacked;
-              } catch {}
-            }
+            const unpacked = unpackPackedJs(raw);
+            if (unpacked && unpacked.length > 20) html = raw + " " + unpacked;
             const m = html.match(/"file"\s*:\s*"(https?:\/\/[^"]+\.m3u8[^"]*)"/)
                    || html.match(/"file":\s*"(https?:\/\/[^"]+\.mp4[^"]*)"/);
             return m?.[1] ?? null;

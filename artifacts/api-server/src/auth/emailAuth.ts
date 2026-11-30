@@ -3,7 +3,13 @@ import { scrypt, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { sendVerifyEmail, sendPasswordResetEmail } from "./emailService.js";
 import { sbSelect, sbInsert, sbUpsert, sbDelete, sbPatch } from "../lib/supabaseClient.js";
-import { getMobileUserId, issueUserToken } from "../lib/security.js";
+import {
+  getMobileUserId,
+  issueUserToken,
+  checkRateLimit,
+  getClientIp,
+  isSafeImageDataUrl,
+} from "../lib/security.js";
 import { getUserEntitlement, setDbConfig } from "../lib/dbConfig.js";
 
 const CODE_TTL_MS        = 10 * 60 * 1000;
@@ -115,6 +121,10 @@ export function registerEmailAuthRoutes(app: Express): void {
 
   app.post("/api/auth/send-verify-code", async (req: Request, res: Response) => {
     try {
+      const ip = getClientIp(req);
+      if (!checkRateLimit(`auth-code:${ip}`, 8, 15 * 60_000)) {
+        return res.status(429).json({ error: "محاولات كثيرة، انتظر قليلاً ثم حاول مجدداً" });
+      }
       await cleanupExpiredCodes();
       const { email, type = "signup" } = req.body || {};
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email)))
@@ -165,7 +175,11 @@ export function registerEmailAuthRoutes(app: Express): void {
 
   app.post("/api/auth/signup", async (req: Request, res: Response) => {
     try {
-      const { email, password, displayName: rawName } = req.body || {};
+      const ip = getClientIp(req);
+      if (!checkRateLimit(`auth-signup:${ip}`, 10, 60 * 60_000)) {
+        return res.status(429).json({ error: "محاولات تسجيل كثيرة، حاول لاحقاً" });
+      }
+      const { email, password, displayName: rawName, verifyCode } = req.body || {};
       if (!email || !password)
         return res.status(400).json({ error: "البريد الإلكتروني وكلمة المرور مطلوبان" });
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email)))
@@ -179,6 +193,32 @@ export function registerEmailAuthRoutes(app: Express): void {
       if (already.length > 0)
         return res.status(409).json({ error: "هذا البريد الإلكتروني مسجّل مسبقاً" });
 
+      // Verify code strictly whenever provided (mobile v1.0.10 sends it); never mark unverified emails as verified.
+      let isEmailVerified = false;
+      const providedCode = typeof verifyCode === "string" ? verifyCode.trim() : "";
+      if (providedCode) {
+        const pending = await getPendingCode(emailKey);
+        if (!pending || pending.type !== "signup") {
+          return res.status(400).json({ error: "لم يُرسَل كود تحقق لهذا البريد" });
+        }
+        if (Date.now() > pending.expiresAt.getTime()) {
+          await deletePendingCode(emailKey);
+          return res.status(400).json({ error: "انتهت صلاحية الكود، أرسل كوداً جديداً" });
+        }
+        const attempts = await incrementAttempts(emailKey);
+        if (attempts > MAX_ATTEMPTS) {
+          await deletePendingCode(emailKey);
+          return res.status(429).json({ error: "تجاوزت عدد المحاولات، أرسل كوداً جديداً" });
+        }
+        const aBuf = Buffer.from(providedCode);
+        const bBuf = Buffer.from(String(pending.code));
+        if (aBuf.length !== bBuf.length || !timingSafeEqual(aBuf, bBuf)) {
+          return res.status(400).json({ error: `الكود غير صحيح (${Math.max(0, MAX_ATTEMPTS - attempts + 1)} محاولات متبقية)` });
+        }
+        await deletePendingCode(emailKey);
+        isEmailVerified = true;
+      }
+
       const passwordHash  = await hashPassword(String(password));
       const displayName   = typeof rawName === "string" && rawName.trim()
         ? rawName.trim().slice(0, 50)
@@ -190,7 +230,7 @@ export function registerEmailAuthRoutes(app: Express): void {
         password_hash:  passwordHash,
         display_name:   displayName,
         username,
-        email_verified: true,
+        email_verified: isEmailVerified,
         first_name:     displayName.split(" ")[0] || null,
         last_name:      displayName.split(" ").slice(1).join(" ") || null,
       });
@@ -207,6 +247,10 @@ export function registerEmailAuthRoutes(app: Express): void {
 
   app.post("/api/auth/reset-password", async (req: Request, res: Response) => {
     try {
+      const ip = getClientIp(req);
+      if (!checkRateLimit(`auth-reset:${ip}`, 10, 15 * 60_000)) {
+        return res.status(429).json({ error: "محاولات كثيرة، انتظر قليلاً" });
+      }
       const { email, verifyCode, newPassword } = req.body || {};
       if (!email || !verifyCode || !newPassword)
         return res.status(400).json({ error: "جميع الحقول مطلوبة" });
@@ -250,11 +294,19 @@ export function registerEmailAuthRoutes(app: Express): void {
 
   app.post("/api/auth/signin", async (req: Request, res: Response) => {
     try {
+      const ip = getClientIp(req);
+      if (!checkRateLimit(`auth-signin:${ip}`, 15, 15 * 60_000)) {
+        return res.status(429).json({ error: "محاولات تسجيل دخول كثيرة، انتظر 15 دقيقة" });
+      }
       const { email, password } = req.body || {};
       if (!email || !password)
         return res.status(400).json({ error: "البريد الإلكتروني وكلمة المرور مطلوبان" });
 
-      const rows = await sbSelect("users", { email: `eq.${String(email).toLowerCase().trim()}` }, { limit: 1 });
+      const emailKey = String(email).toLowerCase().trim();
+      if (!checkRateLimit(`auth-signin-email:${emailKey}`, 10, 15 * 60_000)) {
+        return res.status(429).json({ error: "محاولات كثيرة لهذا الحساب، انتظر قليلاً" });
+      }
+      const rows = await sbSelect("users", { email: `eq.${emailKey}` }, { limit: 1 });
       const user = rows[0];
 
       if (!user || !user.password_hash)
@@ -334,7 +386,10 @@ export function registerEmailAuthRoutes(app: Express): void {
         updates.username = cleaned;
       }
       if (typeof profileImageCustom === "string") {
-        updates.profile_image_custom = profileImageCustom.slice(0, 2_000_000);
+        if (!isSafeImageDataUrl(profileImageCustom)) {
+          return res.status(400).json({ error: "صيغة أو حجم الصورة غير مسموح به (JPEG/PNG/WebP/GIF فقط)" });
+        }
+        updates.profile_image_custom = profileImageCustom.trim();
       } else if (profileImageCustom === null) {
         updates.profile_image_custom = null;
       }
@@ -354,6 +409,10 @@ export function registerEmailAuthRoutes(app: Express): void {
   app.post("/api/auth/change-password", async (req: Request, res: Response) => {
     const userId = getMobileUserId(req) || (req.session as any)?.userId;
     if (!userId) return res.status(401).json({ error: "غير مصرّح" });
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`auth-chpass:${ip}`, 10, 15 * 60_000)) {
+      return res.status(429).json({ error: "محاولات كثيرة، انتظر قليلاً" });
+    }
     try {
       const { currentPassword, newPassword } = req.body || {};
       if (!currentPassword || !newPassword)

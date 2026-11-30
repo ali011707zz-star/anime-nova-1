@@ -65,10 +65,13 @@ function serveManifest(platform, res) {
   res.end(manifest);
 }
 
-function serveLandingPage(req, res, landingPageTemplate, appName) {
-  const forwardedProto = req.headers["x-forwarded-proto"];
-  const protocol = forwardedProto || "https";
-  const host = req.headers["x-forwarded-host"] || req.headers["host"];
+function serveLandingPage(_req, res, landingPageTemplate, appName) {
+  const configuredHost = (process.env.APP_DOMAIN || "animenovaa.duckdns.org")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/.*$/, "");
+  const protocol = "https";
+  const host = configuredHost || "animenovaa.duckdns.org";
   const baseUrl = `${protocol}://${host}`;
   const expsUrl = `${host}`;
 
@@ -85,7 +88,7 @@ function serveStaticFile(urlPath, res) {
   const safePath = path.normalize(urlPath).replace(/^(\.\.(\/|\\|$))+/, "");
   const filePath = path.join(STATIC_ROOT, safePath);
 
-  if (!filePath.startsWith(STATIC_ROOT)) {
+  if (!filePath.startsWith(STATIC_ROOT + path.sep)) {
     res.writeHead(403);
     res.end("Forbidden");
     return;
@@ -130,6 +133,6 @@ const server = http.createServer((req, res) => {
 });
 
 const port = parseInt(process.env.PORT || "3000", 10);
-server.listen(port, "0.0.0.0", () => {
+server.listen(port, process.env.HOST || "127.0.0.1", () => {
   console.log(`Serving static Expo build on port ${port}`);
 });

@@ -1,9 +1,15 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Router, type Request, type Response } from "express";
+import { checkAppSecret, checkRateLimit, getClientIp } from "../lib/security.js";
+import { isWebAdmin } from "./webAdmin.js";
+
+const execFileAsync = promisify(execFile);
+const MAX_APK_UPLOAD_BYTES = 250 * 1024 * 1024; // 250 MB hard cap
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const router = Router();
@@ -58,14 +64,12 @@ function loadOtaManifest(): any | null {
   }
 }
 
-function getPublicBaseUrl(req: Request): string {
-  const protoHeader = req.headers["x-forwarded-proto"];
-  const proto = (Array.isArray(protoHeader) ? protoHeader[0] : protoHeader) || req.protocol || "https";
-  const hostHeader = req.headers["x-forwarded-host"] || req.headers.host;
-  const host = (Array.isArray(hostHeader) ? hostHeader[0] : hostHeader) || process.env.APP_DOMAIN || "animenovaa.duckdns.org";
-  const cleanProto = proto.split(",")[0].trim() || "https";
-  const cleanHost = host.split(",")[0].trim();
-  return `${cleanProto}://${cleanHost}`;
+function getPublicBaseUrl(_req: Request): string {
+  const configuredHost = (process.env.APP_DOMAIN || "animenovaa.duckdns.org")
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/.*$/, "");
+  return `https://${configuredHost || "animenovaa.duckdns.org"}`;
 }
 
 function sendNoUpdateAvailable(res: Response): void {
@@ -170,14 +174,20 @@ router.use("/assets", (req: Request, res: Response, next) => {
     next();
     return;
   }
-  const otaDir = resolveOtaDistDir();
-  const relPath = decodeURIComponent(req.path || "").replace(/^\/+/, "");
-  if (!relPath || relPath.includes("..")) {
+  const otaDir = path.resolve(resolveOtaDistDir());
+  let relPath = "";
+  try {
+    relPath = decodeURIComponent(req.path || "").replace(/^\/+/, "");
+  } catch {
+    res.status(400).json({ error: "Invalid asset path" });
+    return;
+  }
+  if (!relPath || relPath.includes("..") || relPath.includes("\0")) {
     res.status(400).json({ error: "Invalid asset path" });
     return;
   }
   const absPath = path.resolve(otaDir, relPath);
-  if (!absPath.startsWith(path.resolve(otaDir)) || !fs.existsSync(absPath) || fs.statSync(absPath).isDirectory()) {
+  if (!absPath.startsWith(otaDir + path.sep) || !fs.existsSync(absPath) || fs.statSync(absPath).isDirectory()) {
     res.status(404).json({ error: "Asset not found" });
     return;
   }
@@ -193,9 +203,27 @@ router.use("/assets", (req: Request, res: Response, next) => {
 const OFFICIAL_CERT_SHA256 = "16bc22491be7c87c964fdab6403331c5743a108b7113ac7da77301f5e602b39d";
 
 router.post("/upload-apk", (req: Request, res: Response) => {
-  const tmpPath = `/tmp/incoming-release-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.apk`;
+  const secretHeader = (req.headers["x-ota-secret"] || req.headers["x-admin-secret"]) as string | undefined;
+  if (!isWebAdmin(req) && !checkAppSecret(secretHeader)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`ota-upload:${ip}`, 5, 60 * 60_000)) {
+    res.status(429).json({ error: "Too many APK uploads" });
+    return;
+  }
+
+  const contentLength = Number(req.headers["content-length"] || 0);
+  if (contentLength > MAX_APK_UPLOAD_BYTES) {
+    res.status(413).json({ error: "APK exceeds maximum allowed size" });
+    return;
+  }
+
+  const tmpPath = `/tmp/incoming-release-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.apk`;
   const writeStream = fs.createWriteStream(tmpPath);
   let aborted = false;
+  let receivedBytes = 0;
 
   const cleanup = () => {
     try {
@@ -203,16 +231,29 @@ router.post("/upload-apk", (req: Request, res: Response) => {
     } catch {}
   };
 
+  req.on("data", (chunk: Buffer) => {
+    receivedBytes += chunk.length;
+    if (receivedBytes > MAX_APK_UPLOAD_BYTES && !aborted) {
+      aborted = true;
+      req.unpipe(writeStream);
+      writeStream.destroy();
+      cleanup();
+      if (!res.headersSent) {
+        res.status(413).json({ error: "APK exceeds maximum allowed size" });
+      }
+    }
+  });
+
   req.on("aborted", () => {
     aborted = true;
     writeStream.destroy();
     cleanup();
   });
 
-  writeStream.on("error", (err) => {
+  writeStream.on("error", () => {
     cleanup();
     if (!res.headersSent) {
-      res.status(500).json({ error: "Write stream error", message: err.message });
+      res.status(500).json({ error: "Write stream error" });
     }
   });
 
@@ -221,76 +262,96 @@ router.post("/upload-apk", (req: Request, res: Response) => {
       cleanup();
       return;
     }
-    try {
-      const stat = fs.statSync(tmpPath);
-      if (stat.size < 15 * 1024 * 1024) {
-        cleanup();
-        res.status(400).json({ error: "APK too small", size: stat.size });
-        return;
-      }
-      const certOut = execFileSync("/usr/bin/apksigner", ["verify", "--print-certs", tmpPath], {
-        encoding: "utf8",
-        timeout: 20000,
-      });
-      if (!certOut.toLowerCase().includes(OFFICIAL_CERT_SHA256)) {
-        cleanup();
-        res.status(403).json({ error: "APK signature digest mismatch" });
-        return;
-      }
-      const badging = execFileSync("/usr/bin/aapt", ["dump", "badging", tmpPath], {
-        encoding: "utf8",
-        timeout: 20000,
-        maxBuffer: 10 * 1024 * 1024,
-      });
-      const pkgLine = badging.split("\n")[0] || "";
-      const nameMatch = pkgLine.match(/name='([^']+)'/);
-      const codeMatch = pkgLine.match(/versionCode='([^']+)'/);
-      const verMatch = pkgLine.match(/versionName='([^']+)'/);
-      const pkgName = nameMatch ? nameMatch[1] : "";
-      const versionCode = codeMatch ? Number(codeMatch[1]) : 0;
-      const versionName = verMatch ? verMatch[1] : "";
+    void (async () => {
+      try {
+        const stat = fs.statSync(tmpPath);
+        if (stat.size < 15 * 1024 * 1024 || stat.size > MAX_APK_UPLOAD_BYTES) {
+          cleanup();
+          res.status(400).json({ error: "Invalid APK size", size: stat.size });
+          return;
+        }
 
-      if (pkgName !== "com.nova.anime" || versionCode < 11) {
+        const { stdout: certOut } = await execFileAsync("/usr/bin/apksigner", ["verify", "--print-certs", tmpPath], {
+          encoding: "utf8",
+          timeout: 20000,
+        });
+        if (!certOut.toLowerCase().includes(OFFICIAL_CERT_SHA256)) {
+          cleanup();
+          res.status(403).json({ error: "APK signature digest mismatch" });
+          return;
+        }
+
+        const { stdout: badging } = await execFileAsync("/usr/bin/aapt", ["dump", "badging", tmpPath], {
+          encoding: "utf8",
+          timeout: 20000,
+          maxBuffer: 10 * 1024 * 1024,
+        });
+        const pkgLine = badging.split("\n")[0] || "";
+        const nameMatch = pkgLine.match(/name='([^']+)'/);
+        const codeMatch = pkgLine.match(/versionCode='([^']+)'/);
+        const verMatch = pkgLine.match(/versionName='([^']+)'/);
+        const pkgName = nameMatch ? nameMatch[1] : "";
+        const versionCode = codeMatch ? Number(codeMatch[1]) : 0;
+        const versionName = verMatch ? verMatch[1] : "";
+
+        // Prevent downgrade: reject APKs older than currently published APK
+        let minAllowedCode = 11;
+        const publishedApk = "/opt/anime-nova/public/nova.apk";
+        if (fs.existsSync(publishedApk)) {
+          try {
+            const { stdout: curBadging } = await execFileAsync("/usr/bin/aapt", ["dump", "badging", publishedApk], {
+              encoding: "utf8",
+              timeout: 15000,
+              maxBuffer: 10 * 1024 * 1024,
+            });
+            const curMatch = (curBadging.split("\n")[0] || "").match(/versionCode='([^']+)'/);
+            const curCode = curMatch ? Number(curMatch[1]) : 0;
+            if (curCode > minAllowedCode) minAllowedCode = curCode;
+          } catch {}
+        }
+
+        if (pkgName !== "com.nova.anime" || versionCode < minAllowedCode) {
+          cleanup();
+          res.status(400).json({ error: "Unexpected package or versionCode", pkgName, versionCode, versionName });
+          return;
+        }
+
+        const targetDirs = [
+          "/opt/anime-nova/public",
+          "/opt/anime-nova/artifacts/anime-scraper/public",
+          "/opt/anime-nova/artifacts/anime-scraper/dist/public",
+        ];
+        const fileNames = [
+          "Anime Nova.apk",
+          "Anime-Nova.apk",
+          "nova.apk",
+          "Anime-Nova-TV.apk",
+        ];
+        for (const dir of targetDirs) {
+          fs.mkdirSync(dir, { recursive: true });
+          for (const name of fileNames) {
+            const dest = path.join(dir, name);
+            const tmpDest = `${dest}.tmp-${Date.now()}`;
+            fs.copyFileSync(tmpPath, tmpDest);
+            fs.chmodSync(tmpDest, 0o644);
+            fs.renameSync(tmpDest, dest);
+          }
+        }
         cleanup();
-        res.status(400).json({ error: "Unexpected package or versionCode", pkgName, versionCode, versionName });
-        return;
-      }
-
-      const targetDirs = [
-        "/opt/anime-nova/public",
-        "/opt/anime-nova/artifacts/anime-scraper/public",
-        "/opt/anime-nova/artifacts/anime-scraper/dist/public",
-      ];
-      const fileNames = [
-        "Anime Nova.apk",
-        "Anime-Nova.apk",
-        "nova.apk",
-        "Anime-Nova-TV.apk",
-      ];
-
-      for (const dir of targetDirs) {
-        fs.mkdirSync(dir, { recursive: true });
-        for (const name of fileNames) {
-          const dest = path.join(dir, name);
-          const tmpDest = `${dest}.tmp-${Date.now()}`;
-          fs.copyFileSync(tmpPath, tmpDest);
-          fs.chmodSync(tmpDest, 0o644);
-          fs.renameSync(tmpDest, dest);
+        res.json({
+          ok: true,
+          pkgName,
+          versionName,
+          versionCode,
+          sizeBytes: stat.size,
+        });
+      } catch {
+        cleanup();
+        if (!res.headersSent) {
+          res.status(500).json({ error: "Verification or install failed" });
         }
       }
-
-      cleanup();
-      res.json({
-        ok: true,
-        pkgName,
-        versionName,
-        versionCode,
-        sizeBytes: stat.size,
-      });
-    } catch (err: any) {
-      cleanup();
-      res.status(500).json({ error: "Verification or install failed", message: err?.message || String(err) });
-    }
+    })();
   });
 
   req.pipe(writeStream);

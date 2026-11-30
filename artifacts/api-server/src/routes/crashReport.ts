@@ -7,6 +7,16 @@
 import { Router } from "express";
 import { logger } from "../lib/logger.js";
 import { sendAdminAlert } from "./telegram.js";
+import { checkAppSecret, checkRateLimit, getClientIp } from "../lib/security.js";
+import { isWebAdmin } from "./webAdmin.js";
+
+function sanitizeAlertText(val: unknown, maxLen: number): string {
+  return String(val ?? "")
+    .replace(/[`*_\[\]()~>#+=|{}.!-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
 
 const router = Router();
 
@@ -30,28 +40,53 @@ const crashLog: CrashEntry[] = [];
 /* POST /api/crash-report — استقبال خطأ جديد */
 router.post("/", (req, res) => {
   try {
-    const entry = req.body as CrashEntry;
-    if (!entry?.message) { res.status(400).json({ ok: false }); return; }
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`crash-post:${ip}`, 20, 5 * 60_000)) {
+      res.status(429).json({ ok: false, error: "Too many crash reports" });
+      return;
+    }
 
-    crashLog.unshift({ ...entry, ts: entry.ts || Date.now() });
+    const entry = req.body as CrashEntry;
+    if (!entry?.message || typeof entry.message !== "string") {
+      res.status(400).json({ ok: false });
+      return;
+    }
+
+    const bounded: CrashEntry = {
+      ts: Date.now(),
+      type: String(entry.type || "error").slice(0, 80),
+      message: entry.message.slice(0, 1000),
+      stack: typeof entry.stack === "string" ? entry.stack.slice(0, 2000) : undefined,
+      context: typeof entry.context === "string" ? entry.context.slice(0, 300) : undefined,
+      isFatal: Boolean(entry.isFatal),
+      platform: typeof entry.platform === "string" ? entry.platform.slice(0, 32) : undefined,
+      version: entry.version !== undefined ? String(entry.version).slice(0, 32) : undefined,
+      appVersion: typeof entry.appVersion === "string" ? entry.appVersion.slice(0, 32) : undefined,
+      deviceModel: typeof entry.deviceModel === "string" ? entry.deviceModel.slice(0, 80) : undefined,
+    };
+
+    crashLog.unshift(bounded);
     if (crashLog.length > MAX) crashLog.splice(MAX);
 
     // طباعة في سجلات السيرفر للرؤية الفورية
-    const prefix = entry.isFatal ? "🔴 FATAL" : "🟡";
+    const prefix = bounded.isFatal ? "🔴 FATAL" : "🟡";
     logger.warn(
-      `[crash-report] ${prefix} [${entry.platform ?? "?"}] [${entry.type}] ${entry.message?.slice(0, 200)}`
+      `[crash-report] ${prefix} [${bounded.platform ?? "?"}] [${bounded.type}] ${bounded.message.slice(0, 200)}`
     );
 
-    // تنبيه Telegram فوري عند الأعطال القاتلة
-    if (entry.isFatal) {
-      const device = [entry.deviceModel, entry.platform, entry.version].filter(Boolean).join(" · ");
-      const appVer = entry.appVersion ? ` v${entry.appVersion}` : "";
+    // تنبيه Telegram فوري عند الأعطال القاتلة (محدود المعدل ومنقى من حقن Markdown)
+    if (bounded.isFatal && checkRateLimit("crash-tg-global", 5, 10 * 60_000)) {
+      const device = sanitizeAlertText(
+        [bounded.deviceModel, bounded.platform, bounded.version].filter(Boolean).join(" / "),
+        100,
+      );
+      const appVer = bounded.appVersion ? ` v${sanitizeAlertText(bounded.appVersion, 24)}` : "";
       sendAdminAlert(
-        `🔴 *Nova Mobile FATAL CRASH*${appVer}\n` +
+        `🔴 Nova Mobile FATAL CRASH${appVer}\n` +
         `📱 ${device || "unknown device"}\n` +
-        `📌 \`[${entry.type}]\` ${entry.message?.slice(0, 300)}\n` +
-        (entry.context ? `🔗 ${entry.context?.slice(0, 120)}\n` : "") +
-        (entry.stack ? `\`\`\`\n${entry.stack?.slice(0, 400)}\n\`\`\`` : "")
+        `📌 [${sanitizeAlertText(bounded.type, 60)}] ${sanitizeAlertText(bounded.message, 300)}\n` +
+        (bounded.context ? `🔗 ${sanitizeAlertText(bounded.context, 120)}\n` : "") +
+        (bounded.stack ? sanitizeAlertText(bounded.stack, 350) : "")
       ).catch(() => {});
     }
 
@@ -61,13 +96,23 @@ router.post("/", (req, res) => {
   }
 });
 
-/* GET /api/crash-report — عرض السجلات */
-router.get("/", (_req, res) => {
+/* GET /api/crash-report — عرض السجلات (للمدير فقط) */
+router.get("/", (req, res) => {
+  const secret = req.headers["x-admin-secret"] as string | undefined;
+  if (!isWebAdmin(req) && !checkAppSecret(secret)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
   res.json({ count: crashLog.length, entries: crashLog.slice(0, 200) });
 });
 
-/* DELETE /api/crash-report — مسح */
-router.delete("/", (_req, res) => {
+/* DELETE /api/crash-report — مسح (للمدير فقط) */
+router.delete("/", (req, res) => {
+  const secret = req.headers["x-admin-secret"] as string | undefined;
+  if (!isWebAdmin(req) && !checkAppSecret(secret)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
   crashLog.splice(0);
   res.json({ ok: true });
 });

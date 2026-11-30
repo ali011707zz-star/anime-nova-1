@@ -59,7 +59,8 @@ import {
   getSubtitleCache,
   setSubtitleCache,
 } from "../lib/sourceCache.js";
-import { encryptProxyUrl, encryptParam, decryptParam, isEncrypted, isSafeExternalUrl, checkRateLimit } from "../lib/security.js";
+import { encryptProxyUrl, encryptParam, decryptParam, isEncrypted, isSafeExternalUrl, checkRateLimit, checkAppSecret, isTrustedInternalRequest } from "../lib/security.js";
+import { isWebAdmin } from "./webAdmin.js";
 import {
   fetchSafeExternalResponse,
   isAllowedStardimaPageUrl,
@@ -15695,7 +15696,7 @@ router.get("/anime/fetch-source", scraperQueueMiddleware, async (req, res) => {
   "anivexa_2dhive", "anivexa_anibd", "anivexa_senshi", "anivexa_kaa", "anivexa_mkissa",
   "animedar",
 ]);
-  const isInternalCall = req.headers["x-internal"] === "1";
+  const isInternalCall = isTrustedInternalRequest(req);
   // Reject retired provider ids before any provider adapter or cache lookup.
   // This keeps old clients and stale cache rows from reintroducing them.
   if (DISABLED_ANIME_SOURCES.has(site)) {
@@ -17765,28 +17766,29 @@ router.get("/anime/proxy-text", async (req, res) => {
   const ref = String(req.query.ref || "").trim();
   let url = rawUrl;
   try { url = decodeURIComponent(rawUrl); } catch { /* Express already decoded it */ }
-  if (!/^https?:\/\//i.test(url)) {
-    res.status(400).json({ error: "bad url" });
+  if (!isSafeExternalUrl(url)) {
+    res.status(400).json({ error: "invalid external url" });
     return;
   }
   try {
     const extraHdrs: Record<string, string> = {
       Accept: "text/vtt,text/plain,application/x-subrip,*/*",
     };
-    if (ref) {
+    if (ref && isSafeExternalUrl(ref)) {
       extraHdrs.Referer = ref;
       try { extraHdrs.Origin = new URL(ref).origin; } catch { /* optional */ }
     }
     const text = await cfGet(url, extraHdrs);
-    if (!text) {
+    if (!text || text.length > 5 * 1024 * 1024) {
       res.status(502).json({ error: "subtitle upstream failed" });
       return;
     }
     res.setHeader("Content-Type", "text/vtt; charset=utf-8");
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "public, max-age=3600");
     res.send(text);
-  } catch (e: any) {
-    res.status(502).json({ error: e?.message || "subtitle proxy failed" });
+  } catch {
+    res.status(502).json({ error: "subtitle proxy failed" });
   }
 });
 
@@ -18365,188 +18367,10 @@ router.get("/anime/test-embed", async (req, res) => {
 // ════════════════════════════════════════════════════════════════════
 //  Embed Proxy  GET /api/anime/proxy-embed?url=ENCODED_URL
 // ════════════════════════════════════════════════════════════════════
-router.get("/anime/proxy-embed", async (req, res) => {
-  const rawUrl = ((req.query.url as string) || "").trim();
-  if (!rawUrl) { res.status(400).send("url required"); return; }
-  let targetUrl: string;
-  try { targetUrl = decodeURIComponent(rawUrl); } catch { targetUrl = rawUrl; }
-  let parsed: URL;
-  try { parsed = new URL(targetUrl); } catch { res.status(400).send("invalid url"); return; }
-  if (!["http:", "https:"].includes(parsed.protocol)) { res.status(400).send("bad protocol"); return; }
-
-  try {
-    const resp = await fetch(targetUrl, {
-      headers: {
-        "User-Agent": BROWSER_UA,
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
-        "Referer": parsed.origin + "/",
-        "Origin": parsed.origin,
-      },
-      signal: AbortSignal.timeout(12_000),
-      redirect: "follow",
-    } as any);
-
-    let html = await resp.text();
-
-    if (isCloudflareBlock(html)) {
-      const safeUrl = targetUrl.replace(/['"<>]/g, "");
-      res.send(`<html><body style="background:#000;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;flex-direction:column;gap:12px">
-        <div style="font-size:32px">&#x1F6E1;&#xFE0F;</div>
-        <p style="margin:0;font-size:14px;opacity:0.6">محمي بـ Cloudflare</p>
-        <p style="margin:0;font-size:11px;opacity:0.3">${safeUrl}</p>
-        <script>window.parent.postMessage({type:'nova-cf-block',url:${JSON.stringify(targetUrl)}},'*');</script>
-      </body></html>`);
-      return;
-    }
-
-    const AD_SCRIPTS = [
-      "googlesyndication","doubleclick","adsbygoogle","adsystem","popads",
-      "popcash","trafficstars","propellerads","adcash","adbanner","adserver",
-      "exoclick","hilltopads","juicyads","clickadu","adsterra","mgid",
-      "taboola","outbrain","revcontent","fuckingfast","adcdn","popunder",
-    ];
-    html = html.replace(
-      new RegExp(`<script[^>]+src=["'][^"']*(?:${AD_SCRIPTS.join("|")})[^"']*["'][^>]*>.*?<\\/script>`, "gis"),
-      ""
-    );
-    html = html.replace(/<iframe[^>]+src=["'][^"']*(?:doubleclick|googlesyndication|adsbygoogle)[^"']*["'][^>]*>.*?<\/iframe>/gis, "");
-
-    const INJECT = `
-<base href="${parsed.origin}/">
-<style>
-html, body { margin:0 !important; padding:0 !important; overflow:hidden !important; background:#000 !important; width:100vw !important; height:100vh !important; }
-header, footer, nav, aside, .header, .footer, .nav, .navbar,
-.top-bar, .bottom-bar, .site-header, .site-footer,
-.breadcrumb, .pagination, .comments, .related-posts,
-.sidebar, .widget, .ad-zone, .ads-container,
-.cookie-notice, .cookie-bar, .gdpr-notice,
-.social-share, .share-buttons, .download-section,
-.subscription-box, .login-box, .register-box,
-.logo, .site-logo, .branding,
-[id*="header"], [id*="footer"], [id*="sidebar"], [id*="navbar"],
-[id*="nav-"], [id*="-nav"], [id*="menu"], [id*="breadcrumb"],
-[id*="comments"], [id*="related"], [id*="share"], [id*="social"],
-[class*="header"]:not([class*="player"]):not([class*="video"]),
-[class*="footer"]:not([class*="player"]):not([class*="video"]),
-[class*="navbar"]:not([class*="player"]):not([class*="video"]),
-[class*="sidebar"]:not([class*="player"]):not([class*="video"]),
-[class*="breadcrumb"], [class*="related"]:not([class*="player"]),
-[class*="comments"], [class*="social"]:not([class*="player"]),
-[class*="share"]:not([class*="player"]), [class*="download-btn"],
-[class*="cookie"], [class*="gdpr"], [class*="subscribe"],
-[class*="logo"]:not([class*="player"]), [class*="branding"] { display: none !important; }
-[id*="ad_"], [id*="_ad"], [id*="banner"], [id*="popup"],
-[id*="interstitial"], [id*="overlay"],
-[class*="ad-"], [class*="-ad_"], [class*="ads-"], [class*="-ads"],
-[class*="banner-ad"], [class*="popup-ad"], [class*="advert"],
-[class*="advertisement"], [class*="vpn-banner"],
-[class*="click-under"], [class*="popunder"], [class*="clickad"],
-.adsbygoogle, ins.adsbygoogle, [id="aswift_iframe_anchor"] { display: none !important; }
-body > div[style*="position:fixed"]:not([id*="player"]):not([class*="player"]),
-body > div[style*="position: fixed"]:not([id*="player"]):not([class*="player"]) { display: none !important; }
-#player, #vplayer, #video, #videoPlayer, #player-container,
-#jwplayer, #player_container, #video-container,
-.player, .video-player, .player-container, .video-container,
-.jwplayer, .jw-wrapper, .plyr, .plyr__container,
-.mejs-container, .flowplayer, .fp-player,
-[id^="jwplayer"], [id*="player"], [id*="vplayer"],
-[class*="player"]:not([class*="noplayer"]):not([class*="ad-player"]),
-[class*="video-wrap"], [class*="videowrap"],
-[class*="embed-responsive"], [class*="embed_responsive"],
-[class*="video-holder"], [class*="video_holder"] {
-  position: fixed !important; top: 0 !important; left: 0 !important;
-  width: 100vw !important; height: 100vh !important;
-  max-width: none !important; max-height: none !important;
-  margin: 0 !important; padding: 0 !important;
-  border: none !important; border-radius: 0 !important;
-  background: #000 !important; z-index: 1 !important; transform: none !important;
-}
-video { width: 100% !important; height: 100% !important; object-fit: contain !important; background: #000 !important; display: block !important; max-width: none !important; max-height: none !important; }
-.jw-overlays [class*="ad"], .jw-ad, .jw-flag-ads,
-.jw-nextup-container, .jw-logo,
-.plyr__ads, [class*="ima-ad"] { display: none !important; }
-</style>
-<script>
-(function(){
-  window.open = function(){ return { focus:function(){}, closed:false, document:{write:function(){}}, location:{} }; };
-  window.alert = function(){};
-  window.confirm = function(){ return false; };
-  window.prompt = function(){ return null; };
-  try {
-    Object.defineProperty(window, 'top',    { get: function(){ return window.self; }, configurable: true });
-    Object.defineProperty(window, 'parent', { get: function(){ return window.self; }, configurable: true });
-  } catch(e){}
-  document.addEventListener('click', function(e){
-    var t = e.target, tries = 0;
-    while(t && tries++ < 8){
-      if(t.tagName === 'A'){
-        var href = (t.getAttribute('href') || '').trim();
-        if(href && href !== '#' && !href.startsWith('javascript') &&
-          (href.startsWith('http') || href.startsWith('//'))){
-          var myHost = '${parsed.hostname}';
-          if(href.indexOf(myHost) === -1){ e.preventDefault(); e.stopPropagation(); return; }
-        }
-        break;
-      }
-      t = t.parentElement;
-    }
-  }, true);
-  function closePopups(){
-    var adSels = [
-      '[id*="ad_"]','[id*="_ad"]','[id*="banner"]','[class*="ad-banner"]',
-      '[class*="popup"]','[class*="popunder"]','[class*="clickunder"]',
-      '[class*="overlay"]:not([id*="player"]):not([class*="player"])',
-      '[id*="overlay"]:not([id*="player"])',
-      '.adsbygoogle','[id*="interstitial"]','[class*="vpn"]',
-      '[class*="subscribe"]','[class*="age"]','[id*="age"]',
-      '[class*="gdpr"]','[class*="cookie"]',
-    ];
-    adSels.forEach(function(sel){
-      try {
-        document.querySelectorAll(sel).forEach(function(el){
-          var txt = el.textContent || '';
-          if(txt.indexOf('18') !== -1 || txt.indexOf('vpn') !== -1 ||
-             txt.indexOf('VPN') !== -1 || txt.indexOf('ad') !== -1 ||
-             el.getAttribute('class')?.includes('ad') ||
-             (el.style.zIndex && parseInt(el.style.zIndex) > 999 && el.tagName === 'DIV')){
-            el.style.setProperty('display','none','important');
-          }
-        });
-      } catch(e){}
-    });
-  }
-  if(document.readyState === 'loading'){
-    document.addEventListener('DOMContentLoaded', closePopups);
-  } else { closePopups(); }
-  setTimeout(closePopups, 300); setTimeout(closePopups, 800);
-  setTimeout(closePopups, 2000); setInterval(closePopups, 3000);
-  document.addEventListener('DOMContentLoaded', function(){
-    var text = document.body && document.body.innerText || '';
-    if(text.indexOf('Just a moment') !== -1 || text.indexOf('cf_chl_') !== -1){
-      window.parent.postMessage({type:'nova-cf-block'},'*');
-    }
-  });
-})();
-</script>`;
-
-    if (html.includes("<head>")) {
-      html = html.replace("<head>", "<head>" + INJECT);
-    } else if (/<html[^>]*>/i.test(html)) {
-      html = html.replace(/<html([^>]*)>/i, "<html$1><head>" + INJECT + "</head>");
-    } else {
-      html = INJECT + html;
-    }
-
-    html = html.replace(/(src|href|action)=["']\/(?!\/)/g, `$1="${parsed.origin}/`);
-
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.setHeader("X-Frame-Options", "SAMEORIGIN");
-    res.setHeader("Cache-Control", "no-cache");
-    res.send(html);
-  } catch (e: any) {
-    res.status(502).send(`<!-- proxy failed: ${e.message} -->`);
-  }
+router.get("/anime/proxy-embed", async (_req, res) => {
+  // Disabled: arbitrary same-origin HTML proxying creates same-origin script execution and internal network risks.
+  res.status(410).json({ error: "proxy-embed has been disabled for security" });
+  return;
 });
 
 
@@ -19462,7 +19286,12 @@ router.get("/anime/video-proxy", async (req, res) => {
 
 // Lightweight JSON endpoint for the VPS operator. It reports process-level
 // pressure and active proxy work without inspecting or storing media bytes.
-router.get("/anime/hls-proxy/metrics", (_req, res) => {
+router.get("/anime/hls-proxy/metrics", (req, res) => {
+  const relaySecret = req.headers["x-admin-secret"] as string | undefined;
+  if (!isWebAdmin(req) && !isTrustedInternalRequest(req) && !checkAppSecret(relaySecret)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
   sampleMediaCpu();
   const memory = process.memoryUsage();
   res.setHeader("Cache-Control", "no-store");
@@ -22042,18 +21871,36 @@ router.get("/anime/new-episodes", async (req, res) => {
 //  يُستخدم من Replit عبر NOVA_PROXY_BASE=https://animenovaa.duckdns.org
 //  مثال: GET /api/cfproxy/fetch?url=https://...
 // ════════════════════════════════════════════════════════════════════
+const ALLOWED_CFPROXY_ENDPOINTS = new Set(["health", "fetch", "fetch-json", "stream", "chain-fetch"]);
+
 router.get("/cfproxy/:endpoint", async (req: Request, res: Response) => {
-  const endpoint = req.params.endpoint;
+  const secret = (req.headers["x-cf-proxy-secret"] || req.headers["x-relay-secret"]) as string | undefined;
+  if (!isTrustedInternalRequest(req) && !checkAppSecret(secret) && !isWebAdmin(req)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const endpoint = String(req.params.endpoint || "").trim();
+  if (!ALLOWED_CFPROXY_ENDPOINTS.has(endpoint)) {
+    res.status(400).json({ error: "Invalid cfproxy endpoint" });
+    return;
+  }
+  for (const key of ["url", "url1", "url2"]) {
+    const val = typeof req.query[key] === "string" ? String(req.query[key]).trim() : "";
+    if (val && !isSafeExternalUrl(val)) {
+      res.status(400).json({ error: "Invalid external target URL" });
+      return;
+    }
+  }
   const query = new URLSearchParams(req.query as Record<string, string>).toString();
-  const localBase = `http://localhost:${process.env.CF_PROXY_PORT || "8000"}`;
+  const localBase = `http://127.0.0.1:${process.env.CF_PROXY_PORT || "8000"}`;
   try {
     const r = await fetch(`${localBase}/${endpoint}${query ? `?${query}` : ""}`, {
       signal: AbortSignal.timeout(38_000),
     });
     const body = await r.text();
     res.status(r.status).set("Content-Type", "text/plain; charset=utf-8").send(body);
-  } catch (e: any) {
-    res.status(502).json({ error: `cfproxy: ${e.message}` });
+  } catch {
+    res.status(502).json({ error: "cfproxy upstream error" });
   }
 });
 

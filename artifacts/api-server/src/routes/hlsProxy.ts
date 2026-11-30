@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { isSafeExternalUrl } from "../lib/security.js";
 
 const router = Router();
 
@@ -73,12 +74,13 @@ router.get("/proxy/hls", async (req: Request, res: Response) => {
 
   let upstreamUrl: URL;
   try {
+    if (!isSafeExternalUrl(url)) throw new Error("unsafe url");
     upstreamUrl = new URL(url);
-    if (!["http:", "https:"].includes(upstreamUrl.protocol)) throw new Error("unsupported protocol");
   } catch {
     res.status(400).send("invalid url");
     return;
   }
+  const safeReferer = referer && isSafeExternalUrl(referer) ? referer : "";
 
   const key = cacheKey(upstreamUrl.toString(), referer, userAgent);
   const now = Date.now();
@@ -93,15 +95,39 @@ router.get("/proxy/hls", async (req: Request, res: Response) => {
   if (cached) cache.delete(key);
 
   try {
-    const upstream = await fetch(upstreamUrl, {
-      headers: {
-        Referer: referer,
-        "User-Agent": userAgent,
-        Accept: "*/*",
-      },
-      signal: AbortSignal.timeout(10_000),
-      redirect: "follow",
-    });
+    let currentUrl = upstreamUrl.toString();
+    let upstream: globalThis.Response | null = null;
+    for (let hop = 0; hop < 4; hop++) {
+      if (!isSafeExternalUrl(currentUrl)) {
+        res.status(400).send("invalid redirect target");
+        return;
+      }
+      const r = await fetch(currentUrl, {
+        headers: {
+          ...(safeReferer ? { Referer: safeReferer } : {}),
+          "User-Agent": userAgent,
+          Accept: "*/*",
+        },
+        signal: AbortSignal.timeout(10_000),
+        redirect: "manual",
+      });
+      if (r.status >= 300 && r.status < 400) {
+        const loc = r.headers.get("location");
+        if (!loc) {
+          upstream = r;
+          break;
+        }
+        currentUrl = new URL(loc, currentUrl).toString();
+        continue;
+      }
+      upstream = r;
+      break;
+    }
+
+    if (!upstream) {
+      res.status(502).send("Upstream redirect limit exceeded");
+      return;
+    }
 
     const text = await upstream.text();
     if (!upstream.ok || !text.includes("#EXTM3U")) {
@@ -109,15 +135,14 @@ router.get("/proxy/hls", async (req: Request, res: Response) => {
       return;
     }
 
-    const body = absolutePlaylistUris(text, upstream.url || upstreamUrl.toString());
+    const body = absolutePlaylistUris(text, currentUrl);
     cache.set(key, { body, expiresAt: now + CACHE_TTL_MS });
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Content-Type", HLS_CONTENT_TYPE);
     res.setHeader("Cache-Control", "public, max-age=60");
     res.send(body);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    res.status(502).send(`Fetch failed: ${message}`);
+  } catch {
+    res.status(502).send("Upstream fetch failed");
   }
 });
 

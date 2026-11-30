@@ -47,6 +47,8 @@ import {
   validateMobileAppIdentity,
   checkRateLimit,
   assertSecurityConfig,
+  getClientIp,
+  isTrustedInternalRequest,
   MOBILE_CLIENT_ID,
   DEFAULT_MIN_MOBILE_VERSION,
   isOutdatedMobileUserAgent,
@@ -92,6 +94,10 @@ export async function createApp(): Promise<Express> {
     res.setHeader("X-XSS-Protection", "1; mode=block");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://accounts.google.com https://apis.google.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; media-src 'self' blob: data: https:; connect-src 'self' https: wss: blob:; worker-src 'self' blob:; frame-src 'self' https://accounts.google.com https://www.youtube.com https://www.youtube-nocookie.com https:; frame-ancestors 'self'; base-uri 'self'; object-src 'none';",
+    );
     if (process.env.NODE_ENV === "production") {
       res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     }
@@ -132,12 +138,8 @@ export async function createApp(): Promise<Express> {
         }
         if (origin.includes("localhost") || origin.includes("127.0.0.1")) return cb(null, true);
       }
-      // Exact origin used by the mobile OAuth WebView and AI Studio preview.
-      if (
-        origin === "https://nova-player.local" ||
-        origin === "http://nova-player.local" ||
-        origin.endsWith(".run.app")
-      ) {
+      // Exact HTTPS origin used by the mobile WebView players.
+      if (origin === "https://nova-player.local") {
         return cb(null, true);
       }
       cb(new Error(`CORS: ${origin} غير مسموح`));
@@ -168,9 +170,8 @@ export async function createApp(): Promise<Express> {
 
   // ── Global Rate Limit — 300 طلب/دقيقة لكل IP (حماية من DDoS) ─────────────
   app.use(async (req, res, next) => {
-    const ip =
-      (req.headers["x-forwarded-for"] as string)?.split(",")[0].trim() ||
-      req.socket.remoteAddress || "unknown";
+    if (isTrustedInternalRequest(req)) return next();
+    const ip = getClientIp(req);
     if (!checkRateLimit(`global:${ip}`, 300, 60_000)) {
       res.status(429).json({ error: "Too many requests. Please slow down." });
       return;
@@ -328,16 +329,10 @@ export async function createApp(): Promise<Express> {
     const p = req.path; // مثال: /api/anime/fetch-source
     if (!PROTECTED_PATHS.some(pp => p.startsWith(pp))) return next();
 
-    const ip =
-      (req.headers["x-forwarded-for"] as string)?.split(",")[0].trim() ||
-      req.socket.remoteAddress ||
-      "unknown";
+    // السماح للطلبات الداخلية المباشرة من نفس السيرفر فقط (بدون المرور عبر Nginx)
+    if (isTrustedInternalRequest(req)) return next();
 
-    // السماح للطلبات الداخلية (من نفس السيرفر) بدون توكن
-    const isInternal =
-      req.headers["x-internal"] === "1" &&
-      (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1");
-    if (isInternal) return next();
+    const ip = getClientIp(req);
 
     // Rate limit: 120 طلب/دقيقة لكل IP
     if (!checkRateLimit(`src:${ip}`, 120, 60_000)) {

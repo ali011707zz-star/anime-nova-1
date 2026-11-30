@@ -1,4 +1,6 @@
 import { Router, type Request, type Response } from "express";
+import { checkAppSecret, isTrustedInternalRequest } from "../lib/security.js";
+import { isWebAdmin } from "./webAdmin.js";
 import {
   getMediaVaultDb,
   getMediaVaultReport,
@@ -127,20 +129,24 @@ router.get("/titles/:id", (req: Request, res: Response) => {
 });
 
 router.post("/backup", (req: Request, res: Response) => {
+  const provided = req.headers["x-vault-key"] as string | undefined;
+  if (!isWebAdmin(req) && !isTrustedInternalRequest(req) && !checkAppSecret(provided)) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
   try {
-    const reason = String(req.body?.reason || "api_manual");
+    const reason = String(req.body?.reason || "api_manual").slice(0, 64);
     const snap = createVaultSnapshot(reason);
     res.json({ ok: true, snapshot: snap });
-  } catch (err: any) {
-    res.status(500).json({ error: err?.message || "Failed to create vault snapshot" });
+  } catch {
+    res.status(500).json({ error: "Failed to create vault snapshot" });
   }
 });
 
 router.post("/upsert", (req: Request, res: Response) => {
   try {
-    const adminSecret = process.env.APP_SECRET || process.env.SESSION_SECRET || "";
-    const provided = String(req.headers["x-vault-key"] || "");
-    if (!adminSecret || provided !== adminSecret) {
+    const provided = req.headers["x-vault-key"] as string | undefined;
+    if (!isWebAdmin(req) && !isTrustedInternalRequest(req) && !checkAppSecret(provided)) {
       res.status(401).json({ error: "Unauthorized" });
       return;
     }

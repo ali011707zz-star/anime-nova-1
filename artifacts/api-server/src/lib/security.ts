@@ -17,6 +17,25 @@ export const OFFICIAL_ANDROID_CERT_SHA256 =
   "16bc22491be7c87c964fdab6403331c5743a108b7113ac7da77301f5e602b39d";
 export const DEFAULT_MIN_NOVA2_VERSION = "0.1.0";
 
+function isPrivateIpv4(host: string): boolean {
+  const octets = host.split(".").map(Number);
+  if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = octets;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    a >= 224 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 198 && b >= 18 && b <= 19)
+  );
+}
+
 /** Reject proxy targets that point back at this host or an internal network. */
 export function isSafeExternalUrl(raw: string): boolean {
   let parsed: URL;
@@ -26,39 +45,104 @@ export function isSafeExternalUrl(raw: string): boolean {
     return false;
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  if (parsed.username || parsed.password) return false;
 
-  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (
+    !host ||
     host === "localhost" ||
     host.endsWith(".localhost") ||
     host.endsWith(".local") ||
+    host.endsWith(".internal") ||
     host === "0.0.0.0" ||
     host === "::" ||
-    host === "::1"
+    host === "::1" ||
+    host === "metadata.google.internal"
   ) {
     return false;
   }
 
   const ipVersion = isIP(host);
   if (ipVersion === 4) {
-    const octets = host.split(".").map(Number);
-    const [a, b] = octets;
+    if (isPrivateIpv4(host)) return false;
+  }
+  if (ipVersion === 6) {
     if (
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 198 && b >= 18 && b <= 19)
+      host === "::" ||
+      host === "::1" ||
+      host.startsWith("fc") ||
+      host.startsWith("fd") ||
+      host.startsWith("fe8") ||
+      host.startsWith("fe9") ||
+      host.startsWith("fea") ||
+      host.startsWith("feb")
     ) {
       return false;
     }
-  }
-  if (ipVersion === 6 && (host === "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe8") || host.startsWith("fe9") || host.startsWith("fea") || host.startsWith("feb"))) {
-    return false;
+    if (host.startsWith("::ffff:")) {
+      const mapped = host.slice(7);
+      if (isIP(mapped) === 4) {
+        if (isPrivateIpv4(mapped)) return false;
+      } else {
+        const hexParts = mapped.split(":");
+        if (hexParts.length === 2) {
+          const hi = parseInt(hexParts[0], 16);
+          const lo = parseInt(hexParts[1], 16);
+          if (Number.isFinite(hi) && Number.isFinite(lo)) {
+            const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+            if (isPrivateIpv4(v4)) return false;
+          } else {
+            return false;
+          }
+        } else {
+          return false;
+        }
+      }
+    }
   }
   return true;
+}
+
+/** Extract client IP safely using Express trust-proxy resolution (not spoofable XFF first entry). */
+export function getClientIp(req: { ip?: string; socket?: { remoteAddress?: string } }): string {
+  const ip = (req.ip || req.socket?.remoteAddress || "unknown").trim();
+  return ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+}
+
+/**
+ * Only trust x-internal: 1 when the TCP connection came directly from localhost
+ * without passing through Nginx (no X-Forwarded-For header).
+ */
+export function isTrustedInternalRequest(req: {
+  headers: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string };
+}): boolean {
+  if (req.headers["x-internal"] !== "1") return false;
+  if (req.headers["x-forwarded-for"]) return false;
+  const remote = (req.socket?.remoteAddress || "").trim();
+  return remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+}
+
+/** Validate profile avatar custom image (safe raster data URI or external https URL). */
+export function isSafeImageDataUrl(raw: string): boolean {
+  const v = raw.trim();
+  if (!v) return false;
+  if (v.startsWith("data:")) {
+    if (v.length > 750_000) return false;
+    return /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\r\n]+$/i.test(v);
+  }
+  if (v.length > 2048) return false;
+  return v.startsWith("https://") && isSafeExternalUrl(v);
+}
+
+/** Validate optional announcement link (relative path or safe https URL). */
+export function isSafeAnnouncementLink(raw: unknown): boolean {
+  if (raw === undefined || raw === null || raw === "") return true;
+  if (typeof raw !== "string") return false;
+  const v = raw.trim();
+  if (!v) return true;
+  if (v.startsWith("/") && !v.startsWith("//")) return v.length <= 512;
+  return v.startsWith("https://") && v.length <= 1024 && isSafeExternalUrl(v);
 }
 
 // ── مفتاح السر (APP_SECRET env var) ──────────────────────────────────────────

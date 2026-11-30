@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { sbSelect, sbInsert, sbPatch } from "../lib/supabaseClient.js";
+import { checkRateLimit, getClientIp } from "../lib/security.js";
 
 async function generateUniqueUsername(base: string): Promise<string> {
   const clean = base
@@ -32,6 +33,10 @@ export function registerGithubAuthRoutes(app: Express): void {
 
   app.post("/api/auth/github/token", async (req: Request, res: Response) => {
     try {
+      const ip = getClientIp(req);
+      if (!checkRateLimit(`auth-github:${ip}`, 20, 15 * 60_000)) {
+        return res.status(429).json({ error: "محاولات كثيرة، انتظر قليلاً" });
+      }
       const { code, redirectUri } = req.body || {};
       if (!code) return res.status(400).json({ error: "code مطلوب" });
 
@@ -80,10 +85,10 @@ export function registerGithubAuthRoutes(app: Express): void {
       const primaryEmail =
         ghEmails.find(e => e.primary && e.verified)?.email ||
         ghEmails.find(e => e.verified)?.email ||
-        ghUser.email || null;
+        null;
 
       if (!primaryEmail) {
-        return res.status(401).json({ error: "حساب GitHub ليس فيه بريد إلكتروني عام أو مُتحقق منه." });
+        return res.status(401).json({ error: "يجب أن يحتوي حساب GitHub على بريد إلكتروني موثّق." });
       }
 
       const email     = primaryEmail.toLowerCase().trim();
@@ -96,11 +101,17 @@ export function registerGithubAuthRoutes(app: Express): void {
 
       if (existing.length > 0) {
         user = existing[0];
+        const patch: Record<string, any> = {};
         if (avatarUrl && user.profile_image_url !== avatarUrl) {
-          const updated = await sbPatch("users", { id: `eq.${user.id}` }, {
-            profile_image_url: avatarUrl,
-            updated_at:        new Date().toISOString(),
-          });
+          patch.profile_image_url = avatarUrl;
+        }
+        if (!user.email_verified) {
+          patch.email_verified = true;
+          if (user.password_hash) patch.password_hash = null;
+        }
+        if (Object.keys(patch).length > 0) {
+          patch.updated_at = new Date().toISOString();
+          const updated = await sbPatch("users", { id: `eq.${user.id}` }, patch);
           if (updated) user = updated;
         }
       } else {

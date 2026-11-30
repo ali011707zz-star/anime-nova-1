@@ -178,7 +178,7 @@ export default {
     if (reqUrl.pathname === "/aw-search") {
       const awKey = request.headers.get("x-aw-key") || "";
       const expectedKey = env.CF_PROXY_KEY || "";
-      if (expectedKey && awKey !== expectedKey) {
+      if (!expectedKey || awKey !== expectedKey) {
         return new Response("Unauthorized", { status: 401 });
       }
       const ALGOLIA_APP   = "RV1NI0FQC6";
@@ -224,7 +224,7 @@ export default {
     if (reqUrl.pathname === "/rift-proxy") {
       const riftKey = request.headers.get("x-rift-key") || reqUrl.searchParams.get("key") || "";
       const expectedKey = env.CF_PROXY_KEY || "";
-      if (expectedKey && riftKey !== expectedKey) {
+      if (!expectedKey || riftKey !== expectedKey) {
         return new Response("Unauthorized", { status: 401 });
       }
       const apiVersion = reqUrl.searchParams.get("v") || "4";
@@ -305,7 +305,7 @@ export default {
       ref       = reqUrl.searchParams.get("ref") || "";
       const legacyKey   = reqUrl.searchParams.get("key") || "";
       const expectedKey = env.CF_PROXY_KEY || "";
-      if (expectedKey && legacyKey !== expectedKey) {
+      if (!expectedKey || legacyKey !== expectedKey) {
         return new Response("Unauthorized", { status: 401 });
       }
     }
@@ -325,6 +325,18 @@ export default {
 
     if (!["http:", "https:"].includes(target.protocol)) {
       return new Response("protocol not allowed", { status: 400 });
+    }
+    const th = target.hostname.toLowerCase();
+    if (
+      th === "localhost" ||
+      th.endsWith(".localhost") ||
+      th.endsWith(".local") ||
+      th.endsWith(".internal") ||
+      /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(th) ||
+      th === "::1" ||
+      th === "[::1]"
+    ) {
+      return new Response("disallowed host", { status: 400 });
     }
 
     let origin = "";
