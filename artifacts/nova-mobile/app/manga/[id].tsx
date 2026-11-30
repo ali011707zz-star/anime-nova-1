@@ -780,7 +780,7 @@ export default function MangaDetailScreen() {
     if (jumpChapterHandledRef.current === key) return;
     const targetNum = parseFloat(rawJump);
     if (!Number.isFinite(targetNum) || targetNum <= 0) return;
-    const sorted = [...manga.chapters].sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
+    const sorted = [...manga.chapters].sort((a, b) => (Number(a.number ?? 0) || 0) - (Number(b.number ?? 0) || 0));
     const exact = sorted.find((c) => Math.floor(Number(c.number ?? -1)) === Math.floor(targetNum));
     const closest = exact || sorted.find((c) => Number(c.number ?? 0) >= targetNum) || sorted[sorted.length - 1];
     if (closest) {
@@ -2844,7 +2844,7 @@ export default function MangaDetailScreen() {
           title: primaryTitle || "",
           titleAr: arabicTitle || undefined,
           cover: cover || "",
-          score: manga?.score ? Number(manga.score) : null,
+          score: params.score ? Number(params.score) : ((manga as any)?.score ? Number((manga as any).score) : null),
           route: `/manga/${encodeURIComponent(String(decodedId || manga?.id || ""))}`,
         }}
       />

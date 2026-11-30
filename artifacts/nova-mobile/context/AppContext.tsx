@@ -8,7 +8,7 @@ import { setActiveThemeIsWhite } from "@/utils/tv";
 import { resolveDubbedHistoryParams } from "@/utils/carateenEpisodeRef.mjs";
 import { normalizeWatchlistStatus, resolveWatchlistStatus, WatchlistStatus } from "@/utils/watchlistStatus";
 
-export type Theme = "white" | "black";
+export type Theme = "white" | "black" | "amoled";
 
 export type WatchContentKind = "anime" | "dubbed" | "aw-dubbed" | "stardima";
 

@@ -233,7 +233,7 @@ export default function AnimeDetailScreen() {
   const { width, height } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
   const topPad = Platform.OS === "web" ? 0 : insets.top;
-  const { isFavorite, setFavoriteStatus, removeFavorite, getFavoriteStatus } = useApp();
+  const { isFavorite, setFavoriteStatus, removeFavorite, getFavoriteStatus, getItemCustomListIds } = useApp();
   const { rememberFocus } = useTvFocusMemory(`detail:${id || "unknown"}`);
   const rememberDetailFocus = useCallback((key: string) => {
     if (tvMode) rememberFocus(key);
