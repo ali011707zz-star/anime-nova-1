@@ -4,7 +4,7 @@ import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 import { getBaseUrl } from "./baseUrl";
-import { getRuntimeIntegrity } from "./runtimeIntegrity";
+import { getNativeIntegrityHeaders, getRuntimeIntegrity } from "./runtimeIntegrity";
 
 const TOKEN_KEY = "nova_anon_token";
 const TOKEN_EXP_KEY = "nova_anon_token_exp";
@@ -14,7 +14,25 @@ const DOWNLOAD_TOKEN_EXP_KEY = "nova_download_token_exp";
 
 // معرّف ثابت للتطبيق (Client Identifier)
 const CLIENT_ID = "nova-anime-mobile-v1";
-const APP_VERSION = Constants.expoConfig?.version || "1.0.0";
+const APP_VERSION = Constants.expoConfig?.version || "1.0.10";
+
+type OfficialLockListener = (reason?: string) => void;
+const _officialLockListeners = new Set<OfficialLockListener>();
+
+export function onOfficialAppRequired(listener: OfficialLockListener): () => void {
+  _officialLockListeners.add(listener);
+  return () => {
+    _officialLockListeners.delete(listener);
+  };
+}
+
+function notifyOfficialAppRequired(reason?: string): void {
+  for (const fn of _officialLockListeners) {
+    try {
+      fn(reason);
+    } catch {}
+  }
+}
 const APP_PACKAGE =
   Constants.expoConfig?.android?.package ||
   Constants.expoConfig?.ios?.bundleIdentifier ||
@@ -105,9 +123,17 @@ async function doFetchFreshToken(): Promise<string | null> {
           ...(isDirectStreamVersion(APP_VERSION) ? { "X-Nova-Direct-Mode": "1" } : {}),
           "X-Nova-Package": APP_PACKAGE,
           "User-Agent": APP_UA,
+          ...getNativeIntegrityHeaders(),
         },
       });
       clearTimeout(timer);
+      if (res.status === 403) {
+        const body = await res.clone().json().catch(() => ({}));
+        if (body?.officialDownloadRequired || body?.code === "APP_UPDATE_REQUIRED" || body?.code === "APK_TAMPERED") {
+          notifyOfficialAppRequired(body?.code);
+          return null;
+        }
+      }
       if (!res.ok) continue;
       const data = await res.json();
       if (!data.token || !data.exp) continue;
@@ -222,6 +248,7 @@ export async function secureFetch(
           ...(isDirectStreamVersion(APP_VERSION) ? { "X-Nova-Direct-Mode": "1" } : {}),
       "X-Nova-Package": APP_PACKAGE,
       "User-Agent": APP_UA,
+      ...getNativeIntegrityHeaders(),
     };
     if (tok) h["X-App-Token"] = tok;
     if (userToken) h["X-User-Token"] = userToken;
@@ -234,6 +261,10 @@ export async function secureFetch(
   if (res.status === 403) {
     try {
       const body = await res.clone().json();
+      if (body?.officialDownloadRequired || body?.code === "APP_UPDATE_REQUIRED" || body?.code === "APK_TAMPERED") {
+        notifyOfficialAppRequired(body?.code);
+        return res;
+      }
       if (body?.code === "INVALID_TOKEN") {
         await invalidateToken();
         const fresh = await fetchFreshToken();
@@ -262,6 +293,7 @@ export async function secureStreamFetch(
           ...(isDirectStreamVersion(APP_VERSION) ? { "X-Nova-Direct-Mode": "1" } : {}),
     "X-Nova-Package": APP_PACKAGE,
     "User-Agent": APP_UA,
+    ...getNativeIntegrityHeaders(),
   };
   if (token) headers["X-App-Token"] = token;
   const { body: _body, signal: _signal, ...restOpts } = options;

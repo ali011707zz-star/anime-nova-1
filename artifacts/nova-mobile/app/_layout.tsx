@@ -435,9 +435,30 @@ function RootContent({
   if (!RUNTIME_INTEGRITY.trusted) {
     return (
       <View style={styles.blockedScreen}>
-        <Text style={styles.blockedTitle}>تم إيقاف التشغيل</Text>
+        <Text style={styles.blockedTitle}>تم إيقاف النسخة غير الرسمية</Text>
         <Text style={styles.blockedMessage}>
           {runtimeIntegrityMessage(RUNTIME_INTEGRITY.reason)}
+        </Text>
+        <Text
+          onPress={() => {
+            try {
+              const { Linking } = require("react-native");
+              Linking.openURL("https://animenovaa.duckdns.org/app").catch(() => {});
+            } catch {}
+          }}
+          style={{
+            marginTop: 20,
+            backgroundColor: "#06B6D4",
+            color: "#09090B",
+            fontWeight: "800",
+            fontSize: 15,
+            paddingHorizontal: 22,
+            paddingVertical: 12,
+            borderRadius: 12,
+            overflow: "hidden",
+          }}
+        >
+          تحميل النسخة الرسمية (animenovaa.duckdns.org/app)
         </Text>
       </View>
     );

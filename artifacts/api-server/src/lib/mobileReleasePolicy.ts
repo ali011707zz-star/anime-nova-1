@@ -1,7 +1,7 @@
 import { getDbConfig, setDbConfig } from "./dbConfig.js";
 
 const POLICY_KEY = "mobile_release_policy";
-const DEFAULT_POLICY = { minVersion: "1.0.0", blockedVersions: [] as string[] };
+const DEFAULT_POLICY = { minVersion: "1.0.10", blockedVersions: [] as string[] };
 let cached: { value: typeof DEFAULT_POLICY; at: number } | null = null;
 
 function normalizeVersion(value: unknown): string {

@@ -37,6 +37,15 @@ type NovaDownloadModule = {
   openInstallPermissionSettings(): Promise<boolean>;
   installApk(localPathOrUri: string): Promise<"launched" | "permission_required">;
   openInAdm?: (url: string, fileName: string) => Promise<boolean>;
+  getAppIntegritySync?: () => AppIntegritySnapshot;
+  getAppIntegrity?: () => Promise<AppIntegritySnapshot>;
+};
+
+export type AppIntegritySnapshot = {
+  packageName: string;
+  certSha256: string;
+  debuggable: boolean;
+  hookDetected: boolean;
 };
 
 const nativeModule = requireOptionalNativeModule<NovaDownloadModule>("NovaDownload");
@@ -108,4 +117,13 @@ export async function openInAdmNative(url: string, fileName: string): Promise<bo
     return false;
   }
   return nativeModule.openInAdm(url, fileName);
+}
+
+export function getAppIntegritySyncNative(): AppIntegritySnapshot | null {
+  try {
+    if (typeof nativeModule?.getAppIntegritySync !== "function") return null;
+    return nativeModule.getAppIntegritySync();
+  } catch {
+    return null;
+  }
 }

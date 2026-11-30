@@ -11,7 +11,10 @@ export const MOBILE_CLIENT_ID = "nova-anime-mobile-v1";
 export const MOBILE_PACKAGE_NAME = "com.nova.anime";
 export const NOVA2_CLIENT_ID = "nova2-android";
 export const NOVA2_PACKAGE_NAME = "com.nova.anime.nova2";
-export const DEFAULT_MIN_MOBILE_VERSION = "1.0.0";
+export const DEFAULT_MIN_MOBILE_VERSION = "1.0.10";
+export const MIN_CERT_ENFORCED_VERSION = "1.0.11";
+export const OFFICIAL_ANDROID_CERT_SHA256 =
+  "16bc22491be7c87c964fdab6403331c5743a108b7113ac7da77301f5e602b39d";
 export const DEFAULT_MIN_NOVA2_VERSION = "0.1.0";
 
 /** Reject proxy targets that point back at this host or an internal network. */
@@ -112,9 +115,32 @@ function versionAtLeast(current: string, minimum: string): boolean {
 
 export type MobileAppCheck =
   | { ok: true }
-  | { ok: false; code: "INVALID_CLIENT" | "INVALID_PACKAGE" | "APP_UPDATE_REQUIRED" };
+  | { ok: false; code: "INVALID_CLIENT" | "INVALID_PACKAGE" | "APP_UPDATE_REQUIRED" | "APK_TAMPERED" };
 
-/** Validate the non-secret release identity sent by the official mobile client. */
+function normalizeCertFingerprint(raw: string): string {
+  return String(raw || "").trim().toLowerCase().replace(/[^a-f0-9]/g, "");
+}
+
+function getAllowedCertFingerprints(): Set<string> {
+  const extra = String(process.env.OFFICIAL_ANDROID_CERT_SHA256 || "")
+    .split(",")
+    .map(normalizeCertFingerprint)
+    .filter((v) => v.length === 64);
+  return new Set([OFFICIAL_ANDROID_CERT_SHA256, ...extra]);
+}
+
+/** Detect outdated mobile User-Agent headers even when X-Nova-Client is omitted (e.g. Image/Player fetches). */
+export function isOutdatedMobileUserAgent(
+  userAgent: string | string[] | undefined,
+  minimum = process.env.NOVA_MIN_MOBILE_VERSION?.trim() || DEFAULT_MIN_MOBILE_VERSION,
+): boolean {
+  const ua = Array.isArray(userAgent) ? userAgent[0] ?? "" : userAgent ?? "";
+  const match = String(ua).match(/NovaAnime\/([0-9]+(?:\.[0-9]+)*)/i);
+  if (!match) return false;
+  return !versionAtLeast(match[1], minimum);
+}
+
+/** Validate the release identity & APK signing integrity sent by the official mobile client. */
 export function validateMobileAppIdentity(
   headers: Record<string, string | string[] | undefined>,
 ): MobileAppCheck {
@@ -124,6 +150,14 @@ export function validateMobileAppIdentity(
   };
   const clientId = header("x-nova-client");
   const packageName = header("x-nova-package");
+  const version = header("x-nova-version");
+  const tamperFlag = header("x-nova-tamper").trim();
+  const certHeader = normalizeCertFingerprint(header("x-nova-cert"));
+
+  if (tamperFlag === "1" || tamperFlag === "true") {
+    return { ok: false, code: "APK_TAMPERED" };
+  }
+
   const isLegacyMobile =
     clientId === MOBILE_CLIENT_ID && packageName === MOBILE_PACKAGE_NAME;
   const isNova2 =
@@ -137,8 +171,21 @@ export function validateMobileAppIdentity(
   const minimum = isNova2
     ? process.env.NOVA2_MIN_VERSION?.trim() || DEFAULT_MIN_NOVA2_VERSION
     : process.env.NOVA_MIN_MOBILE_VERSION?.trim() || DEFAULT_MIN_MOBILE_VERSION;
-  if (!versionAtLeast(header("x-nova-version"), minimum)) {
+  if (!versionAtLeast(version, minimum)) {
     return { ok: false, code: "APP_UPDATE_REQUIRED" };
+  }
+
+  if (isLegacyMobile) {
+    const allowedCerts = getAllowedCertFingerprints();
+    if (certHeader && !allowedCerts.has(certHeader)) {
+      return { ok: false, code: "APK_TAMPERED" };
+    }
+    const mustVerifyCert =
+      process.env.NOVA_REQUIRE_CERT === "1" ||
+      versionAtLeast(version, MIN_CERT_ENFORCED_VERSION);
+    if (mustVerifyCert && (!certHeader || !allowedCerts.has(certHeader))) {
+      return { ok: false, code: "APK_TAMPERED" };
+    }
   }
   return { ok: true };
 }

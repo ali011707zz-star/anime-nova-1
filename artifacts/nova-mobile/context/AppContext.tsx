@@ -1,8 +1,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, StyleSheet, Text, View } from "react-native";
+import { AppState, BackHandler, Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import Constants from "expo-constants";
 import { DEFAULT_CONFIG, fetchRemoteConfig, getBaseUrl, RemoteConfig } from "@/utils/api";
-import { getAuthToken, secureFetch, setUserAuthToken } from "@/utils/secureApi";
+import { getAuthToken, onOfficialAppRequired, secureFetch, setUserAuthToken } from "@/utils/secureApi";
 import { setActiveThemeIsWhite } from "@/utils/tv";
 import { resolveDubbedHistoryParams } from "@/utils/carateenEpisodeRef.mjs";
 import { normalizeWatchlistStatus, resolveWatchlistStatus, WatchlistStatus } from "@/utils/watchlistStatus";
@@ -521,6 +522,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [historyHydrated, setHistoryHydrated] = useState(false);
   const [favoritesHydrated, setFavoritesHydrated] = useState(false);
   const [officialAppRequired, setOfficialAppRequired] = useState(false);
+  const [officialLockCode, setOfficialLockCode] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    return onOfficialAppRequired((code) => {
+      setOfficialLockCode(code);
+      setOfficialAppRequired(true);
+    });
+  }, []);
   const [currentUser, setCurrentUser] = useState<MobileUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const currentUserRef = useRef<MobileUser | null>(null);
@@ -1286,13 +1295,65 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     watchHistory,
   ]);
 
+  const installedVer = String(Constants.expoConfig?.version || "1.0.10").trim();
+  const remoteLatestVer = String(remoteConfig.latestVersion || remoteConfig.version || installedVer).trim();
+  const isHardVersionOutdated = (() => {
+    const a = installedVer.replace(/[^0-9.]/g, "").split(".").map((n) => parseInt(n, 10) || 0);
+    const b = remoteLatestVer.replace(/[^0-9.]/g, "").split(".").map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(a.length, b.length, 3); i++) {
+      const av = a[i] || 0;
+      const bv = b[i] || 0;
+      if (av !== bv) return av < bv;
+    }
+    return false;
+  })();
+  const isHardMandatoryUpdate = Boolean(isHardVersionOutdated && remoteConfig.forceUpdate === true);
+  const isAppLocked = officialAppRequired || isHardMandatoryUpdate || Boolean(remoteConfig.maintenanceMode);
+
+  useEffect(() => {
+    if (!isAppLocked) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => true);
+    return () => sub.remove();
+  }, [isAppLocked]);
+
+  const officialApkDownloadUrl =
+    remoteConfig.apkUrl || "https://animenovaa.duckdns.org/nova.apk?v=1.0.10";
+
   return (
     <AppContext.Provider value={contextValue}>
-      {officialAppRequired ? (
+      {officialAppRequired || isHardMandatoryUpdate ? (
         <View style={blockedStyles.container}>
-          <Text style={blockedStyles.title}>النسخة الرسمية مطلوبة</Text>
+          <Text style={blockedStyles.badge}>ANIME NOVA OFFICIAL</Text>
+          <Text style={blockedStyles.title}>
+            {officialLockCode === "APK_TAMPERED"
+              ? "تم إيقاف النسخة المعدّلة"
+              : "تحديث إجباري — تم إيقاف هذه النسخة"}
+          </Text>
           <Text style={blockedStyles.message}>
-            هذه النسخة غير رسمية أو معدلة. حمّل التطبيق الرسمي من موقع Anime NOVA.
+            {officialLockCode === "APK_TAMPERED"
+              ? "هذه النسخة غير رسمية أو تم التعديل عليها خارج المصدر الرسمي. لحماية جهازك، احذفها وحمّل النسخة الرسمية الآمنة والمجانية بدون إعلانات من موقعنا الرسمي."
+              : `هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً. حمّل أحدث إصدار رسمي (v${remoteLatestVer}) من موقع انمي نوفا الرسمي للمتابعة.`}
+          </Text>
+          <Pressable
+            onPress={() => Linking.openURL("https://animenovaa.duckdns.org/app").catch(() => {})}
+            style={blockedStyles.primaryBtn}
+          >
+            <Text style={blockedStyles.primaryBtnText}>فتح صفحة التحميل الرسمية</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => Linking.openURL(officialApkDownloadUrl).catch(() => {})}
+            style={blockedStyles.secondaryBtn}
+          >
+            <Text style={blockedStyles.secondaryBtnText}>تحميل التحديث مباشرة (APK)</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => Linking.openURL("https://t.me/Anime_NOVA_0").catch(() => {})}
+            style={blockedStyles.telegramBtn}
+          >
+            <Text style={blockedStyles.telegramBtnText}>قناة تيليجرام الرسمية (@Anime_NOVA_0)</Text>
+          </Pressable>
+          <Text style={blockedStyles.tvNote}>
+            لشاشات التلفاز Android TV — كود Downloader: {remoteConfig.tvDownloaderCode || "2576388"}
           </Text>
         </View>
       ) : remoteConfig.maintenanceMode ? (
@@ -1301,6 +1362,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           <Text style={blockedStyles.message}>
             {remoteConfig.maintenanceMessage || "سنعود قريبًا. يرجى المحاولة لاحقًا."}
           </Text>
+          <Pressable
+            onPress={() => Linking.openURL("https://animenovaa.duckdns.org/app").catch(() => {})}
+            style={blockedStyles.primaryBtn}
+          >
+            <Text style={blockedStyles.primaryBtnText}>الموقع الرسمي (animenovaa.duckdns.org/app)</Text>
+          </Pressable>
         </View>
       ) : children}
     </AppContext.Provider>
@@ -1319,7 +1386,14 @@ const blockedStyles = StyleSheet.create({
     backgroundColor: "#09090B",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 28,
+    paddingHorizontal: 24,
+  },
+  badge: {
+    color: "#22D3EE",
+    fontSize: 12,
+    fontWeight: "800",
+    letterSpacing: 1.4,
+    marginBottom: 10,
   },
   title: {
     color: "#F4F4F5",
@@ -1332,6 +1406,58 @@ const blockedStyles = StyleSheet.create({
     color: "#A1A1AA",
     fontSize: 15,
     lineHeight: 24,
+    textAlign: "center",
+    marginBottom: 24,
+  },
+  primaryBtn: {
+    width: "100%",
+    maxWidth: 340,
+    backgroundColor: "#06B6D4",
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    borderRadius: 14,
+    alignItems: "center",
+    marginBottom: 10,
+  },
+  primaryBtnText: {
+    color: "#09090B",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  secondaryBtn: {
+    width: "100%",
+    maxWidth: 340,
+    backgroundColor: "#18181B",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    paddingVertical: 13,
+    paddingHorizontal: 20,
+    borderRadius: 14,
+    alignItems: "center",
+    marginBottom: 10,
+  },
+  secondaryBtnText: {
+    color: "#F4F4F5",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  telegramBtn: {
+    width: "100%",
+    maxWidth: 340,
+    paddingVertical: 11,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    alignItems: "center",
+    marginBottom: 14,
+  },
+  telegramBtnText: {
+    color: "#38BDF8",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  tvNote: {
+    color: "#71717A",
+    fontSize: 12,
     textAlign: "center",
   },
 });

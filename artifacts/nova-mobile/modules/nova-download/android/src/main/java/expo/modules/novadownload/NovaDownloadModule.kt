@@ -5,7 +5,10 @@ import android.content.Context
 import android.database.Cursor
 import android.content.Intent
 import android.net.Uri
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Build
+import java.security.MessageDigest
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
@@ -212,6 +215,75 @@ class NovaDownloadModule : Module() {
       }
       false
     }
+
+    Function("getAppIntegritySync") {
+      collectAppIntegrity()
+    }
+
+    AsyncFunction("getAppIntegrity") {
+      collectAppIntegrity()
+    }
+  }
+
+  private fun collectAppIntegrity(): Map<String, Any> {
+    val ctx = runCatching { appContext() }.getOrNull()
+      ?: return mapOf(
+        "packageName" to "",
+        "certSha256" to "",
+        "debuggable" to false,
+        "hookDetected" to false,
+      )
+    val pkgName = runCatching { ctx.packageName }.getOrDefault("")
+    val debuggable = runCatching {
+      (ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }.getOrDefault(false)
+    val certSha256 = readSigningCertSha256(ctx, pkgName)
+    val hookDetected = detectTamperOrHookFrameworks()
+    return mapOf(
+      "packageName" to pkgName,
+      "certSha256" to certSha256,
+      "debuggable" to debuggable,
+      "hookDetected" to hookDetected,
+    )
+  }
+
+  @Suppress("DEPRECATION")
+  private fun readSigningCertSha256(ctx: Context, pkgName: String): String {
+    return runCatching {
+      val pm = ctx.packageManager
+      val sigBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
+        val signingInfo = info.signingInfo
+        val signers = if (signingInfo != null && signingInfo.hasMultipleSigners()) {
+          signingInfo.apkContentsSigners
+        } else {
+          signingInfo?.signingCertificateHistory
+        }
+        signers?.firstOrNull()?.toByteArray()
+      } else {
+        val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES)
+        info.signatures?.firstOrNull()?.toByteArray()
+      }
+      if (sigBytes == null || sigBytes.isEmpty()) return@runCatching ""
+      val digest = MessageDigest.getInstance("SHA-256").digest(sigBytes)
+      digest.joinToString("") { "%02x".format(it) }
+    }.getOrDefault("")
+  }
+
+  private fun detectTamperOrHookFrameworks(): Boolean {
+    val suspiciousClasses = listOf(
+      "bin.mt.signature.KillerApplication",
+      "bin.mt.apksignaturekillerplus.HookApplication",
+      "cc.binmt.signature.PmsHookApplication",
+      "np.manager.SignatureKiller",
+      "de.robv.android.xposed.XposedBridge",
+      "org.lsposed.lspd.core.Main",
+    )
+    for (cls in suspiciousClasses) {
+      val found = runCatching { Class.forName(cls, false, javaClass.classLoader); true }.getOrDefault(false)
+      if (found) return true
+    }
+    return false
   }
 
   private fun parseObject(raw: String): Map<String, String> {

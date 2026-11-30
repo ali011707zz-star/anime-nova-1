@@ -2490,7 +2490,7 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
               "x-app-token": tok,
               "x-nova-client": "nova-anime-mobile-v1",
               "x-nova-package": "com.nova.anime",
-              "x-nova-version": "1.0.0",
+              "x-nova-version": "1.0.10",
             },
             signal: AbortSignal.timeout(5500),
           });

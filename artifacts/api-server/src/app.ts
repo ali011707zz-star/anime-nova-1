@@ -48,6 +48,8 @@ import {
   checkRateLimit,
   assertSecurityConfig,
   MOBILE_CLIENT_ID,
+  DEFAULT_MIN_MOBILE_VERSION,
+  isOutdatedMobileUserAgent,
   getDeviceUserTokenInfo,
   validateDownloadToken,
 } from "./lib/security.js";
@@ -211,30 +213,71 @@ export async function createApp(): Promise<Express> {
   app.use(async (req, res, next) => {
     const clientHeader = req.headers["x-nova-client"];
     const isMediaProxyRequest = MEDIA_PROXY_PATH.test(req.path);
+    const outdatedUa = isOutdatedMobileUserAgent(req.headers["user-agent"]);
     const isMobileClient =
       clientHeader === MOBILE_CLIENT_ID ||
       (Array.isArray(clientHeader) && clientHeader.includes(MOBILE_CLIENT_ID)) ||
-      clientHeader !== undefined;
+      clientHeader !== undefined ||
+      outdatedUa;
     if (!isMobileClient) return next();
 
-    const identity = validateMobileAppIdentity(req.headers);
-    /* Older installed builds sent only X-Nova-Client on background media
-       downloads. Keep those downloads working while still requiring the
-       exact client id and the short-lived app token below. New builds send
-       package/version as well; non-media API routes remain strict. */
-    const legacyMediaIdentity =
-      isMediaProxyRequest &&
-      clientHeader === MOBILE_CLIENT_ID &&
-      (!identity.ok &&
-        (identity.code === "INVALID_PACKAGE" || identity.code === "APP_UPDATE_REQUIRED"));
-    if (!identity.ok && !legacyMediaIdentity) {
+    const identity =
+      clientHeader !== undefined
+        ? validateMobileAppIdentity(req.headers)
+        : ({ ok: false, code: "APP_UPDATE_REQUIRED" } as const);
+
+    // Hard kill-switch: outdated (<1.0.10) or tampered/re-signed APKs are strictly blocked
+    // on EVERY route (catalog, images, posters, manga, dubbed, video/HLS proxies, servers).
+    // For outdated builds hitting GET /api/config only, return a hard lockdown config payload
+    // (maintenanceMode=true, forceUpdate=true, all sources disabled) so old builds show the
+    // mandatory update screen pointing to animenovaa.duckdns.org/app instead of loading anything.
+    if (!identity.ok) {
+      const isConfigCheck = req.method === "GET" && req.path === "/api/config";
+      if (isConfigCheck && identity.code === "APP_UPDATE_REQUIRED") {
+        res.status(200).json({
+          version: "1.0.10",
+          latestVersion: "1.0.10",
+          latestVersionCode: 11,
+          minVersion: DEFAULT_MIN_MOBILE_VERSION,
+          apkUrl: "https://animenovaa.duckdns.org/nova.apk?v=1.0.10",
+          tvDownloaderCode: "2576388",
+          forceUpdate: true,
+          officialDownloadRequired: true,
+          maintenanceMode: true,
+          maintenanceMessage:
+            "⚠️ هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً.\nيرجى تحميل النسخة الرسمية (v1.0.10) من الموقع الرسمي:\nanimenovaa.duckdns.org/app\nأو للتلفاز عبر كود Downloader: 2576388",
+          updateTitle: "تحديث إجباري — تم إيقاف هذه النسخة نهائياً",
+          updateMessage:
+            "هذه النسخة قديمة أو غير رسمية ولا تعمل بعد الآن. حمّل النسخة الرسمية (v1.0.10) من موقع انمي نوفا الرسمي.",
+          updateChangelog: [
+            "تم إيقاف النسخ القديمة والمعدّلة نهائياً لحماية المستخدمين",
+            "حمّل النسخة الرسمية الآمنة والمجانية بدون إعلانات من animenovaa.duckdns.org/app",
+          ],
+          sources: {},
+          features: {
+            comments: false,
+            watchHistory: false,
+            subscriptions: false,
+            downloads: false,
+            animationSection: false,
+          },
+          announcements: [],
+        });
+        return;
+      }
       if (isMediaProxyRequest) {
         console.warn(`[mobile-gate] rejected media path=${req.path} code=${identity.code}`);
       }
       res.status(403).json({
-        error: "هذه النسخة غير رسمية أو تحتاج إلى تحديث. حمّل النسخة الرسمية من الموقع.",
+        error:
+          identity.code === "APK_TAMPERED"
+            ? "تم اكتشاف تعديل غير مصرح به على التطبيق. حمّل النسخة الرسمية من animenovaa.duckdns.org/app"
+            : "هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً. حمّل النسخة الرسمية من animenovaa.duckdns.org/app",
         code: identity.code,
         officialDownloadRequired: true,
+        minVersion: DEFAULT_MIN_MOBILE_VERSION,
+        apkUrl: "https://animenovaa.duckdns.org/nova.apk?v=1.0.10",
+        officialUrl: "https://animenovaa.duckdns.org/app",
       });
       return;
     }
