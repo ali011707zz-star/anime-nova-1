@@ -2833,6 +2833,7 @@ export default function MangaDetailScreen() {
         isSaved={isFav}
         onSelect={handleSelectWatchStatus}
         onRemove={isFav ? () => void removeFavorite(favNumericId) : undefined}
+        onOpenCustomLists={() => setShowCustomLists(true)}
         onClose={() => setShowWatchlist(false)}
       />
       <CustomListPickerModal

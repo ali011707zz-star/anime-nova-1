@@ -20,7 +20,7 @@ import { getYoutubeEmbedUrl, getYoutubeReferer } from "@/utils/youtube";
 import { YoutubeTrailerModal } from "@/components/YoutubeTrailerModal";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
 import { CustomListPickerModal } from "@/components/CustomListPickerModal";
-import { AnimeSmartPanels } from "@/components/AnimeSmartPanels";
+import { AnimeQuickSmartBars, AnimeWatchOrderTab, useAnimeWatchOrder } from "@/components/AnimeSmartPanels";
 import { EpisodeAlertBell } from "@/components/EpisodeAlertBell";
 import { getWatchlistStatusMeta, WatchlistStatus } from "@/utils/watchlistStatus";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
@@ -234,6 +234,7 @@ export default function AnimeDetailScreen() {
   const { tv: tvMode } = useTvMetrics();
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   const { isFavorite, setFavoriteStatus, removeFavorite, getFavoriteStatus, getItemCustomListIds } = useApp();
+  const watchOrderData = useAnimeWatchOrder(Number(id) || null, Boolean(id));
   const { rememberFocus } = useTvFocusMemory(`detail:${id || "unknown"}`);
   const rememberDetailFocus = useCallback((key: string) => {
     if (tvMode) rememberFocus(key);
@@ -242,7 +243,7 @@ export default function AnimeDetailScreen() {
   const [anime, setAnime] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [showFull, setShowFull] = useState(false);
-  const [tab, setTab] = useState<"chars" | "related" | "similar">("chars");
+  const [tab, setTab] = useState<"chars" | "order" | "related" | "similar">("chars");
   const [showTrailer, setShowTrailer] = useState(false);
 
   useEffect(() => {
@@ -686,6 +687,26 @@ export default function AnimeDetailScreen() {
               posterUrl={anime.coverImage?.extraLarge || anime.coverImage?.large || null}
             />
           ) : null}
+          {!tvMode && anime.id ? (
+            <Pressable
+              onPress={() => setShowCustomLists(true)}
+              accessibilityRole="button"
+              accessibilityLabel="حفظ في مجلداتي"
+              style={[
+                d.topBarBack,
+                getItemCustomListIds(String(anime.id), "anime").length > 0 && {
+                  backgroundColor: colors.accentSurface,
+                  borderColor: colors.accentBorder,
+                },
+              ]}
+            >
+              <Ionicons
+                name={getItemCustomListIds(String(anime.id), "anime").length > 0 ? "folder" : "folder-outline"}
+                size={18}
+                color={getItemCustomListIds(String(anime.id), "anime").length > 0 ? colors.accent : colors.textPrimary}
+              />
+            </Pressable>
+          ) : null}
         </View>
       </View>
       <ScrollView focusable={false} showsVerticalScrollIndicator={false} contentContainerStyle={[{ paddingBottom: 100 }, tvMode && d.tvContent]}>
@@ -847,7 +868,6 @@ export default function AnimeDetailScreen() {
           {[
             { icon: "chatbubble-outline", activeIcon: "chatbubble", label: "التعليقات", active: false,        activeColor: "#38BDF8", onPress: () => router.push(`/comments?animeId=${anime?.id}&title=${encodeURIComponent(anime?.title?.romaji || "")}` as any) },
             { icon: watchStatusMeta ? watchStatusMeta.icon : "bookmark-outline", activeIcon: watchStatusMeta ? watchStatusMeta.activeIcon : "bookmark", label: watchStatusMeta ? watchStatusMeta.shortLabel : "قائمتي", active: isFav, activeColor: watchStatusMeta ? watchStatusMeta.color : "#8B5CF6", onPress: () => setShowWatchlist(true) },
-            { icon: "folder-outline",     activeIcon: "folder",     label: "مجلداتي",   active: Boolean(anime && getItemCustomListIds(String(anime.id), "anime").length > 0), activeColor: "#A78BFA", onPress: () => setShowCustomLists(true) },
             { icon: "star-outline",       activeIcon: "star",       label: "تقييمي",    active: myRating > 0, activeColor: "#FBBF24", onPress: () => setShowRating(true) },
           ].map(({ icon, activeIcon, label, active, activeColor, onPress }) => (
              <Pressable key={label} onPress={onPress} focusable={tvMode}
@@ -898,7 +918,7 @@ export default function AnimeDetailScreen() {
           </Pressable>
         )}
 
-        <AnimeSmartPanels animeId={anime.id} hasRelations={related.length > 0} />
+        <AnimeQuickSmartBars animeId={anime.id} />
 
         {/* ── Synopsis ── */}
         {desc ? (
@@ -1001,10 +1021,11 @@ export default function AnimeDetailScreen() {
           {/* Tab nav */}
           <View style={[d.tabNav, tvMode && d.tvTabNav]}>
             {([
-              { key: "chars", label: "الشخصيات" },
-              { key: "related", label: "ذات صلة" },
-              { key: "similar", label: "مشابهة" },
-            ] as const).map(t => (
+              { key: "chars" as const, label: "الشخصيات" },
+              ...(watchOrderData ? [{ key: "order" as const, label: "الترتيب" }] : []),
+              { key: "related" as const, label: "ذات صلة" },
+              { key: "similar" as const, label: "مشابهة" },
+            ]).map(t => (
                <Pressable key={t.key} onPress={() => setTab(t.key)} focusable={tvMode} nativeFocusOnly
                  onFocus={() => rememberDetailFocus(`tab:${t.key}`)}
                 style={({ focused }) => [
@@ -1017,6 +1038,11 @@ export default function AnimeDetailScreen() {
               </Pressable>
             ))}
           </View>
+
+          {/* Watch & Read Order Tab */}
+          {tab === "order" && watchOrderData && (
+            <AnimeWatchOrderTab data={watchOrderData} />
+          )}
 
           {/* Characters */}
           {tab === "chars" && (
@@ -1224,6 +1250,8 @@ export default function AnimeDetailScreen() {
         isSaved={isFav}
         onSelect={(status) => void handleSelectWatchStatus(status)}
         onRemove={isFav ? () => void handleRemoveWatchlist() : undefined}
+        onOpenCustomLists={() => setShowCustomLists(true)}
+        customListsCount={anime ? getItemCustomListIds(String(anime.id), "anime").length : 0}
         onClose={() => setShowWatchlist(false)}
       />
       <CustomListPickerModal
@@ -1314,8 +1342,8 @@ function createDetailStyles(colors: ThemePalette) {
   warnText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.destructive, padding: 14, lineHeight: 18, textAlign: "right" },
   warnBtn: { borderTopWidth: 1, borderTopColor: colors.destructiveBorder, paddingVertical: 10, alignItems: "center", backgroundColor: colors.destructiveSurface },
   warnBtnText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.destructive },
-  actionGrid: { flexDirection: ROW_RTL, flexWrap: "wrap", gap: 10, paddingHorizontal: 16, marginTop: 12 },
-  actionBtn: { flex: 1, minWidth: "45%", flexDirection: ROW_RTL, alignItems: "center", justifyContent: "center", gap: 7, minHeight: 46, paddingVertical: 11, borderRadius: 14, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
+  actionGrid: { flexDirection: ROW_RTL, gap: 10, paddingHorizontal: 16, marginTop: 12 },
+  actionBtn: { flex: 1, flexDirection: ROW_RTL, alignItems: "center", justifyContent: "center", gap: 7, minHeight: 46, paddingVertical: 11, borderRadius: 14, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
   actionBtnLabel: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
   actionBtnSub: { fontSize: 9, fontFamily: "Cairo_700Bold", opacity: 0.7 },
   malBox: { borderRadius: 18, overflow: "hidden", borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, marginTop: 14 },

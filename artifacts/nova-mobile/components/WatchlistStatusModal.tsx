@@ -15,6 +15,8 @@ export interface WatchlistStatusModalProps {
   onSelect: (status: WatchlistStatus) => void;
   onRemove?: () => void;
   onClose: () => void;
+  onOpenCustomLists?: () => void;
+  customListsCount?: number;
 }
 
 export function WatchlistStatusModal({
@@ -26,6 +28,8 @@ export function WatchlistStatusModal({
   onSelect,
   onRemove,
   onClose,
+  onOpenCustomLists,
+  customListsCount = 0,
 }: WatchlistStatusModalProps) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -193,7 +197,44 @@ export function WatchlistStatusModal({
         })}
       </View>
 
-      {/* Remove button (only when already saved) */}
+      {/* Optional Custom Lists shortcut */}
+      {onOpenCustomLists ? (
+        <>
+          <View style={[s.divider, { backgroundColor: colors.border, marginTop: 10 }]} />
+          <Pressable
+            onPress={() => {
+              onClose();
+              setTimeout(() => onOpenCustomLists(), 120);
+            }}
+            focusable={tvMode}
+            style={({ focused }) => [
+              {
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+                paddingVertical: 12,
+                paddingHorizontal: 14,
+                borderRadius: 14,
+                marginTop: 8,
+                backgroundColor: colors.accentSurface,
+                borderWidth: 1,
+                borderColor: colors.accentBorder,
+              },
+              tvMode && tvFocusStyle(focused),
+            ]}
+          >
+            <Ionicons name="chevron-back" size={16} color={colors.accent} />
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Text style={{ fontFamily: "Cairo_700Bold", fontSize: 13.5, color: colors.accent }}>
+                {customListsCount > 0 ? `مجلداتي المخصصة (${customListsCount})` : "إضافة إلى مجلداتي المخصصة"}
+              </Text>
+              <Ionicons name="folder-outline" size={18} color={colors.accent} />
+            </View>
+          </Pressable>
+        </>
+      ) : null}
+
+            {/* Remove button (only when already saved) */}
       {hasRemove ? (
         <>
           <View style={[s.divider, { backgroundColor: colors.border, marginTop: 10 }]} />

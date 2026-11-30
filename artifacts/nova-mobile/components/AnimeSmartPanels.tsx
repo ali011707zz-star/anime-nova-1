@@ -1,102 +1,133 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  I18nManager,
+  Image,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
-import { useApp } from "@/context/AppContext";
-import { getBaseUrl } from "@/utils/api";
+import { getBaseUrl } from "@/utils/baseUrl";
 import { secureFetch } from "@/utils/secureApi";
+import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 
-interface WatchOrderStep {
-  order: number;
+const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
+
+export type WatchOrderEntry = {
+  step?: number;
   id: number;
   title: string;
   romaji?: string;
-  cover: string;
-  formatAr: string;
-  year: number | null;
-  episodes: number | null;
-  score: number | null;
-  isCurrent: boolean;
+  format?: string;
+  formatAr?: string;
+  year?: number | null;
+  episodes?: number | null;
+  chapters?: number | null;
+  score?: number | null;
+  cover?: string;
   note?: string;
-}
+  isCurrent?: boolean;
+};
 
-interface WatchOrderData {
-  currentId: number;
+export type WatchOrderResponse = {
   curated: boolean;
-  franchiseTitle: string;
-  steps: WatchOrderStep[];
-  extras: { id: number; title: string; cover: string; formatAr: string; year: number | null; relationAr: string }[];
-  readOrder: { anilistId: number; title: string; cover: string; formatAr: string; chapters: number | null; year: number | null }[];
-}
+  franchiseTitle?: string | null;
+  watchOrder: WatchOrderEntry[];
+  sideEntries: WatchOrderEntry[];
+  readOrder: WatchOrderEntry[];
+};
 
-interface RecapData {
+type RecapResponse = {
   hasRecap: boolean;
-  seasons: { order: number; id: number; title: string; cover: string; year: number | null; episodes: number | null; synopsisAr: string }[];
-  characters: { id: number; name: string; image: string }[];
-}
+  previousSeasons: Array<{
+    id: number;
+    title: string;
+    year?: number | null;
+    episodes?: number | null;
+    cover?: string;
+    synopsisAr: string;
+  }>;
+  mainCharacters: Array<{
+    id: number;
+    name: string;
+    image?: string;
+  }>;
+  disclaimer?: string;
+};
 
-export interface MangaBridgeData {
+type BridgeResponse = {
   found: boolean;
-  exact: boolean;
   mediaKind?: string;
   manga: { id: string; title: string; cover: string; type: string } | null;
   targetChapter: number | null;
-  seasonEndChapter: number | null;
-  chapterNote: string;
+  chapterNote?: string;
+};
+
+/**
+ * Fetches Watch & Read Order data once for an anime page.
+ * Returns null if the anime is standalone with no meaningful multi-part watch order or manga adaptation.
+ */
+export function useAnimeWatchOrder(animeId?: number | null, enabled = true) {
+  const [data, setData] = useState<WatchOrderResponse | null>(null);
+
+  useEffect(() => {
+    if (!enabled || !animeId || !Number.isFinite(animeId)) {
+      setData(null);
+      return;
+    }
+    let cancelled = false;
+    secureFetch(`${getBaseUrl()}/api/anime/${animeId}/watch-order`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d) return;
+        const watchCount = Array.isArray(d.watchOrder) ? d.watchOrder.length : 0;
+        const sideCount = Array.isArray(d.sideEntries) ? d.sideEntries.length : 0;
+        const readCount = Array.isArray(d.readOrder) ? d.readOrder.length : 0;
+        if (watchCount >= 2 || sideCount >= 1 || readCount >= 1) {
+          setData(d as WatchOrderResponse);
+        } else {
+          setData(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [animeId, enabled]);
+
+  return data;
 }
 
-export function AnimeSmartPanels({
-  animeId,
-  hasRelations = true,
-}: {
-  animeId: number;
-  hasRelations?: boolean;
-}) {
+/**
+ * Compact 1-line smart bars rendered below Stats (only when applicable):
+ *  - "لخّص لي ما سبق" (Season 2+ sequels only) -> opens a clean spoiler-free Bottom Sheet
+ *  - "متوفر كـ مانجا/مانهوا داخل التطبيق" (when matched in live catalog) -> jumps straight to reader
+ */
+export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
   const colors = useColors();
   const router = useRouter();
-  const { watchHistory } = useApp();
 
-  const [recap, setRecap] = useState<RecapData | null>(null);
-  const [recapOpen, setRecapOpen] = useState(false);
-
-  const [watchOrder, setWatchOrder] = useState<WatchOrderData | null>(null);
-  const [orderTab, setOrderTab] = useState<"main" | "extras" | "read">("main");
-
-  const [bridge, setBridge] = useState<MangaBridgeData | null>(null);
-
-  const watchedIds = useMemo(() => {
-    const set = new Set<number>();
-    for (const h of watchHistory) {
-      if (h?.animeId) set.add(Number(h.animeId));
-    }
-    return set;
-  }, [watchHistory]);
+  const [recap, setRecap] = useState<RecapResponse | null>(null);
+  const [recapSheetOpen, setRecapSheetOpen] = useState(false);
+  const [bridge, setBridge] = useState<BridgeResponse | null>(null);
 
   useEffect(() => {
     if (!animeId || !Number.isFinite(animeId)) return;
     let cancelled = false;
-    const base = getBaseUrl();
 
-    if (hasRelations) {
-      secureFetch(`${base}/api/anime/${animeId}/watch-order`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (!cancelled && d && (d.steps?.length > 1 || d.extras?.length > 0 || d.readOrder?.length > 0)) {
-            setWatchOrder(d);
-          }
-        })
-        .catch(() => {});
+    secureFetch(`${getBaseUrl()}/api/anime/${animeId}/recap`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.hasRecap) setRecap(d);
+      })
+      .catch(() => {});
 
-      secureFetch(`${base}/api/anime/${animeId}/recap`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (!cancelled && d?.hasRecap) setRecap(d);
-        })
-        .catch(() => {});
-    }
-
-    secureFetch(`${base}/api/anime/${animeId}/manga-bridge`)
+    secureFetch(`${getBaseUrl()}/api/anime/${animeId}/manga-bridge`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!cancelled && d?.found && d?.manga?.id) setBridge(d);
@@ -106,502 +137,577 @@ export function AnimeSmartPanels({
     return () => {
       cancelled = true;
     };
-  }, [animeId, hasRelations]);
+  }, [animeId]);
 
-  const openBridgeManga = () => {
-    if (!bridge?.manga) return;
-    router.push({
-      pathname: "/manga/[id]" as any,
-      params: {
-        id: bridge.manga.id,
-        title: bridge.manga.title,
-        cover: bridge.manga.cover,
-        source: bridge.mediaKind === "manhwa" ? "manhwa" : "manga",
-        ...(bridge.targetChapter ? { jumpChapter: String(bridge.targetChapter) } : {}),
-      },
-    });
-  };
+  if (!recap?.hasRecap && !bridge?.found) return null;
 
-  if (!recap && !watchOrder && !bridge) return null;
+  const prevCount = recap?.previousSeasons?.length || 0;
 
   return (
-    <View style={s.wrap}>
-      {/* 1. لخّص لي ما سبق (بدون حرق) — Option A */}
+    <View style={s.barsWrap}>
+      {/* 1. Slim 1-line "لخّص لي ما سبق" Trigger Bar */}
       {recap?.hasRecap && (
-        <View style={[s.card, { backgroundColor: colors.card, borderColor: colors.accentBorder }]}>
-          <Pressable onPress={() => setRecapOpen((v) => !v)} style={s.recapHeader}>
-            <Ionicons
-              name={recapOpen ? "chevron-up" : "chevron-down"}
-              size={19}
-              color={colors.accent}
-            />
-            <View style={{ flex: 1, alignItems: "flex-end" }}>
-              <View style={s.recapTitleRow}>
-                <View style={[s.noSpoilerPill, { backgroundColor: colors.accentSurface }]}>
-                  <Text style={[s.noSpoilerText, { color: colors.accent }]}>بدون حرق</Text>
-                </View>
-                <Text style={[s.cardTitle, { color: colors.textPrimary }]}>لخّص لي ما سبق</Text>
-              </View>
-              <Text style={[s.cardSub, { color: colors.textMuted }]}>
-                تذكير سريع بأحداث وشخصيات المواسم السابقة ({recap.seasons.length})
-              </Text>
-            </View>
-            <View style={[s.iconBadge, { backgroundColor: colors.accentSurface }]}>
-              <Ionicons name="sparkles-outline" size={18} color={colors.accent} />
-            </View>
-          </Pressable>
-
-          {recapOpen && (
-            <View style={[s.recapBody, { borderTopColor: colors.border }]}>
-              {recap.seasons.map((sec) => (
-                <View key={sec.id} style={[s.recapSeasonBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                  <View style={s.recapSeasonTop}>
-                    <Text style={[s.recapSeasonMeta, { color: colors.textMuted }]}>
-                      {sec.year || ""}{sec.episodes ? ` • ${sec.episodes} حلقة` : ""}
-                    </Text>
-                    <Text style={[s.recapSeasonTitle, { color: colors.textPrimary }]} numberOfLines={1}>
-                      {sec.order}. {sec.title}
-                    </Text>
-                  </View>
-                  {!!sec.synopsisAr && (
-                    <Text style={[s.recapSynopsis, { color: colors.textSecondary }]}>
-                      {sec.synopsisAr}
-                    </Text>
-                  )}
-                </View>
-              ))}
-
-              {recap.characters.length > 0 && (
-                <View style={{ marginTop: 4 }}>
-                  <Text style={[s.charsLabel, { color: colors.textSecondary }]}>أهم الشخصيات السابقة</Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.charsRow}>
-                    {recap.characters.map((ch) => (
-                      <View key={ch.id} style={s.charItem}>
-                        {!!ch.image && <Image source={{ uri: ch.image }} style={s.charAvatar} />}
-                        <Text style={[s.charName, { color: colors.textPrimary }]} numberOfLines={1}>
-                          {ch.name}
-                        </Text>
-                      </View>
-                    ))}
-                  </ScrollView>
-                </View>
-              )}
-            </View>
-          )}
-        </View>
-      )}
-
-      {/* 2. أكمل القصة في المانجا/المانهوا */}
-      {bridge?.found && bridge.manga && (
         <Pressable
-          onPress={openBridgeManga}
-          style={[s.bridgeCard, { backgroundColor: colors.card, borderColor: colors.homeAccent }]}
+          onPress={() => setRecapSheetOpen(true)}
+          style={[
+            s.slimBar,
+            { backgroundColor: colors.card, borderColor: colors.accentBorder },
+          ]}
         >
-          <View style={[s.bridgeArrow, { backgroundColor: colors.homeAccent }]}>
-            <Ionicons name="book-outline" size={18} color="#000" />
+          <View style={[s.slimIcon, { backgroundColor: colors.accentSurface }]}>
+            <Ionicons name="sparkles-outline" size={16} color={colors.accent} />
           </View>
           <View style={{ flex: 1, alignItems: "flex-end" }}>
-            <Text style={[s.bridgeTitle, { color: colors.textPrimary }]}>
-              {bridge.targetChapter
-                ? `أكمل في ${bridge.mediaKind === "manhwa" ? "المانهوا" : "المانجا"} من الفصل ${bridge.targetChapter}`
-                : `اقرأ ${bridge.mediaKind === "manhwa" ? "المانهوا" : "المانجا"} المقابلة داخل التطبيق`}
+            <Text style={[s.slimTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+              لخّص لي ما سبق — بدون حرق
             </Text>
-            <Text style={[s.bridgeSub, { color: colors.textSecondary }]} numberOfLines={2}>
-              {bridge.chapterNote || bridge.manga.title}
+            <Text style={[s.slimSub, { color: colors.textMuted }]} numberOfLines={1}>
+              ملخص سريع لـ {prevCount === 1 ? "الموسم السابق" : `${prevCount} مواسم سابقة`} وأهم الشخصيات
             </Text>
           </View>
-          {!!bridge.manga.cover && (
-            <Image source={{ uri: bridge.manga.cover }} style={s.bridgeCover} />
-          )}
+          <Ionicons name="chevron-back" size={17} color={colors.accent} />
         </Pressable>
       )}
 
-      {/* 3. ترتيب المشاهدة والقراءة (Watch & Read Order) */}
-      {watchOrder && (watchOrder.steps.length > 1 || watchOrder.extras.length > 0 || watchOrder.readOrder.length > 0) && (
-        <View style={[s.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <View style={s.orderHeader}>
-            <View style={{ flex: 1, alignItems: "flex-end" }}>
-              <Text style={[s.cardTitle, { color: colors.textPrimary }]}>ترتيب المشاهدة والقراءة</Text>
-              <Text style={[s.cardSub, { color: colors.textMuted }]}>
-                {watchOrder.curated ? "ترتيب زمني معتمد للسلسلة" : "التسلسل الزمني الصحيح للأجزاء والأفلام"}
-              </Text>
-            </View>
-            <View style={[s.iconBadge, { backgroundColor: colors.accentSurface }]}>
-              <Ionicons name="git-branch-outline" size={18} color={colors.accent} />
-            </View>
+      {/* 2. Slim 1-line "أكمل في المانجا / المانهوا" Bridge Bar */}
+      {bridge?.found && bridge.manga && (
+        <Pressable
+          onPress={() =>
+            router.push({
+              pathname: "/manga/[id]" as any,
+              params: {
+                id: bridge.manga!.id,
+                title: bridge.manga!.title,
+                cover: bridge.manga!.cover,
+                source: bridge.mediaKind === "manhwa" ? "manhwa" : "manga",
+                ...(bridge.targetChapter ? { jumpChapter: String(bridge.targetChapter) } : {}),
+              },
+            })
+          }
+          style={[
+            s.slimBar,
+            { backgroundColor: colors.card, borderColor: "rgba(18, 184, 230, 0.35)" },
+          ]}
+        >
+          <View style={[s.slimIcon, { backgroundColor: "rgba(18, 184, 230, 0.14)" }]}>
+            <Ionicons name="book-outline" size={16} color={colors.homeAccent} />
           </View>
-
-          <View style={s.tabBar}>
-            <Pressable
-              onPress={() => setOrderTab("main")}
-              style={[s.tabBtn, { backgroundColor: orderTab === "main" ? colors.button : colors.surfaceElevated }]}
-            >
-              <Text style={[s.tabText, { color: orderTab === "main" ? colors.buttonText : colors.textSecondary }]}>
-                المسار الرئيسي ({watchOrder.steps.length})
-              </Text>
-            </Pressable>
-            {watchOrder.extras.length > 0 && (
-              <Pressable
-                onPress={() => setOrderTab("extras")}
-                style={[s.tabBtn, { backgroundColor: orderTab === "extras" ? colors.button : colors.surfaceElevated }]}
-              >
-                <Text style={[s.tabText, { color: orderTab === "extras" ? colors.buttonText : colors.textSecondary }]}>
-                  أفلام وإضافات ({watchOrder.extras.length})
-                </Text>
-              </Pressable>
-            )}
-            {watchOrder.readOrder.length > 0 && (
-              <Pressable
-                onPress={() => setOrderTab("read")}
-                style={[s.tabBtn, { backgroundColor: orderTab === "read" ? colors.button : colors.surfaceElevated }]}
-              >
-                <Text style={[s.tabText, { color: orderTab === "read" ? colors.buttonText : colors.textSecondary }]}>
-                  القراءة ({watchOrder.readOrder.length})
-                </Text>
-              </Pressable>
-            )}
+          <View style={{ flex: 1, alignItems: "flex-end" }}>
+            <Text style={[s.slimTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+              أكمل القصة في {bridge.mediaKind === "manhwa" ? "المانهوا" : "المانجا"}
+              {bridge.targetChapter ? ` (فصل ${bridge.targetChapter})` : ""}
+            </Text>
+            <Text style={[s.slimSub, { color: colors.textMuted }]} numberOfLines={1}>
+              {bridge.chapterNote || bridge.manga.title}
+            </Text>
           </View>
+          <Ionicons name="chevron-back" size={17} color={colors.homeAccent} />
+        </Pressable>
+      )}
 
-          {orderTab === "main" && (
-            <View style={s.timeline}>
-              {watchOrder.steps.map((step) => {
-                const watched = watchedIds.has(step.id);
-                return (
-                  <Pressable
-                    key={step.id}
-                    onPress={() => {
-                      if (!step.isCurrent) router.push(`/anime/${step.id}` as any);
-                    }}
-                    style={[
-                      s.stepRow,
-                      {
-                        backgroundColor: step.isCurrent ? colors.accentSurface : colors.surface,
-                        borderColor: step.isCurrent ? colors.accent : colors.border,
-                      },
-                    ]}
-                  >
-                    <View style={{ flex: 1, alignItems: "flex-end" }}>
-                      <View style={s.stepBadgeRow}>
-                        {step.isCurrent && (
-                          <View style={[s.hereBadge, { backgroundColor: colors.accent }]}>
-                            <Text style={s.hereText}>أنت هنا</Text>
-                          </View>
-                        )}
-                        {watched && !step.isCurrent && (
-                          <View style={s.watchedBadge}>
-                            <Ionicons name="checkmark-circle" size={13} color="#4ADE80" />
-                            <Text style={s.watchedText}>شوهد</Text>
-                          </View>
-                        )}
-                        <Text style={[s.stepMeta, { color: colors.textMuted }]}>
-                          {step.formatAr}{step.year ? ` • ${step.year}` : ""}{step.episodes ? ` • ${step.episodes} ح` : ""}
+      {/* Spoiler-Free Recap Bottom Sheet */}
+      {recap?.hasRecap && (
+        <Modal
+          visible={recapSheetOpen}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setRecapSheetOpen(false)}
+        >
+          <View style={s.modalBackdrop}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setRecapSheetOpen(false)} />
+            <View style={[s.sheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <View style={s.sheetHeader}>
+                <View style={[s.slimIcon, { backgroundColor: colors.accentSurface }]}>
+                  <Ionicons name="sparkles" size={17} color={colors.accent} />
+                </View>
+                <View style={{ flex: 1, alignItems: "flex-end" }}>
+                  <Text style={[s.sheetTitle, { color: colors.textPrimary }]}>لخّص لي ما سبق</Text>
+                  <Text style={[s.sheetSub, { color: colors.textMuted }]}>
+                    ملخص المواسم السابقة فقط — خالٍ تماماً من حرق هذا الموسم
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => setRecapSheetOpen(false)}
+                  style={[s.sheetClose, { backgroundColor: colors.surfaceElevated }]}
+                >
+                  <Ionicons name="close" size={18} color={colors.textPrimary} />
+                </Pressable>
+              </View>
+
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 14 }}>
+                {recap.previousSeasons.map((prev, idx) => {
+                  const arPrevTitle = getKnownArabicAnimeTitle(prev.id, prev.title, prev.title) || prev.title;
+                  return (
+                    <View
+                      key={prev.id}
+                      style={[s.recapCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+                    >
+                      <View style={s.recapHead}>
+                        <View style={[s.stepDot, { backgroundColor: colors.accentSurface }]}>
+                          <Text style={[s.stepDotText, { color: colors.accent }]}>{idx + 1}</Text>
+                        </View>
+                        <Text style={[s.recapSeasonTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+                          {arPrevTitle}
+                          {prev.year ? ` (${prev.year})` : ""}
                         </Text>
                       </View>
-                      <Text style={[s.stepTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-                        {step.title}
-                      </Text>
-                      {!!step.note && !step.isCurrent && (
-                        <Text style={[s.stepNote, { color: colors.textSecondary }]} numberOfLines={1}>
-                          {step.note}
-                        </Text>
-                      )}
-                    </View>
-                    {!!step.cover && <Image source={{ uri: step.cover }} style={s.stepCover} />}
-                    <View style={[s.numCircle, { backgroundColor: step.isCurrent ? colors.accent : colors.surfaceElevated }]}>
-                      <Text style={[s.numText, { color: step.isCurrent ? "#000" : colors.textPrimary }]}>
-                        {step.order}
+                      <Text style={[s.recapSynopsis, { color: colors.textSecondary }]}>
+                        {prev.synopsisAr}
                       </Text>
                     </View>
-                  </Pressable>
-                );
-              })}
-            </View>
-          )}
+                  );
+                })}
 
-          {orderTab === "extras" && (
-            <View style={s.timeline}>
-              {watchOrder.extras.map((ex) => (
-                <Pressable
-                  key={ex.id}
-                  onPress={() => router.push(`/anime/${ex.id}` as any)}
-                  style={[s.stepRow, { backgroundColor: colors.surface, borderColor: colors.border }]}
-                >
-                  <View style={{ flex: 1, alignItems: "flex-end" }}>
-                    <Text style={[s.stepMeta, { color: colors.accent }]}>
-                      {ex.relationAr} • {ex.formatAr}{ex.year ? ` • ${ex.year}` : ""}
-                    </Text>
-                    <Text style={[s.stepTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-                      {ex.title}
-                    </Text>
+                {recap.mainCharacters.length > 0 && (
+                  <View style={{ marginTop: 2 }}>
+                    <Text style={[s.charsHeading, { color: colors.textPrimary }]}>أهم الشخصيات الرئيسية</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.charRow}>
+                      {recap.mainCharacters.map((c) => (
+                        <View
+                          key={c.id}
+                          style={[s.charPill, { backgroundColor: colors.card, borderColor: colors.border }]}
+                        >
+                          {!!c.image && <Image source={{ uri: c.image }} style={s.charAvatar} />}
+                          <Text style={[s.charName, { color: colors.textPrimary }]} numberOfLines={1}>
+                            {c.name}
+                          </Text>
+                        </View>
+                      ))}
+                    </ScrollView>
                   </View>
-                  {!!ex.cover && <Image source={{ uri: ex.cover }} style={s.stepCover} />}
-                </Pressable>
-              ))}
+                )}
+              </ScrollView>
             </View>
-          )}
-
-          {orderTab === "read" && (
-            <View style={s.timeline}>
-              {watchOrder.readOrder.map((rd, idx) => (
-                <Pressable
-                  key={rd.anilistId}
-                  onPress={() => {
-                    if (bridge?.found && bridge.manga) {
-                      openBridgeManga();
-                    } else {
-                      router.push({ pathname: "/manga" as any, params: { q: rd.title } });
-                    }
-                  }}
-                  style={[s.stepRow, { backgroundColor: colors.surface, borderColor: colors.border }]}
-                >
-                  <View style={{ flex: 1, alignItems: "flex-end" }}>
-                    <Text style={[s.stepMeta, { color: colors.homeAccent }]}>
-                      {rd.formatAr}{rd.year ? ` • ${rd.year}` : ""}{rd.chapters ? ` • ${rd.chapters} فصل` : ""}
-                    </Text>
-                    <Text style={[s.stepTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-                      {rd.title}
-                    </Text>
-                  </View>
-                  {!!rd.cover && <Image source={{ uri: rd.cover }} style={s.stepCover} />}
-                  <View style={[s.numCircle, { backgroundColor: colors.surfaceElevated }]}>
-                    <Text style={[s.numText, { color: colors.textPrimary }]}>{idx + 1}</Text>
-                  </View>
-                </Pressable>
-              ))}
-            </View>
-          )}
-        </View>
+          </View>
+        </Modal>
       )}
     </View>
   );
 }
 
+/**
+ * Clean RTL vertical timeline rendered inside the dedicated "الترتيب" tab
+ * right beside "الشخصيات" / "ذات صلة" / "مشابهة".
+ */
+export function AnimeWatchOrderTab({ data }: { data: WatchOrderResponse }) {
+  const colors = useColors();
+  const router = useRouter();
+
+  const availableTabs = useMemo(() => {
+    const tabs: Array<{ key: "main" | "side" | "read"; label: string }> = [];
+    if (data.watchOrder.length > 0) {
+      tabs.push({ key: "main", label: `المسار الرئيسي (${data.watchOrder.length})` });
+    }
+    if (data.sideEntries.length > 0) {
+      tabs.push({ key: "side", label: `أفلام وإضافات (${data.sideEntries.length})` });
+    }
+    if (data.readOrder.length > 0) {
+      tabs.push({ key: "read", label: `المانجا والقراءة (${data.readOrder.length})` });
+    }
+    return tabs;
+  }, [data]);
+
+  const defaultTab =
+    data.watchOrder.length >= 2
+      ? "main"
+      : data.readOrder.length > 0 && data.watchOrder.length <= 1
+        ? "read"
+        : availableTabs[0]?.key || "main";
+
+  const [subTab, setSubTab] = useState<"main" | "side" | "read">(defaultTab);
+
+  useEffect(() => {
+    setSubTab(defaultTab);
+  }, [defaultTab]);
+
+  const entries =
+    subTab === "main"
+      ? data.watchOrder
+      : subTab === "side"
+        ? data.sideEntries
+        : data.readOrder;
+
+  const openEntry = (entry: WatchOrderEntry) => {
+    if (subTab === "read") {
+      router.push({ pathname: "/(tabs)/search" as any, params: { q: entry.title } });
+      return;
+    }
+    if (entry.isCurrent) return;
+    router.push({ pathname: "/anime/[id]" as any, params: { id: String(entry.id) } });
+  };
+
+  return (
+    <View style={s.orderWrap}>
+      {!!data.franchiseTitle && (
+        <Text style={[s.franchiseLabel, { color: colors.textMuted }]}>
+          سلسلة {data.franchiseTitle}
+        </Text>
+      )}
+
+      {/* Single-line horizontal filter pills (only shown when > 1 bucket exists) */}
+      {availableTabs.length > 1 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={s.filterRow}
+          style={{ flexGrow: 0, marginBottom: 12 }}
+        >
+          {availableTabs.map((t) => {
+            const active = subTab === t.key;
+            return (
+              <Pressable
+                key={t.key}
+                onPress={() => setSubTab(t.key)}
+                style={[
+                  s.filterPill,
+                  {
+                    backgroundColor: active ? colors.button : colors.card,
+                    borderColor: active ? colors.button : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[s.filterPillText, { color: active ? colors.buttonText : colors.textSecondary }]}
+                  numberOfLines={1}
+                >
+                  {t.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      )}
+
+      {/* Clean RTL vertical timeline */}
+      <View style={s.timelineList}>
+        {entries.map((entry, idx) => {
+          const isCurrent = Boolean(entry.isCurrent);
+          const isLast = idx === entries.length - 1;
+          const arTitle =
+            subTab === "read"
+              ? entry.title
+              : getKnownArabicAnimeTitle(entry.id, entry.title, entry.romaji) || entry.title;
+
+          return (
+            <View key={`${subTab}:${entry.id}:${idx}`} style={s.timelineRowWrap}>
+              {/* Timeline rail on the RIGHT */}
+              <View style={s.railCol}>
+                <View
+                  style={[
+                    s.railBadge,
+                    {
+                      backgroundColor: isCurrent ? colors.button : colors.surfaceElevated,
+                      borderColor: isCurrent ? colors.accent : colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      s.railBadgeText,
+                      { color: isCurrent ? colors.buttonText : colors.textSecondary },
+                    ]}
+                  >
+                    {entry.step ?? idx + 1}
+                  </Text>
+                </View>
+                {!isLast && <View style={[s.railLine, { backgroundColor: colors.border }]} />}
+              </View>
+
+              {/* Card content */}
+              <Pressable
+                onPress={() => openEntry(entry)}
+                style={[
+                  s.entryCard,
+                  {
+                    backgroundColor: isCurrent ? colors.accentSurface : colors.card,
+                    borderColor: isCurrent ? colors.accent : colors.border,
+                  },
+                ]}
+              >
+                {!!entry.cover && (
+                  <Image source={{ uri: entry.cover }} style={s.entryCover} resizeMode="cover" />
+                )}
+                <View style={{ flex: 1, alignItems: "flex-end" }}>
+                  <View style={s.entryTopMeta}>
+                    {isCurrent && (
+                      <View style={[s.currentTag, { backgroundColor: colors.button }]}>
+                        <Text style={[s.currentTagText, { color: colors.buttonText }]}>أنت هنا</Text>
+                      </View>
+                    )}
+                    <Text style={[s.entryMetaText, { color: colors.textMuted }]} numberOfLines={1}>
+                      {[
+                        entry.formatAr || entry.format,
+                        entry.year ? String(entry.year) : null,
+                        entry.episodes
+                          ? `${entry.episodes} ح`
+                          : entry.chapters
+                            ? `${entry.chapters} فصل`
+                            : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Text>
+                  </View>
+                  <Text style={[s.entryTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+                    {arTitle}
+                  </Text>
+                  {!!entry.note && (
+                    <Text style={[s.entryNote, { color: colors.accent }]} numberOfLines={1}>
+                      {entry.note}
+                    </Text>
+                  )}
+                </View>
+                {!isCurrent && (
+                  <Ionicons name="chevron-back" size={16} color={colors.textMuted} />
+                )}
+              </Pressable>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
-  wrap: {
+  barsWrap: {
     paddingHorizontal: 16,
-    marginTop: 14,
-    gap: 12,
-  },
-  card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 13,
-  },
-  recapHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  recapTitleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-  },
-  noSpoilerPill: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  noSpoilerText: {
-    fontFamily: "Cairo_700Bold",
-    fontSize: 10,
-  },
-  cardTitle: {
-    fontFamily: "Cairo_700Bold",
-    fontSize: 15,
-  },
-  cardSub: {
-    fontFamily: "Cairo_400Regular",
-    fontSize: 11.5,
-  },
-  iconBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  recapBody: {
     marginTop: 12,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    gap: 10,
-  },
-  recapSeasonBox: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 10,
-  },
-  recapSeasonTop: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
     gap: 8,
-    marginBottom: 4,
   },
-  recapSeasonTitle: {
-    flex: 1,
-    fontFamily: "Cairo_700Bold",
-    fontSize: 13,
-    textAlign: "right",
-  },
-  recapSeasonMeta: {
-    fontFamily: "Cairo_600SemiBold",
-    fontSize: 11,
-  },
-  recapSynopsis: {
-    fontFamily: "Cairo_400Regular",
-    fontSize: 12.5,
-    lineHeight: 20,
-    textAlign: "right",
-  },
-  charsLabel: {
-    fontFamily: "Cairo_700Bold",
-    fontSize: 12,
-    textAlign: "right",
-    marginBottom: 8,
-  },
-  charsRow: {
-    flexDirection: "row-reverse",
+  slimBar: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
     gap: 10,
-  },
-  charItem: {
-    width: 66,
-    alignItems: "center",
-    gap: 4,
-  },
-  charAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: "#18181B",
-  },
-  charName: {
-    fontFamily: "Cairo_600SemiBold",
-    fontSize: 10.5,
-    textAlign: "center",
-  },
-  bridgeCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 11,
-    padding: 11,
-    borderRadius: 16,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderRadius: 14,
     borderWidth: 1,
   },
-  bridgeArrow: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  bridgeTitle: {
-    fontFamily: "Cairo_700Bold",
-    fontSize: 13.5,
-    textAlign: "right",
-  },
-  bridgeSub: {
-    fontFamily: "Cairo_400Regular",
-    fontSize: 11.5,
-    textAlign: "right",
-    marginTop: 2,
-  },
-  bridgeCover: {
-    width: 46,
-    height: 64,
-    borderRadius: 8,
-    backgroundColor: "#18181B",
-  },
-  orderHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginBottom: 10,
-  },
-  tabBar: {
-    flexDirection: "row-reverse",
-    gap: 7,
-    marginBottom: 10,
-  },
-  tabBtn: {
-    flex: 1,
-    paddingVertical: 7,
-    paddingHorizontal: 8,
+  slimIcon: {
+    width: 34,
+    height: 34,
     borderRadius: 10,
     alignItems: "center",
+    justifyContent: "center",
   },
-  tabText: {
-    fontFamily: "Cairo_700Bold",
-    fontSize: 11,
-  },
-  timeline: {
-    gap: 8,
-  },
-  stepRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    padding: 9,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  stepBadgeRow: {
-    flexDirection: "row-reverse",
-    alignItems: "center",
-    gap: 6,
-    marginBottom: 2,
-  },
-  hereBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 5,
-  },
-  hereText: {
-    fontFamily: "Cairo_700Bold",
-    fontSize: 10,
-    color: "#000000",
-  },
-  watchedBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-  },
-  watchedText: {
-    fontFamily: "Cairo_700Bold",
-    fontSize: 10,
-    color: "#4ADE80",
-  },
-  stepMeta: {
-    fontFamily: "Cairo_600SemiBold",
-    fontSize: 10.5,
-  },
-  stepTitle: {
+  slimTitle: {
     fontFamily: "Cairo_700Bold",
     fontSize: 13,
     textAlign: "right",
   },
-  stepNote: {
+  slimSub: {
     fontFamily: "Cairo_400Regular",
     fontSize: 11,
     textAlign: "right",
     marginTop: 1,
   },
-  stepCover: {
-    width: 40,
-    height: 56,
-    borderRadius: 7,
-    backgroundColor: "#18181B",
+
+  /* Recap Bottom Sheet */
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.7)",
+    justifyContent: "flex-end",
   },
-  numCircle: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+  sheet: {
+    maxHeight: "82%",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 24,
+    gap: 12,
+  },
+  sheetHeader: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 10,
+  },
+  sheetTitle: {
+    fontFamily: "Cairo_700Bold",
+    fontSize: 16.5,
+  },
+  sheetSub: {
+    fontFamily: "Cairo_400Regular",
+    fontSize: 11.5,
+  },
+  sheetClose: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
   },
-  numText: {
+  recapCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    gap: 7,
+  },
+  recapHead: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 8,
+  },
+  stepDot: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepDotText: {
     fontFamily: "Cairo_700Bold",
     fontSize: 12,
+  },
+  recapSeasonTitle: {
+    flex: 1,
+    fontFamily: "Cairo_700Bold",
+    fontSize: 13.5,
+    textAlign: "right",
+  },
+  recapSynopsis: {
+    fontFamily: "Cairo_400Regular",
+    fontSize: 12.5,
+    lineHeight: 21,
+    textAlign: "right",
+  },
+  charsHeading: {
+    fontFamily: "Cairo_700Bold",
+    fontSize: 13,
+    textAlign: "right",
+    marginBottom: 8,
+  },
+  charRow: {
+    flexDirection: ROW_RTL,
+    gap: 8,
+  },
+  charPill: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  charAvatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "#18181B",
+  },
+  charName: {
+    fontFamily: "Cairo_600SemiBold",
+    fontSize: 11.5,
+    maxWidth: 120,
+  },
+
+  /* Watch Order Tab */
+  orderWrap: {
+    marginTop: 4,
+  },
+  franchiseLabel: {
+    fontFamily: "Cairo_600SemiBold",
+    fontSize: 12,
+    textAlign: "right",
+    marginBottom: 8,
+  },
+  filterRow: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 2,
+  },
+  filterPill: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 11,
+    borderWidth: 1,
+    justifyContent: "center",
+  },
+  filterPillText: {
+    fontFamily: "Cairo_700Bold",
+    fontSize: 12,
+    lineHeight: 20,
+  },
+  timelineList: {
+    gap: 0,
+  },
+  timelineRowWrap: {
+    flexDirection: ROW_RTL,
+    alignItems: "stretch",
+    gap: 10,
+  },
+  railCol: {
+    width: 28,
+    alignItems: "center",
+  },
+  railBadge: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 14,
+  },
+  railBadgeText: {
+    fontFamily: "Cairo_700Bold",
+    fontSize: 11.5,
+  },
+  railLine: {
+    width: 2,
+    flex: 1,
+    marginTop: 4,
+    marginBottom: -14,
+    borderRadius: 1,
+  },
+  entryCard: {
+    flex: 1,
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 10,
+    padding: 9,
+    borderRadius: 14,
+    borderWidth: 1,
+    marginBottom: 9,
+  },
+  entryCover: {
+    width: 44,
+    height: 62,
+    borderRadius: 8,
+    backgroundColor: "#18181B",
+  },
+  entryTopMeta: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 2,
+  },
+  currentTag: {
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+    borderRadius: 6,
+  },
+  currentTagText: {
+    fontFamily: "Cairo_700Bold",
+    fontSize: 10,
+  },
+  entryMetaText: {
+    fontFamily: "Cairo_600SemiBold",
+    fontSize: 11,
+  },
+  entryTitle: {
+    fontFamily: "Cairo_700Bold",
+    fontSize: 13.5,
+    textAlign: "right",
+  },
+  entryNote: {
+    fontFamily: "Cairo_600SemiBold",
+    fontSize: 11,
+    textAlign: "right",
+    marginTop: 2,
   },
 });
