@@ -43,6 +43,14 @@ import { secureFetch } from "@/utils/secureApi";
 import { getLastNativeTvFocusTag, hasNativeTvKeyBridge, isNativeTvRingActive, TvPressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import {
+  clearSmartSleepEpisodes,
+  consumeEpisodeSleepTimer,
+  formatSleepMinutesLabel,
+  getSmartSleepEpisodes,
+  setSmartSleepEpisodes,
+} from "@/utils/sleepTimerStore";
+import { PartyOverlayModal, usePartyRoom } from "./PartyOverlayModal";
+import {
   buildSkipScopeKey,
   isSkipInRange,
   resolveSkipTimes,
@@ -817,6 +825,12 @@ function ExpoRiftPlayer({
   const [sleepTimer, setSleepTimer]         = useState(0);
   const [sleepRemaining, setSleepRemaining] = useState(0);
   const [showSleepSheet, setShowSleepSheet] = useState(false);
+  const sleepSeriesKey = String(anilistId || title || "anime");
+  const [sleepEpisodesLeft, setSleepEpisodesLeft] = useState<number>(() => getSmartSleepEpisodes(sleepSeriesKey));
+  const [sleepTriggeredCard, setSleepTriggeredCard] = useState(false);
+  const [sleepNextCountdown, setSleepNextCountdown] = useState(0);
+  const sleepEndHandledRef = useRef(false);
+  const [showPartyModal, setShowPartyModal] = useState(false);
 
   /* ─── New UI state ─── */
   const [isMuted, setIsMuted]             = useState(false);
@@ -2499,6 +2513,7 @@ function ExpoRiftPlayer({
             try { player.pause(); } catch {}
           }
           setSleepTimer(0);
+          setSleepTriggeredCard(true);
           return 0;
         }
         return r - 1;
@@ -2507,10 +2522,77 @@ function ExpoRiftPlayer({
     return () => clearInterval(tick);
   }, [sleepTimer, animePlayback]); // eslint-disable-line
 
-  /* ─── Auto-play countdown — DISABLED: user must press next manually ─── */
+  /* ─── Smart Episode Sleep Timer & Auto-Play ─── */
   useEffect(() => {
     setAutoCountdown(0);
-  }, [isEnded]);
+    if (!isEnded) {
+      sleepEndHandledRef.current = false;
+      setSleepNextCountdown(0);
+      return;
+    }
+    if (sleepEndHandledRef.current) return;
+    const activeEps = getSmartSleepEpisodes(sleepSeriesKey);
+    if (activeEps <= 0) return;
+    sleepEndHandledRef.current = true;
+    const transition = consumeEpisodeSleepTimer(activeEps);
+    setSmartSleepEpisodes(transition.nextRemaining, sleepSeriesKey);
+    setSleepEpisodesLeft(transition.nextRemaining);
+    if (transition.shouldSleepNow) {
+      if (animePlayback) animePlaybackIntentRef.current = false;
+      try { player.pause(); } catch {}
+      setSleepTriggeredCard(true);
+      return;
+    }
+    if (transition.shouldAdvanceToNext && onNextEpisode && (episode ?? 0) < totalEps) {
+      setSleepNextCountdown(3);
+    }
+  }, [isEnded, sleepSeriesKey, animePlayback, onNextEpisode, episode, totalEps]);
+
+  useEffect(() => {
+    if (sleepNextCountdown <= 0) return;
+    const t = setTimeout(() => {
+      if (sleepNextCountdown <= 1) {
+        setSleepNextCountdown(0);
+        if (aliveRef.current && onNextEpisode) {
+          aliveRef.current = false;
+          onNextEpisode();
+        }
+      } else {
+        setSleepNextCountdown((c) => c - 1);
+      }
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [sleepNextCountdown, onNextEpisode]);
+
+  /* ─── Watch Party Hook (Ultra-Light In-Memory Room) ─── */
+  const party = usePartyRoom({
+    mode: "anime",
+    mediaId: String(anilistId || title || "anime"),
+    title: title || "أنمي",
+    getCurrentState: () => ({
+      playing: isPlayingRef.current,
+      positionSec: Math.floor(Number((player as any)?.currentTime || 0)),
+      episodeNumber: episode ?? null,
+    }),
+    onRemoteState: (remote) => {
+      if (!aliveRef.current) return;
+      try {
+        const localTime = Number((player as any)?.currentTime || 0);
+        if (Number.isFinite(remote.positionSec) && Math.abs(localTime - remote.positionSec) > 3.5) {
+          (player as any).currentTime = remote.positionSec;
+        }
+        if (remote.playing && !isPlayingRef.current) {
+          if (animePlayback) animePlaybackIntentRef.current = true;
+          player.play();
+        } else if (!remote.playing && isPlayingRef.current) {
+          if (animePlayback) animePlaybackIntentRef.current = false;
+          player.pause();
+        }
+      } catch {
+        /* ignore */
+      }
+    },
+  });
 
   /* ─── Controls show/hide ─── */
   const showTvRevealHintBriefly = useCallback(() => {
@@ -4657,6 +4739,47 @@ function ExpoRiftPlayer({
                   >
                     {!tvMode && (
                       <Pressable
+                        onPress={() => {
+                          if (hideTimer.current) clearTimeout(hideTimer.current);
+                          setShowPartyModal(true);
+                        }}
+                        style={[s.topIconBtn, party.session && s.topIconBtnActive]}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel="مشاهدة مشتركة"
+                      >
+                        <Ionicons
+                          name={party.session ? "people" : "people-outline"}
+                          size={21}
+                          color={party.session ? PLAYER_ACTIVE_ICON : "rgba(255,255,255,0.94)"}
+                        />
+                        {party.session && (
+                          <View style={s.partyCountDot}>
+                            <Text style={s.partyCountDotText}>{party.session.room.members.length}</Text>
+                          </View>
+                        )}
+                      </Pressable>
+                    )}
+                    {!tvMode && (
+                      <Pressable
+                        onPress={() => {
+                          if (hideTimer.current) clearTimeout(hideTimer.current);
+                          setShowSleepSheet(true);
+                        }}
+                        style={[s.topIconBtn, (sleepTimer > 0 || sleepEpisodesLeft > 0) && s.topIconBtnActive]}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel="مؤقت النوم الذكي"
+                      >
+                        <Ionicons
+                          name={sleepTimer > 0 || sleepEpisodesLeft > 0 ? "moon" : "moon-outline"}
+                          size={20}
+                          color={sleepTimer > 0 || sleepEpisodesLeft > 0 ? PLAYER_ACTIVE_ICON : "rgba(255,255,255,0.94)"}
+                        />
+                      </Pressable>
+                    )}
+                    {!tvMode && (
+                      <Pressable
                         onPress={takeScreenshot}
                         style={s.topIconBtn}
                         hitSlop={10}
@@ -5750,7 +5873,155 @@ function ExpoRiftPlayer({
           )}
         </View>
       )}
-      </Animated.View>
+      {/* Active Smart Sleep / Party Status Pill */}
+      {!tvMode && (sleepEpisodesLeft > 0 || sleepRemaining > 0) && !sleepTriggeredCard && (
+        <Pressable
+          onPress={() => setShowSleepSheet(true)}
+          style={s.smartSleepFloatingPill}
+        >
+          <Ionicons name="moon" size={12} color="#c4b5fd" />
+          <Text style={s.sleepBadgeText}>
+            {sleepEpisodesLeft > 0
+              ? (sleepNextCountdown > 0
+                ? `الحلقة التالية خلال ${sleepNextCountdown}ث · متبقي ${sleepEpisodesLeft}ح`
+                : `نوم بعد ${sleepEpisodesLeft === 1 ? "نهاية الحلقة" : `${sleepEpisodesLeft} حلقات`}`)
+              : `نوم خلال ${formatSleepMinutesLabel(sleepRemaining)}`}
+          </Text>
+        </Pressable>
+      )}
+
+      {/* Goodnight Sleep Triggered Overlay */}
+      {sleepTriggeredCard && (
+        <View style={s.sleepGoodnightOverlay}>
+          <View style={s.sleepGoodnightCard}>
+            <View style={s.sleepMoonCircle}>
+              <Ionicons name="moon" size={32} color="#c4b5fd" />
+            </View>
+            <Text style={s.sleepGoodnightTitle}>انتهى مؤقت النوم الذكي</Text>
+            <Text style={s.sleepGoodnightSub}>تم إيقاف التشغيل تلقائياً لراحتك — تصبح على خير!</Text>
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 14 }}>
+              <Pressable
+                onPress={() => {
+                  setSleepTriggeredCard(false);
+                  clearSmartSleepEpisodes();
+                  setSleepEpisodesLeft(0);
+                  onBack();
+                }}
+                style={s.endBackBtn}
+              >
+                <Text style={[s.endBtnLabel, { color: "rgba(255,255,255,0.8)" }]}>خروج</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setSleepTriggeredCard(false);
+                  setIsEnded(false);
+                  try { player.play(); } catch {}
+                }}
+                style={s.endNextBtn}
+              >
+                <Text style={s.endBtnLabel}>متابعة المشاهدة</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      )}
+
+      {/* Smart Sleep Timer Sheet */}
+      {showSleepSheet && (
+        <View style={s.sleepSheetBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowSleepSheet(false)} />
+          <View style={s.sleepSheetCard}>
+            <View style={{ flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+              <View style={{ flexDirection: "row-reverse", alignItems: "center", gap: 8 }}>
+                <Ionicons name="moon" size={18} color="#c4b5fd" />
+                <Text style={s.sleepSheetTitle}>مؤقت النوم الذكي</Text>
+              </View>
+              <Pressable onPress={() => setShowSleepSheet(false)} style={{ padding: 4 }}>
+                <Ionicons name="close" size={18} color="rgba(255,255,255,0.7)" />
+              </Pressable>
+            </View>
+
+            <Text style={s.sleepGroupLabel}>الإيقاف بعد عدد الحلقات (موصى به قبل النوم)</Text>
+            <View style={s.sleepChipRow}>
+              {([
+                { count: 1, label: "نهاية هذه الحلقة" },
+                { count: 2, label: "بعد حلقتين" },
+                { count: 3, label: "بعد 3 حلقات" },
+              ]).map((opt) => {
+                const active = sleepEpisodesLeft === opt.count;
+                return (
+                  <Pressable
+                    key={opt.count}
+                    onPress={() => {
+                      setSleepTimer(0);
+                      setSleepRemaining(0);
+                      setSmartSleepEpisodes(opt.count, sleepSeriesKey);
+                      setSleepEpisodesLeft(opt.count);
+                      setShowSleepSheet(false);
+                    }}
+                    style={[s.sleepChip, active && s.sleepChipActive]}
+                  >
+                    <Text style={[s.sleepChipText, active && s.sleepChipTextActive]}>{opt.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text style={[s.sleepGroupLabel, { marginTop: 12 }]}>أو الإيقاف بعد مدة زمنية</Text>
+            <View style={s.sleepChipRow}>
+              {[15, 30, 45, 60].map((mins) => {
+                const active = sleepTimer === mins;
+                return (
+                  <Pressable
+                    key={mins}
+                    onPress={() => {
+                      clearSmartSleepEpisodes();
+                      setSleepEpisodesLeft(0);
+                      setSleepTimer(mins);
+                      setShowSleepSheet(false);
+                    }}
+                    style={[s.sleepChip, active && s.sleepChipActive]}
+                  >
+                    <Text style={[s.sleepChipText, active && s.sleepChipTextActive]}>{mins} دقيقة</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {(sleepTimer > 0 || sleepEpisodesLeft > 0) && (
+              <Pressable
+                onPress={() => {
+                  clearSmartSleepEpisodes();
+                  setSleepEpisodesLeft(0);
+                  setSleepTimer(0);
+                  setSleepRemaining(0);
+                  setShowSleepSheet(false);
+                }}
+                style={s.sleepClearBtn}
+              >
+                <Text style={s.sleepClearText}>إيقاف مؤقت النوم</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      )}
+
+      {/* Watch Party Modal */}
+      <PartyOverlayModal
+        visible={showPartyModal}
+        mode="anime"
+        title={title || "أنمي"}
+        session={party.session}
+        busy={party.busy}
+        error={party.error}
+        onClose={() => setShowPartyModal(false)}
+        onCreate={party.createRoom}
+        onJoin={party.joinRoom}
+        onSendChat={party.sendChat}
+        onSyncNow={() => void party.pushHostSync()}
+        onLeave={party.leaveRoom}
+      />
+            </Animated.View>
     </View>
   );
 }
@@ -6893,4 +7164,107 @@ const s = StyleSheet.create({
   sleepBadgeText: {
     color: "#c4b5fd", fontSize: 10, fontFamily: "Cairo_700Bold",
   },
+  partyCountDot: {
+    position: "absolute",
+    top: 2,
+    right: 2,
+    minWidth: 15,
+    height: 15,
+    borderRadius: 8,
+    backgroundColor: "#8b5cf6",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 3,
+  },
+  partyCountDotText: { color: "#fff", fontSize: 9, fontFamily: "Cairo_800ExtraBold" },
+  smartSleepFloatingPill: {
+    position: "absolute",
+    top: 12,
+    alignSelf: "center",
+    zIndex: 24,
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(18,14,34,0.88)",
+    borderWidth: 1,
+    borderColor: "rgba(139,92,246,0.48)",
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 4,
+  },
+  sleepGoodnightOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 40,
+    backgroundColor: "rgba(4,4,10,0.92)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20,
+  },
+  sleepGoodnightCard: {
+    width: "100%",
+    maxWidth: 340,
+    borderRadius: 20,
+    backgroundColor: "#0e0c18",
+    borderWidth: 1,
+    borderColor: "rgba(139,92,246,0.45)",
+    padding: 22,
+    alignItems: "center",
+  },
+  sleepMoonCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: "rgba(139,92,246,0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(167,139,250,0.45)",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 12,
+  },
+  sleepGoodnightTitle: { color: "#fff", fontSize: 17, fontFamily: "Cairo_800ExtraBold", textAlign: "center" },
+  sleepGoodnightSub: { color: "rgba(255,255,255,0.68)", fontSize: 12.5, fontFamily: "Cairo_500Medium", textAlign: "center", marginTop: 6 },
+  sleepSheetBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 38,
+    backgroundColor: "rgba(0,0,0,0.68)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 18,
+  },
+  sleepSheetCard: {
+    width: "100%",
+    maxWidth: 360,
+    borderRadius: 18,
+    backgroundColor: "#11101c",
+    borderWidth: 1,
+    borderColor: "rgba(139,92,246,0.38)",
+    padding: 16,
+  },
+  sleepSheetTitle: { color: "#fff", fontSize: 15, fontFamily: "Cairo_800ExtraBold" },
+  sleepGroupLabel: { color: "rgba(255,255,255,0.6)", fontSize: 11.5, fontFamily: "Cairo_700Bold", textAlign: "right", marginBottom: 8 },
+  sleepChipRow: { flexDirection: "row-reverse", flexWrap: "wrap", gap: 8 },
+  sleepChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: "rgba(255,255,255,0.07)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
+  },
+  sleepChipActive: {
+    backgroundColor: "rgba(139,92,246,0.28)",
+    borderColor: "#a78bfa",
+  },
+  sleepChipText: { color: "rgba(255,255,255,0.82)", fontSize: 12, fontFamily: "Cairo_700Bold" },
+  sleepChipTextActive: { color: "#fff" },
+  sleepClearBtn: {
+    marginTop: 14,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: "rgba(239,68,68,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(239,68,68,0.42)",
+    alignItems: "center",
+  },
+  sleepClearText: { color: "#fca5a5", fontSize: 12.5, fontFamily: "Cairo_700Bold" },
 });

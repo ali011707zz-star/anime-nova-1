@@ -61,6 +61,8 @@ const NAV_MAIN: NavItem[] = [
 const NAV_LIBRARY: NavItem[] = [
   { icon: "heart",           label: "المفضلة",               route: "/(tabs)/library",     showChevron: false, color: "#f43f5e" },
   { icon: "time",            label: "سجل المشاهدة",          route: "/(tabs)/library",     showChevron: false, color: "#f59e0b" },
+  { icon: "trophy",          label: "الأوسمة والإنجازات",    route: "/profile?tab=achievements", badge: "جديد", color: "#FACC15" },
+  { icon: "images",          label: "ألبوم لقطات المانهوا",  route: "/profile?tab=clips", badge: "جديد", color: "#38BDF8" },
 ];
 
 const NAV_OTHER: NavItem[] = [

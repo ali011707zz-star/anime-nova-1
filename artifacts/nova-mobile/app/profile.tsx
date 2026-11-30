@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import React, { useEffect, useState, useCallback } from "react";
 import {
@@ -10,6 +10,9 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
+import { AchievementsPanel } from "@/components/AchievementsPanel";
+import { SavedClipsAlbumPanel } from "@/components/SavedClipsAlbumPanel";
+import { getEquippedBadgeTitle } from "@/utils/achievements";
 import { resolveFavoriteRouteTarget, useApp } from "@/context/AppContext";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch, setUserAuthToken } from "@/utils/secureApi";
@@ -51,7 +54,7 @@ type MobileUser = {
   profileImageUrl?: string | null;
 };
 
-type ProfileTab = "username" | "avatar" | "favorites" | "comments";
+type ProfileTab = "username" | "avatar" | "favorites" | "comments" | "achievements" | "clips";
 
 export default function ProfileScreen() {
   const colors = useColors();
@@ -64,7 +67,29 @@ export default function ProfileScreen() {
 
   const { favorites, watchHistory, toggleFavorite, updateFavorite, currentUser: globalUser, setCurrentUser: setGlobalUser } = useApp();
 
-  const [activeTab, setActiveTab] = useState<ProfileTab>("username");
+  const routeParams = useLocalSearchParams<{ tab?: string }>();
+  const initialTab: ProfileTab =
+    routeParams.tab === "achievements"
+      ? "achievements"
+      : routeParams.tab === "clips"
+        ? "clips"
+        : routeParams.tab === "favorites"
+          ? "favorites"
+          : routeParams.tab === "comments"
+            ? "comments"
+            : "username";
+  const [activeTab, setActiveTab] = useState<ProfileTab>(initialTab);
+  const [equippedBadge, setEquippedBadge] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (routeParams.tab === "achievements" || routeParams.tab === "clips") {
+      setActiveTab(routeParams.tab);
+    }
+  }, [routeParams.tab]);
+
+  useEffect(() => {
+    getEquippedBadgeTitle().then((b) => setEquippedBadge(b)).catch(() => {});
+  }, []);
   const [user, setUser] = useState<MobileUser | null>(globalUser || null);
   const [displayName, setDisplayName] = useState(globalUser?.displayName || "");
   const [usernameInput, setUsernameInput] = useState(
@@ -299,6 +324,48 @@ export default function ProfileScreen() {
   };
 
   if (!user) {
+    if (activeTab === "achievements" || activeTab === "clips") {
+      return (
+        <View style={[s.container, { backgroundColor: colors.background }]}>
+          <View style={[s.header, { paddingTop: topPad + 10, backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
+            <View style={s.headerRightGroup}>
+              <Pressable
+                onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)" as any)}
+                style={s.backBtn}
+              >
+                <Ionicons name="chevron-forward" size={20} color="#f8fafc" />
+              </Pressable>
+              <View style={s.headerTitleBox}>
+                <Text style={s.headerTitle}>
+                  {activeTab === "achievements" ? "الأوسمة والإنجازات" : "ألبوم لقطات المانهوا"}
+                </Text>
+                <Text style={s.headerSubtitle}>
+                  {activeTab === "achievements" ? "رتبك وألقابك وإنجازاتك في التطبيق" : "لقطاتك المقصوصة والمحفوظة محلياً"}
+                </Text>
+              </View>
+            </View>
+            <Pressable
+              onPress={() => setActiveTab(activeTab === "achievements" ? "clips" : "achievements")}
+              style={s.backToSettingsPill}
+            >
+              <Text style={s.backToSettingsText}>
+                {activeTab === "achievements" ? "ألبوم اللقطات" : "الإنجازات"}
+              </Text>
+            </Pressable>
+          </View>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 14, paddingBottom: 50 }}
+          >
+            {activeTab === "achievements" ? (
+              <AchievementsPanel onBadgeChanged={setEquippedBadge} />
+            ) : (
+              <SavedClipsAlbumPanel />
+            )}
+          </ScrollView>
+        </View>
+      );
+    }
     return (
       <View style={[s.container, { backgroundColor: colors.background, justifyContent: "center", alignItems: "center" }]}>
         <ActivityIndicator color="#0ea5e9" size="large" />
@@ -309,7 +376,7 @@ export default function ProfileScreen() {
   const cleanUserHandle = `@${(user.username || "user").replace(/^@/, "")}`;
 
   return (
-    <View style={[s.container, { backgroundColor: "#090a0f" }]}>
+    <View style={[s.container, { backgroundColor: colors.background }]}>
       {/* ── Top Header: Back Button + Title on Physical Right, Back to Settings Pill on Physical Left ── */}
       <View style={[s.header, { paddingTop: topPad + 10 }]}>
         <View style={s.headerRightGroup}>
@@ -364,6 +431,12 @@ export default function ProfileScreen() {
               </View>
             </View>
             <Text numberOfLines={1} style={s.summaryEmail}>{user.email}</Text>
+            {equippedBadge ? (
+              <View style={{ alignSelf: "flex-end", marginTop: 4, flexDirection: ROW_RTL, alignItems: "center", gap: 4, backgroundColor: colors.accentSurface, borderColor: colors.accentBorder, borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }}>
+                <Ionicons name="ribbon" size={11} color={colors.accent} />
+                <Text style={{ color: colors.accent, fontSize: 10.5, fontFamily: "Cairo_700Bold" }}>{equippedBadge}</Text>
+              </View>
+            ) : null}
           </View>
 
           {/* Logout Button on Physical Left */}
@@ -372,9 +445,16 @@ export default function ProfileScreen() {
           </Pressable>
         </View>
 
-        {/* ── 4 Navigation Tabs (Right to Left) ── */}
-        <View style={s.tabsRow}>
+        {/* ── Navigation Tabs (Horizontally Scrollable, RTL-clean) ── */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[s.tabsRow, { gap: 8, paddingVertical: 2 }]}
+          style={{ marginBottom: 14 }}
+        >
           {[
+            { id: "achievements" as const, label: "🏆 الإنجازات" },
+            { id: "clips" as const, label: "✂️ لقطاتي" },
             { id: "username" as const, label: "اليوزر والاسم" },
             { id: "avatar" as const, label: "صورة البروفايل" },
             { id: "favorites" as const, label: `المفضلة (${realFavorites.length})` },
@@ -385,15 +465,15 @@ export default function ProfileScreen() {
               <Pressable
                 key={tab.id}
                 onPress={() => setActiveTab(tab.id)}
-                style={[s.tabBtn, active && s.tabBtnActive]}
+                style={[s.tabBtn, { flex: 0, paddingHorizontal: 13 }, active && s.tabBtnActive]}
               >
-                <Text style={[s.tabBtnText, active && s.tabBtnTextActive]}>
+                <Text numberOfLines={1} style={[s.tabBtnText, active && s.tabBtnTextActive]}>
                   {tab.label}
                 </Text>
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
 
         {/* Status Messages */}
         {!!error && (
@@ -640,7 +720,16 @@ export default function ProfileScreen() {
             )}
           </View>
         )}
-      </ScrollView>
+        {/* ── TAB 5: الأوسمة والإنجازات ── */}
+        {activeTab === "achievements" && (
+          <AchievementsPanel onBadgeChanged={setEquippedBadge} />
+        )}
+
+        {/* ── TAB 6: ألبوم لقطات المانهوا ── */}
+        {activeTab === "clips" && (
+          <SavedClipsAlbumPanel />
+        )}
+            </ScrollView>
     </View>
   );
 }

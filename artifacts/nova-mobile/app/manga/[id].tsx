@@ -30,6 +30,10 @@ import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
 import { CustomListPickerModal } from "@/components/CustomListPickerModal";
 import { getWatchlistStatusMeta, WatchlistStatus } from "@/utils/watchlistStatus";
 import { useColors } from "@/hooks/useColors";
+import { captureRef } from "react-native-view-shot";
+import { MangaClipCropModal } from "@/components/MangaClipCropModal";
+import { PartyOverlayModal, usePartyRoom } from "@/components/PartyOverlayModal";
+import { recordMangaChapterReadForBadges } from "@/utils/achievements";
 import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
 import { translateMangaGenre } from "@/utils/mangaLocalization";
@@ -366,6 +370,13 @@ export default function MangaDetailScreen() {
   const offlineAutoOpenedRef = useRef(false);
 
   const readerWebViewRef = useRef<WebView>(null);
+  const readerCaptureRef = useRef<View>(null);
+  const [clipSourceUri, setClipSourceUri] = useState<string | null>(null);
+  const [clipToast, setClipToast] = useState<string | null>(null);
+  const [showReadPartyModal, setShowReadPartyModal] = useState(false);
+  const openChapterRef = useRef<(ch: MangaChapter) => void>(() => {});
+  const chaptersAscRef = useRef<MangaChapter[]>([]);
+  const activeChapterRef = useRef<MangaChapter | null>(null);
   const { tv: tvMode } = useTvMetrics();
   const chaptersFlatListRef = useRef<FlatList<MangaChapter>>(null);
   const { scrollToFocusedIndex: scrollChapterIntoView } = useTvListFocusScroll(chaptersFlatListRef, 0.35);
@@ -750,6 +761,14 @@ export default function MangaDetailScreen() {
       setReaderChromeVisible(!readerSettingsRef.current.fullscreen);
       setReaderOpen(true);
       void loadChapterPages(chapter);
+      void recordMangaChapterReadForBadges(String(params.id || ""), chapter.slug);
+      if (readPartyRef.current?.session?.isHost) {
+        void readPartyRef.current.pushHostSync({
+          chapterSlug: chapter.slug,
+          chapterLabel: `الفصل ${formatChapterNumber(chapter)}`,
+          scrollPct: 0,
+        });
+      }
     },
     [loadChapterPages]
   );
@@ -900,7 +919,46 @@ export default function MangaDetailScreen() {
     "";
 
   const primaryTitle = arabicTitle || englishTitle || "جاري التحميل...";
-  const secondaryTitle =
+
+
+  openChapterRef.current = openChapterInApp;
+  chaptersAscRef.current = chaptersAsc;
+  activeChapterRef.current = activeChapter;
+
+  const readParty = usePartyRoom({
+    mode: "manga",
+    mediaId: String(params.id || ""),
+    title: arabicTitle || primaryTitle || "مانجا",
+    getCurrentState: () => ({
+      chapterSlug: activeChapterRef.current?.slug || null,
+      chapterLabel: activeChapterRef.current ? `الفصل ${formatChapterNumber(activeChapterRef.current)}` : null,
+      scrollPct: 0,
+    }),
+    onRemoteState: (remote) => {
+      if (!remote.chapterSlug) return;
+      if (activeChapterRef.current?.slug === remote.chapterSlug) return;
+      const target = chaptersAscRef.current.find((c) => c.slug === remote.chapterSlug);
+      if (target) {
+        openChapterRef.current(target);
+      }
+    },
+  });
+  const readPartyRef = useRef(readParty);
+  readPartyRef.current = readParty;
+
+  const handleCaptureMangaClip = useCallback(async () => {
+    if (!readerCaptureRef.current) return;
+    try {
+      const uri = await captureRef(readerCaptureRef, {
+        format: "jpg",
+        quality: 0.92,
+      });
+      if (uri) setClipSourceUri(uri);
+    } catch {
+      setClipToast("تعذر التقاط اللقطة، حاول بعد تحميل الصفحة");
+      setTimeout(() => setClipToast(null), 2400);
+    }
+  }, []);  const secondaryTitle =
     englishTitle && englishTitle !== primaryTitle ? englishTitle : "";
 
   const cover =
@@ -2442,6 +2500,48 @@ export default function MangaDetailScreen() {
                   <Text style={styles.qualityPillText}>الفصول</Text>
                 </Pressable>
 
+                {!tvMode && (
+                  <Pressable
+                    onPress={() => void handleCaptureMangaClip()}
+                    accessibilityLabel="قص وحفظ لقطة"
+                    style={({ pressed }) => [
+                      styles.readerSettingsBtn,
+                      {
+                        backgroundColor: readerTheme.isLight
+                          ? "rgba(217,119,6,0.12)"
+                          : "rgba(255,255,255,0.09)",
+                        borderColor: readerTheme.border,
+                      },
+                      pressed && { opacity: 0.78 },
+                    ]}
+                  >
+                    <Ionicons name="cut-outline" size={17} color={readerTheme.accent} />
+                  </Pressable>
+                )}
+                {!tvMode && (
+                  <Pressable
+                    onPress={() => setShowReadPartyModal(true)}
+                    accessibilityLabel="قراءة مشتركة"
+                    style={({ pressed }) => [
+                      styles.readerSettingsBtn,
+                      {
+                        backgroundColor: readParty.session
+                          ? "rgba(139,92,246,0.25)"
+                          : readerTheme.isLight
+                            ? "rgba(217,119,6,0.12)"
+                            : "rgba(255,255,255,0.09)",
+                        borderColor: readParty.session ? "#A78BFA" : readerTheme.border,
+                      },
+                      pressed && { opacity: 0.78 },
+                    ]}
+                  >
+                    <Ionicons
+                      name={readParty.session ? "people" : "people-outline"}
+                      size={17}
+                      color={readParty.session ? "#C4B5FD" : readerTheme.accent}
+                    />
+                  </Pressable>
+                )}
                 <Pressable
                   onPress={() => setReaderSettingsOpen(true)}
                   accessibilityLabel="إعدادات القارئ"
@@ -2467,6 +2567,7 @@ export default function MangaDetailScreen() {
               </View>
             </Animated.View>
 
+          <View ref={readerCaptureRef} collapsable={false} style={{ flex: 1 }}>
           {pagesLoading ? (
             <View style={styles.readerCenter}>
               <ActivityIndicator size="large" color={readerTheme.accent} />
@@ -2699,6 +2800,25 @@ export default function MangaDetailScreen() {
               </View>
             )}
 
+          </View>
+          {clipToast ? (
+            <View
+              style={{
+                position: "absolute",
+                bottom: Math.max(insets.bottom, 16) + 66,
+                alignSelf: "center",
+                zIndex: 60,
+                backgroundColor: "rgba(16,185,129,0.92)",
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                borderRadius: 999,
+              }}
+            >
+              <Text style={{ color: "#fff", fontSize: 12, fontFamily: "Cairo_700Bold" }}>
+                {clipToast}
+              </Text>
+            </View>
+          ) : null}
           <Animated.View
             pointerEvents={!readerSettings.fullscreen || readerChromeVisible ? "auto" : "none"}
             style={[
@@ -2821,6 +2941,34 @@ export default function MangaDetailScreen() {
               Linking.openURL(url).catch(() => {});
             }}
             onClose={() => setLongPressPageInfo(null)}
+          />
+
+          <MangaClipCropModal
+            visible={Boolean(clipSourceUri)}
+            sourceUri={clipSourceUri}
+            mangaId={String(params.id || "")}
+            mangaTitle={arabicTitle || primaryTitle || "مانجا"}
+            chapterLabel={activeChapter ? `الفصل ${formatChapterNumber(activeChapter)}` : ""}
+            onClose={() => setClipSourceUri(null)}
+            onSaved={(msg) => {
+              setClipToast(msg);
+              setTimeout(() => setClipToast(null), 2600);
+            }}
+          />
+
+          <PartyOverlayModal
+            visible={showReadPartyModal}
+            mode="manga"
+            title={arabicTitle || primaryTitle || "مانجا"}
+            session={readParty.session}
+            busy={readParty.busy}
+            error={readParty.error}
+            onClose={() => setShowReadPartyModal(false)}
+            onCreate={readParty.createRoom}
+            onJoin={readParty.joinRoom}
+            onSendChat={readParty.sendChat}
+            onSyncNow={() => void readParty.pushHostSync()}
+            onLeave={readParty.leaveRoom}
           />
         </View>
       </Modal>
