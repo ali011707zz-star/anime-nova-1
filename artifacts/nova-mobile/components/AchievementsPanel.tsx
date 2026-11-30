@@ -1,19 +1,91 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { I18nManager, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { TvPressable as Pressable } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import {
-  computeAchievements,
-  getEquippedBadgeTitle,
-  getMangaChaptersReadCount,
+  loadAutoAchievementState,
   setEquippedBadgeTitle,
   TIER_COLORS,
+  type AchievementSummary,
+  type TrackStatus,
 } from "@/utils/achievements";
-import { loadSavedClips } from "@/utils/savedClipsStore";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
+
+function TrackCard({ track, accentColor }: { track: TrackStatus; accentColor: string }) {
+  const colors = useColors();
+  const current = track.currentMilestone;
+  const next = track.nextMilestone;
+  const tier = current ? TIER_COLORS[current.tier] : null;
+  const pct = Math.round(track.progressToNext * 100);
+
+  return (
+    <View
+      style={[
+        s.trackCard,
+        {
+          backgroundColor: colors.card,
+          borderColor: tier ? tier.border : colors.border,
+        },
+      ]}
+    >
+      <View style={[s.trackHead, { flexDirection: ROW_RTL }]}>
+        <View
+          style={[
+            s.trackIconWrap,
+            {
+              backgroundColor: tier ? tier.bg : colors.surfaceElevated,
+              borderColor: tier ? tier.border : colors.border,
+            },
+          ]}
+        >
+          <Ionicons
+            name={(current?.icon as any) || (track.track === "anime" ? "tv-outline" : "book-outline")}
+            size={20}
+            color={tier ? tier.text : accentColor}
+          />
+        </View>
+
+        <View style={{ flex: 1 }}>
+          <View style={[s.trackTitleRow, { flexDirection: ROW_RTL }]}>
+            <Text style={[s.trackTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+              {track.label}
+            </Text>
+            <View style={[s.countPill, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
+              <Text style={[s.countPillText, { color: accentColor }]}>
+                {track.count} / {track.maxTarget}
+              </Text>
+            </View>
+          </View>
+
+          <Text style={[s.trackCurrent, { color: tier ? tier.text : colors.textMuted }]} numberOfLines={1}>
+            {current ? `اللقب الحالي: ${current.badgeTitle}` : `تحتاج ${next?.target ?? 5} ${track.unitPlural} لأول وسام`}
+          </Text>
+        </View>
+      </View>
+
+      <View style={[s.trackBar, { backgroundColor: colors.surfaceElevated }]}>
+        <View
+          style={[
+            s.trackBarFill,
+            {
+              width: `${Math.max(4, pct)}%` as any,
+              backgroundColor: tier ? tier.text : accentColor,
+            },
+          ]}
+        />
+      </View>
+
+      <Text style={[s.trackHint, { color: colors.textMuted }]}>
+        {next
+          ? `الوسام القادم عند ${next.target} ${track.unitPlural} ← "${next.badgeTitle}"`
+          : "بلغت أقصى رتبة في هذا المسار!"}
+      </Text>
+    </View>
+  );
+}
 
 export function AchievementsPanel({
   onBadgeChanged,
@@ -21,176 +93,178 @@ export function AchievementsPanel({
   onBadgeChanged?: (badge: string | null) => void;
 }) {
   const colors = useColors();
-  const { watchHistory, favorites, customLists } = useApp();
-  const [chaptersRead, setChaptersRead] = useState(0);
-  const [savedClipsCount, setSavedClipsCount] = useState(0);
-  const [equippedBadge, setEquippedBadge] = useState<string | null>(null);
+  const { watchHistory, favorites } = useApp();
+  const [summary, setSummary] = useState<AchievementSummary | null>(null);
+  const [activeBadge, setActiveBadge] = useState<string | null>(null);
+  const [manualOverride, setManualOverride] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
-    (async () => {
-      const [ch, clips, eq] = await Promise.all([
-        getMangaChaptersReadCount(),
-        loadSavedClips(),
-        getEquippedBadgeTitle(),
-      ]);
+    loadAutoAchievementState(watchHistory, favorites).then((res) => {
       if (!alive) return;
-      setChaptersRead(ch);
-      setSavedClipsCount(clips.length);
-      setEquippedBadge(eq);
-    })();
+      setSummary(res.summary);
+      setActiveBadge(res.activeBadgeTitle);
+      setManualOverride(res.manualOverride);
+    });
     return () => {
       alive = false;
     };
-  }, []);
-
-  const ratingsCount = useMemo(
-    () => (favorites || []).filter((f: any) => typeof f?.rating === "number" && f.rating > 0).length,
-    [favorites]
-  );
-
-  const summary = useMemo(
-    () =>
-      computeAchievements({
-        episodesWatched: Array.isArray(watchHistory) ? watchHistory.length : 0,
-        chaptersRead,
-        favoritesCount: Array.isArray(favorites) ? favorites.length : 0,
-        ratingsCount,
-        customListsCount: Array.isArray(customLists) ? customLists.length : 0,
-        savedClipsCount,
-      }),
-    [watchHistory, chaptersRead, favorites, ratingsCount, customLists, savedClipsCount]
-  );
+  }, [watchHistory, favorites]);
 
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2400);
   };
 
-  const handleEquip = async (badgeTitle: string) => {
-    const next = equippedBadge === badgeTitle ? null : badgeTitle;
-    setEquippedBadge(next);
-    await setEquippedBadgeTitle(next);
-    onBadgeChanged?.(next);
-    showToast(next ? `تم تفعيل لقب "${next}" بنجاح` : "تم إزالة اللقب النشط");
+  const handleSelectBadge = async (badgeTitle: string) => {
+    if (!summary) return;
+    const isAlreadyManual = manualOverride === badgeTitle;
+    if (isAlreadyManual) {
+      // Return to auto-evolve mode
+      await setEquippedBadgeTitle(null);
+      setManualOverride(null);
+      setActiveBadge(summary.highestBadgeTitle);
+      onBadgeChanged?.(summary.highestBadgeTitle);
+      showToast("تم تفعيل الترقية التلقائية لأعلى لقب");
+    } else {
+      await setEquippedBadgeTitle(badgeTitle);
+      setManualOverride(badgeTitle);
+      setActiveBadge(badgeTitle);
+      onBadgeChanged?.(badgeTitle);
+      showToast(`تم اختيار لقب "${badgeTitle}" ليظهر في التعليقات`);
+    }
   };
+
+  if (!summary) return null;
 
   return (
     <View style={s.wrap}>
-      {/* Rank Banner */}
-      <View style={[s.rankCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <View style={[s.rankTopRow, { flexDirection: ROW_RTL }]}>
-          <View style={[s.levelCircle, { borderColor: summary.rankColor, backgroundColor: `${summary.rankColor}22` }]}>
-            <Text style={[s.levelNum, { color: summary.rankColor }]}>{summary.level}</Text>
-            <Text style={[s.levelLbl, { color: colors.textMuted }]}>مستوى</Text>
+      {/* Active Auto-Title Header */}
+      <View style={[s.heroCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={[s.heroRow, { flexDirection: ROW_RTL }]}>
+          <View
+            style={[
+              s.heroBadgeCircle,
+              {
+                backgroundColor: summary.highestTier ? TIER_COLORS[summary.highestTier].bg : colors.accentSurface,
+                borderColor: summary.highestTier ? TIER_COLORS[summary.highestTier].border : colors.accentBorder,
+              },
+            ]}
+          >
+            <Ionicons
+              name={activeBadge ? "ribbon" : "sparkles-outline"}
+              size={24}
+              color={summary.highestTier ? TIER_COLORS[summary.highestTier].text : colors.accent}
+            />
           </View>
+
           <View style={{ flex: 1 }}>
-            <Text style={[s.rankTitle, { color: colors.textPrimary }]}>{summary.rankTitle}</Text>
-            <Text style={[s.rankSub, { color: colors.textMuted }]}>
-              {summary.unlockedCount} / {summary.totalCount} وسام مكتمل · {summary.totalXp} XP
+            <Text style={[s.heroCaption, { color: colors.textMuted }]}>
+              {manualOverride ? "اللقب المختار حالياً" : "لقبك التلقائي الحالي"}
             </Text>
-            {equippedBadge ? (
-              <View style={[s.equippedPill, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}>
-                <Ionicons name="ribbon" size={12} color={colors.accent} />
-                <Text style={[s.equippedText, { color: colors.accent }]}>لقبك النشط: {equippedBadge}</Text>
-              </View>
-            ) : null}
+            <Text style={[s.heroTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+              {activeBadge || "بانتظار أول وسام"}
+            </Text>
+            <Text style={[s.heroSub, { color: colors.textSecondary }]}>
+              الأوسمة المكتسبة: {summary.totalUnlocked} · تتجدد تلقائياً مع مشاهداتك وقراءتك
+            </Text>
           </View>
         </View>
 
-        <View style={[s.xpTrack, { backgroundColor: colors.surfaceElevated }]}>
-          <View style={[s.xpFill, { width: `${Math.round(summary.levelProgress * 100)}%` as any, backgroundColor: summary.rankColor }]} />
-        </View>
+        {manualOverride && summary.highestBadgeTitle && manualOverride !== summary.highestBadgeTitle ? (
+          <Pressable
+            onPress={() => void handleSelectBadge(manualOverride)}
+            style={[s.autoResetBtn, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}
+          >
+            <Ionicons name="refresh" size={13} color={colors.accent} />
+            <Text style={[s.autoResetText, { color: colors.accent }]}>
+              الرجوع للترقية التلقائية ({summary.highestBadgeTitle})
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
 
       {toast ? (
-        <View style={[s.toastBox, { backgroundColor: "rgba(16,185,129,0.16)", borderColor: "rgba(16,185,129,0.45)" }]}>
+        <View style={s.toastBox}>
           <Ionicons name="checkmark-circle" size={16} color="#34D399" />
           <Text style={s.toastText}>{toast}</Text>
         </View>
       ) : null}
 
-      {/* Achievement List */}
-      <View style={s.list}>
-        {summary.items.map((item) => {
-          const tier = TIER_COLORS[item.tier];
-          const isEquipped = equippedBadge === item.badgeTitle;
-          return (
-            <View
-              key={item.id}
-              style={[
-                s.itemCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: item.unlocked ? tier.border : colors.border,
-                  opacity: item.unlocked ? 1 : 0.82,
-                },
-              ]}
-            >
-              <View style={[s.itemTop, { flexDirection: ROW_RTL }]}>
-                <View style={[s.iconBox, { backgroundColor: item.unlocked ? tier.bg : colors.surfaceElevated, borderColor: item.unlocked ? tier.border : colors.border }]}>
-                  <Ionicons
-                    name={(item.icon as any) || "trophy"}
-                    size={20}
-                    color={item.unlocked ? tier.text : colors.textMuted}
-                  />
-                </View>
+      {/* Two Clean Progression Tracks (Anime up to 1000, Manga up to 300) */}
+      <TrackCard track={summary.animeTrack} accentColor="#38BDF8" />
+      <TrackCard track={summary.mangaTrack} accentColor="#A78BFA" />
 
-                <View style={{ flex: 1 }}>
-                  <View style={[s.titleRow, { flexDirection: ROW_RTL }]}>
-                    <Text style={[s.itemTitle, { color: colors.textPrimary }]} numberOfLines={1}>
-                      {item.title}
-                    </Text>
+      {/* Unlocked Milestones ONLY — zero locked clutter */}
+      <View style={s.unlockedSection}>
+        <Text style={[s.sectionHeading, { color: colors.textPrimary }]}>
+          الأوسمة المفتوحة ({summary.unlockedItems.length})
+        </Text>
+
+        {summary.unlockedItems.length === 0 ? (
+          <View style={[s.emptyUnlocked, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Ionicons name="trophy-outline" size={28} color={colors.textMuted} />
+            <Text style={[s.emptyUnlockedTitle, { color: colors.textPrimary }]}>
+              لا توجد أوسمة مفتوحة بعد
+            </Text>
+            <Text style={[s.emptyUnlockedSub, { color: colors.textMuted }]}>
+              لا نعرض الأوسمة المقفلة هنا؛ بمجرد مشاهدتك 5 أنميات أو قراءة 5 أعمال مانجا سيظهر وسامك الأول تلقائياً!
+            </Text>
+          </View>
+        ) : (
+          <View style={s.grid}>
+            {summary.unlockedItems.map((item) => {
+              const tier = TIER_COLORS[item.tier];
+              const isActive = activeBadge === item.badgeTitle;
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={() => void handleSelectBadge(item.badgeTitle)}
+                  style={[
+                    s.badgeCard,
+                    {
+                      backgroundColor: isActive ? tier.bg : colors.card,
+                      borderColor: isActive ? tier.text : tier.border,
+                    },
+                  ]}
+                >
+                  <View style={[s.badgeCardTop, { flexDirection: ROW_RTL }]}>
+                    <Ionicons name={(item.icon as any) || "ribbon"} size={17} color={tier.text} />
                     <View style={[s.tierPill, { backgroundColor: tier.bg, borderColor: tier.border }]}>
                       <Text style={[s.tierText, { color: tier.text }]}>{tier.label}</Text>
                     </View>
                   </View>
-                  <Text style={[s.itemDesc, { color: colors.textSecondary }]}>{item.description}</Text>
 
-                  <View style={[s.progressRow, { flexDirection: ROW_RTL }]}>
-                    <View style={[s.progressTrack, { backgroundColor: colors.surfaceElevated }]}>
-                      <View
-                        style={[
-                          s.progressFill,
-                          {
-                            width: `${Math.round(item.progress * 100)}%` as any,
-                            backgroundColor: item.unlocked ? tier.text : colors.accent,
-                          },
-                        ]}
-                      />
-                    </View>
-                    <Text style={[s.progressLabel, { color: colors.textMuted }]}>
-                      {Math.min(item.current, item.target)}/{item.target}
+                  <Text style={[s.badgeName, { color: colors.textPrimary }]} numberOfLines={1}>
+                    {item.badgeTitle}
+                  </Text>
+                  <Text style={[s.badgeGoal, { color: colors.textMuted }]} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+
+                  <View
+                    style={[
+                      s.activeIndicator,
+                      {
+                        backgroundColor: isActive ? tier.text : colors.surfaceElevated,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        s.activeIndicatorText,
+                        { color: isActive ? "#09090B" : colors.textSecondary },
+                      ]}
+                    >
+                      {isActive ? "مُفعّل في التعليقات" : "تفعيل اللقب"}
                     </Text>
                   </View>
-                </View>
-              </View>
-
-              {item.unlocked ? (
-                <Pressable
-                  onPress={() => void handleEquip(item.badgeTitle)}
-                  style={[
-                    s.equipBtn,
-                    {
-                      backgroundColor: isEquipped ? colors.accent : colors.surfaceElevated,
-                      borderColor: isEquipped ? colors.accent : colors.border,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name={isEquipped ? "checkmark-circle" : "ribbon-outline"}
-                    size={14}
-                    color={isEquipped ? colors.buttonText : colors.textPrimary}
-                  />
-                  <Text style={[s.equipBtnText, { color: isEquipped ? colors.buttonText : colors.textPrimary }]}>
-                    {isEquipped ? `اللقب مفعّل: ${item.badgeTitle}` : `تفعيل لقب "${item.badgeTitle}"`}
-                  </Text>
                 </Pressable>
-              ) : null}
-            </View>
-          );
-        })}
+              );
+            })}
+          </View>
+        )}
       </View>
     </View>
   );
@@ -198,34 +272,29 @@ export function AchievementsPanel({
 
 const s = StyleSheet.create({
   wrap: { gap: 12 },
-  rankCard: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 12 },
-  rankTopRow: { alignItems: "center", gap: 12 },
-  levelCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    borderWidth: 2,
+  heroCard: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 10 },
+  heroRow: { alignItems: "center", gap: 12 },
+  heroBadgeCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",
   },
-  levelNum: { fontSize: 18, fontFamily: "Cairo_800ExtraBold", lineHeight: 22 },
-  levelLbl: { fontSize: 9, fontFamily: "Cairo_600SemiBold" },
-  rankTitle: { fontSize: 16, fontFamily: "Cairo_800ExtraBold", textAlign: "right" },
-  rankSub: { fontSize: 11.5, fontFamily: "Cairo_600SemiBold", textAlign: "right", marginTop: 2 },
-  equippedPill: {
-    alignSelf: "flex-end",
-    marginTop: 6,
+  heroCaption: { fontSize: 11, fontFamily: "Cairo_600SemiBold", textAlign: "right" },
+  heroTitle: { fontSize: 17, fontFamily: "Cairo_800ExtraBold", textAlign: "right", marginTop: 1 },
+  heroSub: { fontSize: 11, fontFamily: "Cairo_500Medium", textAlign: "right", marginTop: 2 },
+  autoResetBtn: {
     flexDirection: ROW_RTL,
     alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 7,
+    borderRadius: 10,
     borderWidth: 1,
   },
-  equippedText: { fontSize: 11, fontFamily: "Cairo_700Bold" },
-  xpTrack: { height: 7, borderRadius: 999, overflow: "hidden" },
-  xpFill: { height: "100%", borderRadius: 999 },
+  autoResetText: { fontSize: 11.5, fontFamily: "Cairo_700Bold" },
   toastBox: {
     flexDirection: ROW_RTL,
     alignItems: "center",
@@ -233,37 +302,53 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: 12,
+    backgroundColor: "rgba(16,185,129,0.16)",
     borderWidth: 1,
+    borderColor: "rgba(16,185,129,0.45)",
   },
   toastText: { color: "#6EE7B7", fontSize: 12, fontFamily: "Cairo_700Bold", flex: 1, textAlign: "right" },
-  list: { gap: 10 },
-  itemCard: { borderRadius: 14, borderWidth: 1, padding: 12, gap: 10 },
-  itemTop: { alignItems: "flex-start", gap: 10 },
-  iconBox: {
-    width: 42,
-    height: 42,
+  trackCard: { borderRadius: 15, borderWidth: 1, padding: 13, gap: 8 },
+  trackHead: { alignItems: "center", gap: 10 },
+  trackIconWrap: {
+    width: 40,
+    height: 40,
     borderRadius: 12,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  titleRow: { alignItems: "center", justifyContent: "space-between", gap: 6 },
-  itemTitle: { fontSize: 13.5, fontFamily: "Cairo_800ExtraBold", textAlign: "right", flex: 1 },
-  tierPill: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, borderWidth: 1 },
-  tierText: { fontSize: 10, fontFamily: "Cairo_700Bold" },
-  itemDesc: { fontSize: 11.5, fontFamily: "Cairo_500Medium", textAlign: "right", marginTop: 2 },
-  progressRow: { alignItems: "center", gap: 8, marginTop: 8 },
-  progressTrack: { flex: 1, height: 6, borderRadius: 999, overflow: "hidden" },
-  progressFill: { height: "100%", borderRadius: 999 },
-  progressLabel: { fontSize: 10.5, fontFamily: "Cairo_700Bold", minWidth: 38, textAlign: "left" },
-  equipBtn: {
-    flexDirection: ROW_RTL,
+  trackTitleRow: { alignItems: "center", justifyContent: "space-between", gap: 6 },
+  trackTitle: { fontSize: 13.5, fontFamily: "Cairo_800ExtraBold", textAlign: "right" },
+  countPill: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, borderWidth: 1 },
+  countPillText: { fontSize: 11, fontFamily: "Cairo_800ExtraBold" },
+  trackCurrent: { fontSize: 11.5, fontFamily: "Cairo_700Bold", textAlign: "right", marginTop: 2 },
+  trackBar: { height: 6, borderRadius: 999, overflow: "hidden" },
+  trackBarFill: { height: "100%", borderRadius: 999 },
+  trackHint: { fontSize: 11, fontFamily: "Cairo_600SemiBold", textAlign: "right" },
+  unlockedSection: { gap: 10, marginTop: 2 },
+  sectionHeading: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", textAlign: "right" },
+  emptyUnlocked: { borderRadius: 16, borderWidth: 1, padding: 20, alignItems: "center", gap: 7 },
+  emptyUnlockedTitle: { fontSize: 14, fontFamily: "Cairo_800ExtraBold" },
+  emptyUnlockedSub: { fontSize: 11.5, fontFamily: "Cairo_500Medium", textAlign: "center", lineHeight: 20 },
+  grid: { flexDirection: ROW_RTL, flexWrap: "wrap", gap: 10 },
+  badgeCard: {
+    width: "48%",
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 11,
+    gap: 6,
+  },
+  badgeCardTop: { alignItems: "center", justifyContent: "space-between" },
+  tierPill: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, borderWidth: 1 },
+  tierText: { fontSize: 9.5, fontFamily: "Cairo_700Bold" },
+  badgeName: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", textAlign: "right", marginTop: 2 },
+  badgeGoal: { fontSize: 10.5, fontFamily: "Cairo_500Medium", textAlign: "right" },
+  activeIndicator: {
+    marginTop: 4,
+    borderRadius: 8,
+    paddingVertical: 5,
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderWidth: 1,
   },
-  equipBtnText: { fontSize: 12, fontFamily: "Cairo_700Bold" },
+  activeIndicatorText: { fontSize: 10.5, fontFamily: "Cairo_800ExtraBold" },
 });

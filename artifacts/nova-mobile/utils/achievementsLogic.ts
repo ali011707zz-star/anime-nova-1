@@ -1,38 +1,45 @@
 export type BadgeTier = "bronze" | "silver" | "gold" | "legendary";
 
 export interface AchievementStatsInput {
-  episodesWatched: number;
-  chaptersRead: number;
-  favoritesCount: number;
-  ratingsCount: number;
-  customListsCount: number;
-  savedClipsCount: number;
+  animeCount: number;
+  mangaCount: number;
 }
 
-export interface AchievementItem {
+export interface MilestoneDef {
   id: string;
+  track: "anime" | "manga";
+  target: number;
   title: string;
   badgeTitle: string;
-  description: string;
-  icon: string;
   tier: BadgeTier;
-  xp: number;
-  current: number;
-  target: number;
-  progress: number;
-  unlocked: boolean;
+  icon: string;
+}
+
+export interface UnlockedAchievement extends MilestoneDef {
+  unlockedAtProgress: number;
+}
+
+export interface TrackStatus {
+  track: "anime" | "manga";
+  label: string;
+  unitSingular: string;
+  unitPlural: string;
+  count: number;
+  currentMilestone: UnlockedAchievement | null;
+  nextMilestone: MilestoneDef | null;
+  progressToNext: number;
+  maxTarget: number;
 }
 
 export interface AchievementSummary {
-  totalXp: number;
-  level: number;
-  rankTitle: string;
-  rankColor: string;
-  nextLevelXp: number;
-  levelProgress: number;
-  unlockedCount: number;
-  totalCount: number;
-  items: AchievementItem[];
+  animeCount: number;
+  mangaCount: number;
+  animeTrack: TrackStatus;
+  mangaTrack: TrackStatus;
+  unlockedItems: UnlockedAchievement[];
+  highestBadgeTitle: string | null;
+  highestTier: BadgeTier | null;
+  totalUnlocked: number;
 }
 
 export const TIER_COLORS: Record<BadgeTier, { bg: string; border: string; text: string; label: string }> = {
@@ -42,68 +49,108 @@ export const TIER_COLORS: Record<BadgeTier, { bg: string; border: string; text: 
   legendary: { bg: "rgba(139,92,246,0.20)", border: "rgba(167,139,250,0.55)", text: "#C4B5FD", label: "أسطوري" },
 };
 
-const RANKS: Array<{ minXp: number; title: string; color: string }> = [
-  { minXp: 0, title: "متابع جديد", color: "#94A3B8" },
-  { minXp: 150, title: "هاوي أنمي", color: "#38BDF8" },
-  { minXp: 400, title: "أوتاكو متمرس", color: "#34D399" },
-  { minXp: 750, title: "خبير السلاسل", color: "#F59E0B" },
-  { minXp: 1200, title: "أسطورة NOVA", color: "#A78BFA" },
-  { minXp: 1800, title: "إمبراطور الأنمي", color: "#F472B6" },
+export const ANIME_MILESTONES: MilestoneDef[] = [
+  { id: "anime_5", track: "anime", target: 5, title: "شاهدت 5 أنميات", badgeTitle: "متابع أنمي", tier: "bronze", icon: "play-circle" },
+  { id: "anime_15", track: "anime", target: 15, title: "شاهدت 15 أنمياً", badgeTitle: "هاوي أنمي", tier: "bronze", icon: "tv" },
+  { id: "anime_35", track: "anime", target: 35, title: "شاهدت 35 أنمياً", badgeTitle: "أوتاكو نشط", tier: "silver", icon: "flame" },
+  { id: "anime_75", track: "anime", target: 75, title: "شاهدت 75 أنمياً", badgeTitle: "خبير أنمي", tier: "silver", icon: "sparkles" },
+  { id: "anime_150", track: "anime", target: 150, title: "شاهدت 150 أنمياً", badgeTitle: "مخضرم الأنمي", tier: "gold", icon: "medal" },
+  { id: "anime_300", track: "anime", target: 300, title: "شاهدت 300 أنمي", badgeTitle: "سيد الأنمي", tier: "gold", icon: "trophy" },
+  { id: "anime_500", track: "anime", target: 500, title: "شاهدت 500 أنمي", badgeTitle: "أسطورة الأنمي", tier: "legendary", icon: "star" },
+  { id: "anime_750", track: "anime", target: 750, title: "شاهدت 750 أنمي", badgeTitle: "خالد الأنمي", tier: "legendary", icon: "planet" },
+  { id: "anime_1000", track: "anime", target: 1000, title: "شاهدت 1000 أنمي", badgeTitle: "إمبراطور الأنمي", tier: "legendary", icon: "diamond" },
 ];
 
-export function computeAchievements(stats: AchievementStatsInput): AchievementSummary {
-  const eps = Math.max(0, Math.floor(stats.episodesWatched || 0));
-  const chs = Math.max(0, Math.floor(stats.chaptersRead || 0));
-  const favs = Math.max(0, Math.floor(stats.favoritesCount || 0));
-  const ratings = Math.max(0, Math.floor(stats.ratingsCount || 0));
-  const lists = Math.max(0, Math.floor(stats.customListsCount || 0));
-  const clips = Math.max(0, Math.floor(stats.savedClipsCount || 0));
-  const bothWorlds = eps >= 1 && chs >= 1 ? 1 : 0;
+export const MANGA_MILESTONES: MilestoneDef[] = [
+  { id: "manga_5", track: "manga", target: 5, title: "قرأت 5 أعمال مانجا", badgeTitle: "قارئ جديد", tier: "bronze", icon: "book" },
+  { id: "manga_15", track: "manga", target: 15, title: "قرأت 15 عملاً", badgeTitle: "محب المانهوا", tier: "bronze", icon: "reader" },
+  { id: "manga_40", track: "manga", target: 40, title: "قرأت 40 عملاً", badgeTitle: "متابع الفصول", tier: "silver", icon: "layers" },
+  { id: "manga_80", track: "manga", target: 80, title: "قرأت 80 عملاً", badgeTitle: "خبير المانهوا", tier: "silver", icon: "library" },
+  { id: "manga_150", track: "manga", target: 150, title: "قرأت 150 عملاً", badgeTitle: "سيد الصفحات", tier: "gold", icon: "ribbon" },
+  { id: "manga_220", track: "manga", target: 220, title: "قرأت 220 عملاً", badgeTitle: "أسطورة المانهوا", tier: "legendary", icon: "flame" },
+  { id: "manga_300", track: "manga", target: 300, title: "قرأت 300 عمل", badgeTitle: "ملك المانهوا", tier: "legendary", icon: "diamond" },
+];
 
-  const defs: Array<Omit<AchievementItem, "progress" | "unlocked">> = [
-    { id: "first_ep", title: "بداية الرحلة", badgeTitle: "بداية الأوتاكو", description: "شاهد أول حلقة أنمي في التطبيق", icon: "play-circle", tier: "bronze", xp: 60, current: eps, target: 1 },
-    { id: "anime_10", title: "عاشق الأنمي", badgeTitle: "عاشق الأنمي", description: "أكمل مشاهدة 10 حلقات", icon: "flame", tier: "silver", xp: 140, current: eps, target: 10 },
-    { id: "anime_50", title: "ماراثوني متمرس", badgeTitle: "ملك الماراثون", description: "أكمل مشاهدة 50 حلقة", icon: "trophy", tier: "gold", xp: 300, current: eps, target: 50 },
-    { id: "anime_150", title: "أسطورة الأوتاكو", badgeTitle: "أسطورة الأوتاكو", description: "أكمل مشاهدة 150 حلقة", icon: "diamond", tier: "legendary", xp: 550, current: eps, target: 150 },
-    { id: "manga_1", title: "قارئ جديد", badgeTitle: "قارئ مانجا", description: "اقرأ أول فصل مانجا أو مانهوا", icon: "book", tier: "bronze", xp: 60, current: chs, target: 1 },
-    { id: "manga_20", title: "قارئ المانهوا", badgeTitle: "عاشق المانهوا", description: "اقرأ 20 فصلاً", icon: "library", tier: "silver", xp: 160, current: chs, target: 20 },
-    { id: "manga_80", title: "ملك الفصول", badgeTitle: "ملك الفصول", description: "اقرأ 80 فصلاً", icon: "ribbon", tier: "gold", xp: 320, current: chs, target: 80 },
-    { id: "collector_15", title: "مكتبة عامرة", badgeTitle: "جامع الكنوز", description: "أضف 15 عملاً إلى قائمتك", icon: "bookmarks", tier: "silver", xp: 120, current: favs, target: 15 },
-    { id: "critic_5", title: "ناقد أنمي", badgeTitle: "ناقد خبير", description: "قيّم 5 أعمال مختلفة", icon: "star", tier: "silver", xp: 120, current: ratings, target: 5 },
-    { id: "organizer_2", title: "منظّم بارع", badgeTitle: "منسّق القوائم", description: "أنشئ قائمتين مخصصتين", icon: "folder-open", tier: "bronze", xp: 90, current: lists, target: 2 },
-    { id: "clip_hunter", title: "صيّاد اللقطات", badgeTitle: "صيّاد اللقطات", description: "احفظ 3 لقطات مفضلة من المانهوا", icon: "camera", tier: "silver", xp: 110, current: clips, target: 3 },
-    { id: "dual_master", title: "عالمَي الأنمي والمانجا", badgeTitle: "بطل العالَمين", description: "شاهد أنمي واقرأ مانجا في نفس الحساب", icon: "sparkles", tier: "gold", xp: 180, current: bothWorlds, target: 1 },
-  ];
+function evaluateTrack(
+  track: "anime" | "manga",
+  count: number,
+  milestones: MilestoneDef[],
+  label: string,
+  unitSingular: string,
+  unitPlural: string
+): { status: TrackStatus; unlocked: UnlockedAchievement[] } {
+  const safeCount = Math.max(0, Math.floor(count || 0));
+  const unlocked: UnlockedAchievement[] = milestones
+    .filter((m) => safeCount >= m.target)
+    .map((m) => ({ ...m, unlockedAtProgress: safeCount }));
 
-  const items: AchievementItem[] = defs.map((d) => {
-    const progress = Math.min(1, d.target > 0 ? d.current / d.target : 0);
-    return { ...d, progress, unlocked: d.current >= d.target };
-  });
-
-  const unlockedXp = items.reduce((acc, it) => acc + (it.unlocked ? it.xp : 0), 0);
-  const activityXp = Math.min(400, eps * 2 + chs * 2);
-  const totalXp = unlockedXp + activityXp;
-
-  let rankIdx = 0;
-  for (let i = 0; i < RANKS.length; i++) {
-    if (totalXp >= RANKS[i].minXp) rankIdx = i;
-  }
-  const currentRank = RANKS[rankIdx];
-  const nextRank = RANKS[rankIdx + 1] || null;
-  const nextLevelXp = nextRank ? nextRank.minXp : currentRank.minXp;
-  const levelProgress = nextRank
-    ? Math.max(0, Math.min(1, (totalXp - currentRank.minXp) / Math.max(1, nextRank.minXp - currentRank.minXp)))
+  const currentMilestone = unlocked.length > 0 ? unlocked[unlocked.length - 1] : null;
+  const nextMilestone = milestones.find((m) => safeCount < m.target) || null;
+  const prevTarget = currentMilestone ? currentMilestone.target : 0;
+  const progressToNext = nextMilestone
+    ? Math.max(0, Math.min(1, (safeCount - prevTarget) / Math.max(1, nextMilestone.target - prevTarget)))
     : 1;
 
   return {
-    totalXp,
-    level: rankIdx + 1,
-    rankTitle: currentRank.title,
-    rankColor: currentRank.color,
-    nextLevelXp,
-    levelProgress,
-    unlockedCount: items.filter((i) => i.unlocked).length,
-    totalCount: items.length,
-    items,
+    status: {
+      track,
+      label,
+      unitSingular,
+      unitPlural,
+      count: safeCount,
+      currentMilestone,
+      nextMilestone,
+      progressToNext,
+      maxTarget: milestones[milestones.length - 1]?.target || 100,
+    },
+    unlocked,
   };
+}
+
+export function computeAchievements(stats: AchievementStatsInput): AchievementSummary {
+  const animeCount = Math.max(0, Math.floor(stats.animeCount || 0));
+  const mangaCount = Math.max(0, Math.floor(stats.mangaCount || 0));
+
+  const animeRes = evaluateTrack("anime", animeCount, ANIME_MILESTONES, "مسار الأنمي", "أنمي", "أنميات");
+  const mangaRes = evaluateTrack("manga", mangaCount, MANGA_MILESTONES, "مسار المانجا والمانهوا", "عمل", "أعمال");
+
+  // Combine unlocked items sorted with newest/highest ratio first
+  const unlockedItems = [...animeRes.unlocked.reverse(), ...mangaRes.unlocked.reverse()];
+
+  // Highest badge favors anime current vs manga current by normalized completion ratio
+  const aTop = animeRes.status.currentMilestone;
+  const mTop = mangaRes.status.currentMilestone;
+  let primary: UnlockedAchievement | null = aTop;
+  if (mTop && (!aTop || mTop.target / mangaRes.status.maxTarget > aTop.target / animeRes.status.maxTarget)) {
+    primary = mTop;
+  }
+
+  return {
+    animeCount,
+    mangaCount,
+    animeTrack: animeRes.status,
+    mangaTrack: mangaRes.status,
+    unlockedItems,
+    highestBadgeTitle: primary ? primary.badgeTitle : null,
+    highestTier: primary ? primary.tier : null,
+    totalUnlocked: unlockedItems.length,
+  };
+}
+
+/**
+ * Resolves the user's active badge automatically:
+ * - If user explicitly turned badges off ("__none__"), returns null.
+ * - If user explicitly chose a previously unlocked badge that is unlocked, keeps it.
+ * - Otherwise automatically evolves to `summary.highestBadgeTitle` whenever new milestones unlock!
+ */
+export function resolveActiveBadgeTitle(
+  summary: AchievementSummary,
+  storedPreference: string | null
+): string | null {
+  if (storedPreference === "__none__") return null;
+  if (storedPreference) {
+    const valid = summary.unlockedItems.some((it) => it.badgeTitle === storedPreference);
+    if (valid) return storedPreference;
+  }
+  return summary.highestBadgeTitle;
 }

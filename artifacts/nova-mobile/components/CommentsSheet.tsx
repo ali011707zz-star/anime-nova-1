@@ -10,9 +10,10 @@ import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
+import { useRouter } from "expo-router";
 import { useApp } from "@/context/AppContext";
 import { evaluateCommentSpoiler } from "@/utils/commentSpoilerLogic";
-import { getEquippedBadgeTitle } from "@/utils/achievements";
+import { loadAutoAchievementState } from "@/utils/achievements";
 
 const AUTH_KEY = "nova-mobile-user";
 const SPOILER_SHIELD_KEY = "nova-spoiler-shield-v1";
@@ -97,7 +98,8 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(false);
   const [posting, setPosting] = useState(false);
-  const { watchHistory } = useApp();
+  const router = useRouter();
+  const { watchHistory, favorites } = useApp();
   const [text, setText] = useState("");
   const [spoilerShield, setSpoilerShield] = useState(true);
   const [markAsSpoiler, setMarkAsSpoiler] = useState(false);
@@ -123,8 +125,8 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
     AsyncStorage.getItem(SPOILER_SHIELD_KEY).then((v) => {
       if (v === "0") setSpoilerShield(false);
     }).catch(() => {});
-    getEquippedBadgeTitle().then((b) => setEquippedBadge(b)).catch(() => {});
-  }, [visible]);
+    loadAutoAchievementState(watchHistory, favorites).then((res) => setEquippedBadge(res.activeBadgeTitle)).catch(() => {});
+  }, [visible, watchHistory, favorites]);
 
   const toggleSpoilerShield = () => {
     setSpoilerShield((prev) => {
@@ -467,6 +469,28 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
               </Pressable>
             </View>
           )}
+          <Pressable
+            onPress={() => {
+              onClose();
+              router.push("/profile?tab=achievements" as any);
+            }}
+            style={{
+              flexDirection: ROW_RTL,
+              alignItems: "center",
+              gap: 4,
+              paddingHorizontal: 9,
+              paddingVertical: 3,
+              borderRadius: 999,
+              backgroundColor: "rgba(250,204,21,0.12)",
+              borderWidth: 1,
+              borderColor: "rgba(250,204,21,0.38)",
+            }}
+          >
+            <Ionicons name="trophy" size={11} color="#FACC15" />
+            <Text style={{ fontSize: 10.5, fontFamily: "Cairo_800ExtraBold", color: "#FDE047" }}>
+              {equippedBadge || "إنجازاتي"}
+            </Text>
+          </Pressable>
         </View>
 
         {/* Comment list */}

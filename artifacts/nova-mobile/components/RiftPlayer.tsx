@@ -50,6 +50,7 @@ import {
   setSmartSleepEpisodes,
 } from "@/utils/sleepTimerStore";
 import { PartyOverlayModal, usePartyRoom } from "./PartyOverlayModal";
+import { recordAnimeWatchedForBadges } from "@/utils/achievements";
 import {
   buildSkipScopeKey,
   isSkipInRange,
@@ -826,6 +827,11 @@ function ExpoRiftPlayer({
   const [sleepRemaining, setSleepRemaining] = useState(0);
   const [showSleepSheet, setShowSleepSheet] = useState(false);
   const sleepSeriesKey = String(anilistId || title || "anime");
+  useEffect(() => {
+    if (anilistId || title) {
+      void recordAnimeWatchedForBadges(anilistId || title || "");
+    }
+  }, [anilistId, title]);
   const [sleepEpisodesLeft, setSleepEpisodesLeft] = useState<number>(() => getSmartSleepEpisodes(sleepSeriesKey));
   const [sleepTriggeredCard, setSleepTriggeredCard] = useState(false);
   const [sleepNextCountdown, setSleepNextCountdown] = useState(0);
@@ -5926,82 +5932,84 @@ function ExpoRiftPlayer({
         </View>
       )}
 
-      {/* Smart Sleep Timer Sheet */}
+      {/* Smart Sleep Timer Sheet (Compact Landscape-Safe) */}
       {showSleepSheet && (
         <View style={s.sleepSheetBackdrop}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowSleepSheet(false)} />
           <View style={s.sleepSheetCard}>
-            <View style={{ flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
-              <View style={{ flexDirection: "row-reverse", alignItems: "center", gap: 8 }}>
-                <Ionicons name="moon" size={18} color="#c4b5fd" />
-                <Text style={s.sleepSheetTitle}>مؤقت النوم الذكي</Text>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 2 }}>
+              <View style={{ flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                <View style={{ flexDirection: "row-reverse", alignItems: "center", gap: 6 }}>
+                  <Ionicons name="moon" size={16} color="#c4b5fd" />
+                  <Text style={s.sleepSheetTitle}>مؤقت النوم الذكي</Text>
+                </View>
+                <Pressable onPress={() => setShowSleepSheet(false)} style={{ padding: 4 }}>
+                  <Ionicons name="close" size={17} color="rgba(255,255,255,0.75)" />
+                </Pressable>
               </View>
-              <Pressable onPress={() => setShowSleepSheet(false)} style={{ padding: 4 }}>
-                <Ionicons name="close" size={18} color="rgba(255,255,255,0.7)" />
-              </Pressable>
-            </View>
 
-            <Text style={s.sleepGroupLabel}>الإيقاف بعد عدد الحلقات (موصى به قبل النوم)</Text>
-            <View style={s.sleepChipRow}>
-              {([
-                { count: 1, label: "نهاية هذه الحلقة" },
-                { count: 2, label: "بعد حلقتين" },
-                { count: 3, label: "بعد 3 حلقات" },
-              ]).map((opt) => {
-                const active = sleepEpisodesLeft === opt.count;
-                return (
-                  <Pressable
-                    key={opt.count}
-                    onPress={() => {
-                      setSleepTimer(0);
-                      setSleepRemaining(0);
-                      setSmartSleepEpisodes(opt.count, sleepSeriesKey);
-                      setSleepEpisodesLeft(opt.count);
-                      setShowSleepSheet(false);
-                    }}
-                    style={[s.sleepChip, active && s.sleepChipActive]}
-                  >
-                    <Text style={[s.sleepChipText, active && s.sleepChipTextActive]}>{opt.label}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+              <Text style={s.sleepGroupLabel}>بعد عدد الحلقات</Text>
+              <View style={s.sleepChipRow}>
+                {([
+                  { count: 1, label: "نهاية الحلقة" },
+                  { count: 2, label: "حلقتين" },
+                  { count: 3, label: "3 حلقات" },
+                ]).map((opt) => {
+                  const active = sleepEpisodesLeft === opt.count;
+                  return (
+                    <Pressable
+                      key={opt.count}
+                      onPress={() => {
+                        setSleepTimer(0);
+                        setSleepRemaining(0);
+                        setSmartSleepEpisodes(opt.count, sleepSeriesKey);
+                        setSleepEpisodesLeft(opt.count);
+                        setShowSleepSheet(false);
+                      }}
+                      style={[s.sleepChip, active && s.sleepChipActive]}
+                    >
+                      <Text style={[s.sleepChipText, active && s.sleepChipTextActive]}>{opt.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-            <Text style={[s.sleepGroupLabel, { marginTop: 12 }]}>أو الإيقاف بعد مدة زمنية</Text>
-            <View style={s.sleepChipRow}>
-              {[15, 30, 45, 60].map((mins) => {
-                const active = sleepTimer === mins;
-                return (
-                  <Pressable
-                    key={mins}
-                    onPress={() => {
-                      clearSmartSleepEpisodes();
-                      setSleepEpisodesLeft(0);
-                      setSleepTimer(mins);
-                      setShowSleepSheet(false);
-                    }}
-                    style={[s.sleepChip, active && s.sleepChipActive]}
-                  >
-                    <Text style={[s.sleepChipText, active && s.sleepChipTextActive]}>{mins} دقيقة</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+              <Text style={[s.sleepGroupLabel, { marginTop: 8 }]}>أو بعد مدة زمنية</Text>
+              <View style={s.sleepChipRow}>
+                {[15, 30, 45, 60].map((mins) => {
+                  const active = sleepTimer === mins;
+                  return (
+                    <Pressable
+                      key={mins}
+                      onPress={() => {
+                        clearSmartSleepEpisodes();
+                        setSleepEpisodesLeft(0);
+                        setSleepTimer(mins);
+                        setShowSleepSheet(false);
+                      }}
+                      style={[s.sleepChip, active && s.sleepChipActive]}
+                    >
+                      <Text style={[s.sleepChipText, active && s.sleepChipTextActive]}>{mins} د</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-            {(sleepTimer > 0 || sleepEpisodesLeft > 0) && (
-              <Pressable
-                onPress={() => {
-                  clearSmartSleepEpisodes();
-                  setSleepEpisodesLeft(0);
-                  setSleepTimer(0);
-                  setSleepRemaining(0);
-                  setShowSleepSheet(false);
-                }}
-                style={s.sleepClearBtn}
-              >
-                <Text style={s.sleepClearText}>إيقاف مؤقت النوم</Text>
-              </Pressable>
-            )}
+              {(sleepTimer > 0 || sleepEpisodesLeft > 0) && (
+                <Pressable
+                  onPress={() => {
+                    clearSmartSleepEpisodes();
+                    setSleepEpisodesLeft(0);
+                    setSleepTimer(0);
+                    setSleepRemaining(0);
+                    setShowSleepSheet(false);
+                  }}
+                  style={s.sleepClearBtn}
+                >
+                  <Text style={s.sleepClearText}>إيقاف مؤقت النوم</Text>
+                </Pressable>
+              )}
+            </ScrollView>
           </View>
         </View>
       )}
@@ -7232,21 +7240,22 @@ const s = StyleSheet.create({
     padding: 18,
   },
   sleepSheetCard: {
-    width: "100%",
-    maxWidth: 360,
-    borderRadius: 18,
+    width: "92%",
+    maxWidth: 440,
+    maxHeight: "86%",
+    borderRadius: 16,
     backgroundColor: "#11101c",
     borderWidth: 1,
     borderColor: "rgba(139,92,246,0.38)",
-    padding: 16,
+    padding: 12,
   },
-  sleepSheetTitle: { color: "#fff", fontSize: 15, fontFamily: "Cairo_800ExtraBold" },
-  sleepGroupLabel: { color: "rgba(255,255,255,0.6)", fontSize: 11.5, fontFamily: "Cairo_700Bold", textAlign: "right", marginBottom: 8 },
-  sleepChipRow: { flexDirection: "row-reverse", flexWrap: "wrap", gap: 8 },
+  sleepSheetTitle: { color: "#fff", fontSize: 13.5, fontFamily: "Cairo_800ExtraBold" },
+  sleepGroupLabel: { color: "rgba(255,255,255,0.62)", fontSize: 10.5, fontFamily: "Cairo_700Bold", textAlign: "right", marginBottom: 5 },
+  sleepChipRow: { flexDirection: "row-reverse", flexWrap: "wrap", gap: 6 },
   sleepChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 9,
     backgroundColor: "rgba(255,255,255,0.07)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.12)",
@@ -7255,16 +7264,16 @@ const s = StyleSheet.create({
     backgroundColor: "rgba(139,92,246,0.28)",
     borderColor: "#a78bfa",
   },
-  sleepChipText: { color: "rgba(255,255,255,0.82)", fontSize: 12, fontFamily: "Cairo_700Bold" },
+  sleepChipText: { color: "rgba(255,255,255,0.85)", fontSize: 11, fontFamily: "Cairo_700Bold" },
   sleepChipTextActive: { color: "#fff" },
   sleepClearBtn: {
-    marginTop: 14,
-    paddingVertical: 9,
-    borderRadius: 10,
+    marginTop: 10,
+    paddingVertical: 7,
+    borderRadius: 9,
     backgroundColor: "rgba(239,68,68,0.16)",
     borderWidth: 1,
     borderColor: "rgba(239,68,68,0.42)",
     alignItems: "center",
   },
-  sleepClearText: { color: "#fca5a5", fontSize: 12.5, fontFamily: "Cairo_700Bold" },
+  sleepClearText: { color: "#fca5a5", fontSize: 11.5, fontFamily: "Cairo_700Bold" },
 });

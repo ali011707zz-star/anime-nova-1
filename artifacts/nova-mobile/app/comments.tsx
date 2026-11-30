@@ -12,10 +12,14 @@ import { secureFetch } from "@/utils/secureApi";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import type { ThemePalette } from "@/constants/colors";
+import { useApp } from "@/context/AppContext";
+import { evaluateCommentSpoiler } from "@/utils/commentSpoilerLogic";
+import { loadAutoAchievementState } from "@/utils/achievements";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 const ALIGN_RIGHT = I18nManager.isRTL ? "flex-start" : "flex-end";
 const USER_COMMENTS_KEY = "nova-user-comments-log";
+const SPOILER_SHIELD_KEY = "nova-spoiler-shield-v1";
 
 /* ── Types ── */
 interface Comment {
@@ -30,6 +34,7 @@ interface Comment {
   createdAt: string;
   parentId: string | null;
   replyToUsername: string | null;
+  episodeNumber?: number | null;
 }
 
 function timeAgo(value: string | number) {
@@ -90,6 +95,43 @@ export default function CommentsPage() {
   const [myUsername, setMyUsername]   = useState<string | null>(null);
   const [myDisplayName, setMyDisplayName] = useState<string | null>(null);
   const [liking, setLiking]       = useState<Set<string>>(new Set());
+  const { watchHistory, favorites } = useApp();
+  const [spoilerShield, setSpoilerShield] = useState(true);
+  const [markAsSpoiler, setMarkAsSpoiler] = useState(false);
+  const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set());
+  const [activeBadge, setActiveBadge] = useState<string | null>(null);
+  const [customCap, setCustomCap] = useState<number | null>(null);
+
+  const inferredMaxEp = useMemo(() => {
+    let maxEp = epNum != null && Number.isFinite(epNum) ? Math.max(0, epNum) : 0;
+    if (animeId && Array.isArray(watchHistory)) {
+      for (const h of watchHistory) {
+        if (h.animeId === animeId && typeof h.ep === "number" && h.ep > maxEp) {
+          maxEp = h.ep;
+        }
+      }
+    }
+    return maxEp;
+  }, [animeId, epNum, watchHistory]);
+
+  const effectiveCap = customCap != null ? customCap : inferredMaxEp;
+
+  useEffect(() => {
+    AsyncStorage.getItem(SPOILER_SHIELD_KEY).then((v) => {
+      if (v === "0") setSpoilerShield(false);
+    }).catch(() => {});
+    loadAutoAchievementState(watchHistory, favorites).then((res) => {
+      setActiveBadge(res.activeBadgeTitle);
+    }).catch(() => {});
+  }, [watchHistory, favorites]);
+
+  const toggleSpoilerShield = () => {
+    setSpoilerShield((prev) => {
+      const next = !prev;
+      AsyncStorage.setItem(SPOILER_SHIELD_KEY, next ? "1" : "0").catch(() => {});
+      return next;
+    });
+  };
   const [, refreshRelativeTimes] = useState(0);
   const inputRef  = useRef<TextInput>(null);
   const listRef   = useRef<FlatList>(null);
@@ -144,8 +186,9 @@ export default function CommentsPage() {
     setPosting(true);
     setPostError(null);
     try {
+      const finalText = markAsSpoiler && !/\[حرق\]/.test(text) ? `[حرق] ${text.trim()}` : text.trim();
       const body: any = {
-        text: text.trim(),
+        text: finalText,
         username: myDisplayName || myUsername || "مستخدم",
         userHandle: myUsername || null,
         avatarUrl: null,
@@ -190,7 +233,7 @@ export default function CommentsPage() {
             await AsyncStorage.setItem(USER_COMMENTS_KEY, JSON.stringify([newEntry, ...cleanLog]));
           } catch {}
         }
-        setText(""); setReplyTo(null);
+        setText(""); setMarkAsSpoiler(false); setReplyTo(null);
       } else if (r.status === 401) {
         setPostError("يلزم تسجيل حساب في التطبيق لإضافة تعليق");
       } else {
@@ -251,6 +294,17 @@ export default function CommentsPage() {
             <View style={s.commentHeaderRow}>
               <View style={s.commentUserGroup}>
                 <Text style={s.commentUser} numberOfLines={1}>{authorName}</Text>
+                {c.userId && myUserId && c.userId === myUserId && activeBadge ? (
+                  <View style={s.badgePill}>
+                    <Ionicons name="ribbon" size={10} color={colors.accent} />
+                    <Text style={s.badgePillText}>{activeBadge}</Text>
+                  </View>
+                ) : null}
+                {c.episodeNumber != null && c.episodeNumber > 0 ? (
+                  <View style={s.epTagPill}>
+                    <Text style={s.epTagText}>ح {c.episodeNumber}</Text>
+                  </View>
+                ) : null}
                 {c.username && c.displayName && c.username !== c.displayName && (
                   <Text style={s.commentHandle}>@{c.username}</Text>
                 )}
@@ -265,9 +319,38 @@ export default function CommentsPage() {
             </View>
 
             {/* Comment Text */}
-            <View style={s.commentTextWrap}>
-              <Text style={s.commentText}>{c.text}</Text>
-            </View>
+            {(() => {
+              const verdict = evaluateCommentSpoiler(c, {
+                protectionEnabled: spoilerShield,
+                userMaxEpisode: effectiveCap,
+                currentUserId: myUserId,
+                unitLabel: "الحلقة",
+              });
+              const isMasked = verdict.hidden && !revealedIds.has(c.id);
+              if (isMasked) {
+                return (
+                  <View style={s.spoilerMaskBox}>
+                    <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 6, flex: 1 }}>
+                      <Ionicons name="shield-checkmark" size={14} color={colors.accent} />
+                      <Text style={s.spoilerMaskText} numberOfLines={2}>
+                        {verdict.reason || "تعليق محمي من الحرق"}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => setRevealedIds((prev) => new Set([...prev, c.id]))}
+                      style={s.revealBtn}
+                    >
+                      <Text style={s.revealBtnText}>إظهار</Text>
+                    </Pressable>
+                  </View>
+                );
+              }
+              return (
+                <View style={s.commentTextWrap}>
+                  <Text style={s.commentText}>{c.text}</Text>
+                </View>
+              );
+            })()}
 
             {/* Actions Row */}
             <View style={s.commentActions}>
@@ -361,6 +444,49 @@ export default function CommentsPage() {
         </Pressable>
       </View>
 
+      {/* Spoiler Protection + My Achievements Bar */}
+      <View style={s.smartBar}>
+        <View style={s.smartBarRight}>
+          <Pressable onPress={toggleSpoilerShield} style={s.spoilerToggleBtn}>
+            <Ionicons
+              name={spoilerShield ? "shield-checkmark" : "shield-outline"}
+              size={14}
+              color={spoilerShield ? colors.accent : colors.textMuted}
+            />
+            <Text style={[s.spoilerToggleText, !spoilerShield && { color: colors.textMuted }]}>
+              {spoilerShield ? "حماية الحرق" : "الحرق مفتوح"}
+            </Text>
+          </Pressable>
+          {spoilerShield && (
+            <View style={s.epStepperRow}>
+              <Pressable
+                onPress={() => setCustomCap(Math.max(0, effectiveCap - 1))}
+                style={s.epStepBtn}
+              >
+                <Ionicons name="remove" size={11} color={colors.textSecondary} />
+              </Pressable>
+              <Text style={s.epStepLabel}>ح {effectiveCap}</Text>
+              <Pressable
+                onPress={() => setCustomCap(effectiveCap + 1)}
+                style={s.epStepBtn}
+              >
+                <Ionicons name="add" size={11} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+          )}
+        </View>
+
+        <Pressable
+          onPress={() => router.push("/profile?tab=achievements" as any)}
+          style={s.myBadgeBtn}
+        >
+          <Ionicons name="trophy" size={12} color="#FACC15" />
+          <Text style={s.myBadgeBtnText} numberOfLines={1}>
+            {activeBadge || "إنجازاتي"}
+          </Text>
+        </Pressable>
+      </View>
+
       {/* Comments list */}
       {loading ? (
         <View style={s.center}>
@@ -417,6 +543,24 @@ export default function CommentsPage() {
             </Pressable>
           </View>
         )}
+        <View style={s.composeOptRow}>
+          <Pressable
+            onPress={() => setMarkAsSpoiler((v) => !v)}
+            style={[
+              s.spoilerComposeChip,
+              markAsSpoiler && s.spoilerComposeChipActive,
+            ]}
+          >
+            <Ionicons
+              name={markAsSpoiler ? "warning" : "warning-outline"}
+              size={12}
+              color={markAsSpoiler ? "#F59E0B" : colors.textMuted}
+            />
+            <Text style={[s.spoilerComposeText, markAsSpoiler && { color: "#F59E0B" }]}>
+              {markAsSpoiler ? "سيُوسَم التعليق كحرق" : "وسم التعليق كحرق"}
+            </Text>
+          </Pressable>
+        </View>
         <View style={s.inputRow}>
           <Avatar username={myDisplayName || myUsername || "م"} size={38} />
           <TextInput
@@ -774,6 +918,159 @@ function createCommentStyles(colors: ThemePalette) {
     },
     sendBtnDisabled: {
       opacity: 0.42,
+    },
+    smartBar: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      backgroundColor: colors.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    smartBarRight: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 8,
+      flexShrink: 1,
+    },
+    spoilerToggleBtn: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 5,
+    },
+    spoilerToggleText: {
+      fontSize: 11.5,
+      fontFamily: "Cairo_700Bold",
+      color: colors.textPrimary,
+    },
+    epStepperRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+    },
+    epStepBtn: {
+      width: 22,
+      height: 22,
+      borderRadius: 6,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    epStepLabel: {
+      fontSize: 11,
+      fontFamily: "Cairo_700Bold",
+      color: colors.textSecondary,
+      minWidth: 28,
+      textAlign: "center",
+    },
+    myBadgeBtn: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 5,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 999,
+      backgroundColor: "rgba(250,204,21,0.12)",
+      borderWidth: 1,
+      borderColor: "rgba(250,204,21,0.38)",
+      maxWidth: 150,
+    },
+    myBadgeBtnText: {
+      fontSize: 11,
+      fontFamily: "Cairo_800ExtraBold",
+      color: "#FDE047",
+    },
+    badgePill: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 3,
+      paddingHorizontal: 7,
+      paddingVertical: 1,
+      borderRadius: 999,
+      backgroundColor: colors.accentSurface,
+      borderWidth: 1,
+      borderColor: colors.accentBorder,
+    },
+    badgePillText: {
+      fontSize: 9.5,
+      fontFamily: "Cairo_700Bold",
+      color: colors.accent,
+    },
+    epTagPill: {
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+      borderRadius: 6,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    epTagText: {
+      fontSize: 9.5,
+      fontFamily: "Cairo_700Bold",
+      color: colors.textMuted,
+    },
+    spoilerMaskBox: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: 10,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.accentBorder,
+      marginTop: 4,
+      width: "100%",
+    },
+    spoilerMaskText: {
+      fontSize: 11.5,
+      fontFamily: "Cairo_700Bold",
+      color: colors.textSecondary,
+      textAlign: "right",
+      flex: 1,
+    },
+    revealBtn: {
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 8,
+      backgroundColor: colors.accentSurface,
+      borderWidth: 1,
+      borderColor: colors.accentBorder,
+    },
+    revealBtnText: {
+      fontSize: 11,
+      fontFamily: "Cairo_800ExtraBold",
+      color: colors.accent,
+    },
+    composeOptRow: {
+      flexDirection: ROW_RTL,
+      marginBottom: 6,
+    },
+    spoilerComposeChip: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 5,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    spoilerComposeChipActive: {
+      backgroundColor: "rgba(245,158,11,0.16)",
+      borderColor: "rgba(245,158,11,0.5)",
+    },
+    spoilerComposeText: {
+      fontSize: 10.5,
+      fontFamily: "Cairo_700Bold",
+      color: colors.textMuted,
     },
   });
 }

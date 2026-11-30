@@ -7,10 +7,15 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nova-feat-test-"));
+const nodeMajor = Number(process.versions.node.split(".")[0] || "20");
+let tmpDir = null;
 
 function loadTsModule(relFile) {
   const entry = path.join(__dirname, relFile);
+  if (nodeMajor >= 22) {
+    return import(pathToFileURL(entry).href);
+  }
+  if (!tmpDir) tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nova-feat-test-"));
   const out = path.join(tmpDir, relFile.replace(/\.ts$/, ".mjs"));
   execFileSync("esbuild", [entry, "--bundle", "--format=esm", "--platform=node", `--outfile=${out}`], {
     stdio: "pipe",
@@ -18,12 +23,15 @@ function loadTsModule(relFile) {
   return import(pathToFileURL(out).href);
 }
 
-const [{ consumeEpisodeSleepTimer, formatSleepMinutesLabel }, { evaluateCommentSpoiler, extractMentionedEpisode }, { computeAchievements }] =
-  await Promise.all([
-    loadTsModule("sleepTimerStore.ts"),
-    loadTsModule("commentSpoilerLogic.ts"),
-    loadTsModule("achievementsLogic.ts"),
-  ]);
+const [
+  { consumeEpisodeSleepTimer, formatSleepMinutesLabel },
+  { evaluateCommentSpoiler, extractMentionedEpisode },
+  { computeAchievements, resolveActiveBadgeTitle },
+] = await Promise.all([
+  loadTsModule("sleepTimerStore.ts"),
+  loadTsModule("commentSpoilerLogic.ts"),
+  loadTsModule("achievementsLogic.ts"),
+]);
 
 test("consumeEpisodeSleepTimer decrements multi-episode sleep timer accurately", () => {
   const step1 = consumeEpisodeSleepTimer(2);
@@ -66,17 +74,26 @@ test("evaluateCommentSpoiler hides future episode comments and explicit Arabic s
   assert.equal(v5.hidden, false);
 });
 
-test("computeAchievements unlocks tiers, XP, and dual-world badge accurately", () => {
-  const active = computeAchievements({
-    episodesWatched: 55,
-    chaptersRead: 25,
-    favoritesCount: 16,
-    ratingsCount: 6,
-    customListsCount: 3,
-    savedClipsCount: 4,
-  });
-  assert.equal(active.unlockedCount, 10);
-  assert.ok(active.totalXp > 1000);
-  assert.equal(active.items.find((i) => i.id === "dual_master")?.unlocked, true);
-  assert.equal(active.items.find((i) => i.id === "anime_150")?.unlocked, false);
+test("computeAchievements hides locked badges under 5 and auto-evolves up to 1000 anime and 300 manga", () => {
+  const starter = computeAchievements({ animeCount: 2, mangaCount: 3 });
+  assert.equal(starter.totalUnlocked, 0);
+  assert.equal(starter.highestBadgeTitle, null);
+  assert.equal(starter.animeTrack.nextMilestone?.target, 5);
+  assert.equal(starter.mangaTrack.nextMilestone?.target, 5);
+
+  const fiveAnime = computeAchievements({ animeCount: 5, mangaCount: 0 });
+  assert.equal(fiveAnime.totalUnlocked, 1);
+  assert.equal(fiveAnime.highestBadgeTitle, "متابع أنمي");
+  assert.equal(resolveActiveBadgeTitle(fiveAnime, null), "متابع أنمي");
+
+  const evolved = computeAchievements({ animeCount: 15, mangaCount: 0 });
+  assert.equal(evolved.totalUnlocked, 2);
+  assert.equal(resolveActiveBadgeTitle(evolved, null), "هاوي أنمي");
+  assert.equal(resolveActiveBadgeTitle(evolved, "متابع أنمي"), "متابع أنمي");
+
+  const maxed = computeAchievements({ animeCount: 1000, mangaCount: 300 });
+  assert.equal(maxed.animeTrack.currentMilestone?.badgeTitle, "إمبراطور الأنمي");
+  assert.equal(maxed.mangaTrack.currentMilestone?.badgeTitle, "ملك المانهوا");
+  assert.equal(maxed.animeTrack.nextMilestone, null);
+  assert.equal(maxed.mangaTrack.nextMilestone, null);
 });

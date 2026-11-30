@@ -2503,7 +2503,7 @@ export default function MangaDetailScreen() {
                 {!tvMode && (
                   <Pressable
                     onPress={() => void handleCaptureMangaClip()}
-                    accessibilityLabel="قص وحفظ لقطة"
+                    accessibilityLabel="ألبوم وحفظ لقطة"
                     style={({ pressed }) => [
                       styles.readerSettingsBtn,
                       {
@@ -2515,7 +2515,7 @@ export default function MangaDetailScreen() {
                       pressed && { opacity: 0.78 },
                     ]}
                   >
-                    <Ionicons name="cut-outline" size={17} color={readerTheme.accent} />
+                    <Ionicons name="images-outline" size={17} color={readerTheme.accent} />
                   </Pressable>
                 )}
                 {!tvMode && (

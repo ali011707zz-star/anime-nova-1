@@ -55,7 +55,7 @@ export function SavedClipsAlbumPanel() {
         <Ionicons name="images-outline" size={38} color={colors.textMuted} />
         <Text style={[s.emptyTitle, { color: colors.textPrimary }]}>ألبوم اللقطات فارغ</Text>
         <Text style={[s.emptySub, { color: colors.textMuted }]}>
-          أثناء قراءة أي مانجا أو مانهوا، اضغط على زر القص (✂️) في الشريط العلوي لحفظ لقطاتك المفضلة هنا.
+          أثناء قراءة أي مانجا أو مانهوا، اضغط على أيقونة الألبوم في الشريط العلوي لحفظ لقطاتك المفضلة هنا.
         </Text>
       </View>
     );

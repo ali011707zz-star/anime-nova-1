@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { AchievementsPanel } from "@/components/AchievementsPanel";
 import { SavedClipsAlbumPanel } from "@/components/SavedClipsAlbumPanel";
-import { getEquippedBadgeTitle } from "@/utils/achievements";
+import { loadAutoAchievementState } from "@/utils/achievements";
 import { resolveFavoriteRouteTarget, useApp } from "@/context/AppContext";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch, setUserAuthToken } from "@/utils/secureApi";
@@ -88,8 +88,10 @@ export default function ProfileScreen() {
   }, [routeParams.tab]);
 
   useEffect(() => {
-    getEquippedBadgeTitle().then((b) => setEquippedBadge(b)).catch(() => {});
-  }, []);
+    loadAutoAchievementState(watchHistory, favorites)
+      .then((res) => setEquippedBadge(res.activeBadgeTitle))
+      .catch(() => {});
+  }, [watchHistory, favorites]);
   const [user, setUser] = useState<MobileUser | null>(globalUser || null);
   const [displayName, setDisplayName] = useState(globalUser?.displayName || "");
   const [usernameInput, setUsernameInput] = useState(
@@ -453,20 +455,23 @@ export default function ProfileScreen() {
           style={{ marginBottom: 14 }}
         >
           {[
-            { id: "achievements" as const, label: "🏆 الإنجازات" },
-            { id: "clips" as const, label: "✂️ لقطاتي" },
-            { id: "username" as const, label: "اليوزر والاسم" },
-            { id: "avatar" as const, label: "صورة البروفايل" },
-            { id: "favorites" as const, label: `المفضلة (${realFavorites.length})` },
-            { id: "comments" as const, label: `تعليقاتك (${userComments.length})` },
+            { id: "achievements" as const, label: "الإنجازات", icon: "trophy-outline" as const },
+            { id: "clips" as const, label: "ألبومي", icon: "images-outline" as const },
+            { id: "username" as const, label: "اليوزر والاسم", icon: null },
+            { id: "avatar" as const, label: "صورة البروفايل", icon: null },
+            { id: "favorites" as const, label: `المفضلة (${realFavorites.length})`, icon: null },
+            { id: "comments" as const, label: `تعليقاتك (${userComments.length})`, icon: null },
           ].map(tab => {
             const active = activeTab === tab.id;
             return (
               <Pressable
                 key={tab.id}
                 onPress={() => setActiveTab(tab.id)}
-                style={[s.tabBtn, { flex: 0, paddingHorizontal: 13 }, active && s.tabBtnActive]}
+                style={[s.tabBtn, { flex: 0, paddingHorizontal: 13, flexDirection: ROW_RTL, gap: 5 }, active && s.tabBtnActive]}
               >
+                {tab.icon ? (
+                  <Ionicons name={tab.icon} size={14} color={active ? "#fff" : "#94a3b8"} />
+                ) : null}
                 <Text numberOfLines={1} style={[s.tabBtnText, active && s.tabBtnTextActive]}>
                   {tab.label}
                 </Text>
