@@ -222,7 +222,7 @@ export default function DubbedDetailScreen() {
             arabicToonsId: `sd2:${sd2Slug}:s${s.seasonNumber ?? sIdx + 1}`,
             episodes: mappedEps,
           };
-        }).filter((s: Season) => s.episodes.length > 0);
+        }).filter((s: Season) => (s.episodes?.length ?? 0) > 0);
         if (mappedSeasons.length > 0) {
           _dubbedEpMemCache.set(cacheKey, { seasons: mappedSeasons, episodes: mappedSeasons[0].episodes || [] });
           setSd2Seasons(mappedSeasons);
