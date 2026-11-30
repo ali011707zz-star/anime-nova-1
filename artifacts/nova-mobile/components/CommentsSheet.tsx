@@ -109,8 +109,8 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
     let maxEp = episodeNumber != null ? Math.max(0, Number(episodeNumber)) : 0;
     if (animeId && Array.isArray(watchHistory)) {
       for (const h of watchHistory) {
-        if (h.animeId === animeId && typeof h.episode === "number" && h.episode > maxEp) {
-          maxEp = h.episode;
+        if (h.animeId === animeId && typeof h.ep === "number" && h.ep > maxEp) {
+          maxEp = h.ep;
         }
       }
     }
