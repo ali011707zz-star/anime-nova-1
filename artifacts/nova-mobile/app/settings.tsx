@@ -38,7 +38,7 @@ import {
 const THEMES: { label: string; value: string; dot: string; desc: string }[] = [
   { label: "أبيض", value: "white", dot: paletteColors.white.background, desc: "خلفيات عاجية مريحة ونصوص واضحة" },
   { label: "داكن", value: "black", dot: paletteColors.black.background, desc: "خلفيات داكنة وأزرار بنفسجية هادئة" },
-  { label: "أسود حقيقي (AMOLED)", value: "amoled", dot: "#000000", desc: "أسود نقي #000000 لتوفير البطارية وإراحة العين ليلاً" },
+  { label: "أسود حقيقي (AMOLED)", value: "amoled", dot: "#000000", desc: "أسود نقي لتوفير البطارية وإراحة العين ليلاً" },
 ];
 
 type SettingsPressableProps = React.ComponentProps<typeof TvPressable>;

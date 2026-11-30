@@ -1994,7 +1994,7 @@ export default function HomeScreen() {
       <View>
         {/* Header */}
         <View style={[styles.header, { paddingTop: topPad + 6, paddingHorizontal: scaleSize(14, 40), flexDirection: I18nManager.isRTL ? "row-reverse" : "row" }]}>
-          <View style={{ flexDirection: I18nManager.isRTL ? "row-reverse" : "row", alignItems: "center", gap: scaleSize(7, 12), flexShrink: 1 }}>
+          <View style={{ flexDirection: I18nManager.isRTL ? "row-reverse" : "row", alignItems: "center", gap: scaleSize(12, 16) }}>
             <Pressable
               accessibilityLabel="فتح القائمة"
               testID="nova-tv-header-action"
@@ -2055,6 +2055,9 @@ export default function HomeScreen() {
                 </Text>
               )}
             </Pressable>
+          </View>
+          <View style={styles.headerSpacer} />
+          <View style={{ flexDirection: I18nManager.isRTL ? "row-reverse" : "row", alignItems: "center", gap: scaleSize(10, 14), flexShrink: 0 }}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="اقتراحات عشوائية"
@@ -2063,34 +2066,32 @@ export default function HomeScreen() {
               nativeFocusOnly
               style={({ focused }) => [
                 {
-                  height: scaleSize(38, 48),
-                  paddingHorizontal: scaleSize(10, 14),
-                  borderRadius: scaleSize(12, 16),
+                  height: scaleSize(34, 46),
+                  paddingHorizontal: scaleSize(9, 14),
+                  borderRadius: scaleSize(11, 15),
                   backgroundColor: colors.accentSurface,
                   borderWidth: 1,
                   borderColor: colors.accentBorder,
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 5,
+                  gap: 4,
                 },
                 isTvLayout && tvFocusStyle(focused),
               ]}
             >
-              <Ionicons name="sparkles-outline" size={scaleSize(15, 20)} color={colors.accent} />
-              <Text style={{ fontFamily: "Cairo_700Bold", fontSize: scaleSize(11.5, 15), color: colors.accent }} numberOfLines={1}>
+              <Ionicons name="sparkles-outline" size={scaleSize(14, 19)} color={colors.accent} />
+              <Text style={{ fontFamily: "Cairo_700Bold", fontSize: scaleSize(11, 14.5), color: colors.accent }} numberOfLines={1}>
                 اقتراحات
               </Text>
             </Pressable>
-          </View>
-          <View style={styles.headerSpacer} />
-          <View style={[styles.logoRow, { flexShrink: 0 }]}>
-            <View style={[styles.logoAccent, { height: scaleSize(20, 30), backgroundColor: "#06b6d4" }]} />
-            <Text style={[styles.logoText, { fontSize: scaleSize(15, 22), color: colors.text }]} numberOfLines={1}>
-              ANIME <Text style={{ color: "#06b6d4" }}>NOVA</Text>
-            </Text>
+            <View style={[styles.logoRow, { flexShrink: 0 }]}>
+              <View style={[styles.logoAccent, { height: scaleSize(18, 28), backgroundColor: "#06b6d4" }]} />
+              <Text style={[styles.logoText, { fontSize: scaleSize(13.5, 21), color: colors.text }]} numberOfLines={1}>
+                ANIME <Text style={{ color: "#06b6d4" }}>NOVA</Text>
+              </Text>
+            </View>
           </View>
         </View>
-
         <AnnouncementBanner />
 
         {isLoading ? (

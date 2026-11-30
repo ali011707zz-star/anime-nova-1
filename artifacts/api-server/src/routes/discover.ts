@@ -51,6 +51,25 @@ function getBoundedCache<K, V>(map: Map<K, CacheEntry<V>>, key: K): V | null {
 }
 
 async function queryAniList(query: string, variables: Record<string, any>): Promise<any | null> {
+  // Provider 1: Local /api/anilist proxy (has shared cache + proxy fallback + retry)
+  try {
+    const res = await fetch(`http://127.0.0.1:${LOCAL_PORT}/api/anilist`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "x-internal": "1",
+      },
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.ok) {
+      const json: any = await res.json();
+      if (json?.data) return json.data;
+    }
+  } catch {}
+
+  // Provider 2: Direct AniList GraphQL fallback
   try {
     const res = await fetch(ANILIST_ENDPOINT, {
       method: "POST",
@@ -63,7 +82,7 @@ async function queryAniList(query: string, variables: Record<string, any>): Prom
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) return null;
-    const json = await res.json();
+    const json: any = await res.json();
     return json?.data ?? null;
   } catch (err: any) {
     logger.warn({ err: err?.message }, "[discover] AniList query failed");
@@ -520,7 +539,9 @@ router.get("/anime/:id/watch-order", async (req: Request, res: Response) => {
     }
 
     const result = buildWatchAndReadOrder(animeId, nodesById);
-    setBoundedCache(watchOrderCache, animeId, result, CACHE_TTL_24H);
+    if (nodesById.size > 0) {
+      setBoundedCache(watchOrderCache, animeId, result, CACHE_TTL_24H);
+    }
     res.setHeader("Cache-Control", "public, max-age=3600");
     res.json(result);
   } catch (err: any) {

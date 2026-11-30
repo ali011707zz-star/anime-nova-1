@@ -19,8 +19,10 @@ import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
 export type WatchOrderEntry = {
+  order?: number;
   step?: number;
-  id: number;
+  id?: number;
+  anilistId?: number;
   title: string;
   romaji?: string;
   format?: string;
@@ -28,6 +30,7 @@ export type WatchOrderEntry = {
   year?: number | null;
   episodes?: number | null;
   chapters?: number | null;
+  volumes?: number | null;
   score?: number | null;
   cover?: string;
   note?: string;
@@ -37,27 +40,32 @@ export type WatchOrderEntry = {
 export type WatchOrderResponse = {
   curated: boolean;
   franchiseTitle?: string | null;
-  watchOrder: WatchOrderEntry[];
-  sideEntries: WatchOrderEntry[];
+  steps: WatchOrderEntry[];
+  extras: WatchOrderEntry[];
   readOrder: WatchOrderEntry[];
+};
+
+type RecapSeason = {
+  order?: number;
+  id: number;
+  title: string;
+  romaji?: string;
+  year?: number | null;
+  episodes?: number | null;
+  cover?: string;
+  synopsisAr: string;
+};
+
+type RecapCharacter = {
+  id: number;
+  name: string;
+  image?: string;
 };
 
 type RecapResponse = {
   hasRecap: boolean;
-  previousSeasons: Array<{
-    id: number;
-    title: string;
-    year?: number | null;
-    episodes?: number | null;
-    cover?: string;
-    synopsisAr: string;
-  }>;
-  mainCharacters: Array<{
-    id: number;
-    name: string;
-    image?: string;
-  }>;
-  disclaimer?: string;
+  seasons: RecapSeason[];
+  characters: RecapCharacter[];
 };
 
 type BridgeResponse = {
@@ -70,7 +78,8 @@ type BridgeResponse = {
 
 /**
  * Fetches Watch & Read Order data once for an anime page.
- * Returns null if the anime is standalone with no meaningful multi-part watch order or manga adaptation.
+ * Matches server schema: { curated, franchiseTitle, steps, extras, readOrder }.
+ * Returns null if standalone with no multi-part watch order, extras, or manga adaptation.
  */
 export function useAnimeWatchOrder(animeId?: number | null, enabled = true) {
   const [data, setData] = useState<WatchOrderResponse | null>(null);
@@ -84,12 +93,27 @@ export function useAnimeWatchOrder(animeId?: number | null, enabled = true) {
     secureFetch(`${getBaseUrl()}/api/anime/${animeId}/watch-order`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (cancelled || !d) return;
-        const watchCount = Array.isArray(d.watchOrder) ? d.watchOrder.length : 0;
-        const sideCount = Array.isArray(d.sideEntries) ? d.sideEntries.length : 0;
-        const readCount = Array.isArray(d.readOrder) ? d.readOrder.length : 0;
-        if (watchCount >= 2 || sideCount >= 1 || readCount >= 1) {
-          setData(d as WatchOrderResponse);
+        if (cancelled || !d || typeof d !== "object") return;
+        const steps: WatchOrderEntry[] = Array.isArray(d.steps)
+          ? d.steps
+          : Array.isArray(d.watchOrder)
+            ? d.watchOrder
+            : [];
+        const extras: WatchOrderEntry[] = Array.isArray(d.extras)
+          ? d.extras
+          : Array.isArray(d.sideEntries)
+            ? d.sideEntries
+            : [];
+        const readOrder: WatchOrderEntry[] = Array.isArray(d.readOrder) ? d.readOrder : [];
+
+        if (steps.length >= 2 || extras.length >= 1 || readOrder.length >= 1) {
+          setData({
+            curated: Boolean(d.curated),
+            franchiseTitle: d.franchiseTitle || null,
+            steps,
+            extras,
+            readOrder,
+          });
         } else {
           setData(null);
         }
@@ -106,7 +130,7 @@ export function useAnimeWatchOrder(animeId?: number | null, enabled = true) {
 /**
  * Compact 1-line smart bars rendered below Stats (only when applicable):
  *  - "لخّص لي ما سبق" (Season 2+ sequels only) -> opens a clean spoiler-free Bottom Sheet
- *  - "متوفر كـ مانجا/مانهوا داخل التطبيق" (when matched in live catalog) -> jumps straight to reader
+ *  - "أكمل القصة في المانجا/المانهوا" (when matched in live catalog) -> jumps straight to reader
  */
 export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
   const colors = useColors();
@@ -123,14 +147,31 @@ export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
     secureFetch(`${getBaseUrl()}/api/anime/${animeId}/recap`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!cancelled && d?.hasRecap) setRecap(d);
+        if (cancelled || !d || typeof d !== "object") return;
+        const seasons: RecapSeason[] = Array.isArray(d.seasons)
+          ? d.seasons
+          : Array.isArray(d.previousSeasons)
+            ? d.previousSeasons
+            : [];
+        const characters: RecapCharacter[] = Array.isArray(d.characters)
+          ? d.characters
+          : Array.isArray(d.mainCharacters)
+            ? d.mainCharacters
+            : [];
+        if (d.hasRecap && (seasons.length > 0 || characters.length > 0)) {
+          setRecap({ hasRecap: true, seasons, characters });
+        } else {
+          setRecap(null);
+        }
       })
       .catch(() => {});
 
     secureFetch(`${getBaseUrl()}/api/anime/${animeId}/manga-bridge`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!cancelled && d?.found && d?.manga?.id) setBridge(d);
+        if (!cancelled && d?.found && d?.manga?.id) {
+          setBridge(d as BridgeResponse);
+        }
       })
       .catch(() => {});
 
@@ -139,14 +180,19 @@ export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
     };
   }, [animeId]);
 
-  if (!recap?.hasRecap && !bridge?.found) return null;
+  const seasonsList = recap?.seasons ?? [];
+  const charactersList = recap?.characters ?? [];
+  const hasRecap = Boolean(recap?.hasRecap && (seasonsList.length > 0 || charactersList.length > 0));
+  const hasBridge = Boolean(bridge?.found && bridge?.manga?.id);
 
-  const prevCount = recap?.previousSeasons?.length || 0;
+  if (!hasRecap && !hasBridge) return null;
+
+  const prevCount = seasonsList.length;
 
   return (
     <View style={s.barsWrap}>
       {/* 1. Slim 1-line "لخّص لي ما سبق" Trigger Bar */}
-      {recap?.hasRecap && (
+      {hasRecap && (
         <Pressable
           onPress={() => setRecapSheetOpen(true)}
           style={[
@@ -170,7 +216,7 @@ export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
       )}
 
       {/* 2. Slim 1-line "أكمل في المانجا / المانهوا" Bridge Bar */}
-      {bridge?.found && bridge.manga && (
+      {hasBridge && bridge?.manga && (
         <Pressable
           onPress={() =>
             router.push({
@@ -206,7 +252,7 @@ export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
       )}
 
       {/* Spoiler-Free Recap Bottom Sheet */}
-      {recap?.hasRecap && (
+      {hasRecap && (
         <Modal
           visible={recapSheetOpen}
           transparent
@@ -235,36 +281,39 @@ export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
               </View>
 
               <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingBottom: 14 }}>
-                {recap.previousSeasons.map((prev, idx) => {
-                  const arPrevTitle = getKnownArabicAnimeTitle(prev.id, prev.title, prev.title) || prev.title;
+                {seasonsList.map((prev, idx) => {
+                  const arPrevTitle =
+                    getKnownArabicAnimeTitle(prev.id, prev.title, prev.romaji || prev.title) || prev.title;
                   return (
                     <View
-                      key={prev.id}
+                      key={`${prev.id}:${idx}`}
                       style={[s.recapCard, { backgroundColor: colors.card, borderColor: colors.border }]}
                     >
                       <View style={s.recapHead}>
                         <View style={[s.stepDot, { backgroundColor: colors.accentSurface }]}>
-                          <Text style={[s.stepDotText, { color: colors.accent }]}>{idx + 1}</Text>
+                          <Text style={[s.stepDotText, { color: colors.accent }]}>{prev.order ?? idx + 1}</Text>
                         </View>
                         <Text style={[s.recapSeasonTitle, { color: colors.textPrimary }]} numberOfLines={2}>
                           {arPrevTitle}
                           {prev.year ? ` (${prev.year})` : ""}
                         </Text>
                       </View>
-                      <Text style={[s.recapSynopsis, { color: colors.textSecondary }]}>
-                        {prev.synopsisAr}
-                      </Text>
+                      {!!prev.synopsisAr && (
+                        <Text style={[s.recapSynopsis, { color: colors.textSecondary }]}>
+                          {prev.synopsisAr}
+                        </Text>
+                      )}
                     </View>
                   );
                 })}
 
-                {recap.mainCharacters.length > 0 && (
+                {charactersList.length > 0 && (
                   <View style={{ marginTop: 2 }}>
                     <Text style={[s.charsHeading, { color: colors.textPrimary }]}>أهم الشخصيات الرئيسية</Text>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.charRow}>
-                      {recap.mainCharacters.map((c) => (
+                      {charactersList.map((c, idx) => (
                         <View
-                          key={c.id}
+                          key={`${c.id}:${idx}`}
                           style={[s.charPill, { backgroundColor: colors.card, borderColor: colors.border }]}
                         >
                           {!!c.image && <Image source={{ uri: c.image }} style={s.charAvatar} />}
@@ -293,24 +342,28 @@ export function AnimeWatchOrderTab({ data }: { data: WatchOrderResponse }) {
   const colors = useColors();
   const router = useRouter();
 
+  const steps = Array.isArray(data?.steps) ? data.steps : [];
+  const extras = Array.isArray(data?.extras) ? data.extras : [];
+  const readOrder = Array.isArray(data?.readOrder) ? data.readOrder : [];
+
   const availableTabs = useMemo(() => {
     const tabs: Array<{ key: "main" | "side" | "read"; label: string }> = [];
-    if (data.watchOrder.length > 0) {
-      tabs.push({ key: "main", label: `المسار الرئيسي (${data.watchOrder.length})` });
+    if (steps.length > 0) {
+      tabs.push({ key: "main", label: `المسار الرئيسي (${steps.length})` });
     }
-    if (data.sideEntries.length > 0) {
-      tabs.push({ key: "side", label: `أفلام وإضافات (${data.sideEntries.length})` });
+    if (extras.length > 0) {
+      tabs.push({ key: "side", label: `أفلام وإضافات (${extras.length})` });
     }
-    if (data.readOrder.length > 0) {
-      tabs.push({ key: "read", label: `المانجا والقراءة (${data.readOrder.length})` });
+    if (readOrder.length > 0) {
+      tabs.push({ key: "read", label: `المانجا والقراءة (${readOrder.length})` });
     }
     return tabs;
-  }, [data]);
+  }, [steps.length, extras.length, readOrder.length]);
 
-  const defaultTab =
-    data.watchOrder.length >= 2
+  const defaultTab: "main" | "side" | "read" =
+    steps.length >= 2
       ? "main"
-      : data.readOrder.length > 0 && data.watchOrder.length <= 1
+      : readOrder.length > 0 && steps.length <= 1
         ? "read"
         : availableTabs[0]?.key || "main";
 
@@ -321,24 +374,21 @@ export function AnimeWatchOrderTab({ data }: { data: WatchOrderResponse }) {
   }, [defaultTab]);
 
   const entries =
-    subTab === "main"
-      ? data.watchOrder
-      : subTab === "side"
-        ? data.sideEntries
-        : data.readOrder;
+    subTab === "main" ? steps : subTab === "side" ? extras : readOrder;
 
   const openEntry = (entry: WatchOrderEntry) => {
     if (subTab === "read") {
       router.push({ pathname: "/(tabs)/search" as any, params: { q: entry.title } });
       return;
     }
-    if (entry.isCurrent) return;
-    router.push({ pathname: "/anime/[id]" as any, params: { id: String(entry.id) } });
+    const targetId = entry.id ?? entry.anilistId;
+    if (entry.isCurrent || !targetId) return;
+    router.push({ pathname: "/anime/[id]" as any, params: { id: String(targetId) } });
   };
 
   return (
     <View style={s.orderWrap}>
-      {!!data.franchiseTitle && (
+      {!!data?.franchiseTitle && (
         <Text style={[s.franchiseLabel, { color: colors.textMuted }]}>
           سلسلة {data.franchiseTitle}
         </Text>
@@ -383,13 +433,18 @@ export function AnimeWatchOrderTab({ data }: { data: WatchOrderResponse }) {
         {entries.map((entry, idx) => {
           const isCurrent = Boolean(entry.isCurrent);
           const isLast = idx === entries.length - 1;
+          const entryId = entry.id ?? entry.anilistId ?? idx;
           const arTitle =
             subTab === "read"
               ? entry.title
               : getKnownArabicAnimeTitle(entry.id, entry.title, entry.romaji) || entry.title;
+          const showNote =
+            Boolean(entry.note) &&
+            entry.note !== entry.title &&
+            entry.note !== arTitle;
 
           return (
-            <View key={`${subTab}:${entry.id}:${idx}`} style={s.timelineRowWrap}>
+            <View key={`${subTab}:${entryId}:${idx}`} style={s.timelineRowWrap}>
               {/* Timeline rail on the RIGHT */}
               <View style={s.railCol}>
                 <View
@@ -407,7 +462,7 @@ export function AnimeWatchOrderTab({ data }: { data: WatchOrderResponse }) {
                       { color: isCurrent ? colors.buttonText : colors.textSecondary },
                     ]}
                   >
-                    {entry.step ?? idx + 1}
+                    {entry.order ?? entry.step ?? idx + 1}
                   </Text>
                 </View>
                 {!isLast && <View style={[s.railLine, { backgroundColor: colors.border }]} />}
@@ -451,7 +506,7 @@ export function AnimeWatchOrderTab({ data }: { data: WatchOrderResponse }) {
                   <Text style={[s.entryTitle, { color: colors.textPrimary }]} numberOfLines={2}>
                     {arTitle}
                   </Text>
-                  {!!entry.note && (
+                  {showNote && (
                     <Text style={[s.entryNote, { color: colors.accent }]} numberOfLines={1}>
                       {entry.note}
                     </Text>
