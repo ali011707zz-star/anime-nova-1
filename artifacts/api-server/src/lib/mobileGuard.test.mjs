@@ -69,12 +69,31 @@ test("Anti-tamper blocks re-signed APKs, wrong package names, tamper flag, and e
     { ok: false, code: "APK_TAMPERED" },
   );
 
-  // v1.0.11+ MUST carry official release signing certificate SHA-256
+  // Test build v1.0.11 ONLY is exempt from cert/tamper enforcement (still requires official package/client)
   assert.deepEqual(
     sec.validateMobileAppIdentity({
       "x-nova-client": "nova-anime-mobile-v1",
       "x-nova-package": "com.nova.anime",
       "x-nova-version": "1.0.11",
+    }),
+    { ok: true },
+  );
+
+  assert.deepEqual(
+    sec.validateMobileAppIdentity({
+      "x-nova-client": "nova-anime-mobile-v1",
+      "x-nova-package": "com.mobilltna.animenova",
+      "x-nova-version": "1.0.11",
+    }),
+    { ok: false, code: "INVALID_PACKAGE" },
+  );
+
+  // v1.0.12+ MUST carry official release signing certificate SHA-256
+  assert.deepEqual(
+    sec.validateMobileAppIdentity({
+      "x-nova-client": "nova-anime-mobile-v1",
+      "x-nova-package": "com.nova.anime",
+      "x-nova-version": "1.0.12",
     }),
     { ok: false, code: "APK_TAMPERED" },
   );
@@ -83,7 +102,7 @@ test("Anti-tamper blocks re-signed APKs, wrong package names, tamper flag, and e
     sec.validateMobileAppIdentity({
       "x-nova-client": "nova-anime-mobile-v1",
       "x-nova-package": "com.nova.anime",
-      "x-nova-version": "1.0.11",
+      "x-nova-version": "1.0.12",
       "x-nova-cert": "16:BC:22:49:1B:E7:C8:7C:96:4F:DA:B6:40:33:31:C5:74:3A:10:8B:71:13:AC:7D:A7:73:01:F5:E6:02:B3:9D",
     }),
     { ok: true },

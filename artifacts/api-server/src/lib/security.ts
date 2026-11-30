@@ -12,7 +12,8 @@ export const MOBILE_PACKAGE_NAME = "com.nova.anime";
 export const NOVA2_CLIENT_ID = "nova2-android";
 export const NOVA2_PACKAGE_NAME = "com.nova.anime.nova2";
 export const DEFAULT_MIN_MOBILE_VERSION = "1.0.10";
-export const MIN_CERT_ENFORCED_VERSION = "1.0.11";
+export const TEST_EXEMPT_MOBILE_VERSION = "1.0.11";
+export const MIN_CERT_ENFORCED_VERSION = "1.0.12";
 export const OFFICIAL_ANDROID_CERT_SHA256 =
   "16bc22491be7c87c964fdab6403331c5743a108b7113ac7da77301f5e602b39d";
 export const DEFAULT_MIN_NOVA2_VERSION = "0.1.0";
@@ -238,10 +239,6 @@ export function validateMobileAppIdentity(
   const tamperFlag = header("x-nova-tamper").trim();
   const certHeader = normalizeCertFingerprint(header("x-nova-cert"));
 
-  if (tamperFlag === "1" || tamperFlag === "true") {
-    return { ok: false, code: "APK_TAMPERED" };
-  }
-
   const isLegacyMobile =
     clientId === MOBILE_CLIENT_ID && packageName === MOBILE_PACKAGE_NAME;
   const isNova2 =
@@ -251,6 +248,15 @@ export function validateMobileAppIdentity(
       return { ok: false, code: "INVALID_CLIENT" };
     }
     return { ok: false, code: "INVALID_PACKAGE" };
+  }
+
+  // Exempt ONLY the internal test build (v1.0.11) from cert/tamper checks
+  if (isLegacyMobile && version.trim() === TEST_EXEMPT_MOBILE_VERSION) {
+    return { ok: true };
+  }
+
+  if (tamperFlag === "1" || tamperFlag === "true") {
+    return { ok: false, code: "APK_TAMPERED" };
   }
   const minimum = isNova2
     ? process.env.NOVA2_MIN_VERSION?.trim() || DEFAULT_MIN_NOVA2_VERSION
