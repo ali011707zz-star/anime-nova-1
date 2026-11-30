@@ -538,45 +538,6 @@ function ExpoRiftPlayer({
   const playerLayoutLeftRef = useRef<number>(0);
   const gestureLayerRef = useRef<View | null>(null);
 
-  /* زر الرجوع في الهاتف/التلفاز: يغلق القوائم المفتوحة أولاً، وفي التلفاز يخفي عناصر التحكم قبل الخروج من الحلقة */
-  useEffect(() => {
-    if (Platform.OS !== "android") return;
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      const action = resolveTvBackAction({
-        showSubPanel,
-        showFitMenu,
-        showSpeedMenu,
-        showControls: controlsVisibleRef.current,
-        tvMode,
-        isLocked,
-        error,
-        isEnded,
-      });
-      if (action === "close_sub_panel") {
-        setShowSubPanel(false);
-        return true;
-      }
-      if (action === "close_fit_menu") {
-        suppressProgressAutoFocusUntilRef.current = Date.now() + 450;
-        setShowFitMenu(false);
-        if (tvMode) setTimeout(() => { try { (tvFitBtnRef.current as any)?.focus?.(); } catch {} }, 90);
-        return true;
-      }
-      if (action === "close_speed_menu") {
-        suppressProgressAutoFocusUntilRef.current = Date.now() + 450;
-        setShowSpeedMenu(false);
-        if (tvMode) setTimeout(() => { try { (tvSpeedBtnRef.current as any)?.focus?.(); } catch {} }, 90);
-        return true;
-      }
-      if (action === "hide_controls") {
-        fadeOutRef.current(150);
-        return true;
-      }
-      onBack();
-      return true;
-    });
-    return () => subscription.remove();
-  }, [onBack, showSubPanel, showFitMenu, showSpeedMenu, tvMode, isLocked, error, isEnded]);
 
   /* ─── Source ─── */
   const playableSources = useMemo(() => {
@@ -734,6 +695,46 @@ function ExpoRiftPlayer({
   const [showViewSheet, setShowViewSheet] = useState(false);
   const [showSubSheet, setShowSubSheet]   = useState(false);
   const [isLocked, setIsLocked]         = useState(false);
+
+  /* زر الرجوع في الهاتف/التلفاز: يغلق القوائم المفتوحة أولاً، وفي التلفاز يخفي عناصر التحكم قبل الخروج من الحلقة */
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      const action = resolveTvBackAction({
+        showSubPanel,
+        showFitMenu,
+        showSpeedMenu,
+        showControls: controlsVisibleRef.current,
+        tvMode,
+        isLocked,
+        error,
+        isEnded,
+      });
+      if (action === "close_sub_panel") {
+        setShowSubPanel(false);
+        return true;
+      }
+      if (action === "close_fit_menu") {
+        suppressProgressAutoFocusUntilRef.current = Date.now() + 450;
+        setShowFitMenu(false);
+        if (tvMode) setTimeout(() => { try { (tvFitBtnRef.current as any)?.focus?.(); } catch {} }, 90);
+        return true;
+      }
+      if (action === "close_speed_menu") {
+        suppressProgressAutoFocusUntilRef.current = Date.now() + 450;
+        setShowSpeedMenu(false);
+        if (tvMode) setTimeout(() => { try { (tvSpeedBtnRef.current as any)?.focus?.(); } catch {} }, 90);
+        return true;
+      }
+      if (action === "hide_controls") {
+        fadeOutRef.current(150);
+        return true;
+      }
+      onBack();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [onBack, showSubPanel, showFitMenu, showSpeedMenu, tvMode, isLocked, error, isEnded]);
   const [showUnlock, setShowUnlock]     = useState(false);
   const [contentFit, setContentFit]     = useState<"contain" | "cover" | "fill">("contain");
   const [screenshotSaved, setScreenshotSaved] = useState(false);
