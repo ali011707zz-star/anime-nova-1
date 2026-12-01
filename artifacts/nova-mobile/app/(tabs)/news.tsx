@@ -17,7 +17,7 @@ import { isTvDevice, useTvMetrics, tvFocusStyle, TvPressable as Pressable } from
 ═══════════════════════════════════════════════════════ */
 const UPCOMING_Q = `query {
   Page(perPage: 10) {
-    media(type: ANIME, sort: START_DATE_DESC, status: NOT_YET_RELEASED, countryOfOrigin: "JP", isAdult: false, genre_not_in: ["Hentai", "Ecchi"]) {
+    media(type: ANIME, sort: START_DATE_DESC, status: NOT_YET_RELEASED, countryOfOrigin: "JP", isAdult: false, genre_not_in: ["Hentai"]) {
       id title { romaji english } coverImage { large } startDate { year month }
       genres episodes format averageScore
     }
@@ -26,7 +26,7 @@ const UPCOMING_Q = `query {
 
 const TRENDING_Q = `query {
   Page(perPage: 8) {
-    media(type: ANIME, sort: TRENDING_DESC, countryOfOrigin: "JP", status: RELEASING, isAdult: false, genre_not_in: ["Hentai", "Ecchi"]) {
+    media(type: ANIME, sort: TRENDING_DESC, countryOfOrigin: "JP", status: RELEASING, isAdult: false, genre_not_in: ["Hentai"]) {
       id title { romaji } coverImage { large } description(asHtml: false)
       averageScore popularity episodes nextAiringEpisode { episode airingAt }
       genres bannerImage

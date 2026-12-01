@@ -286,13 +286,13 @@ const AnimeCard = React.memo(function AnimeCard({
 /* ── Genre query to get a cover image ── */
 const GENRE_COVER_QUERY = (genre: string) => `
 query { Page(page:1,perPage:1) {
-  media(type:ANIME,genre:"${genre}",isAdult:false,genre_not_in:["Hentai","Ecchi"],sort:[POPULARITY_DESC]){id coverImage{large}}
+  media(type:ANIME,genre:"${genre}",isAdult:false,genre_not_in:["Hentai"],sort:[POPULARITY_DESC]){id coverImage{large}}
 }}`;
 
 const BROWSE_QUERY = (sort: string, format: string, season: string, year: string, genre: string, status: string, country: "JP" | "CN" = "JP") => `
 query ($page: Int) {
   Page(page: $page, perPage: 30) {
-    media(type:ANIME, countryOfOrigin:"${country}", isAdult:false, genre_not_in:["Hentai","Ecchi"], sort:[${sort || "POPULARITY_DESC"}]${format ? `, format:${format}` : ""}${season ? `, season:${season}` : ""}${year ? `, seasonYear:${year}` : ""}${genre ? `, genre:"${genre}"` : ""}${status ? `, status:${status}` : `, status_not_in:[NOT_YET_RELEASED,CANCELLED]`}) {
+    media(type:ANIME, countryOfOrigin:"${country}", isAdult:false, genre_not_in:["Hentai"], sort:[${sort || "POPULARITY_DESC"}]${format ? `, format:${format}` : ""}${season ? `, season:${season}` : ""}${year ? `, seasonYear:${year}` : ""}${genre ? `, genre:"${genre}"` : ""}${status ? `, status:${status}` : `, status_not_in:[NOT_YET_RELEASED,CANCELLED]`}) {
       id countryOfOrigin title { romaji english native } coverImage { large } averageScore episodes format status startDate { year } genres
     }
   }
@@ -301,7 +301,7 @@ query ($page: Int) {
 const SEARCH_QUERY = (sort: string, format: string, season: string, year: string, genre: string, status: string, country: "JP" | "CN" = "JP") => `
 query ($search: String!) {
   Page(page: 1, perPage: 30) {
-    media(search: $search, type: ANIME, countryOfOrigin:"${country}", isAdult: false, genre_not_in:["Hentai","Ecchi"], sort:[SEARCH_MATCH,${sort || "POPULARITY_DESC"}]${format ? `,format:${format}` : ""}${season ? `,season:${season}` : ""}${year ? `,seasonYear:${year}` : ""}${genre ? `,genre:"${genre}"` : ""}${status ? `,status:${status}` : `,status_not_in:[NOT_YET_RELEASED,CANCELLED]`}) {
+    media(search: $search, type: ANIME, countryOfOrigin:"${country}", isAdult: false, genre_not_in:["Hentai"], sort:[SEARCH_MATCH,${sort || "POPULARITY_DESC"}]${format ? `,format:${format}` : ""}${season ? `,season:${season}` : ""}${year ? `,seasonYear:${year}` : ""}${genre ? `,genre:"${genre}"` : ""}${status ? `,status:${status}` : `,status_not_in:[NOT_YET_RELEASED,CANCELLED]`}) {
       id countryOfOrigin title { romaji english native } coverImage { large extraLarge } averageScore episodes format status startDate { year } genres
     }
   }
