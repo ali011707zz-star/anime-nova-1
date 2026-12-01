@@ -3,6 +3,7 @@ import { scrypt, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { sendVerifyEmail, sendPasswordResetEmail } from "./emailService.js";
 import { sbSelect, sbInsert, sbUpsert, sbDelete, sbPatch } from "../lib/supabaseClient.js";
+import { persistAvatarToDiskIfDataUrl } from "../lib/avatarStorage.js";
 import {
   getMobileUserId,
   issueUserToken,
@@ -389,7 +390,7 @@ export function registerEmailAuthRoutes(app: Express): void {
         if (!isSafeImageDataUrl(profileImageCustom)) {
           return res.status(400).json({ error: "صيغة أو حجم الصورة غير مسموح به (JPEG/PNG/WebP/GIF فقط)" });
         }
-        updates.profile_image_custom = profileImageCustom.trim();
+        updates.profile_image_custom = persistAvatarToDiskIfDataUrl(profileImageCustom.trim()) || profileImageCustom.trim();
       } else if (profileImageCustom === null) {
         updates.profile_image_custom = null;
       }

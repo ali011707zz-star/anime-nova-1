@@ -1,3 +1,4 @@
+import { persistAvatarToDiskIfDataUrl } from "../lib/avatarStorage.js";
 import { Router, type Request, type Response } from "express";
 import { sbSelect, sbInsert, sbDelete, sbPatch } from "../lib/supabaseClient.js";
 import { getMobileUserId } from "../lib/security.js";
@@ -269,7 +270,7 @@ router.post("/comments", async (req: Request, res: Response) => {
     const baseRow = {
       user_id:           userId,
       username:          username || "مستخدم",
-      avatar_url:        avatarUrl || null,
+      avatar_url:        persistAvatarToDiskIfDataUrl(avatarUrl) || null,
       anime_id:          animeId ? Number(animeId) : null,
       tmdb_id:           tmdbId  ? String(tmdbId)  : null,
       episode_number:    episodeNumber !== undefined && episodeNumber !== null ? Number(episodeNumber) : null,

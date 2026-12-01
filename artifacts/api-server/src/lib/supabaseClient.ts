@@ -16,10 +16,42 @@ let _pool: pg.Pool | null = null;
 // from PostgREST (or is known to live in PG), route directly to PostgreSQL so
 // background workers do not log 404 PGRST205 on every cycle.
 const DEVICE_STORAGE_TABLES = new Set(["device_link_codes", "linked_devices", "mobile_push_tokens", "mobile_push_deliveries", "mobile_episode_alerts"]);
+// Ephemeral/high-volume cache tables always live in the persistent local VPS PostgreSQL DB
+// to avoid burning Supabase egress bandwidth (e.g. 42 KB subtitle payloads on every episode).
+const LOCAL_PG_CACHE_TABLES = new Set([
+  "source_cache",
+  "cdn_cache",
+  "subtitle_cache",
+  "translations_cache",
+  "anime_meta_cache",
+  "anime_poster_cache",
+]);
 const pgOnlyDeviceTables = new Set<string>();
+
+// Short-TTL read cache for hot Supabase tables — immediately invalidated on any write to that table.
+const READ_CACHE_TTL_MS: Record<string, number> = {
+  users: 45_000,
+  comments: 20_000,
+  app_config: 45_000,
+  notifications: 60_000,
+};
+const READ_CACHE_MAX_ENTRIES = 500;
+const tableReadCache = new Map<string, { table: string; expiresAt: number; data: any[] }>();
+
+function getReadCacheKey(table: string, filters: Record<string, any>, opts: Record<string, any>): string {
+  return `${table}::${JSON.stringify(filters)}::${opts.select || "*"}::${opts.limit || ""}::${opts.offset || ""}`;
+}
+
+export function invalidateTableReadCache(table: string): void {
+  if (!READ_CACHE_TTL_MS[table]) return;
+  for (const [k, v] of tableReadCache.entries()) {
+    if (v.table === table) tableReadCache.delete(k);
+  }
+}
 
 function shouldUseSupabaseForTable(table: string): boolean {
   if (!isSupabaseReady()) return false;
+  if (LOCAL_PG_CACHE_TABLES.has(table) && isPgReady()) return false;
   if (pgOnlyDeviceTables.has(table) && isPgReady()) return false;
   return true;
 }
@@ -281,8 +313,17 @@ export async function sbSelect<T = any>(
   const allowDeviceStorageFallback = DEVICE_STORAGE_TABLES.has(table) && isPgReady();
   let lastError: Error | null = null;
 
-  // Supabase path
+  // Supabase path (with short-TTL read cache for hot tables)
   if (shouldUseSupabaseForTable(table)) {
+    const cacheTtl = READ_CACHE_TTL_MS[table];
+    const cacheKey = cacheTtl ? getReadCacheKey(table, filters, opts) : "";
+    if (cacheKey) {
+      const hit = tableReadCache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now()) {
+        return hit.data as T[];
+      }
+      if (hit) tableReadCache.delete(cacheKey);
+    }
     try {
       const params: Record<string, string | number | undefined> = {
         ...filters,
@@ -310,7 +351,15 @@ export async function sbSelect<T = any>(
           return [];
         }
       } else {
-        return (await res.json()) as T[];
+        const rows = (await res.json()) as T[];
+        if (cacheKey && cacheTtl) {
+          if (tableReadCache.size >= READ_CACHE_MAX_ENTRIES) {
+            const oldestKey = tableReadCache.keys().next().value;
+            if (oldestKey) tableReadCache.delete(oldestKey);
+          }
+          tableReadCache.set(cacheKey, { table, expiresAt: Date.now() + cacheTtl, data: rows });
+        }
+        return rows;
       }
     } catch (e: any) {
       lastError = e instanceof Error ? e : new Error(String(e));
@@ -431,6 +480,7 @@ export async function sbInsert<T = any>(
   table: string,
   row: Record<string, any>,
 ): Promise<T | null> {
+  invalidateTableReadCache(table);
   // ── PostgreSQL direct helper ───────────────────────────────────────────
   const pgInsert = async (): Promise<T | null> => {
     if (!isPgReady()) return null;
@@ -495,6 +545,7 @@ export async function sbInsertIgnore(
   row: Record<string, any> | Record<string, any>[],
   onConflict: string,
 ): Promise<boolean> {
+  invalidateTableReadCache(table);
   const columns = onConflict.split(",").map((column) => column.trim()).filter(Boolean);
   if (!columns.length || columns.some((column) => !/^[a-z_][a-z0-9_]*$/i.test(column))) {
     throw new Error("Invalid insert-ignore conflict columns");
@@ -574,6 +625,7 @@ export async function sbUpsert<T = any>(
   row: Record<string, any>,
   onConflict?: string,
 ): Promise<T | null> {
+  invalidateTableReadCache(table);
   const allowDeviceStorageFallback = DEVICE_STORAGE_TABLES.has(table) && isPgReady();
 
   // Supabase path
@@ -663,6 +715,7 @@ export async function sbPatch<T = any>(
   filter: Record<string, string | number>,
   data: Record<string, any>,
 ): Promise<T | null> {
+  invalidateTableReadCache(table);
   const allowDeviceStorageFallback = DEVICE_STORAGE_TABLES.has(table) && isPgReady();
 
   // Supabase path
@@ -719,6 +772,7 @@ export async function sbDelete(
   table: string,
   filter: Record<string, string | number>,
 ): Promise<boolean> {
+  invalidateTableReadCache(table);
   const allowDeviceStorageFallback = DEVICE_STORAGE_TABLES.has(table) && isPgReady();
 
   // Supabase path
