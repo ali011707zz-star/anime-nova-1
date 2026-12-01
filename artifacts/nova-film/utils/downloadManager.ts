@@ -33,9 +33,9 @@ const ACTIVE_PENDING_KEY = "nova-downloads-active-v2";
 const DOWNLOADS_ROOT = `${FileSystem.documentDirectory ?? ""}downloads/`;
 const MAX_RETRIES = 3;
 const NOTIFICATION_CHANNEL = "nova-downloads";
-const MOBILE_CLIENT_ID = "nova-anime-mobile-v1";
-const MOBILE_PACKAGE_NAME = "com.nova.anime";
-const MOBILE_VERSION = Constants.expoConfig?.version || "1.0.0";
+const MOBILE_CLIENT_ID = "nova-film-mobile-v1";
+const MOBILE_PACKAGE_NAME = Constants.expoConfig?.android?.package || "com.nova.film";
+const MOBILE_VERSION = Constants.expoConfig?.version || "1.1.0";
 
 export interface OfflineSubtitleTrack {
   lang: string;
@@ -642,7 +642,7 @@ function requestHeaders(params: StartDownloadParams): Record<string, string> {
     "X-Nova-Client": MOBILE_CLIENT_ID,
     "X-Nova-Package": MOBILE_PACKAGE_NAME,
     "X-Nova-Version": MOBILE_VERSION,
-    "User-Agent": `NovaAnime/${MOBILE_VERSION} (Expo; Mobile)`,
+    "User-Agent": `NovaFilm/${MOBILE_VERSION} (Expo; Mobile)`,
     "Connection": "keep-alive",
     /* DownloadResumable may issue Range requests after a background retry.
        Explicitly advertise byte-range support to the VPS conversion route. */

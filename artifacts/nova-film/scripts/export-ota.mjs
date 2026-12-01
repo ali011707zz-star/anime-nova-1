@@ -83,7 +83,7 @@ const expoConfig = appJson.expo || {};
 const runtimeVersion =
   typeof expoConfig.runtimeVersion === "string"
     ? expoConfig.runtimeVersion
-    : String(expoConfig.version || "1.0.9");
+    : String(expoConfig.version || "1.1.0");
 
 const androidMeta = metadata?.fileMetadata?.android;
 if (!androidMeta || !androidMeta.bundle) {

@@ -3,7 +3,7 @@
     "name": "NOVA FILM",
     "slug": "nova-film",
     "owner": "ali011707s-team",
-    "version": "1.0.9",
+    "version": "1.1.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "com.googleusercontent.apps.413058110781-cbielvl5jhrf2bje392f8l9fnulvegp7",
@@ -34,7 +34,7 @@
         "backgroundColor": "#090A0C"
       },
       "package": "com.nova.film",
-      "versionCode": 10,
+      "versionCode": 11,
       "backgroundColor": "#090A0C",
       "usesCleartextTraffic": false,
       "permissions": [
@@ -105,7 +105,7 @@
         "projectId": "07296477-c5e8-4a47-a804-95f28b46ef7b"
       }
     },
-    "runtimeVersion": "1.0.9",
+    "runtimeVersion": "1.1.0",
     "updates": {
       "enabled": true,
       "url": "https://animenovaa.duckdns.org/api/ota-film/manifest",

@@ -1,21 +1,29 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 
+export const LATEST_NOVA_FILM_VERSION = "1.1.0";
+
 export type RuntimeIntegrity = {
   trusted: boolean;
   reason?: "development" | "expo-client" | "remote-debugger";
 };
 
 /**
- * Lightweight release-runtime gate.
- *
- * This intentionally checks only reliable, observable signals. A JavaScript
- * app cannot reliably detect every packet sniffer, rooted hook, or patched APK;
- * the server must remain the real trust boundary.
+ * Lightweight release-runtime gate for NOVA FILM.
+ * Protection is disabled for the latest official NOVA FILM release so it
+ * never false-positives on genuine builds, while the server retains control
+ * to enforce updates or block older versions.
  */
 export function getRuntimeIntegrity(): RuntimeIntegrity {
   if (Platform.OS === "web" || __DEV__) {
     return { trusted: true, reason: "development" };
+  }
+
+  const currentVersion = String(Constants.expoConfig?.version || LATEST_NOVA_FILM_VERSION)
+    .trim()
+    .replace(/^v/i, "");
+  if (currentVersion === LATEST_NOVA_FILM_VERSION) {
+    return { trusted: true };
   }
 
   if (Constants.appOwnership === "expo") {

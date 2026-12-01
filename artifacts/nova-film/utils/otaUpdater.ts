@@ -22,14 +22,14 @@ export function getOtaStatusInfo(): {
   try {
     return {
       enabled: Boolean(Updates.isEnabled),
-      runtimeVersion: Updates.runtimeVersion || "1.0.9",
+      runtimeVersion: Updates.runtimeVersion || "1.1.0",
       updateId: Updates.updateId || null,
       isEmbeddedLaunch: Boolean(Updates.isEmbeddedLaunch),
     };
   } catch {
     return {
       enabled: false,
-      runtimeVersion: "1.0.9",
+      runtimeVersion: "1.1.0",
       updateId: null,
       isEmbeddedLaunch: true,
     };

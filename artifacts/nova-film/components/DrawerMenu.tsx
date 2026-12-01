@@ -483,7 +483,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
 
           {/* ── Footer ── */}
           <View style={s.footer}>
-            <Text style={[s.footerText, { color: colors.textMuted }]}>NOVA FILM © 2026</Text>
+            <Text style={[s.footerText, { color: colors.textMuted }]}>NOVA FILM · v{CURRENT_APP_VERSION} © 2026</Text>
             <View style={s.footerDot}>
               <View style={s.onlineDot} />
               <Text style={[s.footerStatus, { color: colors.success }]}>متصل</Text>

@@ -1,4 +1,4 @@
-import { CURRENT_APP_VERSION, openAppUpdateModal } from "@/components/AppUpdateModal";
+import { CURRENT_APP_VERSION, CURRENT_VERSION_CODE, openAppUpdateModal } from "@/components/AppUpdateModal";
 import { Ionicons } from "@expo/vector-icons";
 import * as Google from "expo-auth-session/providers/google";
 import { makeRedirectUri } from "expo-auth-session";
@@ -2463,7 +2463,7 @@ export default function SettingsScreen() {
             {/* Version & In-App Update */}
             <NavRow
               icon="cloud-download" iconColor="#0EA5E9" iconBg="rgba(14,165,233,0.12)"
-              label={`تحديث التطبيق (الإصدار v${CURRENT_APP_VERSION})`}
+              label={`تحديث التطبيق (v${CURRENT_APP_VERSION} · بناء ${CURRENT_VERSION_CODE})`}
               sub="اضغط للتحقق من التحديثات وتثبيتها مباشرة داخل التطبيق"
               onPress={() => openAppUpdateModal()}
             />
@@ -2553,7 +2553,7 @@ export default function SettingsScreen() {
             />
             <NavRow
               icon="information-circle" iconColor="#a78bfa" iconBg="rgba(139,92,246,0.10)"
-              label="عن التطبيق" sub={`NOVA FILM · إصدار v${CURRENT_APP_VERSION}`}
+              label="عن التطبيق" sub={`NOVA FILM · إصدار v${CURRENT_APP_VERSION} (بناء ${CURRENT_VERSION_CODE})`}
               onPress={() => Alert.alert(
                 "عن NOVA FILM",
                 "منصة لمشاهدة الأفلام الأجنبية والآسيوية والمسلسلات والأنميشن بأعلى جودة.",

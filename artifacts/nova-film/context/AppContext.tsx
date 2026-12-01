@@ -4,6 +4,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { DEFAULT_CONFIG, fetchRemoteConfig, getBaseUrl, RemoteConfig } from "@/utils/api";
 import { FILM_HOME_CACHE_KEY, primeMemoryFilmHomeFromJson } from "@/utils/filmApi";
 import { getAuthToken, secureFetch, setUserAuthToken } from "@/utils/secureApi";
+import Constants from "expo-constants";
 import { setActiveThemeIsWhite } from "@/utils/tv";
 
 export type Theme = "white" | "black";
@@ -747,7 +748,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         <View style={blockedStyles.container}>
           <Text style={blockedStyles.title}>النسخة الرسمية مطلوبة</Text>
           <Text style={blockedStyles.message}>
-            هذه النسخة غير رسمية أو معدلة. حمّل التطبيق الرسمي من موقع NOVA FILM.
+            هذه النسخة قديمة أو موقوفة (الإصدار الحالي: v{Constants.expoConfig?.version || "1.1.0"}). حمّل أحدث إصدار رسمي من NOVA FILM.
           </Text>
         </View>
       ) : remoteConfig.maintenanceMode ? (

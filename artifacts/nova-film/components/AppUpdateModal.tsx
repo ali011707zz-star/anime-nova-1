@@ -30,8 +30,8 @@ import { isTvDevice, tvFocusStyle, TvPressable as Pressable } from "@/utils/tv";
 const DISMISSED_VERSION_KEY = "nova-dismissed-update-version";
 const UPDATE_JOB_ID = "nova-self-update-apk";
 
-export const CURRENT_APP_VERSION: string = Constants.expoConfig?.version || "1.0.9";
-export const CURRENT_VERSION_CODE: number = Number(Constants.expoConfig?.android?.versionCode || 10);
+export const CURRENT_APP_VERSION: string = Constants.expoConfig?.version || "1.1.0";
+export const CURRENT_VERSION_CODE: number = Number(Constants.expoConfig?.android?.versionCode || 11);
 
 export function compareAppVersions(a: string, b: string): number {
   const pa = String(a || "0.0.0")
@@ -432,7 +432,7 @@ export function AppUpdateModal() {
           </View>
 
           <View style={styles.versionTagRow}>
-            <Text style={styles.versionTagText}>الإصدار {displayVersion}</Text>
+            <Text style={styles.versionTagText}>NOVA FILM · v{displayVersion} (بناء {CURRENT_VERSION_CODE})</Text>
             <Ionicons name="pricetag-outline" size={12} color="#9CA3AF" style={{ transform: [{ scaleX: -1 }] }} />
           </View>
 

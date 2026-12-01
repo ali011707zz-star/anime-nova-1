@@ -447,11 +447,24 @@ jobs:
         run: |
           ./gradlew signingReport --no-daemon --warning-mode=none
 
+      - name: 🏷️ Prepare versioned APK name
+        id: app_meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="$(node -p 'JSON.parse(require("fs").readFileSync("artifacts/nova-film/app.json","utf8")).expo.version')"
+          CODE="$(node -p 'JSON.parse(require("fs").readFileSync("artifacts/nova-film/app.json","utf8")).expo.android.versionCode')"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
+          mkdir -p artifacts/nova-film/release-apk
+          cp artifacts/nova-film/android/app/build/outputs/apk/release/app-release.apk "artifacts/nova-film/release-apk/NovaFilm-v${VER}-b${CODE}.apk"
+          ls -lh artifacts/nova-film/release-apk/
+
       - name: 📱 Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NovaFilm-v${{ github.run_number }}
-          path: artifacts/nova-film/android/app/build/outputs/apk/release/*.apk
+          name: NovaFilm-v${{ steps.app_meta.outputs.version }}-b${{ steps.app_meta.outputs.version_code }}-r${{ github.run_number }}
+          path: artifacts/nova-film/release-apk/*.apk
           retention-days: 30
 
       - name: 📤 Upload build log (on failure)
@@ -464,9 +477,9 @@ jobs:
 
       - name: ✅ APK Info
         run: |
-          APK=$(find artifacts/nova-film/android/app/build/outputs/apk/release -name "*.apk" | head -1)
+          APK=$(find artifacts/nova-film/release-apk -name "*.apk" | head -1)
           if [ -f "$APK" ]; then
-            echo "✅ تم البناء بنجاح — الحجم: $(du -h "$APK" | cut -f1)"
+            echo "✅ تم البناء بنجاح — الإصدار: v${{ steps.app_meta.outputs.version }} (بناء ${{ steps.app_meta.outputs.version_code }}) — الحجم: $(du -h "$APK" | cut -f1)"
           else
             echo "❌ فشل البناء"
             exit 1

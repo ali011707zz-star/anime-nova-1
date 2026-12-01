@@ -80,10 +80,17 @@ jobs:
             console.log("OTA id:", m.id, "runtimeVersion:", m.runtimeVersion, "assets:", (m.assets || []).length);
           '
 
+      - name: 🏷️ Read NOVA FILM version metadata
+        id: app_meta
+        shell: bash
+        run: |
+          VER="$(node -p 'JSON.parse(require("fs").readFileSync("artifacts/nova-film/app.json","utf8")).expo.version')"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
       - name: 📤 Upload OTA bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NovaFilm-OTA-v${{ github.run_number }}
+          name: NovaFilm-OTA-v${{ steps.app_meta.outputs.version }}-r${{ github.run_number }}
           path: artifacts/nova-film/ota-dist
           retention-days: 14
 
