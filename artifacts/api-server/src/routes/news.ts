@@ -2,6 +2,11 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { Router, type Request, type Response } from "express";
+import {
+  isBlockedNewsImageUrl,
+  isExplicitNewsArticle,
+  isSafeAniListMedia,
+} from "../lib/nsfwContentGuard.mjs";
 
 const router = Router();
 
@@ -71,6 +76,7 @@ function proxyNewsThumbUrl(raw: string | null | undefined): string | null {
   if (!raw || typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (!/^https?:\/\//i.test(trimmed)) return null;
+  if (isBlockedNewsImageUrl(trimmed)) return null;
   if (trimmed.includes("/api/news/image?url=")) return trimmed;
   if (ALLOWED_NEWS_IMG_HOST_RE.test(trimmed)) {
     return `https://animenovaa.duckdns.org/api/news/image?url=${encodeURIComponent(trimmed)}`;
@@ -85,6 +91,10 @@ router.get("/news/image", async (req: Request, res: Response) => {
   const rawUrl = String(req.query.url || "").trim();
   if (!rawUrl || !ALLOWED_NEWS_IMG_HOST_RE.test(rawUrl)) {
     return res.status(400).end();
+  }
+  if (isBlockedNewsImageUrl(rawUrl)) {
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(404).end();
   }
   const hash = crypto.createHash("sha1").update(rawUrl).digest("hex");
   const extMatch = rawUrl.match(/\.(webp|jpe?g|png)(?:[?#]|$)/i);
@@ -210,7 +220,11 @@ function parseRSS(xml: string, sourceTag: string): NewsArticle[] {
       if (!Number.isNaN(parsed.getTime())) publishedAt = parsed.toISOString();
     } catch {}
 
+    if (thumbnail && isBlockedNewsImageUrl(thumbnail)) {
+      thumbnail = null;
+    }
     const article: NewsArticle = { id, title, description, url: link, thumbnail, publishedAt, category };
+    if (isExplicitNewsArticle(article)) continue;
     article.isMovieNews = isMovieRelatedArticle(article);
     items.push(article);
   }
@@ -225,7 +239,7 @@ function extractTitleSubjectForPoster(title: string): string | null {
   const quoted = clean.match(/['"«“]([^'"»”]{3,65})['"»”]/);
   if (quoted?.[1]) return quoted[1].trim();
   // 2) Before common news verbs (Reveals, Gets, Announces, Wins, Ends, Streams, Adds, Launches, etc.)
-  const beforeVerb = clean.match(/^(.{3,58}?)\s+(?:Anime|Manga|Film|Movie|Season|TV|OVA|Light Novel|Reveals|Gets|Announces|Wins|Ends|Concludes|Streams|Adds|Launches|Premieres|Debuts|Opens|Celebrates|Unveils|Teases|Postpones|Delays)\b/i);
+  const beforeVerb = clean.match(/^(.{3,75}?)\s+(?:Anime|Manga|Film|Movie|Season|TV|OVA|Light Novel|Reveals|Gets|Announces|Wins|Ends|Concludes|Streams|Adds|Launches|Premieres|Debuts|Opens|Celebrates|Unveils|Teases|Postpones|Delays)\b/i);
   if (beforeVerb?.[1]) {
     const candidate = beforeVerb[1]
       .replace(/^(?:Interview:\s*|Review:\s*|Report:\s*|Manga\s+|Anime\s+|TV Anime\s+|Film\s+)/i, "")
@@ -257,7 +271,25 @@ async function resolvePosterFromAniList(title: string): Promise<string | null> {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
       },
       body: JSON.stringify({
-        query: `query ($search: String) { Media(search: $search, sort: [SEARCH_MATCH, POPULARITY_DESC]) { bannerImage coverImage { extraLarge large } } }`,
+        query: `query ($search: String) {
+          Page(perPage: 5) {
+            media(
+              search: $search
+              type: ANIME
+              isAdult: false
+              genre_not_in: ["Hentai", "Ecchi"]
+              sort: [SEARCH_MATCH, POPULARITY_DESC]
+            ) {
+              id
+              isAdult
+              genres
+              tags { name isAdult rank }
+              title { romaji english }
+              bannerImage
+              coverImage { extraLarge large }
+            }
+          }
+        }`,
         variables: { search: subject },
       }),
       signal: AbortSignal.timeout(5_000),
@@ -267,8 +299,11 @@ async function resolvePosterFromAniList(title: string): Promise<string | null> {
       return null;
     }
     const json = (await res.json().catch(() => ({}))) as any;
-    const media = json?.data?.Media;
-    const url: string | null = media?.bannerImage || media?.coverImage?.extraLarge || media?.coverImage?.large || null;
+    const candidates: any[] = Array.isArray(json?.data?.Page?.media) ? json.data.Page.media : [];
+    const safeMedia = candidates.find((m) => isSafeAniListMedia(m, subject)) || null;
+    const url: string | null = safeMedia
+      ? (safeMedia.bannerImage || safeMedia.coverImage?.extraLarge || safeMedia.coverImage?.large || null)
+      : null;
     _posterLookupCache.set(key, { url, at: Date.now() });
     return url;
   } catch {
@@ -429,7 +464,7 @@ async function fetchAniListMovies(): Promise<{ upcomingMovies: AnimeMovieItem[];
   const query = `
     query {
       upcoming: Page(perPage: 12) {
-        media(type: ANIME, format: MOVIE, status: NOT_YET_RELEASED, countryOfOrigin: "JP", sort: [POPULARITY_DESC]) {
+        media(type: ANIME, format: MOVIE, status: NOT_YET_RELEASED, countryOfOrigin: "JP", isAdult: false, genre_not_in: ["Hentai", "Ecchi"], sort: [POPULARITY_DESC]) {
           id
           title { romaji english }
           coverImage { extraLarge large }
@@ -445,7 +480,7 @@ async function fetchAniListMovies(): Promise<{ upcomingMovies: AnimeMovieItem[];
         }
       }
       recent: Page(perPage: 14) {
-        media(type: ANIME, format: MOVIE, status_in: [FINISHED, RELEASING], startDate_greater: 20240000, countryOfOrigin: "JP", sort: [TRENDING_DESC, POPULARITY_DESC]) {
+        media(type: ANIME, format: MOVIE, status_in: [FINISHED, RELEASING], startDate_greater: 20240000, countryOfOrigin: "JP", isAdult: false, genre_not_in: ["Hentai", "Ecchi"], sort: [TRENDING_DESC, POPULARITY_DESC]) {
           id
           title { romaji english }
           coverImage { extraLarge large }

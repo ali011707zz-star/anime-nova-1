@@ -51,7 +51,7 @@ query ($id: Int) {
 
 const ANIME_BY_SEARCH_QUERY = ANIME_QUERY.replace(
   "query ($id: Int) {\n  Media(id: $id, type: ANIME)",
-  "query ($search: String) {\n  Media(search: $search, type: ANIME)",
+  "query ($search: String) {\n  Media(search: $search, type: ANIME, isAdult: false)",
 );
 
 const ANIME_RELATIONS_QUERY = `

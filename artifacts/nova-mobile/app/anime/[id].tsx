@@ -72,7 +72,7 @@ query ($id: Int) {
    rather than an AniList id. The web resolves those cards by title first. */
 const DETAIL_BY_SEARCH_QUERY = DETAIL_QUERY.replace(
   "query ($id: Int) {\n  Media(id: $id, type: ANIME)",
-  "query ($search: String) {\n  Media(search: $search, type: ANIME)",
+  "query ($search: String) {\n  Media(search: $search, type: ANIME, isAdult: false)",
 );
 
 /* ── Maps ── */

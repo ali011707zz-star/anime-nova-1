@@ -1842,7 +1842,7 @@ async function anilistPosterByTitle(title: string): Promise<string | null> {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({
-          query: "query ($s: String) { Media(search: $s, type: ANIME) { id coverImage { extraLarge large } } }",
+          query: "query ($s: String) { Media(search: $s, type: ANIME, isAdult: false, genre_not_in: [\"Hentai\", \"Ecchi\"]) { id coverImage { extraLarge large } } }",
           variables: { s: q },
         }),
         signal: AbortSignal.timeout(6000),
