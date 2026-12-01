@@ -37,6 +37,8 @@ import { getBaseUrl } from "@/utils/api";
 import { fetchHumanArabicSubtitleFromOpenSubtitles } from "@/utils/openSubtitlesClient";
 import { probeDonghuaAvailabilityOnPhone, resolveDonghuaSiteOnPhone, type DonghuaPhoneResolvedSource, type DonghuaSiteKey } from "@/utils/donghuaClient";
 import { probeAnimeRiftAvailabilityOnPhone, resolveAnimeRiftOnPhone, isAnimeRiftSite, type AnimeRiftSiteKey } from "@/utils/animeRiftClient";
+import { probeAnifoxAvailabilityOnPhone, resolveAnifoxOnPhone, type AnifoxPhoneResolvedSource } from "@/utils/anifoxPhoneClient";
+import { isPhoneDirectSite, pickNextCrossSiteFallback, resolveSiteTimeoutMs } from "@/utils/playbackPipelineLogic.mjs";
 import { isAllowedSlotForDonghua } from "@/utils/donghuaLogic.mjs";
 import { anilistQuery, EPISODE_COUNT_QUERY } from "@/utils/anilist";
 import { secureFetch, secureStreamFetch, warmAuthToken, getAuthToken, getDownloadToken } from "@/utils/secureApi";
@@ -181,6 +183,7 @@ const DOWNLOAD_SOURCE_SITES = new Set([
   "anime4up2_hard", // AD 1 — أنمي فور أب (مدمج)
   "animerift_cr2",     // CR2 — ترجمة عربية مدمجة (MP4 مباشر)
   "animerift_cr2_dub", // CR2 DUB — دبلجة عربية (MP4 مباشر)
+  "anifox",         // FX — ترجمة عربية مدمجة (مباشر من الهاتف)
   "animewitcher",   // AW
   "sanime",         // SA
   "animeify",       // AF — direct MediaFire/FileMoon sources
@@ -213,6 +216,7 @@ const SITE_TAG: Record<string, string> = {
   anivexa_animegg: "GG", anivexa_anidbapp: "DB", anivexa_2dhive: "2D",
   anivexa_anibd: "BD", anivexa_senshi: "SE", anivexa_kaa: "KA",
   animerift_cr2: "AX", animerift_bbz: "NV", animerift_cr2_dub: "AX",
+  anifox: "FX",
   donghua_ax: "DX 1", donghua_ak: "DX 2", donghua_ds: "DX 3",
 };
 
@@ -220,6 +224,7 @@ const SITE_TAG: Record<string, string> = {
 const SITE_LABEL: Record<string, string> = {
   nova_tg: "NOVA VIP", nova_tg_dub: "NOVA VIP (إنجليزي)", nova_vip: "NOVA VIP", kawaii: "Kawaii", megaplay: "MegaPlay", megaplay_dub: "MegaPlay (إنجليزي)", reflix: "ReAnime", reflix_dub: "ReAnime (إنجليزي)", reanime: "ReAnime", animekai: "AnimeKai",
   animerift_cr2: "AX", animerift_bbz: "NV", animerift_cr2_dub: "AX (مدبلج عربي)",
+  anifox: "ANIFOX",
   animewitcher: "AnimeWitcher",
   anineko: "AniNeko",
   dulo_anim: "Dulo",
@@ -247,6 +252,7 @@ const SITE_DESC: Record<string, string> = {
   animerift_cr2: "ترجمة عربية مدمجة · MP4 مباشر",
   animerift_bbz: "ترجمة عربية مدمجة · HLS مباشر",
   animerift_cr2_dub: "دبلجة عربية · MP4 مباشر",
+  anifox: "ترجمة عربية مدمجة · مباشر من الهاتف",
   animewitcher: "PD/ST · مباشر",
   dulo_anim: "ياباني/إنجليزي · HLS مباشر",
   vidlink_anim: "ياباني مترجم · مباشر",
@@ -280,7 +286,6 @@ const BLOCKED_SOURCE_SITES = new Set([
   "animekai", "ak",
   "anineko", "an",
   "anslayer", "as",
-  "anifox", "fx",
   "anime4up2", "ad 2",
   "sanime", "sa",
   "animeify", "af",
@@ -339,8 +344,8 @@ function isDirectPlayable(s: Src): boolean {
   const url = playableUrl.toLowerCase();
   if (!isValidSourceUrl(playableUrl)) return false;
   if (url.includes("mega.nz") || url.includes("mega.co.nz")) return false;
-  // mp4upload: HEVC codec — يُشغَّل بدون صوت/صورة على أغلب الأجهزة
-  if (url.includes("mp4upload")) return false;
+  // mp4upload: اسمح به لمصدر FX المباشر من الهاتف (H.264/MP4) مع إبقاء منعه للمصادر القديمة
+  if (url.includes("mp4upload") && String(s.site || "").toLowerCase() !== "anifox") return false;
   return true;
 }
 function isEmbedSrc(s: Src): boolean {
@@ -673,74 +678,75 @@ type QualityKey = "1080p" | "720p" | "480p" | "360p";
 
 const STATIC_PICKER: Record<QualityKey, { site: string; name: string; tag: string }[]> = {
   "1080p": [
-    { site: "animerift_cr2",     name: "AX",                 tag: "AX" },
-    { site: "animerift_bbz",     name: "NV",                 tag: "NV" },
-    { site: "animerift_cr2_dub", name: "AX (مدبلج عربي)",   tag: "AX" },
-    { site: "animewitcher",   name: "AnimeWitcher",       tag: "AW" },
-    { site: "animeify",       name: "أنمي فاي",          tag: "AF" },
-    { site: "sanime",         name: "سـAnime",            tag: "SA" },
-    { site: "anifox",         name: "ANIFOX",             tag: "FX" },
-    { site: "anime4up2_hard", name: "أنمي فور أب (مدمج)", tag: "AD 1" },
-    { site: "anime4up2",      name: "أنمي فور أب (خارجي)", tag: "AD 2" },
-    { site: "kawaii",         name: "كواي أنمي",          tag: "KW" },
-    { site: "megaplay",       name: "MegaPlay",           tag: "MP" },
-    { site: "reflix",         name: "ReAnime",            tag: "RE" },
-    { site: "reflix_dub",     name: "ReAnime (إنجليزي)",  tag: "RE DUB" },
-    { site: "megaplay_dub",   name: "MegaPlay (إنجليزي)", tag: "MP DUB" },
-    { site: "donghua_ax",     name: "DX 1",               tag: "DX 1" },
-    { site: "donghua_ak",     name: "DX 2",               tag: "DX 2" },
-    { site: "donghua_ds",     name: "DX 3",               tag: "DX 3" },
+    { site: "nova_tg",           name: "NOVA VIP",            tag: "VIP" },
+    { site: "nova_vip",          name: "NOVA VIP",            tag: "VIP" },
+    { site: "animerift_cr2",     name: "AX",                  tag: "AX" },
+    { site: "animerift_bbz",     name: "NV",                  tag: "NV" },
+    { site: "animerift_cr2_dub", name: "AX (مدبلج عربي)",    tag: "AX" },
+    { site: "anifox",            name: "ANIFOX",              tag: "FX" },
+    { site: "animewitcher",      name: "AnimeWitcher",        tag: "AW" },
+    { site: "anime4up2_hard",    name: "أنمي فور أب (مدمج)",  tag: "AD 1" },
+    { site: "kawaii",            name: "كواي أنمي",           tag: "KW" },
+    { site: "megaplay",          name: "MegaPlay",            tag: "MP" },
+    { site: "reflix",            name: "ReAnime",             tag: "RE" },
+    { site: "nova_tg_dub",       name: "NOVA VIP (إنجليزي)",  tag: "VIP EN" },
+    { site: "reflix_dub",        name: "ReAnime (إنجليزي)",   tag: "RE DUB" },
+    { site: "megaplay_dub",      name: "MegaPlay (إنجليزي)",  tag: "MP DUB" },
+    { site: "donghua_ax",        name: "DX 1",                tag: "DX 1" },
+    { site: "donghua_ak",        name: "DX 2",                tag: "DX 2" },
+    { site: "donghua_ds",        name: "DX 3",                tag: "DX 3" },
   ],
   "720p": [
-    { site: "animerift_cr2",     name: "AX",                 tag: "AX" },
-    { site: "animerift_bbz",     name: "NV",                 tag: "NV" },
-    { site: "animerift_cr2_dub", name: "AX (مدبلج عربي)",   tag: "AX" },
-    { site: "animewitcher",   name: "AnimeWitcher",       tag: "AW" },
-    { site: "animeify",       name: "أنمي فاي",          tag: "AF" },
-    { site: "sanime",         name: "سـAnime",            tag: "SA" },
-    { site: "anifox",         name: "ANIFOX",             tag: "FX" },
-    { site: "anime4up2_hard", name: "أنمي فور أب (مدمج)", tag: "AD 1" },
-    { site: "anime4up2",      name: "أنمي فور أب (خارجي)", tag: "AD 2" },
-    { site: "megaplay",       name: "MegaPlay",           tag: "MP" },
-    { site: "reflix",         name: "ReAnime",            tag: "RE" },
-    { site: "reflix_dub",     name: "ReAnime (إنجليزي)",  tag: "RE DUB" },
-    { site: "megaplay_dub",   name: "MegaPlay (إنجليزي)", tag: "MP DUB" },
-    { site: "donghua_ax",     name: "DX 1",               tag: "DX 1" },
-    { site: "donghua_ak",     name: "DX 2",               tag: "DX 2" },
-    { site: "donghua_ds",     name: "DX 3",               tag: "DX 3" },
+    { site: "nova_tg",           name: "NOVA VIP",            tag: "VIP" },
+    { site: "nova_vip",          name: "NOVA VIP",            tag: "VIP" },
+    { site: "animerift_cr2",     name: "AX",                  tag: "AX" },
+    { site: "animerift_bbz",     name: "NV",                  tag: "NV" },
+    { site: "animerift_cr2_dub", name: "AX (مدبلج عربي)",    tag: "AX" },
+    { site: "anifox",            name: "ANIFOX",              tag: "FX" },
+    { site: "animewitcher",      name: "AnimeWitcher",        tag: "AW" },
+    { site: "anime4up2_hard",    name: "أنمي فور أب (مدمج)",  tag: "AD 1" },
+    { site: "kawaii",            name: "كواي أنمي",           tag: "KW" },
+    { site: "megaplay",          name: "MegaPlay",            tag: "MP" },
+    { site: "reflix",            name: "ReAnime",             tag: "RE" },
+    { site: "nova_tg_dub",       name: "NOVA VIP (إنجليزي)",  tag: "VIP EN" },
+    { site: "reflix_dub",        name: "ReAnime (إنجليزي)",   tag: "RE DUB" },
+    { site: "megaplay_dub",      name: "MegaPlay (إنجليزي)",  tag: "MP DUB" },
+    { site: "donghua_ax",        name: "DX 1",                tag: "DX 1" },
+    { site: "donghua_ak",        name: "DX 2",                tag: "DX 2" },
+    { site: "donghua_ds",        name: "DX 3",                tag: "DX 3" },
   ],
   "480p": [
-    { site: "animerift_cr2",     name: "AX",                 tag: "AX" },
-    { site: "animerift_bbz",     name: "NV",                 tag: "NV" },
-    { site: "animerift_cr2_dub", name: "AX (مدبلج عربي)",   tag: "AX" },
-    { site: "animewitcher",   name: "AnimeWitcher",       tag: "AW" },
-    { site: "animeify",       name: "أنمي فاي",          tag: "AF" },
-    { site: "sanime",         name: "سـAnime",            tag: "SA" },
-    { site: "anifox",         name: "ANIFOX",             tag: "FX" },
-    { site: "anime4up2_hard", name: "أنمي فور أب (مدمج)", tag: "AD 1" },
-    { site: "anime4up2",      name: "أنمي فور أب (خارجي)", tag: "AD 2" },
-    { site: "megaplay",       name: "MegaPlay",           tag: "MP" },
-    { site: "reflix",         name: "ReAnime",            tag: "RE" },
-    { site: "reflix_dub",     name: "ReAnime (إنجليزي)",  tag: "RE DUB" },
-    { site: "megaplay_dub",   name: "MegaPlay (إنجليزي)", tag: "MP DUB" },
-    { site: "donghua_ax",     name: "DX 1",               tag: "DX 1" },
-    { site: "donghua_ak",     name: "DX 2",               tag: "DX 2" },
-    { site: "donghua_ds",     name: "DX 3",               tag: "DX 3" },
+    { site: "nova_tg",           name: "NOVA VIP",            tag: "VIP" },
+    { site: "nova_vip",          name: "NOVA VIP",            tag: "VIP" },
+    { site: "animerift_cr2",     name: "AX",                  tag: "AX" },
+    { site: "animerift_bbz",     name: "NV",                  tag: "NV" },
+    { site: "animerift_cr2_dub", name: "AX (مدبلج عربي)",    tag: "AX" },
+    { site: "anifox",            name: "ANIFOX",              tag: "FX" },
+    { site: "animewitcher",      name: "AnimeWitcher",        tag: "AW" },
+    { site: "anime4up2_hard",    name: "أنمي فور أب (مدمج)",  tag: "AD 1" },
+    { site: "megaplay",          name: "MegaPlay",            tag: "MP" },
+    { site: "reflix",            name: "ReAnime",             tag: "RE" },
+    { site: "nova_tg_dub",       name: "NOVA VIP (إنجليزي)",  tag: "VIP EN" },
+    { site: "reflix_dub",        name: "ReAnime (إنجليزي)",   tag: "RE DUB" },
+    { site: "megaplay_dub",      name: "MegaPlay (إنجليزي)",  tag: "MP DUB" },
+    { site: "donghua_ax",        name: "DX 1",                tag: "DX 1" },
+    { site: "donghua_ak",        name: "DX 2",                tag: "DX 2" },
+    { site: "donghua_ds",        name: "DX 3",                tag: "DX 3" },
   ],
   "360p": [
-    { site: "animerift_cr2",     name: "AX",                 tag: "AX" },
-    { site: "animerift_bbz",     name: "NV",                 tag: "NV" },
-    { site: "animerift_cr2_dub", name: "AX (مدبلج عربي)",   tag: "AX" },
-    { site: "animewitcher",   name: "AnimeWitcher",       tag: "AW" },
-    { site: "animeify",       name: "أنمي فاي",          tag: "AF" },
-    { site: "sanime",         name: "سـAnime",            tag: "SA" },
-    { site: "anifox",         name: "ANIFOX",             tag: "FX" },
-    { site: "anime4up2_hard", name: "أنمي فور أب (مدمج)", tag: "AD 1" },
-    { site: "anime4up2",      name: "أنمي فور أب (خارجي)", tag: "AD 2" },
-    { site: "megaplay",       name: "MegaPlay",           tag: "MP" },
-    { site: "reflix",         name: "ReAnime",            tag: "RE" },
-    { site: "reflix_dub",     name: "ReAnime (إنجليزي)",  tag: "RE DUB" },
-    { site: "megaplay_dub",   name: "MegaPlay (إنجليزي)", tag: "MP DUB" },
+    { site: "nova_tg",           name: "NOVA VIP",            tag: "VIP" },
+    { site: "nova_vip",          name: "NOVA VIP",            tag: "VIP" },
+    { site: "animerift_cr2",     name: "AX",                  tag: "AX" },
+    { site: "animerift_bbz",     name: "NV",                  tag: "NV" },
+    { site: "animerift_cr2_dub", name: "AX (مدبلج عربي)",    tag: "AX" },
+    { site: "anifox",            name: "ANIFOX",              tag: "FX" },
+    { site: "animewitcher",      name: "AnimeWitcher",        tag: "AW" },
+    { site: "anime4up2_hard",    name: "أنمي فور أب (مدمج)",  tag: "AD 1" },
+    { site: "megaplay",          name: "MegaPlay",            tag: "MP" },
+    { site: "reflix",            name: "ReAnime",             tag: "RE" },
+    { site: "nova_tg_dub",       name: "NOVA VIP (إنجليزي)",  tag: "VIP EN" },
+    { site: "reflix_dub",        name: "ReAnime (إنجليزي)",   tag: "RE DUB" },
+    { site: "megaplay_dub",      name: "MegaPlay (إنجليزي)",  tag: "MP DUB" },
   ],
 };
 const Q_KEYS: QualityKey[] = ["1080p", "720p", "480p", "360p"];
@@ -1032,28 +1038,29 @@ function ServerScanGif() {
   return <ServerScanVideoPlayer onFallback={handleFallback} />;
 }
 
-/* timeout موحّد افتراضي */
-// Leave room for the API's slowest provider deadline plus scraper-queue wait.
-// Per-provider values below must never force-cancel a request before that.
-const SITE_TIMEOUT_MS = 60_000;
-const AVAILABILITY_TIMEOUT_MS = 50_000;
-const AVAILABILITY_FIRST_CHUNK_TIMEOUT_MS = 20_000;
-const AVAILABILITY_IDLE_CHUNK_TIMEOUT_MS = 22_000;
+/* مهلة واقعية لكل مصدر — تُحترم فعلياً عبر resolveSiteTimeoutMs بدلاً من 60 ثانية قسرية */
+const SITE_TIMEOUT_MS = 30_000;
+const AVAILABILITY_TIMEOUT_MS = 32_000;
+const AVAILABILITY_FIRST_CHUNK_TIMEOUT_MS = 14_000;
+const AVAILABILITY_IDLE_CHUNK_TIMEOUT_MS = 15_000;
 const SITE_TIMEOUT_MAP: Record<string, number> = {
-  animerift_cr2:     24_000,
-  animerift_bbz:     24_000,
-  animerift_cr2_dub: 24_000,
-  anifox:       35_000,
-  animewitcher: 38_000,
-  animeify:     22_000,
-  /* Keep this above the backend's 20s SAnime extraction budget. The web
-     client uses 28s; mobile must not abort the same repaired source early. */
-  sanime:       28_000,
-  kawaii:       15_000,
-  anineko:      45_000,
-  anivexa_anikoto: 32_000, anivexa_animegg: 32_000,
-  anivexa_anidbapp: 32_000, anivexa_2dhive: 32_000,
-  anivexa_anibd: 32_000, anivexa_senshi: 32_000, anivexa_kaa: 32_000,
+  nova_tg:           12_000,
+  nova_tg_dub:       12_000,
+  nova_vip:          12_000,
+  anifox:            14_000,
+  kawaii:            15_000,
+  animerift_cr2:     16_000,
+  animerift_bbz:     16_000,
+  animerift_cr2_dub: 16_000,
+  anime4up2_hard:    18_000,
+  donghua_ax:        18_000,
+  donghua_ak:        18_000,
+  donghua_ds:        18_000,
+  megaplay:          24_000,
+  megaplay_dub:      24_000,
+  reflix:            24_000,
+  reflix_dub:        24_000,
+  animewitcher:      28_000,
 };
 /* ── Spinning loader ── */
 function SpinRing({ size = 36 }: { size?: number }) {
@@ -1343,10 +1350,15 @@ export default function WatchScreen() {
   const [audioModeTab, setAudioModeTab] = useState<"sub" | "ar_dub" | "dub">("sub");
   useEffect(() => {
     setAudioModeTab("sub");
+    attemptedAnifoxUrlsRef.current.clear();
+    crossSiteFallbackRef.current = { rootKey: "", triedSites: [] };
   }, [anime, epNum]);
   const [availabilityDone, setAvailabilityDone] = useState(false);
+  const [phoneProbesPending, setPhoneProbesPending] = useState(0);
   const [availabilityError, setAvailabilityError] = useState(false);
   const [availabilityAttempt, setAvailabilityAttempt] = useState(0);
+  const availableSlotsRef = useRef<Record<string, Partial<Record<QualityKey, AvailableSlot>>>>({});
+  availableSlotsRef.current = availableSlots;
 
   useEffect(() => {
     if (!isDonghuaOrigin) return;
@@ -1475,7 +1487,9 @@ export default function WatchScreen() {
   };
   const progressivePlaybackRef = useRef<ProgressivePlayback | null>(null);
   const awFailedKeysRef = useRef<Set<string>>(new Set());
-  const handlePickSiteRef = useRef<(site: string, quality?: QualityKey, excludeKeys?: string[], skipQualityParam?: boolean) => Promise<void>>(async () => {});
+  const attemptedAnifoxUrlsRef = useRef<Set<string>>(new Set());
+  const crossSiteFallbackRef = useRef<{ rootKey: string; triedSites: string[] }>({ rootKey: "", triedSites: [] });
+  const handlePickSiteRef = useRef<(site: string, quality?: QualityKey, excludeKeys?: string[], skipQualityParam?: boolean, isCrossSiteAuto?: boolean) => Promise<void>>(async () => {});
 
   /* ── تعقّب الـ mount ── */
   useEffect(() => {
@@ -1817,7 +1831,8 @@ export default function WatchScreen() {
       setSlotStatus((curr) => {
         const next: Record<string, "ready"> = { ...cachedStatus };
         for (const [k, v] of Object.entries(curr)) {
-          if ((k.startsWith("donghua_ax:") || k.startsWith("donghua_ak:") || k.startsWith("donghua_ds:") || k.startsWith("animerift_cr2:") || k.startsWith("animerift_bbz:") || k.startsWith("animerift_cr2_dub:") || k.startsWith("anime4up2_hard:")) && v === "ready") {
+          const slotSite = k.split(":")[0] || "";
+          if (isPhoneDirectSite(slotSite) && v === "ready") {
             next[k] = "ready";
           }
         }
@@ -1836,10 +1851,18 @@ export default function WatchScreen() {
       if (Platform.OS !== "web" && !isDonghuaOriginRef.current) {
         const needAd1 = !filteredCachedHints.anime4up2_hard;
         const needRift = !filteredCachedHints.animerift_cr2 && !filteredCachedHints.animerift_bbz && !filteredCachedHints.animerift_cr2_dub;
-        if (needAd1 || needRift) {
+        const needAnifox = !filteredCachedHints.anifox;
+        if (needAd1 || needRift || needAnifox) {
           const hintCtrl = new AbortController();
           let hintCancelled = false;
           const mergedHints: AvailabilityHintRows = { ...cachedHints };
+          const hintPendingCount = (needAd1 ? 1 : 0) + (needRift ? 1 : 0) + (needAnifox ? 1 : 0);
+          setPhoneProbesPending(hintPendingCount);
+          const finishHintProbe = () => {
+            if (!hintCancelled && isMountedRef.current) {
+              setPhoneProbesPending((n) => Math.max(0, n - 1));
+            }
+          };
           if (needAd1) {
             void probeAd1AvailabilityOnPhone({
               title: titleStr,
@@ -1862,7 +1885,7 @@ export default function WatchScreen() {
                 [pickerSlotKey("anime4up2_hard", "480p")]: curr[pickerSlotKey("anime4up2_hard", "480p")] || "ready",
               }));
               storeAvailabilityHintRows(availabilityHintKey, mergedHints);
-            }).catch(() => {});
+            }).catch(() => {}).finally(finishHintProbe);
           }
           if (needRift) {
             void probeAnimeRiftAvailabilityOnPhone({
@@ -1898,11 +1921,42 @@ export default function WatchScreen() {
               setAvailableSlots((curr) => ({ ...curr, ...riftUpdates }));
               setSlotStatus((curr) => ({ ...statusUpdates, ...curr }));
               storeAvailabilityHintRows(availabilityHintKey, mergedHints);
-            }).catch(() => {});
+            }).catch(() => {}).finally(finishHintProbe);
+          }
+          if (needAnifox) {
+            void probeAnifoxAvailabilityOnPhone({
+              title: titleStr,
+              english: englishStr,
+              titles: titleVariants,
+              format: format || "",
+              year: year || "",
+              epNum,
+              signal: hintCtrl.signal,
+            }).then((probe) => {
+              if (hintCancelled || !probe || !isMountedRef.current) return;
+              const fxTiers: Partial<Record<QualityKey, AvailableSlot>> = {};
+              const statusUpdates: Record<string, "ready"> = {};
+              for (const [q, count] of Object.entries(probe.availableQualities) as Array<[QualityKey, number | undefined]>) {
+                if (!count || count <= 0) continue;
+                fxTiers[q] = {
+                  serverCount: count,
+                  name: "ANIFOX",
+                  tag: "FX",
+                  qualityRank: q === "1080p" ? 1080 : q === "720p" ? 720 : q === "480p" ? 480 : 360,
+                };
+                statusUpdates[pickerSlotKey("anifox", q)] = "ready";
+              }
+              if (Object.keys(fxTiers).length === 0) return;
+              mergedHints.anifox = fxTiers;
+              setAvailableSlots((curr) => (curr.anifox ? curr : { ...curr, anifox: fxTiers }));
+              setSlotStatus((curr) => ({ ...statusUpdates, ...curr }));
+              storeAvailabilityHintRows(availabilityHintKey, mergedHints);
+            }).catch(() => {}).finally(finishHintProbe);
           }
           return () => {
             hintCancelled = true;
             hintCtrl.abort();
+            setPhoneProbesPending(0);
           };
         }
       }
@@ -1910,8 +1964,10 @@ export default function WatchScreen() {
     }
     const controller = new AbortController();
     const riftCtrl = new AbortController();
+    const anifoxCtrl = new AbortController();
     availabilityAbortRef.current = controller;
     setAvailabilityDone(false);
+    setPhoneProbesPending(0);
     setAvailabilityError(false);
     setShowingAvailabilityHints(false);
     setAvailableSlots((curr) => {
@@ -2015,24 +2071,25 @@ export default function WatchScreen() {
       }
       setAvailableSlots((curr) => {
         const merged: Record<string, Partial<Record<QualityKey, AvailableSlot>>> = { ...filteredStaged };
-        for (const phoneSite of ["donghua_ax", "donghua_ak", "donghua_ds", "animerift_cr2", "animerift_bbz", "animerift_cr2_dub", "anime4up2_hard"] as const) {
-          if (curr[phoneSite] && !merged[phoneSite]) {
-            merged[phoneSite] = curr[phoneSite];
+        for (const [siteKey, tiers] of Object.entries(curr)) {
+          if (isPhoneDirectSite(siteKey) && tiers && !merged[siteKey]) {
+            merged[siteKey] = tiers;
           }
         }
         storeAvailabilityHintRows(availabilityHintKey, merged);
         return merged;
       });
       setSlotStatus((curr) => {
-        const nextStatus: Record<string, "ready"> = {};
+        const nextStatus: Record<string, "idle" | "fetching" | "ready" | "failed"> = {};
         for (const [site, tiers] of Object.entries(filteredStaged)) {
           for (const qk of Object.keys(tiers) as QualityKey[]) {
             nextStatus[pickerSlotKey(site, qk)] = "ready";
           }
         }
         for (const [k, v] of Object.entries(curr)) {
-          if ((k.startsWith("donghua_ax:") || k.startsWith("donghua_ak:") || k.startsWith("donghua_ds:")) && v === "ready") {
-            nextStatus[k] = "ready";
+          const slotSite = k.split(":")[0] || "";
+          if (isPhoneDirectSite(slotSite) && (v === "ready" || v === "fetching")) {
+            nextStatus[k] = v;
           }
         }
         return nextStatus;
@@ -2217,6 +2274,13 @@ export default function WatchScreen() {
       controller.abort();
     }, availabilityTimeoutMs);
     if (Platform.OS !== "web" && !isDonghuaOriginRef.current) {
+      setPhoneProbesPending(3);
+      const finishPhoneProbe = () => {
+        if (!cancelled && isMountedRef.current) {
+          setPhoneProbesPending((n) => Math.max(0, n - 1));
+        }
+      };
+
       void probeAd1AvailabilityOnPhone({
         title: titleStr,
         english: englishStr,
@@ -2235,8 +2299,9 @@ export default function WatchScreen() {
             qualityRank: q === "1080p" ? 1080 : q === "720p" ? 720 : 480,
           });
         }
+        setAvailabilityError(false);
         storeAvailabilityHintRows(availabilityHintKey, stagedSlots);
-      }).catch(() => {});
+      }).catch(() => {}).finally(finishPhoneProbe);
 
       void probeAnimeRiftAvailabilityOnPhone({
         title: titleStr,
@@ -2269,7 +2334,36 @@ export default function WatchScreen() {
           setAvailabilityError(false);
           storeAvailabilityHintRows(availabilityHintKey, stagedSlots);
         }
-      }).catch(() => {});
+      }).catch(() => {}).finally(finishPhoneProbe);
+
+      void probeAnifoxAvailabilityOnPhone({
+        title: titleStr,
+        english: englishStr,
+        titles: titleVariants,
+        format: format || "",
+        year: year || "",
+        epNum,
+        signal: anifoxCtrl.signal,
+      }).then((probe) => {
+        if (cancelled || !probe || !isMountedRef.current) return;
+        let added = false;
+        for (const [q, count] of Object.entries(probe.availableQualities) as Array<[QualityKey, number | undefined]>) {
+          if (!count || count <= 0) continue;
+          applyRow({
+            site: "anifox",
+            quality: q,
+            serverCount: count,
+            name: "ANIFOX",
+            tag: "FX",
+            qualityRank: q === "1080p" ? 1080 : q === "720p" ? 720 : q === "480p" ? 480 : 360,
+          });
+          added = true;
+        }
+        if (added) {
+          setAvailabilityError(false);
+          storeAvailabilityHintRows(availabilityHintKey, stagedSlots);
+        }
+      }).catch(() => {}).finally(finishPhoneProbe);
     }
     void run();
     return () => {
@@ -2278,6 +2372,8 @@ export default function WatchScreen() {
       closeReaderSafely();
       controller.abort();
       riftCtrl.abort();
+      anifoxCtrl.abort();
+      setPhoneProbesPending(0);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAwDubbed, anime, anilistId, sourceAnimeId, epNum, titleStr, englishStr, titleArStr, format, year, episodes, native, anslayerId, awAnimeId, isFromLatest, latestSource, availabilityAttempt, availabilityHintKey, playbackTraceId]);
@@ -2464,10 +2560,13 @@ export default function WatchScreen() {
     seenKeys.current.clear();
     inFlightSitesRef.current.clear();
     fetchedSitesRef.current.clear();
+    attemptedAnifoxUrlsRef.current.clear();
+    crossSiteFallbackRef.current = { rootKey: "", triedSites: [] };
     progressivePlaybackRef.current = null;
     setSlotStatus({});
     setAvailableSlots({});
     setAvailabilityDone(false);
+    setPhoneProbesPending(0);
     setAvailabilityError(false);
     setAvailabilityAttempt(v => v + 1);
   }
@@ -2628,8 +2727,36 @@ export default function WatchScreen() {
     setScreen("embed");
   }, [markActiveSlotStatus]);
 
+  const triggerCrossSiteFallback = useCallback((failedSite: string, quality?: QualityKey): boolean => {
+    if (!quality || isAwDubbed || !isMountedRef.current) return false;
+    const nextSite = pickNextCrossSiteFallback({
+      failedSite,
+      quality,
+      availableSlots: availableSlotsRef.current,
+      blockedSites: BLOCKED_SOURCE_SITES,
+      triedSites: crossSiteFallbackRef.current.triedSites,
+      pickerOrder: (STATIC_PICKER[quality] || []).map((item) => item.site),
+      maxHops: 2,
+      isAllowedSite: isDonghuaOriginRef.current ? isAllowedSlotForDonghua : null,
+    });
+    if (!nextSite) return false;
+    if (!crossSiteFallbackRef.current.triedSites.includes(failedSite)) {
+      crossSiteFallbackRef.current.triedSites.push(failedSite);
+    }
+    crossSiteFallbackRef.current.triedSites.push(nextSite);
+    console.info(
+      `[playback-trace] id=${playbackTraceId} component=fallback stage=cross_site_switch from=${failedSite} to=${nextSite} quality=${quality}`,
+    );
+    setTimeout(() => {
+      if (isMountedRef.current) {
+        void handlePickSiteRef.current(nextSite, quality, [], false, true);
+      }
+    }, 0);
+    return true;
+  }, [isAwDubbed, playbackTraceId]);
+
   /* ── جلب مصدر واحد عند ضغط المستخدم على زر المصدر ── */
-  const handlePickSite = useCallback(async (site: string, preferredQuality?: QualityKey, excludeKeys: string[] = [], skipQualityParam = false) => {
+  const handlePickSite = useCallback(async (site: string, preferredQuality?: QualityKey, excludeKeys: string[] = [], skipQualityParam = false, isCrossSiteAuto = false) => {
     if (tvMode && excludeKeys.length === 0 && Date.now() - pickerOpenedAtRef.current < 180) {
       return;
     }
@@ -2685,11 +2812,18 @@ export default function WatchScreen() {
       return;
     }
     if (BLOCKED_SOURCE_SITES.has(site.toLowerCase())) return;
+    if (excludeKeys.length === 0 && !isCrossSiteAuto) {
+      crossSiteFallbackRef.current = {
+        rootKey: `${site}::${preferredQuality || ""}`,
+        triedSites: [site],
+      };
+    }
     /* أوقف فحص التوفر بالخلفية فور ضغط المستخدم على سيرفر لمنع التزاحم في طابور السكرابر على الخادم */
     if (availabilityAbortRef.current) {
       availabilityAbortRef.current.abort();
       availabilityAbortRef.current = null;
       setAvailabilityDone(true);
+      setPhoneProbesPending(0);
     }
     /* أظهر استجابة اللمس فوراً. فحص صلاحية المشاهدة/الإعلان قد يستغرق
        ثواني، ولا ينبغي أن يبدو الزر ميتاً أثناء انتظاره. */
@@ -2798,6 +2932,7 @@ export default function WatchScreen() {
     let lookupStartedAt = Date.now();
     let bestAlternateCandidate: Src | null = null;
     let retryWithoutQuality = false;
+    let timedOutThisSite = false;
     const markQualityFailed = () => {
       if (!preferredQuality) return;
       setSlotStatus(prev => ({ ...prev, [pickerSlotKey(site, preferredQuality)]: "failed" }));
@@ -2809,8 +2944,11 @@ export default function WatchScreen() {
       siteCtrl = currentSiteCtrl;
       /* تسجيل الـ controller لضمان إلغائه عند الخروج من الشاشة */
       siteCtrls.current.set(fetchKey, currentSiteCtrl);
-      const timeout = Math.max(SITE_TIMEOUT_MS, SITE_TIMEOUT_MAP[site] ?? 0);
-      tid = setTimeout(() => currentSiteCtrl.abort(), timeout);
+      const timeout = resolveSiteTimeoutMs(site, SITE_TIMEOUT_MAP, SITE_TIMEOUT_MS);
+      tid = setTimeout(() => {
+        timedOutThisSite = true;
+        currentSiteCtrl.abort();
+      }, timeout);
 
       const acceptPlayableCandidate = (mapped: Src, candidateKey: string, kind?: string) => {
         receivedCandidate = true;
@@ -2962,6 +3100,48 @@ export default function WatchScreen() {
           acceptPlayableCandidate(primarySrc, primarySrc.candidateKey!, "primary");
           return;
         }
+      }
+
+      // Phone-direct resolution for FX (ANIFOX) — 0% VPS video load, extracts ONLY the tapped quality
+      if (Platform.OS !== "web" && site === "anifox" && !currentSiteCtrl.signal.aborted && isMountedRef.current) {
+        const fxResolved = await resolveAnifoxOnPhone({
+          title: titleStr,
+          english: englishStr,
+          titles: titleVariants,
+          format: format || "",
+          year: year || "",
+          epNum,
+          preferredQuality,
+          excludeUrls: [...attemptedAnifoxUrlsRef.current],
+          signal: currentSiteCtrl.signal,
+        });
+        if (fxResolved?.primary?.url && isMountedRef.current && progressivePlaybackRef.current === playback) {
+          const toFxSrc = (item: AnifoxPhoneResolvedSource, idx: number): Src => ({
+            site: "anifox",
+            name: item.name,
+            label: item.label,
+            quality: preferredQuality || item.quality,
+            url: item.url,
+            directUrl: item.url,
+            rawUrl: item.embedUrl || item.url,
+            directType: item.directType,
+            isEmbed: false,
+            deliveryMode: "direct",
+            headers: item.headers,
+            candidateKey: `anifox-phone-${idx}-${item.hostType}-${item.quality}`,
+          });
+          const primarySrc = toFxSrc(fxResolved.primary, 0);
+          fxResolved.fallbacks.forEach((fb, i) => {
+            const fbSrc = toFxSrc(fb, i + 1);
+            playback.fallbackSources.push(fbSrc);
+            setSources(prev => prev.some(item => item.candidateKey === fbSrc.candidateKey) ? prev : [...prev, fbSrc]);
+          });
+          streamDoneSeen = true;
+          playback.streamOpen = false;
+          acceptPlayableCandidate(primarySrc, primarySrc.candidateKey!, "primary");
+          return;
+        }
+        throw new Error("anifox source unavailable");
       }
 
       console.info(`[playback-trace] id=${lookupTraceId} component=source stage=request site=${lookupSiteTag}`);
@@ -3150,12 +3330,18 @@ export default function WatchScreen() {
         if (isMountedRef.current) {
           fetchedSitesRef.current.delete(fetchKey);
           markQualityFailed();
+          if (timedOutThisSite && progressivePlaybackRef.current === playback) {
+            triggerCrossSiteFallback(site, preferredQuality);
+          }
         }
         return;
       }
       if (!receivedCandidate && !playback.retryPending && isMountedRef.current) {
         markQualityFailed();
         fetchedSitesRef.current.delete(fetchKey);
+        if (progressivePlaybackRef.current === playback) {
+          triggerCrossSiteFallback(site, preferredQuality);
+        }
       }
     } finally {
       /* نضمن مسح الـ timeout دائماً — حتى عند abort أو خطأ */
@@ -3187,7 +3373,7 @@ export default function WatchScreen() {
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anime, sourceAnimeId, epNum, titleStr, englishStr, titleArStr, format, year, episodes, native, playSrc, anslayerId, sources, playbackTraceId]);
+  }, [anime, sourceAnimeId, epNum, titleStr, englishStr, titleArStr, format, year, episodes, native, playSrc, anslayerId, sources, playbackTraceId, triggerCrossSiteFallback]);
   handlePickSiteRef.current = handlePickSite;
 
   /* ── مزامنة حالة التنزيل من Global Singleton ── */
@@ -3476,7 +3662,7 @@ export default function WatchScreen() {
       const siteCtrl = new AbortController();
       /* تسجيل الـ controller — يُلغى عند navigation/refresh/goEp تماماً كـ handlePickSite */
       siteCtrls.current.set(site, siteCtrl);
-      const timeout = Math.max(SITE_TIMEOUT_MS, SITE_TIMEOUT_MAP[site] ?? 0);
+      const timeout = resolveSiteTimeoutMs(site, SITE_TIMEOUT_MAP, SITE_TIMEOUT_MS);
       tid = setTimeout(() => siteCtrl.abort(), timeout);
 
       const fetchSeen = new Set<string>();
@@ -3575,6 +3761,38 @@ export default function WatchScreen() {
             });
           }
         }
+      }
+
+      // Phone-direct FX (ANIFOX) download resolution — 0% VPS video load
+      if (Platform.OS !== "web" && site === "anifox" && !siteCtrl.signal.aborted) {
+        const fxDl = await resolveAnifoxOnPhone({
+          title: titleStr,
+          english: englishStr,
+          titles: titleVariants,
+          format: format || "",
+          year: year || "",
+          epNum,
+          preferredQuality,
+          signal: siteCtrl.signal,
+        });
+        if (fxDl?.primary?.url) {
+          for (const item of [fxDl.primary, ...fxDl.fallbacks]) {
+            newSrcs.push({
+              site: "anifox",
+              name: item.name,
+              label: item.label,
+              quality: item.quality,
+              url: item.url,
+              directUrl: item.url,
+              rawUrl: item.embedUrl || item.url,
+              directType: item.directType,
+              isEmbed: false,
+              deliveryMode: "direct",
+              headers: item.headers,
+            });
+          }
+        }
+        if (newSrcs.length === 0) throw new Error("anifox download unavailable");
       }
 
       const res = newSrcs.length > 0
@@ -4012,6 +4230,10 @@ export default function WatchScreen() {
     setScreen("picker");
 
     if (progressive && progressive.site === failedSite) {
+      if (failedSite === "anifox") {
+        if (playingSrc?.rawUrl) attemptedAnifoxUrlsRef.current.add(playingSrc.rawUrl);
+        if (playingSrc?.url) attemptedAnifoxUrlsRef.current.add(playingSrc.url);
+      }
       const failedKey = playingSrc?.candidateKey;
       if (failedKey && !progressive.attemptedKeys.includes(failedKey)) {
         progressive.attemptedKeys.push(failedKey);
@@ -4034,7 +4256,8 @@ export default function WatchScreen() {
         progressive.retryPending = true;
         return;
       }
-      if (progressive.attemptedKeys.length < 12) {
+      const maxSiteRetries = isPhoneDirectSite(failedSite) ? (failedSite === "anifox" ? 4 : 2) : 12;
+      if (progressive.attemptedKeys.length < maxSiteRetries) {
         const quality = progressive.quality;
         const excluded = [...progressive.attemptedKeys];
         console.info(
@@ -4045,9 +4268,11 @@ export default function WatchScreen() {
             void handlePickSiteRef.current(progressive.site, quality, excluded);
           }
         }, 0);
+      } else {
+        triggerCrossSiteFallback(failedSite, progressive.quality);
       }
     }
-  }, [isAwDubbed, playingSrc, sources, saveProgress, srcCacheKey, playSrc, playbackTraceId]);
+  }, [isAwDubbed, playingSrc, sources, saveProgress, srcCacheKey, playSrc, playbackTraceId, triggerCrossSiteFallback]);
 
   const onRiftProgress = useCallback((pos: number, dur: number) => {
     if (Number.isFinite(pos) && pos >= 0) {
@@ -4542,7 +4767,7 @@ export default function WatchScreen() {
             </View>
           )}
 
-          {!availabilityDone && !hasAvailableSlot && (
+          {(!availabilityDone || phoneProbesPending > 0) && !hasAvailableSlot && (
             <View style={d.availabilityState}>
               <Pressable
                 onPress={handleBack}
@@ -4584,14 +4809,14 @@ export default function WatchScreen() {
             </View>
           )}
 
-          {!availabilityDone && hasAvailableSlot && (
+          {(!availabilityDone || phoneProbesPending > 0) && hasAvailableSlot && (
             <View style={d.availabilityPartialState}>
               <SpinRing size={16} />
               <Text style={d.availabilityPartialText}>يتم فحص بقية المصادر…</Text>
             </View>
           )}
 
-         {availabilityDone && !hasAvailableSlot && (
+         {availabilityDone && phoneProbesPending === 0 && !hasAvailableSlot && (
            <View style={d.availabilityEmpty}>
              <Ionicons name={availabilityError ? "cloud-offline-outline" : "search"} size={34} color={colors.accent} />
              <Text style={d.availabilityEmptyTitle}>
@@ -4828,13 +5053,6 @@ export default function WatchScreen() {
               return (
                 <>
                   {audioToggleBar}
-                  {hasAvailableSlot && !showingAvailabilityHints && !tvMode && (
-                    <View style={[d.availabilityPartialState, { paddingVertical: 2, marginBottom: 2 }]}>
-                      <Text style={[d.availabilityPartialText, { fontSize: 10.5, lineHeight: 16, textAlign: "center" }]}>
-                        التوفر مؤشر أولي وليس تأكيداً للتشغيل. عند الاختيار يُجلب رابط الحلقة المطلوب، وتُجرّب الروابط الاحتياطية عند فشل التشغيل.
-                      </Text>
-                    </View>
-                  )}
                   {hasAvailableSlot && Q_KEYS.map(qk => {
                 const pickerDefs = STATIC_PICKER[qk] || [];
                 const dynamicSlots = Object.entries(availableSlots)
