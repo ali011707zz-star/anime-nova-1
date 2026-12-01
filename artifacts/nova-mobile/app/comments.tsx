@@ -295,6 +295,7 @@ export default function CommentsPage() {
         <View style={s.commentRow}>
           <Pressable
             disabled={!c.userId}
+            focusable={false}
             onPress={() => c.userId && setInspectUser({ id: c.userId, name: authorName, avatar: c.avatarUrl })}
           >
             <Avatar username={authorName} avatarUrl={c.avatarUrl} size={isReply ? 30 : 38} />
@@ -306,6 +307,8 @@ export default function CommentsPage() {
               <View style={s.commentUserGroup}>
                 <Pressable
                   disabled={!c.userId}
+                  focusable={tvMode}
+                  style={({ focused }) => [tvMode && { borderRadius: 8, paddingHorizontal: 4 }, tvMode && tvFocusStyle(focused)]}
                   onPress={() => c.userId && setInspectUser({ id: c.userId, name: authorName, avatar: c.avatarUrl })}
                 >
                   <Text style={s.commentUser} numberOfLines={1}>{authorName}</Text>

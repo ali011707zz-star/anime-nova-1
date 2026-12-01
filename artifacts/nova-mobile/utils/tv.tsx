@@ -465,16 +465,44 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
     };
   }, [tv, hasTVPreferredFocus, isDisabled]);
 
+  const hasTouchHandler = Boolean(
+    props.onPress || props.onLongPress || props.onPressIn || props.onPressOut
+  );
+
+  // On phones/tablets, non-interactive TV D-Pad wrappers must render as plain View
+  // so they never intercept ScrollView swipes or flash opacity on touch.
+  if (!tv && !hasTouchHandler) {
+    const resolvedStyle =
+      typeof style === "function"
+        ? style({ pressed: false, hovered: false, focused: false } as any)
+        : style;
+    const resolvedChildren =
+      typeof children === "function"
+        ? (children as any)({ pressed: false, hovered: false, focused: false })
+        : children;
+    return (
+      <View
+        ref={setCombinedRef}
+        style={resolvedStyle as any}
+        testID={props.testID}
+        accessibilityLabel={props.accessibilityLabel}
+        pointerEvents={(props as any).pointerEvents}
+      >
+        {resolvedChildren}
+      </View>
+    );
+  }
+
   return (
     <Pressable
       ref={setCombinedRef}
       {...props}
       testID={tv && hasTVPreferredFocus && !isDisabled && !props.testID ? "nova-tv-preferred-focus" : props.testID}
-      unstable_pressDelay={0}
+      unstable_pressDelay={tv ? 0 : (props.unstable_pressDelay ?? 95)}
       focusable={tv ? (isDisabled ? false : focusable !== false) : focusable}
       hasTVPreferredFocus={tv && !isDisabled && hasTVPreferredFocus}
-      hitSlop={props.hitSlop ?? 8}
-      pressRetentionOffset={props.pressRetentionOffset ?? 12}
+      hitSlop={tv ? (props.hitSlop ?? 8) : props.hitSlop}
+      pressRetentionOffset={tv ? (props.pressRetentionOffset ?? 12) : props.pressRetentionOffset}
       android_disableSound={false}
       android_ripple={tv ? null : props.android_ripple}
       onFocus={(event: any) => {

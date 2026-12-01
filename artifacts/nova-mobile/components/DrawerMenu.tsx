@@ -387,7 +387,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
 
           {/* ── Library ── */}
           <SectionHeading label="مكتبتي" colors={colors} />
-          {NAV_LIBRARY.map((item) => (
+          {NAV_LIBRARY.filter((item) => !(tvMode && item.route === "/profile?tab=clips")).map((item) => (
             <DrawerItem
               key={item.label}
               item={item}

@@ -16,7 +16,7 @@ import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
-import { TvPressable as Pressable } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import {
   fetchAndSyncPublicPrefs,
   MAX_TOP5,
@@ -31,6 +31,7 @@ const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 export function Top5ShelfPanel() {
   const router = useRouter();
   const colors = useColors();
+  const { tv: tvMode } = useTvMetrics();
   const { favorites, watchHistory } = useApp();
   const [prefs, setPrefs] = useState<PublicProfilePrefs>({
     isPublic: true,
@@ -260,7 +261,7 @@ export function Top5ShelfPanel() {
                 setRemoteWorks([]);
                 setPickerMode("work");
               }}
-              style={[st.addPill, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}
+              focusable={tvMode} style={({ focused }) => [st.addPill, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }, tvMode && tvFocusStyle(focused)]}
             >
               <Ionicons name="add" size={14} color={colors.accent} />
               <Text style={[st.addPillText, { color: colors.accent }]}>إضافة عمل</Text>
@@ -272,6 +273,8 @@ export function Top5ShelfPanel() {
           {prefs.top5Works.map((w, idx) => (
             <View key={`${w.mediaType}:${w.id}`} style={st.workCard}>
               <Pressable
+                focusable={tvMode}
+                style={({ focused }) => [tvMode && { borderRadius: 12 }, tvMode && tvFocusStyle(focused)]}
                 onPress={() => {
                   if (w.mediaType === "manga" || w.mediaType === "manhwa") {
                     router.push(`/manga/${encodeURIComponent(w.id)}` as any);
@@ -291,7 +294,7 @@ export function Top5ShelfPanel() {
               <View style={st.rankBadge}>
                 <Text style={st.rankText}>#{idx + 1}</Text>
               </View>
-              <Pressable onPress={() => removeWork(idx)} style={st.removeBtn}>
+              <Pressable onPress={() => removeWork(idx)} focusable={tvMode} style={({ focused }) => [st.removeBtn, tvMode && tvFocusStyle(focused)]}>
                 <Ionicons name="close" size={12} color="#ffffff" />
               </Pressable>
               <Text style={[st.itemName, { color: colors.textPrimary }]} numberOfLines={2}>
@@ -301,12 +304,13 @@ export function Top5ShelfPanel() {
           ))}
           {prefs.top5Works.length < MAX_TOP5 ? (
             <Pressable
+              focusable={tvMode}
               onPress={() => {
                 setSearchQuery("");
                 setRemoteWorks([]);
                 setPickerMode("work");
               }}
-              style={[st.emptySlot, { borderColor: colors.border, backgroundColor: colors.surfaceElevated }]}
+              style={({ focused }) => [st.emptySlot, { borderColor: colors.border, backgroundColor: colors.surfaceElevated }, tvMode && tvFocusStyle(focused)]}
             >
               <Ionicons name="add-circle-outline" size={26} color={colors.accent} />
               <Text style={[st.emptySlotText, { color: colors.textSecondary }]}>
@@ -330,12 +334,13 @@ export function Top5ShelfPanel() {
           </Text>
           {prefs.top5Characters.length < MAX_TOP5 ? (
             <Pressable
+              focusable={tvMode}
               onPress={() => {
                 setSearchQuery("");
                 setRemoteChars([]);
                 setPickerMode("character");
               }}
-              style={[st.addPill, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}
+              style={({ focused }) => [st.addPill, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }, tvMode && tvFocusStyle(focused)]}
             >
               <Ionicons name="add" size={14} color={colors.accent} />
               <Text style={[st.addPillText, { color: colors.accent }]}>إضافة شخصية</Text>
@@ -356,7 +361,7 @@ export function Top5ShelfPanel() {
               <View style={st.rankBadge}>
                 <Text style={st.rankText}>#{idx + 1}</Text>
               </View>
-              <Pressable onPress={() => removeCharacter(idx)} style={st.removeBtn}>
+              <Pressable onPress={() => removeCharacter(idx)} focusable={tvMode} style={({ focused }) => [st.removeBtn, tvMode && tvFocusStyle(focused)]}>
                 <Ionicons name="close" size={12} color="#ffffff" />
               </Pressable>
               <Text style={[st.itemName, { color: colors.textPrimary }]} numberOfLines={2}>
@@ -371,12 +376,13 @@ export function Top5ShelfPanel() {
           ))}
           {prefs.top5Characters.length < MAX_TOP5 ? (
             <Pressable
+              focusable={tvMode}
               onPress={() => {
                 setSearchQuery("");
                 setRemoteChars([]);
                 setPickerMode("character");
               }}
-              style={[st.emptySlot, { height: 118, borderColor: colors.border, backgroundColor: colors.surfaceElevated }]}
+              style={({ focused }) => [st.emptySlot, { height: 118, borderColor: colors.border, backgroundColor: colors.surfaceElevated }, tvMode && tvFocusStyle(focused)]}
             >
               <Ionicons name="person-add-outline" size={24} color={colors.accent} />
               <Text style={[st.emptySlotText, { color: colors.textSecondary }]}>
@@ -400,7 +406,7 @@ export function Top5ShelfPanel() {
               <Text style={[st.modalTitle, { color: colors.textPrimary }]}>
                 {pickerMode === "character" ? "ابحث عن شخصية لإضافتها" : "اختر عملاً لرفك المفضل"}
               </Text>
-              <Pressable onPress={() => setPickerMode(null)} style={st.closeBtn}>
+              <Pressable focusable={tvMode} hasTVPreferredFocus={tvMode} onPress={() => setPickerMode(null)} style={({ focused }) => [st.closeBtn, tvMode && tvFocusStyle(focused)]}>
                 <Ionicons name="close" size={20} color={colors.textPrimary} />
               </Pressable>
             </View>
@@ -433,11 +439,13 @@ export function Top5ShelfPanel() {
                     return (
                       <Pressable
                         key={`loc:${w.mediaType}:${w.id}`}
+                        focusable={tvMode}
                         disabled={picked}
                         onPress={() => addWork(w)}
-                        style={[
+                        style={({ focused }) => [
                           st.pickRow,
                           { backgroundColor: colors.surface, borderColor: colors.border, opacity: picked ? 0.5 : 1 },
+                          tvMode && tvFocusStyle(focused),
                         ]}
                       >
                         {w.cover ? <Image source={{ uri: w.cover }} style={st.pickThumb} /> : null}
@@ -470,11 +478,13 @@ export function Top5ShelfPanel() {
                     return (
                       <Pressable
                         key={`rem:${w.id}`}
+                        focusable={tvMode}
                         disabled={picked}
                         onPress={() => addWork(w)}
-                        style={[
+                        style={({ focused }) => [
                           st.pickRow,
                           { backgroundColor: colors.surface, borderColor: colors.border, opacity: picked ? 0.5 : 1 },
+                          tvMode && tvFocusStyle(focused),
                         ]}
                       >
                         {w.cover ? <Image source={{ uri: w.cover }} style={st.pickThumb} /> : null}
@@ -504,11 +514,13 @@ export function Top5ShelfPanel() {
                     return (
                       <Pressable
                         key={c.id}
+                        focusable={tvMode}
                         disabled={picked}
                         onPress={() => addCharacter(c)}
-                        style={[
+                        style={({ focused }) => [
                           st.pickRow,
                           { backgroundColor: colors.surface, borderColor: colors.border, opacity: picked ? 0.5 : 1 },
+                          tvMode && tvFocusStyle(focused),
                         ]}
                       >
                         {c.image ? <Image source={{ uri: c.image }} style={st.pickCharThumb} /> : null}

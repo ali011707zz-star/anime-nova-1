@@ -4,7 +4,6 @@ import {
   I18nManager,
   Image,
   Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,6 +12,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { getBaseUrl } from "@/utils/baseUrl";
 import { secureFetch } from "@/utils/secureApi";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
@@ -68,7 +68,8 @@ type Props = {
 export function RandomPickerModal({ visible, onClose }: Props) {
   const colors = useColors();
   const router = useRouter();
-  const [bucket, setBucket] = useState<MediaBucket>("all");
+  const { tv: tvMode } = useTvMetrics();
+  const [bucket, setBucket] = useState<MediaBucket>(tvMode ? "anime" : "all");
   const [genre, setGenre] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,13 +142,14 @@ export function RandomPickerModal({ visible, onClose }: Props) {
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={s.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <Pressable focusable={false} style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[s.sheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {/* Header */}
           <View style={s.headerRow}>
             <Pressable
               onPress={onClose}
-              style={[s.closeBtn, { backgroundColor: colors.surfaceElevated }]}
+              focusable={tvMode}
+              style={({ focused }) => [s.closeBtn, { backgroundColor: colors.surfaceElevated }, tvMode && tvFocusStyle(focused)]}
               hitSlop={10}
             >
               <Ionicons name="close" size={20} color={colors.textPrimary} />
@@ -164,6 +166,7 @@ export function RandomPickerModal({ visible, onClose }: Props) {
           </View>
 
           {/* Media Type Selector */}
+          {!tvMode && (
           <View style={s.bucketRow}>
             {MEDIA_BUCKETS.map((b) => {
               const active = bucket === b.key;
@@ -171,12 +174,14 @@ export function RandomPickerModal({ visible, onClose }: Props) {
                 <Pressable
                   key={b.key}
                   onPress={() => setBucket(b.key)}
-                  style={[
+                  focusable={tvMode}
+                  style={({ focused }) => [
                     s.bucketBtn,
                     {
                       backgroundColor: active ? colors.button : colors.card,
                       borderColor: active ? colors.button : colors.border,
                     },
+                    tvMode && tvFocusStyle(focused),
                   ]}
                 >
                   <Ionicons name={b.icon} size={15} color={active ? colors.buttonText : colors.textSecondary} />
@@ -187,6 +192,7 @@ export function RandomPickerModal({ visible, onClose }: Props) {
               );
             })}
           </View>
+          )}
 
           {/* Genre Chips — ample height so Arabic letters never clip */}
           <ScrollView
@@ -201,12 +207,14 @@ export function RandomPickerModal({ visible, onClose }: Props) {
                 <Pressable
                   key={g.key || "all"}
                   onPress={() => setGenre(g.key)}
-                  style={[
+                  focusable={tvMode}
+                  style={({ focused }) => [
                     s.genreChip,
                     {
                       backgroundColor: active ? colors.accentSurface : colors.card,
                       borderColor: active ? colors.accent : colors.border,
                     },
+                    tvMode && tvFocusStyle(focused),
                   ]}
                 >
                   <Text
@@ -287,7 +295,11 @@ export function RandomPickerModal({ visible, onClose }: Props) {
           {/* Action Buttons */}
           <View style={s.actionsRow}>
             {pick && !loading && (
-              <Pressable onPress={handleOpenPick} style={[s.openBtn, { backgroundColor: colors.homeAccent }]}>
+              <Pressable
+                onPress={handleOpenPick}
+                focusable={tvMode}
+                style={({ focused }) => [s.openBtn, { backgroundColor: colors.homeAccent }, tvMode && tvFocusStyle(focused)]}
+              >
                 <Ionicons name="play-circle-outline" size={19} color="#000" />
                 <Text style={s.openBtnText}>افتح العمل</Text>
               </Pressable>
@@ -295,7 +307,9 @@ export function RandomPickerModal({ visible, onClose }: Props) {
             <Pressable
               onPress={() => void rollRandom()}
               disabled={loading}
-              style={[s.rollBtn, { backgroundColor: colors.button, opacity: loading ? 0.65 : 1 }]}
+              focusable={tvMode}
+              hasTVPreferredFocus={tvMode}
+              style={({ focused }) => [s.rollBtn, { backgroundColor: colors.button, opacity: loading ? 0.65 : 1 }, tvMode && tvFocusStyle(focused)]}
             >
               <Ionicons name="shuffle" size={19} color={colors.buttonText} />
               <Text style={[s.rollBtnText, { color: colors.buttonText }]}>

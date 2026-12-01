@@ -294,6 +294,7 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
         <View style={cs.commentWrap}>
           <Pressable
             disabled={!c.userId}
+            focusable={false}
             onPress={() => c.userId && setInspectUser({ id: c.userId, name: c.username, avatar: c.avatarUrl })}
           >
             <Avatar username={c.username} avatarUrl={c.avatarUrl} size={isReply ? 30 : 36} />
@@ -304,6 +305,8 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
               <View style={cs.commentUserGroup}>
                 <Pressable
                   disabled={!c.userId}
+                  focusable={tvMode}
+                  style={({ focused }) => [tvMode && { borderRadius: 8, paddingHorizontal: 4 }, tvMode && tvFocusStyle(focused)]}
                   onPress={() => c.userId && setInspectUser({ id: c.userId, name: c.username, avatar: c.avatarUrl })}
                 >
                   <Text style={[cs.commentUser, { color: colors.textPrimary }]} numberOfLines={1}>{c.username}</Text>

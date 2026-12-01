@@ -16,7 +16,7 @@ import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
-import { TvPressable as Pressable } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
@@ -45,6 +45,7 @@ export function CreatorWorksModal({ visible, onClose, mode, creatorName, studioI
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const colors = useColors();
+  const { tv: tvMode } = useTvMetrics();
   const [loading, setLoading] = useState(false);
   const [resolvedName, setResolvedName] = useState(creatorName);
   const [creatorImage, setCreatorImage] = useState<string | null>(null);
@@ -102,7 +103,7 @@ export function CreatorWorksModal({ visible, onClose, mode, creatorName, studioI
       <View style={[st.container, { backgroundColor: colors.background, paddingTop: Math.max(insets.top, 12) }]}>
         {/* Header */}
         <View style={[st.header, { borderBottomColor: colors.border }]}>
-          <Pressable onPress={onClose} style={[st.backBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <Pressable onPress={onClose} focusable={tvMode} hasTVPreferredFocus={tvMode} style={({ focused }) => [st.backBtn, { backgroundColor: colors.surface, borderColor: colors.border }, tvMode && tvFocusStyle(focused)]}>
             <Ionicons name="close" size={20} color={colors.textPrimary} />
           </Pressable>
           <View style={{ flex: 1, alignItems: "flex-end" }}>
@@ -156,7 +157,8 @@ export function CreatorWorksModal({ visible, onClose, mode, creatorName, studioI
                 <Pressable
                   key={`${w.mediaType}:${w.id}`}
                   onPress={() => handleOpenWork(w)}
-                  style={st.card}
+                  focusable={tvMode}
+                  style={({ focused }) => [st.card, tvMode && { width: "18.5%", borderRadius: 12, padding: 3 }, tvMode && tvFocusStyle(focused)]}
                 >
                   <View style={st.posterWrap}>
                     {w.cover ? (

@@ -5897,7 +5897,7 @@ function ExpoRiftPlayer({
       )}
 
       {/* Goodnight Sleep Triggered Overlay */}
-      {sleepTriggeredCard && (
+      {!tvMode && sleepTriggeredCard && (
         <View style={s.sleepGoodnightOverlay}>
           <View style={s.sleepGoodnightCard}>
             <View style={s.sleepMoonCircle}>
@@ -5933,7 +5933,7 @@ function ExpoRiftPlayer({
       )}
 
       {/* Smart Sleep Timer Sheet (Compact Landscape-Safe) */}
-      {showSleepSheet && (
+      {!tvMode && showSleepSheet && (
         <View style={s.sleepSheetBackdrop}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowSleepSheet(false)} />
           <View style={s.sleepSheetCard}>
@@ -6016,7 +6016,7 @@ function ExpoRiftPlayer({
 
       {/* Watch Party Modal */}
       <PartyOverlayModal
-        visible={showPartyModal}
+        visible={!tvMode && showPartyModal}
         mode="anime"
         title={title || "أنمي"}
         session={party.session}

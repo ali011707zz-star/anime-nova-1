@@ -16,7 +16,7 @@ import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
-import { TvPressable as Pressable } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
@@ -76,6 +76,7 @@ export function PublicProfileModal({
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const colors = useColors();
+  const { tv: tvMode } = useTvMetrics();
   const [loading, setLoading] = useState(false);
   const [profile, setProfile] = useState<PublicProfileData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -141,8 +142,10 @@ export function PublicProfileModal({
         {loading ? (
           <View style={[st.center, { paddingTop: insets.top }]}>
             <Pressable
+              focusable={tvMode}
+              hasTVPreferredFocus={tvMode}
               onPress={onClose}
-              style={[st.floatingClose, { top: Math.max(insets.top + 10, 20), backgroundColor: colors.surface, borderColor: colors.border }]}
+              style={({ focused }) => [st.floatingClose, { top: Math.max(insets.top + 10, 20), backgroundColor: colors.surface, borderColor: colors.border }, tvMode && tvFocusStyle(focused)]}
             >
               <Ionicons name="close" size={20} color={colors.textPrimary} />
             </Pressable>
@@ -154,8 +157,10 @@ export function PublicProfileModal({
         ) : error ? (
           <View style={[st.center, { paddingTop: insets.top }]}>
             <Pressable
+              focusable={tvMode}
+              hasTVPreferredFocus={tvMode}
               onPress={onClose}
-              style={[st.floatingClose, { top: Math.max(insets.top + 10, 20), backgroundColor: colors.surface, borderColor: colors.border }]}
+              style={({ focused }) => [st.floatingClose, { top: Math.max(insets.top + 10, 20), backgroundColor: colors.surface, borderColor: colors.border }, tvMode && tvFocusStyle(focused)]}
             >
               <Ionicons name="close" size={20} color={colors.textPrimary} />
             </Pressable>
@@ -190,7 +195,7 @@ export function PublicProfileModal({
 
               {/* Floating Top Bar over Banner */}
               <View style={[st.bannerTopBar, { paddingTop: Math.max(insets.top + 8, 16) }]}>
-                <Pressable onPress={onClose} style={st.bannerCloseBtn}>
+                <Pressable onPress={onClose} focusable={tvMode} hasTVPreferredFocus={tvMode} style={({ focused }) => [st.bannerCloseBtn, tvMode && tvFocusStyle(focused)]}>
                   <Ionicons name="close" size={20} color="#ffffff" />
                 </Pressable>
                 <View style={st.bannerTagPill}>
@@ -275,7 +280,7 @@ export function PublicProfileModal({
                       </View>
                       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
                         {profile.top5Works.map((w, idx) => (
-                          <Pressable key={`t5w:${w.id}`} onPress={() => openWork(w)} style={st.shelfWork}>
+                          <Pressable key={`t5w:${w.id}`} onPress={() => openWork(w)} focusable={tvMode} style={({ focused }) => [st.shelfWork, tvMode && { borderRadius: 12, padding: 2 }, tvMode && tvFocusStyle(focused)]}>
                             <View style={st.shelfPosterWrap}>
                               {w.cover ? (
                                 <Image source={{ uri: w.cover }} style={st.shelfPoster} />
@@ -330,9 +335,11 @@ export function PublicProfileModal({
                   <View style={[st.tabBar, { borderBottomColor: colors.border }]}>
                     <Pressable
                       onPress={() => setActiveTab("watched")}
-                      style={[
+                      focusable={tvMode}
+                      style={({ focused }) => [
                         st.tabBtn,
                         activeTab === "watched" && { borderBottomColor: colors.accent, borderBottomWidth: 2.5 },
+                        tvMode && tvFocusStyle(focused),
                       ]}
                     >
                       <Ionicons
@@ -352,9 +359,11 @@ export function PublicProfileModal({
 
                     <Pressable
                       onPress={() => setActiveTab("favorites")}
-                      style={[
+                      focusable={tvMode}
+                      style={({ focused }) => [
                         st.tabBtn,
                         activeTab === "favorites" && { borderBottomColor: colors.accent, borderBottomWidth: 2.5 },
+                        tvMode && tvFocusStyle(focused),
                       ]}
                     >
                       <Ionicons
@@ -393,7 +402,8 @@ export function PublicProfileModal({
                         <Pressable
                           key={`${activeTab}:${item.mediaType}:${item.id}`}
                           onPress={() => openWork(item)}
-                          style={st.gridCard}
+                          focusable={tvMode}
+                          style={({ focused }) => [st.gridCard, tvMode && { width: "18.5%", borderRadius: 12, padding: 3 }, tvMode && tvFocusStyle(focused)]}
                         >
                           <View style={st.gridPosterWrap}>
                             {item.cover ? (

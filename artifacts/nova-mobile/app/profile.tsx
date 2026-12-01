@@ -370,11 +370,14 @@ export default function ProfileScreen() {
               </View>
             </View>
             <Pressable
-              onPress={() => setActiveTab(activeTab === "achievements" ? "clips" : "achievements")}
-              style={s.backToSettingsPill}
+              onPress={() => setActiveTab(tvMode ? (activeTab === "achievements" ? "wrapped" : "achievements") : (activeTab === "achievements" ? "clips" : "achievements"))}
+              focusable={tvMode}
+              style={({ focused }) => [s.backToSettingsPill, tvMode && tvFocusStyle(focused)]}
             >
               <Text style={s.backToSettingsText}>
-                {activeTab === "achievements" ? "ألبوم اللقطات" : "الإنجازات"}
+                {tvMode
+                  ? (activeTab === "achievements" ? "ملخصي" : "الإنجازات")
+                  : (activeTab === "achievements" ? "ألبوم اللقطات" : "الإنجازات")}
               </Text>
             </Pressable>
           </View>
@@ -485,7 +488,7 @@ export default function ProfileScreen() {
             { id: "wrapped" as const, label: "ملخصي", icon: "sparkles-outline" as const },
             { id: "top5" as const, label: "أفضل 5", icon: "star-outline" as const },
             { id: "achievements" as const, label: "الإنجازات", icon: "trophy-outline" as const },
-            { id: "clips" as const, label: "ألبومي", icon: "images-outline" as const },
+            ...(!tvMode ? [{ id: "clips" as const, label: "ألبومي", icon: "images-outline" as const }] : []),
             { id: "username" as const, label: "اليوزر والاسم", icon: null },
             { id: "avatar" as const, label: "صورة البروفايل", icon: null },
             { id: "favorites" as const, label: `المفضلة (${realFavorites.length})`, icon: null },
@@ -496,7 +499,8 @@ export default function ProfileScreen() {
               <Pressable
                 key={tab.id}
                 onPress={() => setActiveTab(tab.id)}
-                style={[s.tabBtn, { flex: 0, paddingHorizontal: 13, flexDirection: ROW_RTL, gap: 5 }, active && s.tabBtnActive]}
+                focusable={tvMode}
+                style={({ focused }) => [s.tabBtn, { flex: 0, paddingHorizontal: 13, flexDirection: ROW_RTL, gap: 5 }, active && s.tabBtnActive, tvMode && tvFocusStyle(focused)]}
               >
                 {tab.icon ? (
                   <Ionicons name={tab.icon} size={14} color={active ? "#fff" : "#94a3b8"} />

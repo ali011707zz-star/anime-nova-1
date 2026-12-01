@@ -3,7 +3,6 @@ import {
   I18nManager,
   Image,
   Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +11,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { getBaseUrl } from "@/utils/baseUrl";
 import { secureFetch } from "@/utils/secureApi";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
@@ -135,6 +135,7 @@ export function useAnimeWatchOrder(animeId?: number | null, enabled = true) {
 export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
   const colors = useColors();
   const router = useRouter();
+  const { tv: tvMode } = useTvMetrics();
 
   const [recap, setRecap] = useState<RecapResponse | null>(null);
   const [recapSheetOpen, setRecapSheetOpen] = useState(false);
@@ -183,7 +184,7 @@ export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
   const seasonsList = recap?.seasons ?? [];
   const charactersList = recap?.characters ?? [];
   const hasRecap = Boolean(recap?.hasRecap && (seasonsList.length > 0 || charactersList.length > 0));
-  const hasBridge = Boolean(bridge?.found && bridge?.manga?.id);
+  const hasBridge = Boolean(!tvMode && bridge?.found && bridge?.manga?.id);
 
   if (!hasRecap && !hasBridge) return null;
 
@@ -195,9 +196,11 @@ export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
       {hasRecap && (
         <Pressable
           onPress={() => setRecapSheetOpen(true)}
-          style={[
+          focusable={tvMode}
+          style={({ focused }) => [
             s.slimBar,
             { backgroundColor: colors.card, borderColor: colors.accentBorder },
+            tvMode && tvFocusStyle(focused),
           ]}
         >
           <View style={[s.slimIcon, { backgroundColor: colors.accentSurface }]}>
@@ -260,7 +263,7 @@ export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
           onRequestClose={() => setRecapSheetOpen(false)}
         >
           <View style={s.modalBackdrop}>
-            <Pressable style={StyleSheet.absoluteFill} onPress={() => setRecapSheetOpen(false)} />
+            <Pressable focusable={false} style={StyleSheet.absoluteFill} onPress={() => setRecapSheetOpen(false)} />
             <View style={[s.sheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               <View style={s.sheetHeader}>
                 <View style={[s.slimIcon, { backgroundColor: colors.accentSurface }]}>
@@ -273,8 +276,10 @@ export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
                   </Text>
                 </View>
                 <Pressable
+                  focusable={tvMode}
+                  hasTVPreferredFocus={tvMode}
                   onPress={() => setRecapSheetOpen(false)}
-                  style={[s.sheetClose, { backgroundColor: colors.surfaceElevated }]}
+                  style={({ focused }) => [s.sheetClose, { backgroundColor: colors.surfaceElevated }, tvMode && tvFocusStyle(focused)]}
                 >
                   <Ionicons name="close" size={18} color={colors.textPrimary} />
                 </Pressable>
@@ -340,6 +345,7 @@ export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
  */
 export function AnimeWatchOrderTab({ data }: { data: WatchOrderResponse }) {
   const colors = useColors();
+  const { tv: tvMode } = useTvMetrics();
   const router = useRouter();
 
   const steps = Array.isArray(data?.steps) ? data.steps : [];
@@ -354,16 +360,16 @@ export function AnimeWatchOrderTab({ data }: { data: WatchOrderResponse }) {
     if (extras.length > 0) {
       tabs.push({ key: "side", label: `أفلام وإضافات (${extras.length})` });
     }
-    if (readOrder.length > 0) {
+    if (!tvMode && readOrder.length > 0) {
       tabs.push({ key: "read", label: `المانجا والقراءة (${readOrder.length})` });
     }
     return tabs;
-  }, [steps.length, extras.length, readOrder.length]);
+  }, [steps.length, extras.length, readOrder.length, tvMode]);
 
   const defaultTab: "main" | "side" | "read" =
     steps.length >= 2
       ? "main"
-      : readOrder.length > 0 && steps.length <= 1
+      : !tvMode && readOrder.length > 0 && steps.length <= 1
         ? "read"
         : availableTabs[0]?.key || "main";
 
@@ -407,13 +413,15 @@ export function AnimeWatchOrderTab({ data }: { data: WatchOrderResponse }) {
             return (
               <Pressable
                 key={t.key}
+                focusable={tvMode}
                 onPress={() => setSubTab(t.key)}
-                style={[
+                style={({ focused }) => [
                   s.filterPill,
                   {
                     backgroundColor: active ? colors.button : colors.card,
                     borderColor: active ? colors.button : colors.border,
                   },
+                  tvMode && tvFocusStyle(focused),
                 ]}
               >
                 <Text
@@ -470,13 +478,15 @@ export function AnimeWatchOrderTab({ data }: { data: WatchOrderResponse }) {
 
               {/* Card content */}
               <Pressable
+                focusable={tvMode}
                 onPress={() => openEntry(entry)}
-                style={[
+                style={({ focused }) => [
                   s.entryCard,
                   {
                     backgroundColor: isCurrent ? colors.accentSurface : colors.card,
                     borderColor: isCurrent ? colors.accent : colors.border,
                   },
+                  tvMode && tvFocusStyle(focused),
                 ]}
               >
                 {!!entry.cover && (

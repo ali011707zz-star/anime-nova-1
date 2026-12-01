@@ -16,7 +16,7 @@ import ViewShot from "react-native-view-shot";
 import * as MediaLibrary from "expo-media-library";
 import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
-import { TvPressable as Pressable } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { computeNovaWrapped, WrappedPeriod } from "@/utils/wrappedLogic";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
@@ -30,6 +30,7 @@ interface Props {
 
 export function WrappedCardPanel({ displayName, username, avatarUrl }: Props) {
   const colors = useColors();
+  const { tv: tvMode } = useTvMetrics();
   const { watchHistory, favorites, currentUser } = useApp();
   const [period, setPeriod] = useState<WrappedPeriod>("month");
   const [mangaIds, setMangaIds] = useState<string[]>([]);
@@ -123,9 +124,11 @@ export function WrappedCardPanel({ displayName, username, avatarUrl }: Props) {
             <Pressable
               key={item.id}
               onPress={() => setPeriod(item.id)}
-              style={[
+              focusable={tvMode}
+              style={({ focused }) => [
                 st.toggleBtn,
                 active && { backgroundColor: colors.accent },
+                tvMode && tvFocusStyle(focused),
               ]}
             >
               <Ionicons
@@ -302,7 +305,8 @@ export function WrappedCardPanel({ displayName, username, avatarUrl }: Props) {
         </LinearGradient>
       </ViewShot>
 
-      {/* Action Button */}
+      {/* Action Button (phone/tablet only — gallery save/share not suited for TV) */}
+      {!tvMode && (
       <Pressable
         onPress={handleSaveCard}
         disabled={saving}
@@ -317,6 +321,7 @@ export function WrappedCardPanel({ displayName, username, avatarUrl }: Props) {
           {saving ? "جارٍ تجهيز البطاقة..." : "حفظ / مشاركة بطاقة ملخصي"}
         </Text>
       </Pressable>
+      )}
 
       {statusMsg ? (
         <Text style={[st.toastText, { color: colors.accent }]}>{statusMsg}</Text>

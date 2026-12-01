@@ -731,17 +731,21 @@ export default function AnimeDetailScreen() {
               posterUrl={anime.coverImage?.extraLarge || anime.coverImage?.large || null}
             />
           ) : null}
-          {!tvMode && anime.id ? (
+          {anime.id ? (
             <Pressable
               onPress={() => setShowCustomLists(true)}
+              focusable={tvMode}
+              nativeFocusOnly
               accessibilityRole="button"
               accessibilityLabel="حفظ في مجلداتي"
-              style={[
+              style={({ focused }) => [
                 d.topBarBack,
-                getItemCustomListIds(String(anime.id), "anime").length > 0 && {
+                tvMode && d.tvTopBarBack,
+                savedCustomLists.length > 0 && {
                   backgroundColor: colors.accentSurface,
                   borderColor: colors.accentBorder,
                 },
+                tvMode && tvFocusStyle(focused),
               ]}
             >
               <Ionicons
@@ -973,20 +977,25 @@ export default function AnimeDetailScreen() {
         {savedCustomLists.length > 0 ? (
           <Pressable
             onPress={() => setShowCustomLists(true)}
-            style={{
-              marginHorizontal: 16,
-              marginTop: 10,
-              flexDirection: ROW_RTL,
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-              backgroundColor: "rgba(16,185,129,0.12)",
-              borderColor: "rgba(16,185,129,0.38)",
-              borderWidth: 1,
-              borderRadius: 12,
-              paddingHorizontal: 12,
-              paddingVertical: 8,
-            }}
+            focusable={tvMode}
+            nativeFocusOnly
+            style={({ focused }) => [
+              {
+                marginHorizontal: 16,
+                marginTop: 10,
+                flexDirection: ROW_RTL,
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                backgroundColor: "rgba(16,185,129,0.12)",
+                borderColor: "rgba(16,185,129,0.38)",
+                borderWidth: 1,
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+              },
+              tvMode && tvFocusStyle(focused),
+            ]}
           >
             <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 6, flex: 1 }}>
               <Ionicons name="checkmark-circle" size={16} color="#34D399" />
@@ -1022,7 +1031,11 @@ export default function AnimeDetailScreen() {
                   <Pressable
                     onPress={() => void retrySynopsisTranslate()}
                     disabled={descRetrying}
-                    style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 5, backgroundColor: colors.accentSurface, borderColor: colors.accentBorder, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 }}
+                    focusable={tvMode}
+                    style={({ focused }) => [
+                      { flexDirection: ROW_RTL, alignItems: "center", gap: 5, backgroundColor: colors.accentSurface, borderColor: colors.accentBorder, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 },
+                      tvMode && tvFocusStyle(focused),
+                    ]}
                   >
                     <Ionicons name="refresh" size={13} color={colors.accent} />
                     <Text style={{ color: colors.accent, fontSize: 11.5, fontFamily: "Cairo_700Bold" }}>
@@ -1031,7 +1044,11 @@ export default function AnimeDetailScreen() {
                   </Pressable>
                   <Pressable
                     onPress={() => setShowEnglishDesc((v) => !v)}
-                    style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 5, backgroundColor: colors.surfaceElevated, borderColor: colors.border, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 }}
+                    focusable={tvMode}
+                    style={({ focused }) => [
+                      { flexDirection: ROW_RTL, alignItems: "center", gap: 5, backgroundColor: colors.surfaceElevated, borderColor: colors.border, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 },
+                      tvMode && tvFocusStyle(focused),
+                    ]}
                   >
                     <Ionicons name="language-outline" size={13} color={colors.textSecondary} />
                     <Text style={{ color: colors.textSecondary, fontSize: 11.5, fontFamily: "Cairo_700Bold" }}>
@@ -1078,19 +1095,24 @@ export default function AnimeDetailScreen() {
             {studio ? (
               <Pressable
                 onPress={() => setShowStudioModal(true)}
-                style={{
-                  width: "100%",
-                  flexDirection: ROW_RTL,
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 10,
-                  backgroundColor: colors.accentSurface,
-                  borderColor: colors.accentBorder,
-                  borderWidth: 1.2,
-                  borderRadius: 14,
-                  paddingHorizontal: 14,
-                  paddingVertical: 12,
-                }}
+                focusable={tvMode}
+                nativeFocusOnly
+                style={({ focused }) => [
+                  {
+                    width: "100%",
+                    flexDirection: ROW_RTL,
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    backgroundColor: colors.accentSurface,
+                    borderColor: colors.accentBorder,
+                    borderWidth: 1.2,
+                    borderRadius: 14,
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                  },
+                  tvMode && tvFocusStyle(focused),
+                ]}
               >
                 <View style={{ flex: 1, alignItems: "flex-end", gap: 3 }}>
                   <Text style={{ color: colors.textMuted, fontSize: 11, fontFamily: "Cairo_600SemiBold" }}>

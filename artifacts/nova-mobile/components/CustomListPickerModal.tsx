@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   I18nManager,
   Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +11,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useApp, type CustomListItem } from "@/context/AppContext";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
@@ -32,6 +32,7 @@ type Props = {
 
 export function CustomListPickerModal({ visible, onClose, item }: Props) {
   const colors = useColors();
+  const { tv: tvMode } = useTvMetrics();
   const { customLists, createCustomList, deleteCustomList, toggleItemInCustomList, getItemCustomListIds } = useApp();
 
   const [creating, setCreating] = useState(false);
@@ -116,10 +117,10 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={s.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <Pressable focusable={false} style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[s.sheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={s.header}>
-            <Pressable onPress={onClose} style={[s.closeBtn, { backgroundColor: colors.surfaceElevated }]}>
+            <Pressable onPress={onClose} focusable={tvMode} hasTVPreferredFocus={tvMode} style={({ focused }) => [s.closeBtn, { backgroundColor: colors.surfaceElevated }, tvMode && tvFocusStyle(focused)]}>
               <Ionicons name="close" size={19} color={colors.textPrimary} />
             </Pressable>
             <View style={{ flex: 1, alignItems: "flex-end" }}>
@@ -168,12 +169,14 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
                 <Pressable
                   key={list.id}
                   onPress={() => void handleToggleList(list.id, list.name)}
-                  style={[
+                  focusable={tvMode}
+                  style={({ focused }) => [
                     s.listRow,
                     {
                       backgroundColor: checked ? colors.accentSurface : colors.card,
                       borderColor: checked ? list.color || colors.accent : colors.border,
                     },
+                    tvMode && tvFocusStyle(focused),
                   ]}
                 >
                   <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 8 }}>
@@ -183,7 +186,8 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
                         showFeedback(`تم حذف قائمة «${list.name}»`, false);
                       }}
                       hitSlop={8}
-                      style={{ padding: 4 }}
+                      focusable={tvMode}
+                      style={({ focused }) => [{ padding: 4, borderRadius: 8 }, tvMode && tvFocusStyle(focused)]}
                     >
                       <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
                     </Pressable>
@@ -249,10 +253,12 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
                 {LIST_COLORS.map((c) => (
                   <Pressable
                     key={c}
+                    focusable={tvMode}
                     onPress={() => setNewColor(c)}
-                    style={[
+                    style={({ focused }) => [
                       s.colorDot,
                       { backgroundColor: c, borderWidth: newColor === c ? 2.5 : 0, borderColor: "#FFFFFF" },
+                      tvMode && tvFocusStyle(focused),
                     ]}
                   />
                 ))}
@@ -261,13 +267,15 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
                 {LIST_ICONS.map((ic) => (
                   <Pressable
                     key={ic}
+                    focusable={tvMode}
                     onPress={() => setNewIcon(ic)}
-                    style={[
+                    style={({ focused }) => [
                       s.iconPick,
                       {
                         backgroundColor: newIcon === ic ? `${newColor}2A` : colors.surfaceElevated,
                         borderColor: newIcon === ic ? newColor : "transparent",
                       },
+                      tvMode && tvFocusStyle(focused),
                     ]}
                   >
                     <Ionicons name={ic} size={16} color={newIcon === ic ? newColor : colors.textSecondary} />
@@ -276,16 +284,18 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
               </View>
               <View style={s.createActions}>
                 <Pressable
+                  focusable={tvMode}
                   onPress={() => !submitting && setCreating(false)}
                   disabled={submitting}
-                  style={[s.cancelBtn, { backgroundColor: colors.surfaceElevated, opacity: submitting ? 0.6 : 1 }]}
+                  style={({ focused }) => [s.cancelBtn, { backgroundColor: colors.surfaceElevated, opacity: submitting ? 0.6 : 1 }, tvMode && tvFocusStyle(focused)]}
                 >
                   <Text style={[s.cancelText, { color: colors.textSecondary }]}>إلغاء</Text>
                 </Pressable>
                 <Pressable
+                  focusable={tvMode}
                   onPress={handleCreate}
                   disabled={submitting || !newName.trim()}
-                  style={[s.saveBtn, { backgroundColor: newColor, opacity: submitting || !newName.trim() ? 0.65 : 1 }]}
+                  style={({ focused }) => [s.saveBtn, { backgroundColor: newColor, opacity: submitting || !newName.trim() ? 0.65 : 1 }, tvMode && tvFocusStyle(focused)]}
                 >
                   {submitting ? (
                     <ActivityIndicator size="small" color="#FFFFFF" />
@@ -297,8 +307,9 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
             </View>
           ) : (
             <Pressable
+              focusable={tvMode}
               onPress={() => setCreating(true)}
-              style={[s.newBtn, { backgroundColor: colors.button }]}
+              style={({ focused }) => [s.newBtn, { backgroundColor: colors.button }, tvMode && tvFocusStyle(focused)]}
             >
               <Ionicons name="add-circle-outline" size={19} color={colors.buttonText} />
               <Text style={[s.newBtnText, { color: colors.buttonText }]}>إنشاء قائمة جديدة</Text>
