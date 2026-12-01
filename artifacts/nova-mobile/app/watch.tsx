@@ -41,6 +41,12 @@ import { isAllowedSlotForDonghua } from "@/utils/donghuaLogic.mjs";
 import { anilistQuery, EPISODE_COUNT_QUERY } from "@/utils/anilist";
 import { secureFetch, secureStreamFetch, warmAuthToken, getAuthToken, getDownloadToken } from "@/utils/secureApi";
 import {
+  isPhoneOnlySite,
+  shouldAutoRetryServerAvailability,
+  shouldCacheAvailabilityHints,
+  shouldUseCachedHintsAsComplete,
+} from "@/utils/availabilityStreamLogic.mjs";
+import {
   startGlobalDownload,
   subscribeActiveDownloads,
   getActiveDownloadsSnapshot,
@@ -1040,8 +1046,10 @@ function ServerScanGif() {
 // Per-provider values below must never force-cancel a request before that.
 const SITE_TIMEOUT_MS = 60_000;
 const AVAILABILITY_TIMEOUT_MS = 50_000;
-const AVAILABILITY_FIRST_CHUNK_TIMEOUT_MS = 20_000;
-const AVAILABILITY_IDLE_CHUNK_TIMEOUT_MS = 22_000;
+const AVAILABILITY_CONNECT_TIMEOUT_MS = 12_000;
+const AVAILABILITY_FIRST_CHUNK_TIMEOUT_MS = 12_000;
+const AVAILABILITY_IDLE_CHUNK_TIMEOUT_MS = 11_000;
+const AVAILABILITY_NO_DATA_STALL_MS = 13_000;
 const SITE_TIMEOUT_MAP: Record<string, number> = {
   animerift_cr2:     24_000,
   animerift_bbz:     24_000,
@@ -1825,7 +1833,7 @@ export default function WatchScreen() {
     )
       ? null
       : readAvailabilityHintRows(availabilityHintKey);
-    if (cachedHints) {
+    if (cachedHints && shouldUseCachedHintsAsComplete(cachedHints)) {
       const filteredCachedHints: Record<string, Partial<Record<QualityKey, AvailableSlot>>> = {};
       const cachedStatus: Record<string, "ready"> = {};
       for (const [site, tiers] of Object.entries(cachedHints)) {
@@ -1947,12 +1955,20 @@ export default function WatchScreen() {
       if (curr.donghua_ax) preserved.donghua_ax = curr.donghua_ax;
       if (curr.donghua_ak) preserved.donghua_ak = curr.donghua_ak;
       if (curr.donghua_ds) preserved.donghua_ds = curr.donghua_ds;
+      if (autoRetriedAvailabilityRef.current) {
+        if (curr.animerift_cr2) preserved.animerift_cr2 = curr.animerift_cr2;
+        if (curr.animerift_bbz) preserved.animerift_bbz = curr.animerift_bbz;
+        if (curr.animerift_cr2_dub) preserved.animerift_cr2_dub = curr.animerift_cr2_dub;
+      }
       return preserved;
     });
     setSlotStatus((curr) => {
       const preserved: typeof curr = {};
       for (const [k, v] of Object.entries(curr)) {
-        if ((k.startsWith("donghua_ax:") || k.startsWith("donghua_ak:") || k.startsWith("donghua_ds:")) && v === "ready") {
+        const keepPhone = autoRetriedAvailabilityRef.current && (
+          k.startsWith("animerift_cr2:") || k.startsWith("animerift_bbz:") || k.startsWith("animerift_cr2_dub:")
+        );
+        if ((k.startsWith("donghua_ax:") || k.startsWith("donghua_ak:") || k.startsWith("donghua_ds:") || keepPhone) && v === "ready") {
           preserved[k] = "ready";
         }
       }
@@ -1991,8 +2007,11 @@ export default function WatchScreen() {
        immediately. Waiting for [DONE] makes a slow provider hold the picker
        open for 20–35 seconds. */
     const stagedSlots: Record<string, Partial<Record<QualityKey, AvailableSlot>>> = {};
+    let receivedServerRow = false;
+    let sawDone = false;
+    let requestFailed = false;
 
-    const applyRow = (row: any) => {
+    const applyRow = (row: any, origin: "server" | "phone" = "server") => {
       /* Availability may be emitted from a versioned cache namespace while
          fetch-source still accepts the canonical provider id. Normalize both
          forms so repaired AN/SA rows are not silently discarded on mobile. */
@@ -2005,6 +2024,9 @@ export default function WatchScreen() {
          click-time fetch-source request still resolves this episode's link. */
       if (!site || BLOCKED_SOURCE_SITES.has(site) || !qk) return;
       if (isDonghuaOriginRef.current && !isAllowedSlotForDonghua(site)) return;
+      if (origin === "server" && !isPhoneOnlySite(site)) {
+        receivedServerRow = true;
+      }
       const previous = stagedSlots[site]?.[qk];
       stagedSlots[site] = {
         ...stagedSlots[site],
@@ -2049,7 +2071,17 @@ export default function WatchScreen() {
             merged[phoneSite] = curr[phoneSite];
           }
         }
-        storeAvailabilityHintRows(availabilityHintKey, merged);
+        if (
+          shouldCacheAvailabilityHints({
+            sawDone,
+            requestFailed,
+            timedOut,
+            receivedServerRow,
+            slots: merged,
+          })
+        ) {
+          storeAvailabilityHintRows(availabilityHintKey, merged);
+        }
         return merged;
       });
       setSlotStatus((curr) => {
@@ -2109,21 +2141,26 @@ export default function WatchScreen() {
       });
     };
 
-    let requestFailed = false;
     const run = async () => {
+      let connectTimer: ReturnType<typeof setTimeout> | null = null;
       try {
+        connectTimer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, AVAILABILITY_CONNECT_TIMEOUT_MS);
         const response = await secureStreamFetch(
           `${getBaseUrl()}/api/anime/sources-stream?${params.toString()}`,
           { signal: controller.signal },
         );
+        if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
         if (!response.ok || !response.body) throw new Error(`availability_${response.status}`);
         const reader = response.body.getReader();
         activeReader = reader;
         const decoder = new TextDecoder();
         let buffer = "";
-        let sawDone = false;
         let scanIncomplete = false;
         let receivedAnyData = false;
+        let lastMeaningfulEventAt = Date.now();
         const consume = (text: string) => {
           buffer += text;
           const blocks = buffer.split(/\r?\n\r?\n/);
@@ -2146,10 +2183,12 @@ export default function WatchScreen() {
             if (!payload) continue;
             if (payload === "[INCOMPLETE]") {
               scanIncomplete = true;
+              lastMeaningfulEventAt = Date.now();
               continue;
             }
             if (payload === "[DONE]" || eventName === "done") {
               sawDone = true;
+              lastMeaningfulEventAt = Date.now();
               console.info(
                 `[playback-trace] id=${playbackTraceId} component=availability stage=stream_done elapsed_ms=${Date.now() - availabilityRequestStartedAt}`,
               );
@@ -2159,20 +2198,30 @@ export default function WatchScreen() {
               /* Match the web picker: a valid availability row is enough.
                  Some backend versions use a different SSE event name and
                  still send the same {site, quality} metadata. */
-              applyRow(JSON.parse(payload));
+              applyRow(JSON.parse(payload), "server");
               receivedAnyData = true;
+              lastMeaningfulEventAt = Date.now();
             } catch {
               /* تجاهل حدث SSE غير صالح */
             }
           }
         };
-        while (!cancelled) {
-          const chunkTimeout = receivedAnyData
-            ? AVAILABILITY_IDLE_CHUNK_TIMEOUT_MS
-            : AVAILABILITY_FIRST_CHUNK_TIMEOUT_MS;
+        while (!cancelled && !sawDone) {
+          const remainingStallMs = AVAILABILITY_NO_DATA_STALL_MS - (Date.now() - lastMeaningfulEventAt);
+          if (remainingStallMs <= 0) {
+            if (!receivedServerRow) timedOut = true;
+            break;
+          }
+          const chunkTimeout = Math.min(
+            receivedAnyData ? AVAILABILITY_IDLE_CHUNK_TIMEOUT_MS : AVAILABILITY_FIRST_CHUNK_TIMEOUT_MS,
+            Math.max(1_500, remainingStallMs),
+          );
           const { value, done } = await readChunkWithTimeout(reader, chunkTimeout);
           if (done) break;
-          if (value) consume(decoder.decode(value, { stream: true }));
+          if (value) {
+            consume(decoder.decode(value, { stream: true }));
+            if (sawDone) break;
+          }
         }
         /* Flush TextDecoder and then parse a final SSE block even if the
            server/proxy closes without appending the usual blank line. */
@@ -2217,17 +2266,29 @@ export default function WatchScreen() {
           );
         }
       } finally {
+        if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
         clearTimeout(timeoutId);
         closeReaderSafely();
         if (!cancelled && isMountedRef.current) {
           const rowCount = Object.values(stagedSlots).reduce((sum, tiers) => sum + Object.keys(tiers).length, 0);
-          if (rowCount === 0 && (timedOut || requestFailed) && !autoRetriedAvailabilityRef.current) {
+          if (
+            shouldAutoRetryServerAvailability({
+              receivedServerRow,
+              timedOut,
+              requestFailed,
+              alreadyRetried: autoRetriedAvailabilityRef.current,
+            })
+          ) {
             autoRetriedAvailabilityRef.current = true;
             console.info(
               `[playback-trace] id=${playbackTraceId} component=availability stage=auto_retry elapsed_ms=${Date.now() - availabilityRequestStartedAt}`,
             );
             setAvailabilityError(false);
-            setAvailabilityAttempt(v => v + 1);
+            setTimeout(() => {
+              if (!cancelled && isMountedRef.current) {
+                setAvailabilityAttempt(v => v + 1);
+              }
+            }, 600);
             return;
           }
           commitRows();
@@ -2262,9 +2323,8 @@ export default function WatchScreen() {
             name: "أنمي فور أب (مدمج)",
             tag: "AD 1",
             qualityRank: q === "1080p" ? 1080 : q === "720p" ? 720 : 480,
-          });
+          }, "phone");
         }
-        storeAvailabilityHintRows(availabilityHintKey, stagedSlots);
       }).catch(() => {});
 
       void probeAnimeRiftAvailabilityOnPhone({
@@ -2290,12 +2350,11 @@ export default function WatchScreen() {
               name,
               tag,
               qualityRank: q === "1080p" ? 1080 : q === "720p" ? 720 : q === "480p" ? 480 : 360,
-            });
+            }, "phone");
             added = true;
           }
         }
-        if (added) {
-          setAvailabilityError(false);
+        if (added && sawDone && !requestFailed && !timedOut && receivedServerRow) {
           storeAvailabilityHintRows(availabilityHintKey, stagedSlots);
         }
       }).catch(() => {});

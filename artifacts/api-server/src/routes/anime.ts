@@ -13,6 +13,10 @@ import {
   sourceAvailabilityTimeoutMs,
 } from "../lib/sourceAvailabilityPolicy.mjs";
 import {
+  evaluateAvailabilityEarlyStop,
+  shouldEmitIncompleteScan,
+} from "../lib/availabilityScanLogic.mjs";
+import {
   getSourceAvailabilityCache,
   setSourceAvailabilityCache,
 } from "../lib/sourceAvailabilityCache.mjs";
@@ -7997,9 +8001,9 @@ async function getKawaiiAnimeSources(
       endpoints,
       headers: { ...BASE_HDRS, Accept: "application/json" },
       parentSignal,
-      timeoutMs: 5_000,
-      budgetMs: 14_000,
-      maxRequests: 4,
+      timeoutMs: availabilityOnly ? 3_500 : 5_000,
+      budgetMs: availabilityOnly ? 6_500 : 14_000,
+      maxRequests: availabilityOnly ? 2 : 4,
       validate: (candidate, base) => {
         const data = candidate as (KawaiiApiData & {
           data?: KawaiiApiData & { sources?: KawaiiApiData["sources"] };
@@ -8308,7 +8312,7 @@ async function getMegaPlayAnimeSources(
             const dubUrl = `${MEGAPLAY_RAW_BASE}/stream/ani/${anilistId}/${ep}/dub`;
             const dp = await fetchSourceWithRetry(dubUrl, {
               headers: { ...BASE_HDRS, Referer: "https://hianimez.to/", Accept: "text/html" },
-            }, 4_500, 1, signal);
+            }, 3_000, 1, signal);
             if (!dp?.ok) return false;
             const dHtml = await dp.text();
             return Boolean(
@@ -8323,7 +8327,7 @@ async function getMegaPlayAnimeSources(
     const embedUrl = `${MEGAPLAY_RAW_BASE}/stream/ani/${anilistId}/${ep}/${category}`;
     const page = await fetchSourceWithRetry(embedUrl, {
       headers: { ...BASE_HDRS, Referer: "https://hianimez.to/", Accept: "text/html" },
-    }, availabilityOnly ? 8_000 : 14_000, availabilityOnly ? 1 : 2, signal);
+    }, availabilityOnly ? 4_000 : 14_000, availabilityOnly ? 1 : 2, signal);
     if (!page?.ok) return [];
     const html = await page.text();
     const fileId = html.match(/data-id\s*=\s*["']([^"']+)["']/i)?.[1]
@@ -8358,7 +8362,7 @@ async function getMegaPlayAnimeSources(
             "X-Requested-With": "XMLHttpRequest",
             Accept: "application/json",
           },
-        }, availabilityOnly ? 8_000 : 12_000, availabilityOnly ? 1 : 2, endpointSignal);
+        }, availabilityOnly ? 4_000 : 12_000, availabilityOnly ? 1 : 2, endpointSignal);
         if (!sourceResponse?.ok) throw new Error("MegaPlay source endpoint unavailable");
         const candidate = await sourceResponse.json().catch(() => null) as typeof data;
         if (!candidate?.sources && !candidate?.enc) throw new Error("MegaPlay source endpoint returned no sources");
@@ -9356,7 +9360,7 @@ async function getAnimeWitcherSources(
               verified: true,
             });
           }
-          if (fastRows.length && seenFastQ.size >= 2) {
+          if (fastRows.length > 0) {
             return fastRows;
           }
           const dbSources = await awBuildSourcesFromDb(dbRows, signal);
@@ -9418,7 +9422,8 @@ async function getAnimeWitcherSources(
     // 1. بحث Algolia بـ credentials جديدة (D8LH9I7ZL7) — تعمل مباشرة من VPS
     let animeId: string | null = null;
 
-    const queries = titleQueries(title, english, variants);
+    const allQueries = titleQueries(title, english, variants);
+    const queries = availabilityOnly ? allQueries.slice(0, 3) : allQueries;
     for (const q of queries) {
       if (signal?.aborted) return [];
       const hits = await awAlgoliaSearch(q, signal);
@@ -15189,23 +15194,27 @@ router.get("/anime/sources-stream", scraperQueueMiddleware, async (req, res) => 
       const earlyStopPoll = setInterval(() => {
         if (closed || earlyStopDone) return;
         const count = checkTracedSites.size;
-        if (count === 0) return;
-        if (!firstRowAt) firstRowAt = Date.now();
-        const elapsedSinceFirst = Date.now() - firstRowAt;
+        if (count > 0 && !firstRowAt) firstRowAt = Date.now();
+        const now = Date.now();
+        const elapsedSinceFirst = firstRowAt ? now - firstRowAt : 0;
+        const totalElapsedMs = now - sourceCheckStartedAt;
         let hardsubCount = 0;
         for (const s of checkTracedSites) {
           if (HARDSUB_CHECK_SITES.has(s)) hardsubCount++;
         }
         if (
-          (count >= 4 && hardsubCount >= 1 && elapsedSinceFirst >= 4_000) ||
-          (count >= 3 && elapsedSinceFirst >= 7_000) ||
-          (elapsedSinceFirst >= 10_000)
+          evaluateAvailabilityEarlyStop({
+            siteCount: count,
+            hardsubCount,
+            elapsedSinceFirstMs: elapsedSinceFirst,
+            totalElapsedMs,
+          })
         ) {
           earlyStopDone = true;
           clearInterval(earlyStopPoll);
           earlyStopResolve?.(true);
         }
-      }, 450);
+      }, 300);
       const providerQueueFinished = await Promise.race([
         race(
           runSourceQueue(providerJobs, SOURCE_AVAILABILITY_CONCURRENCY).then(() => true),
@@ -15215,24 +15224,34 @@ router.get("/anime/sources-stream", scraperQueueMiddleware, async (req, res) => 
         earlyStopPromise,
       ]);
       clearInterval(earlyStopPoll);
-      if (!providerQueueFinished) {
+      if (!providerQueueFinished || earlyStopDone) {
         availabilityDeadlineReached = true;
-        logger.warn({ timeout_ms: scanDeadlineMs }, "source availability scan hit its overall deadline");
+        if (!providerQueueFinished) {
+          logger.warn({ timeout_ms: scanDeadlineMs }, "source availability scan hit its overall deadline");
+        }
       }
       abortActiveAvailabilityRequests();
-      if (availabilityJobs.size) await Promise.allSettled([...availabilityJobs]);
+      if (availabilityJobs.size) {
+        await race(Promise.allSettled([...availabilityJobs]), 1_500, undefined);
+      }
       tracePlayback(
         sourceCheckTrace,
         "sources-stream",
         "check_done",
         "sources",
         Date.now() - sourceCheckStartedAt,
-        `providers=${checkTracedSites.size};timed_out=${availabilityProviderTimeouts.size};timed_out_sites=${[...availabilityProviderTimeouts].join(",") || "none"}`,
+        `providers=${checkTracedSites.size};early_stop=${earlyStopDone};timed_out=${availabilityProviderTimeouts.size};timed_out_sites=${[...availabilityProviderTimeouts].join(",") || "none"}`,
       );
       clearInterval(keepalive);
       if (forceClose) clearTimeout(forceClose);
       if (!closed) {
-        if (!providerQueueFinished || availabilityProviderTimeouts.size > 0) {
+        const emitIncomplete = shouldEmitIncompleteScan({
+          providerQueueFinished,
+          earlyStopped: earlyStopDone,
+          timedOutCount: availabilityProviderTimeouts.size,
+          foundSiteCount: checkTracedSites.size,
+        });
+        if (emitIncomplete) {
           res.write("data: [INCOMPLETE]\n\n");
         }
         closed = true;

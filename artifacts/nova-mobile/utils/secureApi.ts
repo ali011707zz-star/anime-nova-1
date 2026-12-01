@@ -299,13 +299,22 @@ export async function secureStreamFetch(
   const { body: _body, signal: _signal, ...restOpts } = options;
   const body = _body === null ? undefined : _body;
   const signal = _signal === null ? undefined : _signal;
-  const res = await (expoFetch(url, { ...restOpts, body, signal, headers }) as unknown as Promise<Response>);
+  let res = await (expoFetch(url, { ...restOpts, body, signal, headers }) as unknown as Promise<Response>);
   if (res.status === 403) {
     await invalidateToken();
     const fresh = await fetchFreshToken();
     if (fresh) {
       headers["X-App-Token"] = fresh;
-      return expoFetch(url, { ...restOpts, body, signal, headers }) as unknown as Response;
+      res = await (expoFetch(url, { ...restOpts, body, signal, headers }) as unknown as Promise<Response>);
+    }
+  }
+  if (res.status === 429 && !signal?.aborted) {
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, 800);
+      signal?.addEventListener("abort", () => { clearTimeout(t); resolve(); }, { once: true });
+    });
+    if (!signal?.aborted) {
+      res = await (expoFetch(url, { ...restOpts, body, signal, headers }) as unknown as Promise<Response>);
     }
   }
   return res;
