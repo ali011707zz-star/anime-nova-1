@@ -15,7 +15,7 @@ import {
 } from "./animeRiftLatestLogic.mjs";
 
 const RIFT_CACHE_DIR = "/opt/nova-cache";
-const RIFT_DEVICE_CACHE_PATH = `${RIFT_CACHE_DIR}/animerift-device.json`;
+const RIFT_DEVICE_CACHE_PATH = `${RIFT_CACHE_DIR}/animerift-device-v2.json`;
 const RIFT_LATEST_CACHE_PATH = `${RIFT_CACHE_DIR}/animerift-latest.json`;
 const RIFT_LATEST_TTL_MS = 2 * 60_000;
 const RIFT_DISK_MAX_AGE_MS = 24 * 60 * 60_000;
@@ -143,12 +143,12 @@ function buildRiftHeaders(state: RiftServerDeviceState): Record<string, string> 
     "User-Agent": ANIME_RIFT_CLIENT_UA,
     Accept: "application/json",
     "Content-Type": "application/json; charset=UTF-8",
-    "x-os": "android",
+    "x-os": "ios",
     "x-platform": "Mobile",
     "x-device-language": "ar",
-    "x-installation-source": "IS_INSTALLED_FROM_OTHER_SOURCE",
+    "x-installation-source": "IS_INSTALLED_FROM_APP_STORE",
     "x-device-release-version": ANIME_RIFT_APP_VERSION,
-    "x-device-os-id": "UQ1A.240205.004",
+    "x-device-os-id": "18.1",
     "x-device-timezone": formatRiftDeviceTimezone(),
     "x-firebase-app-check": "null",
     "x-firebase-id": state.firebaseId,
@@ -212,12 +212,12 @@ async function registerRiftDeviceIfNeeded(state: RiftServerDeviceState, force = 
         rawRiftFetch(target.url, "POST", headers, {
           deviceId: state.deviceId,
           current_app_version: ANIME_RIFT_APP_VERSION,
-          device_os: "android",
+          device_os: "ios",
           device_environment: "production",
           device_info: JSON.stringify({
-            model: "Pixel 7",
-            brand: "google",
-            version: "14",
+            model: "iPhone 15",
+            brand: "Apple",
+            version: "18.1",
           }),
         }),
       );
@@ -288,6 +288,11 @@ async function riftGatewayRequest(
         }
         if (!retriedReg) {
           retriedReg = true;
+          if (String(res.text || "").includes("DEVICE_SUSPENDED")) {
+            const freshFid = randomAlnum(22);
+            state.firebaseId = freshFid;
+            state.deviceId = `${freshFid}:APA91b${randomAlnum(40)}`;
+          }
           state.registered = false;
           const reOk = await registerRiftDeviceIfNeeded(state, true);
           if (reOk) {

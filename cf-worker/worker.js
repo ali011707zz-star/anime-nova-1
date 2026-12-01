@@ -239,11 +239,11 @@ export default {
       const riftHeaders = {
         "User-Agent": "Dart/3.10 (dart:io)",
         "x-platform": "mobile",
-        "x-os": "android",
-        "x-device-release-version": "3.13.13",
+        "x-os": "ios",
+        "x-device-release-version": "3.16.1",
         "x-device-language": "ar",
         "x-device-timezone": "Africa/Cairo",
-        "x-installation-source": "IS_INSTALLED_FROM_PLAY_PACKAGE_INSTALLER",
+        "x-installation-source": "IS_INSTALLED_FROM_APP_STORE",
         "Accept": "application/json",
         "Content-Type": "application/json",
       };

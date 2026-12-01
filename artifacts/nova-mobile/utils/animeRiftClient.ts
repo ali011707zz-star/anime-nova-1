@@ -53,9 +53,12 @@ const GATEWAYS = [
 ] as const;
 
 const CLIENT_UA = "Dart/3.10 (dart:io)";
-const APP_VERSION = "3.13.13";
-const DEVICE_STORAGE_KEY = "@nova_animerift_device_v1";
-const ANIME_MAP_STORAGE_KEY = "@nova_animerift_anime_map_v1";
+const APP_VERSION = "3.16.1";
+const DEVICE_OS = "ios";
+const DEVICE_OS_ID = "18.1";
+const INSTALLATION_SOURCE = "IS_INSTALLED_FROM_APP_STORE";
+const DEVICE_STORAGE_KEY = "@nova_animerift_device_v2";
+const ANIME_MAP_STORAGE_KEY = "@nova_animerift_anime_map_v2";
 
 const MIN_REQUEST_GAP_MS = 180;
 const REQUEST_TIMEOUT_MS = 12_000;
@@ -261,12 +264,12 @@ function buildGatewayHeaders(state: RiftDeviceState): Record<string, string> {
     "User-Agent": CLIENT_UA,
     Accept: "application/json",
     "Content-Type": "application/json; charset=UTF-8",
-    "x-os": "android",
+    "x-os": DEVICE_OS,
     "x-platform": "Mobile",
     "x-device-language": "ar",
-    "x-installation-source": "IS_INSTALLED_FROM_OTHER_SOURCE",
+    "x-installation-source": INSTALLATION_SOURCE,
     "x-device-release-version": APP_VERSION,
-    "x-device-os-id": "UQ1A.240205.004",
+    "x-device-os-id": DEVICE_OS_ID,
     "x-device-timezone": formatDeviceTimezone(),
     "x-firebase-app-check": "null",
     "x-firebase-id": state.firebaseId,
@@ -330,12 +333,12 @@ async function registerDeviceIfNeeded(
             {
               deviceId: state.deviceId,
               current_app_version: APP_VERSION,
-              device_os: "android",
+              device_os: DEVICE_OS,
               device_environment: "production",
               device_info: JSON.stringify({
-                model: "Pixel 7",
-                brand: "google",
-                version: "14",
+                model: "iPhone 15",
+                brand: "Apple",
+                version: DEVICE_OS_ID,
               }),
             },
             signal,
@@ -427,6 +430,11 @@ async function gatewayRequest(
         }
         if (!retried403) {
           retried403 = true;
+          if (String(res.text || "").includes("DEVICE_SUSPENDED")) {
+            const freshFid = randomAlnum(22);
+            state.firebaseId = freshFid;
+            state.deviceId = `${freshFid}:APA91b${randomAlnum(40)}`;
+          }
           state.registered = false;
           const ok = await registerDeviceIfNeeded(state, signal, true);
           if (ok) continue;
@@ -500,6 +508,7 @@ async function resolveAnimeIdUncached(params: AnimeRiftProbeParams): Promise<str
   const allItems: any[] = [];
   const seenIds = new Set<string>();
   let bestMatch: { item: any; score: number } | null = null;
+  let anyGatewayResponse = false;
 
   for (const q of queries) {
     if (params.signal?.aborted) return null;
@@ -509,6 +518,7 @@ async function resolveAnimeIdUncached(params: AnimeRiftProbeParams): Promise<str
       { query: q },
       params.signal,
     );
+    if (json && typeof json === "object") anyGatewayResponse = true;
     const items = Array.isArray(json?.items)
       ? json.items
       : Array.isArray(json?.data)
@@ -536,7 +546,7 @@ async function resolveAnimeIdUncached(params: AnimeRiftProbeParams): Promise<str
   }
 
   const matchedId = bestMatch?.item?._id ? String(bestMatch.item._id) : null;
-  if (!params.signal?.aborted) {
+  if (!params.signal?.aborted && (matchedId || anyGatewayResponse)) {
     await saveAnimeMapEntry(cacheKey, matchedId);
     if (matchedId && looseKeys.length > 0) {
       await saveAnimeMapEntry(looseKeys[0], matchedId);
