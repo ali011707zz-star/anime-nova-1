@@ -1704,20 +1704,33 @@ export default function MangaDetailScreen() {
             <Pressable
               disabled={!(manga?.author || manga?.artist)}
               onPress={() => setShowAuthorModal(true)}
-              style={styles.infoItem}
+              style={[
+                styles.infoItem,
+                (manga?.author || manga?.artist) && {
+                  backgroundColor: colors.accentSurface,
+                  borderColor: colors.accentBorder,
+                  borderWidth: 1,
+                  borderRadius: 12,
+                  paddingHorizontal: 10,
+                  paddingVertical: 8,
+                },
+              ]}
             >
-              <Text style={[styles.infoLabel, { color: colors.textMuted }]}>
-                {(manga?.author || manga?.artist) ? "المؤلف / الرسام (أعماله ↗)" : "المؤلف / الرسام"}
-              </Text>
+              <Text style={[styles.infoLabel, { color: colors.textMuted }]}>المؤلف / الرسام</Text>
               <Text
-                style={[
-                  styles.infoValue,
-                  { color: (manga?.author || manga?.artist) ? (colors.homeAccent || "#38bdf8") : colors.textPrimary },
-                ]}
+                style={[styles.infoValue, { color: colors.textPrimary }]}
                 numberOfLines={1}
               >
                 {manga?.author || manga?.artist || "غير محدد"}
               </Text>
+              {(manga?.author || manga?.artist) ? (
+                <View style={{ flexDirection: I18nManager.isRTL ? "row" : "row-reverse", alignItems: "center", gap: 3, marginTop: 4 }}>
+                  <Text style={{ color: colors.accent, fontSize: 10.5, fontFamily: "Cairo_700Bold" }}>
+                    عرض أعماله
+                  </Text>
+                  <Ionicons name="chevron-back" size={12} color={colors.accent} />
+                </View>
+              ) : null}
             </Pressable>
           </View>
         </View>

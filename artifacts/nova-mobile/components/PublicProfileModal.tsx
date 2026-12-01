@@ -87,7 +87,6 @@ export function PublicProfileModal({
     setLoading(true);
     setError(null);
     setProfile(null);
-    setActiveTab("favorites");
 
     secureFetch(`${getBaseUrl()}/api/users/${encodeURIComponent(userId)}/public-profile`)
       .then(async (r) => {
@@ -96,7 +95,12 @@ export function PublicProfileModal({
       })
       .then((d: any) => {
         if (!mounted) return;
-        setProfile(d?.profile || null);
+        const p: PublicProfileData | null = d?.profile || null;
+        setProfile(p);
+        // Smart default tab: open "watched" automatically if favorites are empty and watched has items
+        const favLen = p?.favorites?.length || 0;
+        const watchedLen = p?.watched?.length || 0;
+        setActiveTab(favLen === 0 && watchedLen > 0 ? "watched" : "favorites");
       })
       .catch(() => {
         if (mounted) setError("تعذّر تحميل الملف الشخصي");
@@ -124,207 +128,305 @@ export function PublicProfileModal({
   const shownName = profile?.displayName || fallbackName || "مستخدم نوفا";
   const shownAvatar = profile?.avatarUrl || fallbackAvatar || null;
   const shownHandle = profile?.username ? `@${profile.username.replace(/^@/, "")}` : null;
+  const bannerCover =
+    profile?.top5Works?.[0]?.cover ||
+    profile?.watched?.[0]?.cover ||
+    profile?.favorites?.[0]?.cover ||
+    null;
   const currentList = activeTab === "favorites" ? (profile?.favorites || []) : (profile?.watched || []);
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={[st.container, { backgroundColor: colors.background, paddingTop: Math.max(insets.top, 12) }]}>
-        {/* Top Bar */}
-        <View style={[st.topBar, { borderBottomColor: colors.border }]}>
-          <Pressable
-            onPress={onClose}
-            style={[st.closeBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
-          >
-            <Ionicons name="close" size={20} color={colors.textPrimary} />
-          </Pressable>
-          <Text style={[st.topBarTitle, { color: colors.textPrimary }]}>الملف الشخصي</Text>
-          <View style={{ width: 38 }} />
-        </View>
-
+      <View style={[st.container, { backgroundColor: colors.background }]}>
         {loading ? (
-          <View style={st.center}>
+          <View style={[st.center, { paddingTop: insets.top }]}>
+            <Pressable
+              onPress={onClose}
+              style={[st.floatingClose, { top: Math.max(insets.top + 10, 20), backgroundColor: colors.surface, borderColor: colors.border }]}
+            >
+              <Ionicons name="close" size={20} color={colors.textPrimary} />
+            </Pressable>
             <ActivityIndicator size="large" color={colors.accent} />
             <Text style={[st.centerText, { color: colors.textSecondary }]}>
               جارٍ تحميل الملف الشخصي...
             </Text>
           </View>
         ) : error ? (
-          <View style={st.center}>
-            <Ionicons name="person-circle-outline" size={44} color={colors.textMuted} />
+          <View style={[st.center, { paddingTop: insets.top }]}>
+            <Pressable
+              onPress={onClose}
+              style={[st.floatingClose, { top: Math.max(insets.top + 10, 20), backgroundColor: colors.surface, borderColor: colors.border }]}
+            >
+              <Ionicons name="close" size={20} color={colors.textPrimary} />
+            </Pressable>
+            <Ionicons name="person-circle-outline" size={48} color={colors.textMuted} />
             <Text style={[st.centerText, { color: colors.textSecondary }]}>{error}</Text>
           </View>
         ) : !profile ? null : (
-          <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: Math.max(insets.bottom + 32, 40), gap: 16 }}>
-            {/* Profile Hero Card */}
-            <LinearGradient
-              colors={["#0c192d", "#111827"]}
-              style={[st.heroCard, { borderColor: colors.border }]}
-            >
-              {shownAvatar ? (
-                <Image source={{ uri: shownAvatar }} style={st.heroAvatar} />
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 36, 44) }}
+          >
+            {/* ── Dynamic Ambient Cover Banner ── */}
+            <View style={[st.bannerWrap, { height: 158 + insets.top }]}>
+              {bannerCover ? (
+                <Image
+                  source={{ uri: bannerCover }}
+                  style={StyleSheet.absoluteFill}
+                  blurRadius={14}
+                />
               ) : (
-                <LinearGradient colors={["#0ea5e9", "#6366f1"]} style={st.heroAvatar}>
-                  <Text style={st.heroAvatarLetter}>{shownName.charAt(0).toUpperCase()}</Text>
-                </LinearGradient>
+                <LinearGradient
+                  colors={["#0c2240", "#1b143b", "#09090b"]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
               )}
-              <Text style={st.heroName}>{shownName}</Text>
-              {shownHandle ? <Text style={st.heroHandle}>{shownHandle}</Text> : null}
+              <LinearGradient
+                colors={["rgba(9,9,11,0.22)", "rgba(9,9,11,0.62)", colors.background]}
+                style={StyleSheet.absoluteFill}
+              />
 
-              {profile.isPublic && profile.rankBadge?.title ? (
-                <View style={st.rankPill}>
-                  <Ionicons name="ribbon" size={12} color="#38bdf8" />
-                  <Text style={st.rankPillText}>{profile.rankBadge.title}</Text>
+              {/* Floating Top Bar over Banner */}
+              <View style={[st.bannerTopBar, { paddingTop: Math.max(insets.top + 8, 16) }]}>
+                <Pressable onPress={onClose} style={st.bannerCloseBtn}>
+                  <Ionicons name="close" size={20} color="#ffffff" />
+                </Pressable>
+                <View style={st.bannerTagPill}>
+                  <Ionicons name="person-outline" size={12} color="#e2e8f0" />
+                  <Text style={st.bannerTagText}>الملف الشخصي</Text>
                 </View>
-              ) : null}
-            </LinearGradient>
-
-            {/* Private Profile Notice */}
-            {!profile.isPublic ? (
-              <View style={[st.privateBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                <Ionicons name="lock-closed-outline" size={34} color={colors.textMuted} />
-                <Text style={[st.privateTitle, { color: colors.textPrimary }]}>
-                  ملف شخصي خاص
-                </Text>
-                <Text style={[st.privateSub, { color: colors.textSecondary }]}>
-                  اختار هذا المستخدم إخفاء تفاصيل مشاهداته ومفضلاته عن الآخرين.
-                </Text>
+                <View style={{ width: 38 }} />
               </View>
-            ) : (
-              <>
-                {/* Stats Strip */}
-                {profile.stats ? (
-                  <View style={st.statsRow}>
-                    {[
-                      { label: "حلقة", val: profile.stats.episodesWatched, icon: "play-circle-outline" as const, col: "#38bdf8" },
-                      { label: "أنمي", val: profile.stats.animeCount, icon: "tv-outline" as const, col: "#a855f7" },
-                      { label: "مفضلة", val: profile.stats.favoritesCount, icon: "heart-outline" as const, col: "#fb7185" },
-                      { label: "مكتمل", val: profile.stats.completedCount, icon: "checkmark-done-outline" as const, col: "#34d399" },
-                    ].map((item) => (
-                      <View
-                        key={item.label}
-                        style={[st.statCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
-                      >
-                        <Ionicons name={item.icon} size={16} color={item.col} />
-                        <Text style={[st.statVal, { color: colors.textPrimary }]}>{item.val}</Text>
-                        <Text style={[st.statLbl, { color: colors.textMuted }]}>{item.label}</Text>
-                      </View>
-                    ))}
+            </View>
+
+            {/* ── Overlapping Avatar & Identity ── */}
+            <View style={st.identityWrap}>
+              <View style={[st.avatarRing, { borderColor: colors.background, backgroundColor: colors.surface }]}>
+                {shownAvatar ? (
+                  <Image source={{ uri: shownAvatar }} style={st.heroAvatar} />
+                ) : (
+                  <LinearGradient colors={["#0ea5e9", "#6366f1"]} style={st.heroAvatar}>
+                    <Text style={st.heroAvatarLetter}>{shownName.charAt(0).toUpperCase()}</Text>
+                  </LinearGradient>
+                )}
+              </View>
+
+              <Text style={[st.heroName, { color: colors.textPrimary }]}>{shownName}</Text>
+              <View style={st.metaInlineRow}>
+                {shownHandle ? (
+                  <Text style={[st.heroHandle, { color: colors.textMuted }]}>{shownHandle}</Text>
+                ) : null}
+                {profile.isPublic && profile.rankBadge?.title ? (
+                  <View style={[st.rankPill, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}>
+                    <Ionicons name="ribbon" size={12} color={colors.accent} />
+                    <Text style={[st.rankPillText, { color: colors.accent }]}>{profile.rankBadge.title}</Text>
                   </View>
                 ) : null}
+              </View>
+            </View>
 
-                {/* Top 5 Works Shelf (if pinned) */}
-                {profile.top5Works && profile.top5Works.length > 0 ? (
-                  <View style={[st.sectionCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                    <Text style={[st.sectionTitle, { color: colors.textPrimary }]}>
-                      أفضل 5 أعمال ★
-                    </Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
-                      {profile.top5Works.map((w, idx) => (
-                        <Pressable key={`t5w:${w.id}`} onPress={() => openWork(w)} style={st.shelfWork}>
-                          {w.cover ? (
-                            <Image source={{ uri: w.cover }} style={st.shelfPoster} />
-                          ) : (
-                            <View style={[st.shelfPoster, { backgroundColor: colors.surfaceElevated }]} />
-                          )}
-                          <View style={st.shelfRank}><Text style={st.shelfRankText}>#{idx + 1}</Text></View>
-                          <Text style={[st.shelfName, { color: colors.textPrimary }]} numberOfLines={2}>
-                            {w.titleAr || w.title}
-                          </Text>
+            <View style={{ paddingHorizontal: 16, gap: 16, marginTop: 14 }}>
+              {/* ── Private Profile State ── */}
+              {!profile.isPublic ? (
+                <View style={[st.privateBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  <View style={[st.privateIconWrap, { backgroundColor: colors.surfaceElevated }]}>
+                    <Ionicons name="lock-closed-outline" size={28} color={colors.textMuted} />
+                  </View>
+                  <Text style={[st.privateTitle, { color: colors.textPrimary }]}>
+                    هذا الملف الشخصي خاص
+                  </Text>
+                  <Text style={[st.privateSub, { color: colors.textSecondary }]}>
+                    فضّل هذا المستخدم إخفاء مشاهداته ومفضلاته عن الآخرين.
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  {/* ── Unified Glass Stat Strip ── */}
+                  {profile.stats ? (
+                    <View style={[st.glassStatBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                      {[
+                        { label: "حلقة", val: profile.stats.episodesWatched, icon: "play-circle" as const, col: "#38bdf8" },
+                        { label: "أنمي", val: profile.stats.animeCount, icon: "tv" as const, col: "#a855f7" },
+                        { label: "مفضلة", val: profile.stats.favoritesCount, icon: "heart" as const, col: "#fb7185" },
+                        { label: "مكتمل", val: profile.stats.completedCount, icon: "checkmark-done-circle" as const, col: "#34d399" },
+                      ].map((item, idx) => (
+                        <React.Fragment key={item.label}>
+                          {idx > 0 ? <View style={[st.statDivider, { backgroundColor: colors.border }]} /> : null}
+                          <View style={st.statCell}>
+                            <Ionicons name={item.icon} size={15} color={item.col} />
+                            <Text style={[st.statVal, { color: colors.textPrimary }]}>{item.val}</Text>
+                            <Text style={[st.statLbl, { color: colors.textMuted }]}>{item.label}</Text>
+                          </View>
+                        </React.Fragment>
+                      ))}
+                    </View>
+                  ) : null}
+
+                  {/* ── Top 5 Works Shelf ── */}
+                  {profile.top5Works && profile.top5Works.length > 0 ? (
+                    <View style={[st.sectionCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                      <View style={st.sectionHeaderRow}>
+                        <Ionicons name="star" size={14} color="#fbbf24" />
+                        <Text style={[st.sectionTitle, { color: colors.textPrimary }]}>
+                          أفضل 5 أعمال لديه
+                        </Text>
+                      </View>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+                        {profile.top5Works.map((w, idx) => (
+                          <Pressable key={`t5w:${w.id}`} onPress={() => openWork(w)} style={st.shelfWork}>
+                            <View style={st.shelfPosterWrap}>
+                              {w.cover ? (
+                                <Image source={{ uri: w.cover }} style={st.shelfPoster} />
+                              ) : (
+                                <View style={[st.shelfPoster, { backgroundColor: colors.surfaceElevated }]} />
+                              )}
+                              <LinearGradient
+                                colors={["transparent", "rgba(2,6,23,0.92)"]}
+                                style={st.posterGrad}
+                              />
+                              <View style={st.shelfRank}><Text style={st.shelfRankText}>#{idx + 1}</Text></View>
+                              <Text style={st.posterOverlayName} numberOfLines={2}>
+                                {w.titleAr || w.title}
+                              </Text>
+                            </View>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    </View>
+                  ) : null}
+
+                  {/* ── Top 5 Characters Shelf ── */}
+                  {profile.top5Characters && profile.top5Characters.length > 0 ? (
+                    <View style={[st.sectionCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                      <View style={st.sectionHeaderRow}>
+                        <Ionicons name="sparkles" size={14} color="#38bdf8" />
+                        <Text style={[st.sectionTitle, { color: colors.textPrimary }]}>
+                          أفضل 5 شخصيات
+                        </Text>
+                      </View>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+                        {profile.top5Characters.map((c, idx) => (
+                          <View key={`t5c:${c.id}`} style={st.shelfChar}>
+                            {c.image ? (
+                              <Image source={{ uri: c.image }} style={st.charImg} />
+                            ) : (
+                              <View style={[st.charImg, { backgroundColor: colors.surfaceElevated, alignItems: "center", justifyContent: "center" }]}>
+                                <Ionicons name="person" size={22} color={colors.textMuted} />
+                              </View>
+                            )}
+                            <View style={st.shelfRank}><Text style={st.shelfRankText}>#{idx + 1}</Text></View>
+                            <Text style={[st.shelfName, { color: colors.textPrimary }]} numberOfLines={2}>
+                              {c.name}
+                            </Text>
+                          </View>
+                        ))}
+                      </ScrollView>
+                    </View>
+                  ) : null}
+
+                  {/* ── Clean Underline Segmented Tabs ── */}
+                  <View style={[st.tabBar, { borderBottomColor: colors.border }]}>
+                    <Pressable
+                      onPress={() => setActiveTab("watched")}
+                      style={[
+                        st.tabBtn,
+                        activeTab === "watched" && { borderBottomColor: colors.accent, borderBottomWidth: 2.5 },
+                      ]}
+                    >
+                      <Ionicons
+                        name="time-outline"
+                        size={15}
+                        color={activeTab === "watched" ? colors.accent : colors.textMuted}
+                      />
+                      <Text
+                        style={[
+                          st.tabText,
+                          { color: activeTab === "watched" ? colors.accent : colors.textSecondary },
+                        ]}
+                      >
+                        شاهدها مؤخراً ({profile.watched?.length || 0})
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => setActiveTab("favorites")}
+                      style={[
+                        st.tabBtn,
+                        activeTab === "favorites" && { borderBottomColor: colors.accent, borderBottomWidth: 2.5 },
+                      ]}
+                    >
+                      <Ionicons
+                        name="heart-outline"
+                        size={15}
+                        color={activeTab === "favorites" ? colors.accent : colors.textMuted}
+                      />
+                      <Text
+                        style={[
+                          st.tabText,
+                          { color: activeTab === "favorites" ? colors.accent : colors.textSecondary },
+                        ]}
+                      >
+                        المفضلة ({profile.favorites?.length || 0})
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {/* ── Works Grid ── */}
+                  {currentList.length === 0 ? (
+                    <View style={[st.emptyBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                      <Ionicons
+                        name={activeTab === "favorites" ? "heart-dislike-outline" : "film-outline"}
+                        size={28}
+                        color={colors.textMuted}
+                      />
+                      <Text style={[st.emptyText, { color: colors.textSecondary }]}>
+                        {activeTab === "favorites"
+                          ? "لم يضف هذا المستخدم أعمالاً للمفضلة بعد"
+                          : "لا توجد مشاهدات مسجلة حالياً"}
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={st.grid}>
+                      {currentList.map((item) => (
+                        <Pressable
+                          key={`${activeTab}:${item.mediaType}:${item.id}`}
+                          onPress={() => openWork(item)}
+                          style={st.gridCard}
+                        >
+                          <View style={st.gridPosterWrap}>
+                            {item.cover ? (
+                              <Image source={{ uri: item.cover }} style={st.gridPoster} />
+                            ) : (
+                              <View style={[st.gridPoster, { backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" }]}>
+                                <Ionicons name="film-outline" size={20} color={colors.textMuted} />
+                              </View>
+                            )}
+                            <LinearGradient
+                              colors={["transparent", "rgba(2,6,23,0.92)"]}
+                              style={st.posterGrad}
+                            />
+                            {item.lastEpisode ? (
+                              <View style={st.epTag}>
+                                <Text style={st.epTagText}>ح {item.lastEpisode}</Text>
+                              </View>
+                            ) : item.watchStatus === "completed" ? (
+                              <View style={[st.epTag, { backgroundColor: "rgba(16,185,129,0.9)" }]}>
+                                <Text style={[st.epTagText, { color: "#fff" }]}>مكتمل ✓</Text>
+                              </View>
+                            ) : null}
+                            <Text style={st.posterOverlayName} numberOfLines={2}>
+                              {item.titleAr || item.title}
+                            </Text>
+                          </View>
                         </Pressable>
                       ))}
-                    </ScrollView>
-                  </View>
-                ) : null}
-
-                {/* Top 5 Characters Shelf (if pinned) */}
-                {profile.top5Characters && profile.top5Characters.length > 0 ? (
-                  <View style={[st.sectionCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                    <Text style={[st.sectionTitle, { color: colors.textPrimary }]}>
-                      أفضل 5 شخصيات
-                    </Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
-                      {profile.top5Characters.map((c, idx) => (
-                        <View key={`t5c:${c.id}`} style={st.shelfChar}>
-                          {c.image ? (
-                            <Image source={{ uri: c.image }} style={st.charImg} />
-                          ) : (
-                            <View style={[st.charImg, { backgroundColor: colors.surfaceElevated, alignItems: "center", justifyContent: "center" }]}>
-                              <Ionicons name="person" size={22} color={colors.textMuted} />
-                            </View>
-                          )}
-                          <View style={st.shelfRank}><Text style={st.shelfRankText}>#{idx + 1}</Text></View>
-                          <Text style={[st.shelfName, { color: colors.textPrimary }]} numberOfLines={2}>
-                            {c.name}
-                          </Text>
-                        </View>
-                      ))}
-                    </ScrollView>
-                  </View>
-                ) : null}
-
-                {/* Tabs: Favorites / Watched */}
-                <View style={[st.tabBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                  <Pressable
-                    onPress={() => setActiveTab("favorites")}
-                    style={[st.tabBtn, activeTab === "favorites" && { backgroundColor: colors.accent }]}
-                  >
-                    <Text style={[st.tabText, { color: activeTab === "favorites" ? "#fff" : colors.textSecondary }]}>
-                      المفضلة ({profile.favorites?.length || 0})
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setActiveTab("watched")}
-                    style={[st.tabBtn, activeTab === "watched" && { backgroundColor: colors.accent }]}
-                  >
-                    <Text style={[st.tabText, { color: activeTab === "watched" ? "#fff" : colors.textSecondary }]}>
-                      شاهدها مؤخراً ({profile.watched?.length || 0})
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {currentList.length === 0 ? (
-                  <View style={[st.emptyBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                    <Text style={[st.emptyText, { color: colors.textMuted }]}>
-                      {activeTab === "favorites"
-                        ? "لا توجد أعمال مفضلة معروضة حالياً"
-                        : "لا توجد مشاهدات مسجلة حالياً"}
-                    </Text>
-                  </View>
-                ) : (
-                  <View style={st.grid}>
-                    {currentList.map((item) => (
-                      <Pressable
-                        key={`${activeTab}:${item.mediaType}:${item.id}`}
-                        onPress={() => openWork(item)}
-                        style={st.gridCard}
-                      >
-                        <View style={st.gridPosterWrap}>
-                          {item.cover ? (
-                            <Image source={{ uri: item.cover }} style={st.gridPoster} />
-                          ) : (
-                            <View style={[st.gridPoster, { backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" }]}>
-                              <Ionicons name="film-outline" size={20} color={colors.textMuted} />
-                            </View>
-                          )}
-                          {item.lastEpisode ? (
-                            <View style={st.epTag}>
-                              <Text style={st.epTagText}>ح {item.lastEpisode}</Text>
-                            </View>
-                          ) : item.watchStatus === "completed" ? (
-                            <View style={[st.epTag, { backgroundColor: "rgba(16,185,129,0.88)" }]}>
-                              <Text style={[st.epTagText, { color: "#fff" }]}>مكتمل ✓</Text>
-                            </View>
-                          ) : null}
-                        </View>
-                        <Text style={[st.gridTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-                          {item.titleAr || item.title}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                )}
-              </>
-            )}
+                    </View>
+                  )}
+                </>
+              )}
+            </View>
           </ScrollView>
         )}
       </View>
@@ -334,15 +436,15 @@ export function PublicProfileModal({
 
 const st = StyleSheet.create({
   container: { flex: 1 },
-  topBar: {
-    flexDirection: ROW_RTL,
+  center: {
+    flex: 1,
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderBottomWidth: 1,
+    justifyContent: "center",
+    gap: 10,
   },
-  closeBtn: {
+  floatingClose: {
+    position: "absolute",
+    left: 16,
     width: 38,
     height: 38,
     borderRadius: 19,
@@ -350,76 +452,121 @@ const st = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  topBarTitle: {
-    fontSize: 16,
-    fontFamily: "Cairo_800ExtraBold",
-  },
-  center: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-  },
   centerText: {
     fontSize: 13.5,
     fontFamily: "Cairo_600SemiBold",
   },
-  heroCard: {
-    borderRadius: 20,
-    borderWidth: 1,
-    paddingVertical: 20,
-    paddingHorizontal: 16,
-    alignItems: "center",
-    gap: 6,
+  bannerWrap: {
+    width: "100%",
+    overflow: "hidden",
+    justifyContent: "flex-start",
   },
-  heroAvatar: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
+  bannerTopBar: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+  },
+  bannerCloseBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "rgba(9,9,11,0.58)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.16)",
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 2,
-    borderColor: "rgba(56,189,248,0.5)",
+  },
+  bannerTagPill: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(9,9,11,0.55)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.14)",
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  bannerTagText: {
+    color: "#f1f5f9",
+    fontSize: 12,
+    fontFamily: "Cairo_700Bold",
+  },
+  identityWrap: {
+    alignItems: "center",
+    marginTop: -48,
+    paddingHorizontal: 16,
+    gap: 4,
+  },
+  avatarRing: {
+    width: 92,
+    height: 92,
+    borderRadius: 46,
+    borderWidth: 4,
+    padding: 2,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#0ea5e9",
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  heroAvatar: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 44,
+    alignItems: "center",
+    justifyContent: "center",
   },
   heroAvatarLetter: {
     color: "#ffffff",
-    fontSize: 30,
+    fontSize: 32,
     fontFamily: "Cairo_800ExtraBold",
   },
   heroName: {
-    color: "#ffffff",
-    fontSize: 19,
+    fontSize: 20,
     fontFamily: "Cairo_800ExtraBold",
     marginTop: 4,
   },
+  metaInlineRow: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 8,
+    flexWrap: "wrap",
+    justifyContent: "center",
+  },
   heroHandle: {
-    color: "#94a3b8",
     fontSize: 12.5,
     fontFamily: "Cairo_600SemiBold",
   },
   rankPill: {
     flexDirection: ROW_RTL,
     alignItems: "center",
-    gap: 5,
-    marginTop: 4,
-    backgroundColor: "rgba(14,165,233,0.16)",
-    borderColor: "rgba(56,189,248,0.35)",
+    gap: 4,
     borderWidth: 1,
     borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 2.5,
   },
   rankPillText: {
-    color: "#7dd3fc",
-    fontSize: 11.5,
+    fontSize: 11,
     fontFamily: "Cairo_700Bold",
   },
   privateBox: {
     borderRadius: 18,
     borderWidth: 1,
-    padding: 26,
+    padding: 28,
     alignItems: "center",
     gap: 8,
+  },
+  privateIconWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
   },
   privateTitle: {
     fontSize: 16,
@@ -431,17 +578,22 @@ const st = StyleSheet.create({
     textAlign: "center",
     lineHeight: 20,
   },
-  statsRow: {
+  glassStatBar: {
     flexDirection: ROW_RTL,
-    gap: 8,
-  },
-  statCard: {
-    flex: 1,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    paddingVertical: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+  },
+  statCell: {
+    flex: 1,
     alignItems: "center",
     gap: 2,
+  },
+  statDivider: {
+    width: 1,
+    height: 30,
+    opacity: 0.7,
   },
   statVal: {
     fontSize: 17,
@@ -457,19 +609,46 @@ const st = StyleSheet.create({
     padding: 13,
     gap: 10,
   },
+  sectionHeaderRow: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 6,
+  },
   sectionTitle: {
     fontSize: 14,
     fontFamily: "Cairo_800ExtraBold",
-    textAlign: "right",
   },
   shelfWork: {
-    width: 86,
-    gap: 4,
+    width: 96,
+  },
+  shelfPosterWrap: {
+    width: 96,
+    height: 138,
+    borderRadius: 12,
+    overflow: "hidden",
+    backgroundColor: "#1e293b",
   },
   shelfPoster: {
-    width: 86,
-    height: 122,
-    borderRadius: 10,
+    width: "100%",
+    height: "100%",
+  },
+  posterGrad: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: "54%",
+  },
+  posterOverlayName: {
+    position: "absolute",
+    left: 6,
+    right: 6,
+    bottom: 6,
+    color: "#ffffff",
+    fontSize: 10.5,
+    fontFamily: "Cairo_700Bold",
+    textAlign: "right",
+    lineHeight: 14,
   },
   shelfChar: {
     width: 78,
@@ -485,8 +664,8 @@ const st = StyleSheet.create({
   },
   shelfRank: {
     position: "absolute",
-    top: 4,
-    right: 4,
+    top: 5,
+    right: 5,
     backgroundColor: "rgba(2,6,23,0.85)",
     borderRadius: 6,
     paddingHorizontal: 5,
@@ -504,30 +683,32 @@ const st = StyleSheet.create({
   },
   tabBar: {
     flexDirection: ROW_RTL,
-    borderRadius: 13,
-    borderWidth: 1,
-    padding: 4,
-    gap: 6,
+    borderBottomWidth: 1,
   },
   tabBtn: {
     flex: 1,
-    paddingVertical: 9,
-    borderRadius: 9,
+    flexDirection: ROW_RTL,
     alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 11,
   },
   tabText: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontFamily: "Cairo_700Bold",
   },
   emptyBox: {
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    padding: 24,
+    paddingVertical: 28,
+    paddingHorizontal: 20,
     alignItems: "center",
+    gap: 8,
   },
   emptyText: {
     fontSize: 12.5,
     fontFamily: "Cairo_600SemiBold",
+    textAlign: "center",
   },
   grid: {
     flexDirection: ROW_RTL,
@@ -536,13 +717,12 @@ const st = StyleSheet.create({
   },
   gridCard: {
     width: "31%",
-    gap: 4,
-    marginBottom: 6,
+    marginBottom: 4,
   },
   gridPosterWrap: {
     width: "100%",
-    aspectRatio: 0.7,
-    borderRadius: 11,
+    aspectRatio: 0.68,
+    borderRadius: 12,
     overflow: "hidden",
     backgroundColor: "#1e293b",
   },
@@ -552,22 +732,16 @@ const st = StyleSheet.create({
   },
   epTag: {
     position: "absolute",
-    top: 5,
-    left: 5,
-    backgroundColor: "rgba(2,6,23,0.82)",
+    top: 6,
+    left: 6,
+    backgroundColor: "rgba(2,6,23,0.84)",
     borderRadius: 6,
-    paddingHorizontal: 5,
+    paddingHorizontal: 6,
     paddingVertical: 2,
   },
   epTagText: {
     color: "#38bdf8",
-    fontSize: 9,
+    fontSize: 9.5,
     fontFamily: "Cairo_800ExtraBold",
-  },
-  gridTitle: {
-    fontSize: 11,
-    fontFamily: "Cairo_700Bold",
-    textAlign: "right",
-    lineHeight: 15,
   },
 });

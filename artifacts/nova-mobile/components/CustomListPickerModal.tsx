@@ -32,7 +32,7 @@ type Props = {
 
 export function CustomListPickerModal({ visible, onClose, item }: Props) {
   const colors = useColors();
-  const { customLists, createCustomList, toggleItemInCustomList, getItemCustomListIds } = useApp();
+  const { customLists, createCustomList, deleteCustomList, toggleItemInCustomList, getItemCustomListIds } = useApp();
 
   const [creating, setCreating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -68,8 +68,8 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
     const alreadyIn = memberIds.has(listId);
     await toggleItemInCustomList(listId, item);
     showFeedback(
-      alreadyIn ? `تمت الإزالة من قائمة «${listName}»` : `تم الحفظ في قائمة «${listName}»`,
-      true,
+      alreadyIn ? `تمت إزالة العمل من قائمة «${listName}»` : `تمت إضافة العمل إلى قائمة «${listName}» ✓`,
+      !alreadyIn,
     );
   };
 
@@ -137,15 +137,15 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
               style={[
                 s.feedbackBanner,
                 {
-                  backgroundColor: feedback.ok ? "rgba(16,185,129,0.16)" : "rgba(239,68,68,0.16)",
-                  borderColor: feedback.ok ? "rgba(16,185,129,0.45)" : "rgba(239,68,68,0.45)",
+                  backgroundColor: feedback.ok ? "rgba(16,185,129,0.20)" : "rgba(245,158,11,0.18)",
+                  borderColor: feedback.ok ? "rgba(16,185,129,0.55)" : "rgba(245,158,11,0.52)",
                 },
               ]}
             >
               <Ionicons
-                name={feedback.ok ? "checkmark-circle" : "alert-circle"}
+                name={feedback.ok ? "checkmark-circle" : "remove-circle"}
                 size={18}
-                color={feedback.ok ? "#34D399" : "#F87171"}
+                color={feedback.ok ? "#34D399" : "#FBBF24"}
               />
               <Text style={[s.feedbackText, { color: colors.textPrimary }]} numberOfLines={2}>
                 {feedback.text}
@@ -176,15 +176,50 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
                     },
                   ]}
                 >
-                  <Ionicons
-                    name={checked ? "checkbox" : "square-outline"}
-                    size={22}
-                    color={checked ? list.color || colors.accent : colors.textMuted}
-                  />
+                  <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 8 }}>
+                    <Pressable
+                      onPress={() => {
+                        void deleteCustomList(list.id);
+                        showFeedback(`تم حذف قائمة «${list.name}»`, false);
+                      }}
+                      hitSlop={8}
+                      style={{ padding: 4 }}
+                    >
+                      <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
+                    </Pressable>
+                    <View
+                      style={{
+                        flexDirection: ROW_RTL,
+                        alignItems: "center",
+                        gap: 4,
+                        paddingHorizontal: 8,
+                        paddingVertical: 3,
+                        borderRadius: 999,
+                        backgroundColor: checked ? "rgba(16,185,129,0.18)" : colors.surfaceElevated,
+                        borderWidth: 1,
+                        borderColor: checked ? "rgba(16,185,129,0.5)" : colors.border,
+                      }}
+                    >
+                      <Ionicons
+                        name={checked ? "checkmark-circle" : "add-circle-outline"}
+                        size={14}
+                        color={checked ? "#34D399" : colors.textMuted}
+                      />
+                      <Text
+                        style={{
+                          fontSize: 10.5,
+                          fontFamily: "Cairo_700Bold",
+                          color: checked ? "#34D399" : colors.textSecondary,
+                        }}
+                      >
+                        {checked ? "محفوظ ✓" : "إضافة"}
+                      </Text>
+                    </View>
+                  </View>
                   <View style={{ flex: 1, alignItems: "flex-end" }}>
                     <Text style={[s.listName, { color: colors.textPrimary }]}>{list.name}</Text>
                     <Text style={[s.listCount, { color: colors.textMuted }]}>
-                      {list.items.length} عمل
+                      {list.items.length} عمل{checked ? " • هذا العمل بداخلها" : ""}
                     </Text>
                   </View>
                   <View style={[s.iconBox, { backgroundColor: `${list.color || "#8B5CF6"}22` }]}>

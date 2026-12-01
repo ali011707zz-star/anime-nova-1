@@ -235,7 +235,7 @@ export default function AnimeDetailScreen() {
   const { width, height } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
   const topPad = Platform.OS === "web" ? 0 : insets.top;
-  const { isFavorite, setFavoriteStatus, removeFavorite, getFavoriteStatus, getItemCustomListIds } = useApp();
+  const { isFavorite, setFavoriteStatus, removeFavorite, getFavoriteStatus, getItemCustomListIds, customLists } = useApp();
   const watchOrderData = useAnimeWatchOrder(Number(id) || null, Boolean(id));
   const { rememberFocus } = useTvFocusMemory(`detail:${id || "unknown"}`);
   const rememberDetailFocus = useCallback((key: string) => {
@@ -265,6 +265,8 @@ export default function AnimeDetailScreen() {
   const [showWatchlist, setShowWatchlist] = useState(false);
   const [showCustomLists, setShowCustomLists] = useState(false);
   const [showStudioModal, setShowStudioModal] = useState(false);
+  const [showEnglishDesc, setShowEnglishDesc] = useState(false);
+  const [descRetrying, setDescRetrying] = useState(false);
   const [myRating, setMyRating] = useState(0);
   const [saved, setSaved] = useState(false);
   const [warnDismissed, setWarnDismissed] = useState(false);
@@ -450,19 +452,31 @@ export default function AnimeDetailScreen() {
         AsyncStorage.getItem(cacheKey).then(cached => {
           if (controller.signal.aborted) return;
           if (cached && /[\u0600-\u06FF]/.test(cached)) { setDescAr(cached); setDescLoading(false); return; }
-          const stripped = stripHtml(a.description).substring(0, 500);
-          fetch(`${base}/api/anime/translate?text=${encodeURIComponent(stripped)}&from=en&to=ar&kind=synopsis`, { signal: controller.signal })
-            .then(r2 => r2.json()).then(d2 => {
+          const stripped = stripHtml(a.description).substring(0, 550);
+          const attemptTranslate = async (attempt = 0) => {
+            try {
+              const r2 = await secureFetch(`${base}/api/anime/translate?text=${encodeURIComponent(stripped)}&from=en&to=ar&kind=synopsis`, { signal: controller.signal });
+              if (!r2.ok) throw new Error(`http_${r2.status}`);
+              const d2: any = await r2.json();
               if (controller.signal.aborted) return;
-              const t = d2.translated;
+              const t = typeof d2?.translated === "string" ? d2.translated.trim() : "";
               if (t && /[\u0600-\u06FF]/.test(t) && t.length > 10) {
                 setDescAr(t);
-                AsyncStorage.setItem(cacheKey, t);
+                AsyncStorage.setItem(cacheKey, t).catch(() => {});
+                setDescLoading(false);
+                return;
+              }
+              throw new Error("no_arabic");
+            } catch (e: any) {
+              if (e?.name === "AbortError" || controller.signal.aborted) return;
+              if (attempt < 1) {
+                await new Promise((res) => setTimeout(res, 700));
+                if (!controller.signal.aborted) return attemptTranslate(attempt + 1);
               }
               setDescLoading(false);
-            }).catch((e) => {
-              if (e?.name !== "AbortError" && !controller.signal.aborted) setDescLoading(false);
-            });
+            }
+          };
+          void attemptTranslate(0);
         });
       } else {
         setDescLoading(false);
@@ -480,7 +494,7 @@ export default function AnimeDetailScreen() {
               setAutoTitleAr(cachedTitle);
               return;
             }
-            fetch(`${base}/api/anime/translate?text=${encodeURIComponent(primaryForAr)}&from=en&to=ar&kind=title`, { signal: controller.signal })
+            secureFetch(`${base}/api/anime/translate?text=${encodeURIComponent(primaryForAr)}&from=en&to=ar&kind=title`, { signal: controller.signal })
               .then(r2 => r2.json())
               .then(d2 => {
                 if (controller.signal.aborted) return;
@@ -632,7 +646,33 @@ export default function AnimeDetailScreen() {
     </View>
   );
 
-  const desc = descAr || (descLoading ? "جارٍ تجهيز ترجمة عربية احترافية للقصة…" : "لا تتوفر ترجمة عربية للقصة حالياً");
+  const rawEnglishDesc = anime?.description ? stripHtml(anime.description) : "";
+  const descMissing = !descAr && !descLoading;
+  const desc = descAr || (showEnglishDesc && rawEnglishDesc ? rawEnglishDesc : (descLoading ? "جارٍ تجهيز ترجمة عربية احترافية للقصة…" : "لا تتوفر ترجمة عربية للقصة حالياً"));
+  const savedCustomLists = anime
+    ? customLists.filter((l) => getItemCustomListIds(String(anime.id), "anime").includes(l.id))
+    : [];
+  const retrySynopsisTranslate = async () => {
+    if (!anime?.description || descRetrying) return;
+    setDescRetrying(true);
+    setDescLoading(true);
+    try {
+      const stripped = stripHtml(anime.description).substring(0, 550);
+      const r2 = await secureFetch(`${getBaseUrl()}/api/anime/translate?text=${encodeURIComponent(stripped)}&from=en&to=ar&kind=synopsis`);
+      const d2: any = await r2.json().catch(() => null);
+      const t = typeof d2?.translated === "string" ? d2.translated.trim() : "";
+      if (t && /[\u0600-\u06FF]/.test(t) && t.length > 10) {
+        setDescAr(t);
+        setShowEnglishDesc(false);
+        AsyncStorage.setItem(`desc-ar-${id}`, t).catch(() => {});
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setDescLoading(false);
+      setDescRetrying(false);
+    }
+  };
   const mainChars = (anime.characters?.edges || []).filter((e: any) => e.role === "MAIN");
   const suppChars = (anime.characters?.edges || []).filter((e: any) => e.role === "SUPPORTING");
   const related = anime.relations?.edges || [];
@@ -705,10 +745,15 @@ export default function AnimeDetailScreen() {
               ]}
             >
               <Ionicons
-                name={getItemCustomListIds(String(anime.id), "anime").length > 0 ? "folder" : "folder-outline"}
+                name={savedCustomLists.length > 0 ? "folder" : "folder-outline"}
                 size={18}
-                color={getItemCustomListIds(String(anime.id), "anime").length > 0 ? colors.accent : colors.textPrimary}
+                color={savedCustomLists.length > 0 ? colors.accent : colors.textPrimary}
               />
+              {savedCustomLists.length > 0 ? (
+                <View style={{ position: "absolute", top: -4, left: -4, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: "#10B981", alignItems: "center", justifyContent: "center", paddingHorizontal: 3 }}>
+                  <Text style={{ color: "#ffffff", fontSize: 9.5, fontWeight: "900" }}>{savedCustomLists.length}</Text>
+                </View>
+              ) : null}
             </Pressable>
           ) : null}
         </View>
@@ -924,6 +969,35 @@ export default function AnimeDetailScreen() {
 
         <AnimeQuickSmartBars animeId={anime.id} />
 
+        {/* ── Saved Custom Lists Indicator Bar ── */}
+        {savedCustomLists.length > 0 ? (
+          <Pressable
+            onPress={() => setShowCustomLists(true)}
+            style={{
+              marginHorizontal: 16,
+              marginTop: 10,
+              flexDirection: ROW_RTL,
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              backgroundColor: "rgba(16,185,129,0.12)",
+              borderColor: "rgba(16,185,129,0.38)",
+              borderWidth: 1,
+              borderRadius: 12,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+            }}
+          >
+            <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 6, flex: 1 }}>
+              <Ionicons name="checkmark-circle" size={16} color="#34D399" />
+              <Text style={{ color: "#D1FAE5", fontSize: 12, fontFamily: "Cairo_700Bold", flex: 1, textAlign: "right" }} numberOfLines={1}>
+                محفوظ في قوائمك: {savedCustomLists.map((l) => l.name).join(" • ")}
+              </Text>
+            </View>
+            <Text style={{ color: "#34D399", fontSize: 11, fontFamily: "Cairo_700Bold" }}>تعديل</Text>
+          </Pressable>
+        ) : null}
+
         {/* ── Synopsis ── */}
         {desc ? (
           <View style={[d.section, tvMode && d.tvSection]}>
@@ -940,9 +1014,32 @@ export default function AnimeDetailScreen() {
               ]}
             >
               <Text
-                style={[d.descText, tvMode && d.tvBodyText]}
+                style={[d.descText, tvMode && d.tvBodyText, showEnglishDesc && !descAr && { writingDirection: "ltr", textAlign: "left" }]}
                 numberOfLines={showFull ? undefined : 4}
               >{desc}</Text>
+              {descMissing && rawEnglishDesc ? (
+                <View style={{ flexDirection: ROW_RTL, gap: 8, marginTop: 10, flexWrap: "wrap" }}>
+                  <Pressable
+                    onPress={() => void retrySynopsisTranslate()}
+                    disabled={descRetrying}
+                    style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 5, backgroundColor: colors.accentSurface, borderColor: colors.accentBorder, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 }}
+                  >
+                    <Ionicons name="refresh" size={13} color={colors.accent} />
+                    <Text style={{ color: colors.accent, fontSize: 11.5, fontFamily: "Cairo_700Bold" }}>
+                      {descRetrying ? "جارٍ الترجمة..." : "إعادة ترجمة القصة"}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setShowEnglishDesc((v) => !v)}
+                    style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 5, backgroundColor: colors.surfaceElevated, borderColor: colors.border, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 }}
+                  >
+                    <Ionicons name="language-outline" size={13} color={colors.textSecondary} />
+                    <Text style={{ color: colors.textSecondary, fontSize: 11.5, fontFamily: "Cairo_700Bold" }}>
+                      {showEnglishDesc ? "إخفاء الإنجليزية" : "عرض القصة بالإنجليزية"}
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
               {desc.length > 140 && (
                 <View style={[d.readMoreBtn, tvMode && d.tvReadMoreBtn]}>
                   <Text style={[d.readMoreText, tvMode && d.tvReadMoreText]}>{showFull ? "عرض أقل" : "قراءة القصة كاملة"}</Text>
@@ -979,8 +1076,47 @@ export default function AnimeDetailScreen() {
             ]}
           >
             {studio ? (
-              <Pressable onPress={() => setShowStudioModal(true)} style={{ width: "48%" }}>
-                <MetaCard label="الاستوديو المنتج (أعماله ↗)" value={studio} badge wide />
+              <Pressable
+                onPress={() => setShowStudioModal(true)}
+                style={{
+                  width: "100%",
+                  flexDirection: ROW_RTL,
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  backgroundColor: colors.accentSurface,
+                  borderColor: colors.accentBorder,
+                  borderWidth: 1.2,
+                  borderRadius: 14,
+                  paddingHorizontal: 14,
+                  paddingVertical: 12,
+                }}
+              >
+                <View style={{ flex: 1, alignItems: "flex-end", gap: 3 }}>
+                  <Text style={{ color: colors.textMuted, fontSize: 11, fontFamily: "Cairo_600SemiBold" }}>
+                    الاستوديو المنتج
+                  </Text>
+                  <Text style={{ color: colors.textPrimary, fontSize: 14.5, fontFamily: "Cairo_800ExtraBold" }} numberOfLines={1}>
+                    {studio}
+                  </Text>
+                </View>
+                <View
+                  style={{
+                    flexDirection: ROW_RTL,
+                    alignItems: "center",
+                    gap: 4,
+                    backgroundColor: colors.accent,
+                    borderRadius: 999,
+                    paddingHorizontal: 11,
+                    paddingVertical: 6,
+                  }}
+                >
+                  <Ionicons name="film-outline" size={13} color="#ffffff" />
+                  <Text style={{ color: "#ffffff", fontSize: 11.5, fontFamily: "Cairo_700Bold" }}>
+                    عرض أعماله
+                  </Text>
+                  <Ionicons name="chevron-back" size={13} color="#ffffff" />
+                </View>
               </Pressable>
             ) : null}
             {anime.source ? <MetaCard label="المصدر الأصلي" value={SOURCE_MAP[anime.source] || anime.source} /> : null}
