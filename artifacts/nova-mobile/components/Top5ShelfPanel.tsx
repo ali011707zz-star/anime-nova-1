@@ -150,7 +150,7 @@ export function Top5ShelfPanel() {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              query: `query ($search: String) { Page(page: 1, perPage: 12) { media(search: $search, type: ANIME, sort: POPULARITY_DESC) { id title { english romaji } coverImage { large medium } averageScore } } }`,
+              query: `query ($search: String) { Page(page: 1, perPage: 12) { media(search: $search, type: ANIME, sort: POPULARITY_DESC) { id title { english romaji } coverImage { extraLarge large medium } averageScore } } }`,
               variables: { search: q },
             }),
           });
@@ -162,7 +162,7 @@ export function Top5ShelfPanel() {
                 id: String(m.id),
                 mediaType: "anime" as const,
                 title: m.title?.english || m.title?.romaji || "",
-                cover: m.coverImage?.large || m.coverImage?.medium || "",
+                cover: m.coverImage?.extraLarge || m.coverImage?.large || m.coverImage?.medium || "",
                 score: m.averageScore ?? null,
               }))
             );

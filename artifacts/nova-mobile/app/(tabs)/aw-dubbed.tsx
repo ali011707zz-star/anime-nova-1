@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
 import { proxyPosterUrl } from "@/utils/media";
+import { getPosterResizeMethod, resolveTmdbPosterSize, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import {
@@ -190,15 +191,15 @@ const SPACETOON_CATALOG_CACHE_TTL_MS = 10 * 60_000;
 const SPACETOON_CATALOG_CACHE_LIMIT = 6;
 const spacetoonCatalogCache = new Map<string, SpacetoonCatalogCacheEntry>();
 
-function posterRequestUri(uri: string | null): string | null {
+function posterRequestUri(uri: string | null, tvMode = false): string | null {
   if (!uri) return null;
   const base = getBaseUrl().replace(/\/+$/, "");
-  if (uri.startsWith("/api/")) return `${base}${uri}`;
+  if (uri.startsWith("/api/")) return upgradePosterUrl(`${base}${uri}`, { tvMode });
   const match = uri.match(
     /^https?:\/\/image\.tmdb\.org\/t\/p\/(w\d+|original)\/([A-Za-z0-9_-]+\.(?:jpe?g|png|webp))(?:\?[^#]*)?(?:#.*)?$/i,
   );
   if (match) {
-    const size = match[1] === "w500" || match[1] === "w300" ? "w342" : match[1];
+    const size = resolveTmdbPosterSize(match[1], tvMode);
     return `${base}/api/source-catalog/tmdb-poster/${size}/${match[2]}`;
   }
   if (/^https?:\/\/watch-\d+\.stardima\.com\.im\/storage\//i.test(uri)) {
@@ -210,7 +211,7 @@ function posterRequestUri(uri: string | null): string | null {
   if (/^https?:\/\/(?:www\.)?animezid\.org\/uploads\//i.test(uri)) {
     return `${base}/api/dubbed/animezid/poster?url=${encodeURIComponent(uri)}`;
   }
-  return uri;
+  return upgradePosterUrl(uri, { tvMode });
 }
 
 function spacetoonQueryKey(searchQ: string): string {
@@ -288,7 +289,7 @@ const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, b
   const lastRetryTokenRef = useRef(retryToken ?? 0);
   const { tv: reactiveTv } = useTvMetrics();
   const tvMode = tvModeProp ?? reactiveTv;
-  const imageUri = posterRequestUri(uri);
+  const imageUri = posterRequestUri(uri, tvMode);
   const show = !!imageUri && failedUri !== uri;
 
   useEffect(() => {
@@ -355,7 +356,7 @@ const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, b
             source={{ uri: imageUri! }}
             style={{ width: "100%", height: "100%" }}
             resizeMode="cover"
-            resizeMethod="resize"
+            resizeMethod={getPosterResizeMethod(tvMode)}
             fadeDuration={0}
             onError={() => {
               if (imageRetry < 2) {
@@ -1257,7 +1258,7 @@ function Cartoon2List({ searchQ }: { searchQ: string }) {
       setTotalPages(responseTotalPages);
       if (nextPage === 1) {
         for (const it of results.slice(0, 12)) {
-          const pUri = posterRequestUri(it.image || null);
+          const pUri = posterRequestUri(it.image || null, tvMode);
           if (pUri) Image.prefetch(pUri).catch(() => {});
         }
       }
@@ -1600,7 +1601,7 @@ function DubbedAnimeList({ searchQ }: { searchQ: string }) {
       setTotalPages(responseTotalPages);
       if (nextPage === 1) {
         for (const it of results.slice(0, 12)) {
-          const pUri = posterRequestUri(it.poster || null);
+          const pUri = posterRequestUri(it.poster || null, tvMode);
           if (pUri) Image.prefetch(pUri).catch(() => {});
         }
       }

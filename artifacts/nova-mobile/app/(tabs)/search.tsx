@@ -10,6 +10,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ImagePicker from "expo-image-picker";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { getGridColumnCount } from "@/components/AnimeCard";
 import { AnimeFilterSheet, type AnimeFilterOption } from "@/components/AnimeFilterSheet";
 import { useColors } from "@/hooks/useColors";
@@ -254,7 +255,9 @@ const AnimeCard = React.memo(function AnimeCard({
 }) {
   const fmt = anime.format ? FORMAT_AR[anime.format] || anime.format : null;
   const isFilm = anime.format === "MOVIE";
-  const coverUri = anime.coverImage?.large || anime.coverImage?.extraLarge;
+  const coverUri = tvMode
+    ? (anime.coverImage?.large || anime.coverImage?.extraLarge)
+    : upgradePosterUrl(anime.coverImage?.extraLarge || anime.coverImage?.large, { tvMode: false });
   return (
     <Pressable
       onPress={() => onPressAnime(anime)}
@@ -267,7 +270,7 @@ const AnimeCard = React.memo(function AnimeCard({
           <Image
             source={{ uri: coverUri }}
             style={s.cardImg}
-            resizeMethod="resize"
+            resizeMethod={getPosterResizeMethod(tvMode)}
             fadeDuration={tvMode ? 0 : 100}
           />
         ) : (

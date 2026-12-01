@@ -36,6 +36,7 @@ import { getBaseUrl } from "@/utils/api";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics , TvFocusGuideView } from "@/utils/tv";
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { getPosterUri, getTvPosterUri, proxyPosterUrl } from "@/utils/media";
+import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import {
   catalogBadge,
@@ -599,10 +600,10 @@ export default function HomeScreen() {
                     ]}
                   >
                     <Image
-                      source={{ uri: h.thumbnail || `https://img.anili.st/media/${h.animeId}` }}
+                      source={{ uri: upgradePosterUrl(h.thumbnail || `https://img.anili.st/media/${h.animeId}`, { tvMode: isTvLayout }) }}
                       style={styles.historyImg}
                       resizeMode="cover"
-                      resizeMethod="resize"
+                      resizeMethod={getPosterResizeMethod(isTvLayout)}
                       fadeDuration={0}
                     />
                     <View
@@ -811,7 +812,7 @@ export default function HomeScreen() {
                             : getPosterUri(ep, !ep.dubbedKind && ep.animeId ? `https://img.anili.st/media/${ep.animeId}` : "") }}
                           style={todayEpStyles.img}
                           resizeMode="cover"
-                          resizeMethod="resize"
+                          resizeMethod={getPosterResizeMethod(isTvLayout)}
                           fadeDuration={0}
                         />
                       ) : (
@@ -906,7 +907,7 @@ export default function HomeScreen() {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: railGap }}
                 renderItem={({ item, index: mIdx }) => {
-                  const posterUri = proxyPosterUrl(item.poster) || item.poster || "";
+                  const posterUri = proxyPosterUrl(item.poster, { tvMode: isTvLayout }) || item.poster || "";
                   const isManhwa = item.source === "manhwa" || item.typeLabel === "مانهوا";
                   return (
                     <Pressable
@@ -944,7 +945,7 @@ export default function HomeScreen() {
                           source={{ uri: posterUri }}
                           style={todayEpStyles.img}
                           resizeMode="cover"
-                          resizeMethod="resize"
+                          resizeMethod={getPosterResizeMethod(isTvLayout)}
                           fadeDuration={0}
                         />
                       ) : (
@@ -1225,7 +1226,7 @@ export default function HomeScreen() {
                           source={{ uri: art.thumbnail }}
                           style={homeNewsStyles.thumbImg}
                           resizeMode="cover"
-                          resizeMethod="resize"
+                          resizeMethod={getPosterResizeMethod(isTvLayout)}
                           fadeDuration={0}
                         />
                       ) : (
@@ -1411,7 +1412,7 @@ export default function HomeScreen() {
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: railGap }}
                   renderItem={({ item, index: itemIdx }) => {
-                    const imgUri = proxyPosterUrl(item.poster) || null;
+                    const imgUri = proxyPosterUrl(item.poster, { tvMode: isTvLayout }) || null;
                     return (
                       <Pressable
                         onPress={() =>
@@ -1437,7 +1438,7 @@ export default function HomeScreen() {
                         ]}
                       >
                         {imgUri ? (
-                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod="resize" fadeDuration={0} />
+                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
                         ) : (
                           <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
                             <Ionicons name="film-outline" size={28} color="rgba(255,255,255,0.2)" />
@@ -1491,7 +1492,7 @@ export default function HomeScreen() {
                     const rawImg = stardima
                       ? String(item.poster_url || item.backdrop_url || "").trim()
                       : getPosterUri(item) || "";
-                    const imgUri = proxyPosterUrl(rawImg) || null;
+                    const imgUri = proxyPosterUrl(rawImg, { tvMode: isTvLayout }) || null;
                     const titleText = stardima
                       ? item.title_ar || item.title || item.title_en || "عنوان"
                       : item.english || item.title;
@@ -1534,7 +1535,7 @@ export default function HomeScreen() {
                         style={({ focused }) => [todayStyles.card, { width: railCardWidth, height: Math.round(railCardWidth * 1.46), backgroundColor: colors.card, borderColor: colors.border }, isTvLayout && tvFocusStyle(focused)]}
                       >
                         {imgUri ? (
-                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod="resize" fadeDuration={0} />
+                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
                         ) : (
                           <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
                             <Ionicons name="film-outline" size={28} color="rgba(255,255,255,0.2)" />
@@ -1615,7 +1616,7 @@ export default function HomeScreen() {
                         ]}
                       >
                         {imgUri ? (
-                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod="resize" fadeDuration={0} />
+                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
                         ) : (
                           <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
                             <Ionicons name="planet-outline" size={28} color="rgba(255,255,255,0.2)" />
@@ -1699,7 +1700,7 @@ export default function HomeScreen() {
                         style={({ focused }) => [todayStyles.card, { width: railCardWidth, height: Math.round(railCardWidth * 1.46), backgroundColor: colors.card, borderColor: colors.border }, isTvLayout && tvFocusStyle(focused)]}
                       >
                         {imgUri ? (
-                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod="resize" fadeDuration={0} />
+                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
                         ) : (
                           <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
                             <Ionicons name="tv" size={28} color="rgba(255,255,255,0.2)" />
@@ -1777,7 +1778,7 @@ export default function HomeScreen() {
                         ]}
                       >
                         {imgUri ? (
-                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod="resize" fadeDuration={0} />
+                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
                         ) : (
                           <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
                             <Ionicons name="film-outline" size={28} color="rgba(255,255,255,0.2)" />
@@ -1946,7 +1947,7 @@ export default function HomeScreen() {
                     ]}
                   >
                     {item.poster ? (
-                      <Image source={{ uri: item.poster }} style={todayStyles.img} resizeMode="cover" resizeMethod="resize" fadeDuration={0} />
+                      <Image source={{ uri: item.poster }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
                     ) : (
                       <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
                         <Ionicons name="book-outline" size={28} color="rgba(255,255,255,0.2)" />

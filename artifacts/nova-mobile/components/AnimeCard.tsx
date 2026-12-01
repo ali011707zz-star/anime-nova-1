@@ -7,6 +7,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics, responsiveScale } from "@/utils/tv";
 import { getPosterUri, getTvPosterUri } from "@/utils/media";
+import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { formatMediaTitleHierarchy } from "@/utils/donghuaLogic.mjs";
 import { buildAnimeDetailRoute } from "@/utils/animeDetailFetchLogic.mjs";
@@ -99,7 +100,7 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
           style={[styles.image, { borderRadius: colors.radius - 4 }]}
           resizeMode="cover"
           fadeDuration={tvMode ? 0 : 120}
-          resizeMethod="resize"
+          resizeMethod={getPosterResizeMethod(tvMode)}
         />
         {anime.averageScore && (
           <View style={styles.scoreBadge}>

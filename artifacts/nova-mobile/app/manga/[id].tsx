@@ -38,6 +38,7 @@ import { buildPartyNavigationTarget } from "@/utils/partySessionStore";
 import { recordMangaChapterReadForBadges } from "@/utils/achievements";
 import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
+import { proxyPosterUrl } from "@/utils/media";
 import { translateMangaGenre } from "@/utils/mangaLocalization";
 import {
   ActiveMangaDownload,
@@ -973,14 +974,15 @@ export default function MangaDetailScreen() {
   }, []);  const secondaryTitle =
     englishTitle && englishTitle !== primaryTitle ? englishTitle : "";
 
-  const cover =
+  const rawCover =
     manga?.poster ||
     manga?.cover ||
-    manga?.coverImage?.extraLarge ||
-    manga?.coverImage?.large ||
+    (tvMode ? (manga?.coverImage?.large || manga?.coverImage?.extraLarge) : (manga?.coverImage?.extraLarge || manga?.coverImage?.large)) ||
     params.cover ||
     "";
-  const banner = manga?.bannerImage || manga?.banner || cover;
+  const cover = proxyPosterUrl(rawCover, { tvMode }) || rawCover;
+  const rawBanner = manga?.bannerImage || manga?.banner || cover;
+  const banner = proxyPosterUrl(rawBanner, { tvMode }) || rawBanner;
   const currentSource = manga?.source || inferredSource;
 
   const effectiveReadingMode = useMemo(

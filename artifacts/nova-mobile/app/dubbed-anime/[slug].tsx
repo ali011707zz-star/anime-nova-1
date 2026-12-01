@@ -29,6 +29,7 @@ import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import type { ThemePalette } from "@/constants/colors";
 import { getBaseUrl } from "@/utils/api";
 import { proxyPosterUrl } from "@/utils/media";
+import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useTvFocusMemory } from "@/utils/tvFocus";
@@ -1162,7 +1163,11 @@ export default function DubbedAnimeDetailScreen() {
                     >
                       <View style={d.relImgWrap}>
                         {rel.coverImage?.large ? (
-                          <Image source={{ uri: rel.coverImage.large }} style={d.relImg} />
+                          <Image
+                            source={{ uri: upgradePosterUrl(rel.coverImage.large, { tvMode }) }}
+                            style={d.relImg}
+                            resizeMethod={getPosterResizeMethod(tvMode)}
+                          />
                         ) : null}
                         <View style={d.relTypeBadge}>
                           <Text style={d.relTypeBadgeText}>{REL_TYPE[rel.relationType] || rel.relationType}</Text>
@@ -1213,7 +1218,11 @@ export default function DubbedAnimeDetailScreen() {
                     >
                       <View style={d.simImgWrap}>
                         {rec.coverImage?.large ? (
-                          <Image source={{ uri: rec.coverImage.large }} style={d.simImg} />
+                          <Image
+                            source={{ uri: upgradePosterUrl(rec.coverImage.large, { tvMode }) }}
+                            style={d.simImg}
+                            resizeMethod={getPosterResizeMethod(tvMode)}
+                          />
                         ) : null}
                         {rec.averageScore ? (
                           <View style={d.simScore}>

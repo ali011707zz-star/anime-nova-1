@@ -17,6 +17,8 @@ import { translateMangaGenre } from "@/utils/mangaLocalization";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { useColors } from "@/hooks/useColors";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { proxyPosterUrl } from "@/utils/media";
+import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
 
 export type CatalogMedia = {
   id: number | string;
@@ -371,7 +373,10 @@ export function MediaCatalogGrid({
     const hasArabicTitle = /[\u0600-\u06FF]/.test(title);
     const hasDualEnglish = Boolean(arTitle && enTitle && arTitle.trim() !== enTitle.trim());
     const year = item.startDate?.year || null;
-    const cover = item.coverImage?.extraLarge || item.coverImage?.large;
+    const rawCover = tvMode
+      ? (item.coverImage?.large || item.coverImage?.extraLarge)
+      : (item.coverImage?.extraLarge || item.coverImage?.large);
+    const cover = proxyPosterUrl(rawCover, { tvMode }) || rawCover;
     const cardSubtitle = hasDualEnglish
       ? enTitle
       : (variant === "manga" ? mangaOriginLabel(item.countryOfOrigin, item.source) : formatLabel(item.format));
@@ -393,7 +398,7 @@ export function MediaCatalogGrid({
       >
         <View style={[styles.poster, { height: posterHeight, backgroundColor: colors.surface, borderColor: colors.border }]}>
           {cover ? (
-            <Image source={{ uri: cover }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            <Image source={{ uri: cover }} style={StyleSheet.absoluteFill} resizeMode="cover" resizeMethod={getPosterResizeMethod(tvMode)} />
           ) : (
             <View style={styles.posterPlaceholder}>
               <Ionicons name={mediaType === "MANGA" ? "book-outline" : "film-outline"} size={28} color={colors.textMuted} />

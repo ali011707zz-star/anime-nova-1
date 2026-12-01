@@ -12,6 +12,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useColors } from "@/hooks/useColors";
 import { FavoriteAnime, historyRoute, resolveFavoriteRouteTarget, useApp } from "@/context/AppContext";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { getGridColumnCount, getRailCardWidth } from "@/components/AnimeCard";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
@@ -43,10 +44,12 @@ function LibraryImage({
   fallbackId?: number;
   style: any;
 }) {
+  const { tv: tvMode } = useTvMetrics();
   const candidates = React.useMemo(() => {
-    const values = [uri, fallbackId ? `https://img.anili.st/media/${fallbackId}` : ""];
+    const upgraded = uri ? upgradePosterUrl(uri, { tvMode }) : "";
+    const values = [upgraded, uri, fallbackId ? `https://img.anili.st/media/${fallbackId}` : ""];
     return [...new Set(values.filter(Boolean))] as string[];
-  }, [uri, fallbackId]);
+  }, [uri, fallbackId, tvMode]);
   const [index, setIndex] = useState(0);
   useEffect(() => setIndex(0), [candidates.join("|")]);
 
@@ -56,6 +59,7 @@ function LibraryImage({
       source={{ uri: candidates[index] }}
       style={style}
       resizeMode="cover"
+      resizeMethod={getPosterResizeMethod(tvMode)}
       onError={() => setIndex(current => Math.min(current + 1, candidates.length - 1))}
     />
   ) : (

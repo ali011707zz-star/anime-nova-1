@@ -17,6 +17,7 @@ import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
@@ -162,7 +163,7 @@ export function CreatorWorksModal({ visible, onClose, mode, creatorName, studioI
                 >
                   <View style={st.posterWrap}>
                     {w.cover ? (
-                      <Image source={{ uri: w.cover }} style={st.poster} />
+                      <Image source={{ uri: upgradePosterUrl(w.cover, { tvMode }) }} style={st.poster} resizeMethod={getPosterResizeMethod(tvMode)} />
                     ) : (
                       <View style={[st.poster, { backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" }]}>
                         <Ionicons name="image-outline" size={22} color={colors.textMuted} />

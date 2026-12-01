@@ -12,6 +12,7 @@ import { useColors } from "@/hooks/useColors";
 import { anilistQuery, SCHEDULE_QUERY } from "@/utils/anilist";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 
 const DAYS_AR = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 
@@ -23,7 +24,7 @@ type AiringSchedule = {
     id: number;
     title: { romaji: string; english: string | null };
     title_ar?: string | null;
-    coverImage: { large: string };
+    coverImage: { large: string; extraLarge?: string };
     averageScore: number | null;
   };
 };
@@ -237,9 +238,14 @@ export default function ScheduleScreen() {
 
                 {/* Right Cover Image */}
                 <Image
-                  source={{ uri: item.media.coverImage.large }}
+                  source={{
+                    uri: tvMode
+                      ? item.media.coverImage.large
+                      : upgradePosterUrl(item.media.coverImage.extraLarge || item.media.coverImage.large, { tvMode: false }),
+                  }}
                   style={styles.scheduleImg}
                   resizeMode="cover"
+                  resizeMethod={getPosterResizeMethod(tvMode)}
                 />
               </Pressable>
             );

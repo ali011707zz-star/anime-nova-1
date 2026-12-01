@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { useColors } from "@/hooks/useColors";
 import { isLegacyCartoonEntry } from "@/hooks/useDubbedCatalogFeed";
 
@@ -40,8 +41,9 @@ function getImg(s: Series): string | null {
 
 function SeriesCard({ s, onPress }: { s: Series; onPress: () => void }) {
   const colors = useColors();
-  const imgUri = getImg(s);
   const { tv: tvMode } = useTvMetrics();
+  const rawImgUri = getImg(s);
+  const imgUri = rawImgUri ? upgradePosterUrl(rawImgUri, { tvMode }) : null;
   return (
     <Pressable
       onPress={onPress}
@@ -50,7 +52,7 @@ function SeriesCard({ s, onPress }: { s: Series; onPress: () => void }) {
     >
       <View style={[styles.cardPoster, { backgroundColor: colors.surface }]}>
         {imgUri ? (
-          <Image source={{ uri: imgUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          <Image source={{ uri: imgUri }} style={StyleSheet.absoluteFill} resizeMode="cover" resizeMethod={getPosterResizeMethod(tvMode)} />
         ) : (
           <View style={[styles.cardPlaceholder, { backgroundColor: colors.surfaceElevated }]}>
             <Text style={{ fontSize: 24 }}>📺</Text>

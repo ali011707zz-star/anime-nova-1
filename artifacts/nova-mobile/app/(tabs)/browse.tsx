@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
 import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { getGridColumnCount } from "@/components/AnimeCard";
 import { AnimeFilterSheet, type AnimeFilterOption } from "@/components/AnimeFilterSheet";
@@ -205,7 +206,9 @@ const AnimeCard = React.memo(function AnimeCard({
 }) {
   const fmt = anime.format ? FORMAT_AR[anime.format] : null;
   const isFilm = anime.format === "MOVIE";
-  const posterUri = anime.coverImage?.large || anime.coverImage?.extraLarge || "";
+  const posterUri = tvMode
+    ? (anime.coverImage?.large || anime.coverImage?.extraLarge || "")
+    : upgradePosterUrl(anime.coverImage?.extraLarge || anime.coverImage?.large || "", { tvMode: false });
   return (
     <Pressable
       onPress={() => onPressAnime(anime)}
@@ -225,7 +228,7 @@ const AnimeCard = React.memo(function AnimeCard({
           <Image
             source={{ uri: posterUri }}
             style={g.cardImg}
-            resizeMethod="resize"
+            resizeMethod={getPosterResizeMethod(tvMode)}
             fadeDuration={tvMode ? 0 : 100}
           />
         ) : (
@@ -285,7 +288,7 @@ const AnimeCard = React.memo(function AnimeCard({
 /* ── Genre query to get a cover image ── */
 const GENRE_COVER_QUERY = (genre: string) => `
 query { Page(page:1,perPage:1) {
-  media(type:ANIME,genre:"${genre}",sort:[POPULARITY_DESC]){id coverImage{large}}
+  media(type:ANIME,genre:"${genre}",sort:[POPULARITY_DESC]){id coverImage{large extraLarge}}
 }}`;
 
 const BROWSE_QUERY = (sort: string, format: string, season: string, year: string, genre: string, status: string, country: "JP" | "CN" = "JP") => `
@@ -301,7 +304,7 @@ const SEARCH_QUERY = (sort: string, format: string, season: string, year: string
 query ($search: String!) {
   Page(page: 1, perPage: 30) {
     media(search: $search, type: ANIME, countryOfOrigin:"${country}", isAdult: false, genre_not_in:["Hentai","Ecchi"], sort:[SEARCH_MATCH,${sort || "POPULARITY_DESC"}]${format ? `,format:${format}` : ""}${season ? `,season:${season}` : ""}${year ? `,seasonYear:${year}` : ""}${genre ? `,genre:"${genre}"` : ""}${status ? `,status:${status}` : `,status_not_in:[NOT_YET_RELEASED,CANCELLED]`}) {
-      id countryOfOrigin title { romaji english native } coverImage { large } averageScore episodes format status startDate { year } genres
+      id countryOfOrigin title { romaji english native } coverImage { large extraLarge } averageScore episodes format status startDate { year } genres
     }
   }
 }`;

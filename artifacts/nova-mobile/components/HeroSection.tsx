@@ -12,6 +12,7 @@ import { TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { formatMediaTitleHierarchy } from "@/utils/donghuaLogic.mjs";
 import { buildAnimeDetailRoute } from "@/utils/animeDetailFetchLogic.mjs";
+import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 
 type Props = {
   items: AnilistMedia[];
@@ -106,11 +107,11 @@ export const HeroSection = React.memo(function HeroSection({
           source={{
             uri: tvMode
               ? (anime.bannerImage || anime.coverImage.large || anime.coverImage.extraLarge)
-              : (anime.bannerImage || anime.coverImage.extraLarge || anime.coverImage.large),
+              : upgradePosterUrl(anime.bannerImage || anime.coverImage.extraLarge || anime.coverImage.large, { tvMode: false }),
           }}
           style={StyleSheet.absoluteFill}
           resizeMode="cover"
-          resizeMethod="resize"
+          resizeMethod={getPosterResizeMethod(tvMode)}
           fadeDuration={tvMode ? 0 : 250}
         />
         {/* Backdrop tap area sits BEHIND the CTA buttons (no nested Pressable conflict on Android) */}

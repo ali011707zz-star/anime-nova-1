@@ -1,4 +1,5 @@
 import { getBaseUrl } from "./baseUrl";
+import { upgradePosterUrl, resolveTmdbPosterSize } from "./posterQualityLogic.mjs";
 
 export type MediaWithImages = {
   poster?: unknown;
@@ -9,19 +10,22 @@ export type MediaWithImages = {
   images?: { jpg?: { large_image_url?: unknown; image_url?: unknown } };
 };
 
-export function proxyPosterUrl(raw: unknown): string {
+export function proxyPosterUrl(raw: unknown, opts?: { tvMode?: boolean }): string {
   if (typeof raw !== "string") return "";
   const trimmed = raw.trim();
   if (!trimmed) return "";
+  const tvMode = Boolean(opts?.tvMode);
   const base = getBaseUrl().replace(/\/+$/, "");
-  if (trimmed.startsWith("/api/")) return `${base}${trimmed}`;
+  if (trimmed.startsWith("/api/")) {
+    return upgradePosterUrl(`${base}${trimmed}`, { tvMode });
+  }
   if (!/^https?:\/\//i.test(trimmed)) return "";
 
   const tmdbMatch = trimmed.match(
     /^https?:\/\/image\.tmdb\.org\/t\/p\/(w\d+|original)\/([A-Za-z0-9_-]+\.(?:jpe?g|png|webp))(?:\?[^#]*)?(?:#.*)?$/i,
   );
   if (tmdbMatch) {
-    const size = tmdbMatch[1] === "w500" || tmdbMatch[1] === "w300" ? "w342" : tmdbMatch[1];
+    const size = resolveTmdbPosterSize(tmdbMatch[1], tvMode);
     return `${base}/api/source-catalog/tmdb-poster/${size}/${tmdbMatch[2]}`;
   }
   if (/^https?:\/\/watch-\d+\.stardima\.com\.im\/storage\//i.test(trimmed)) {
@@ -33,14 +37,10 @@ export function proxyPosterUrl(raw: unknown): string {
   if (/^https?:\/\/(?:[a-z0-9-]+\.)*animezid\.org\//i.test(trimmed)) {
     return `${base}/api/dubbed/animezid/poster?url=${encodeURIComponent(trimmed)}`;
   }
-  return trimmed;
+  return upgradePosterUrl(trimmed, { tvMode });
 }
 
-function asUrl(value: unknown): string {
-  return proxyPosterUrl(value);
-}
-
-/** Keep poster selection consistent across AniList and source catalogs. */
+/** High-resolution poster selection for phones/tablets across Anime, Manga, Manhwa, and Dubbed catalogs. */
 export function getPosterUri(item: MediaWithImages | null | undefined, fallback?: string): string {
   const candidates = [
     item?.poster,
@@ -53,10 +53,10 @@ export function getPosterUri(item: MediaWithImages | null | undefined, fallback?
     item?.images?.jpg?.image_url,
     fallback,
   ];
-  return candidates.map(asUrl).find(Boolean) || "";
+  return candidates.map((v) => proxyPosterUrl(v, { tvMode: false })).find(Boolean) || "";
 }
 
-/** Prefer the smaller AniList image on ten-foot screens. */
+/** Balanced poster selection on Android TV to keep RAM low and scrolling smooth. */
 export function getTvPosterUri(item: MediaWithImages | null | undefined, fallback?: string): string {
   const candidates = [
     item?.poster,
@@ -69,5 +69,5 @@ export function getTvPosterUri(item: MediaWithImages | null | undefined, fallbac
     item?.coverImage?.extraLarge,
     fallback,
   ];
-  return candidates.map(asUrl).find(Boolean) || "";
+  return candidates.map((v) => proxyPosterUrl(v, { tvMode: true })).find(Boolean) || "";
 }

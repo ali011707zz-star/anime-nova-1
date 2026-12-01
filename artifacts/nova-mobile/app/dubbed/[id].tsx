@@ -17,6 +17,7 @@ import {
   TvFocusGuideView,
   TvPressable,
   useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
+import { getPosterResizeMethod, resolveTmdbPosterSize, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { useColors } from "@/hooks/useColors";
 import { EpisodeDivider } from "@/components/EpisodeDivider";
 import { getWatchContentId, useApp } from "@/context/AppContext";
@@ -33,16 +34,17 @@ function apiBase(): string {
   return getBaseUrl().replace(/\/$/, "");
 }
 
-function thumbSrc(t?: string): string | null {
+function thumbSrc(t?: string, tvMode = false): string | null {
   if (!t) return null;
   const base = apiBase();
-  if (t.startsWith("/api/")) return `${base}${t}`;
+  if (t.startsWith("/api/")) return upgradePosterUrl(`${base}${t}`, { tvMode });
   if (/^https?:\/\//i.test(t)) {
     const tmdbMatch = t.match(
-      /^https?:\/\/image\.tmdb\.org\/t\/p\/(?:w\d+|original)\/([A-Za-z0-9_-]+\.(?:jpe?g|png|webp))(?:\?[^#]*)?(?:#.*)?$/i,
+      /^https?:\/\/image\.tmdb\.org\/t\/p\/(w\d+|original)\/([A-Za-z0-9_-]+\.(?:jpe?g|png|webp))(?:\?[^#]*)?(?:#.*)?$/i,
     );
     if (tmdbMatch) {
-      return `${base}/api/source-catalog/tmdb-poster/w342/${tmdbMatch[1]}`;
+      const size = resolveTmdbPosterSize(tmdbMatch[1], tvMode);
+      return `${base}/api/source-catalog/tmdb-poster/${size}/${tmdbMatch[2]}`;
     }
     if (/^https?:\/\/watch-\d+\.stardima\.com\.im\/storage\//i.test(t)) {
       return `${base}/api/dubbed/sd2/poster?url=${encodeURIComponent(t)}`;
@@ -92,7 +94,7 @@ function EpisodeArtwork({
       source={{ uri }}
       style={StyleSheet.absoluteFill}
       resizeMode="cover"
-      resizeMethod="resize"
+      resizeMethod={getPosterResizeMethod(isTvDevice())}
       fadeDuration={0}
       onError={() => setFailedUris(current => current.includes(uri) ? current : [...current, uri])}
     />
@@ -367,7 +369,7 @@ export default function DubbedDetailScreen() {
   };
 
   const renderEp = ({ item: ep, index }: { item: Episode; index: number }) => {
-    const thumb = thumbSrc(ep.thumbnail);
+    const thumb = thumbSrc(ep.thumbnail, tvMode);
     const isWatched = watchedSet.has(ep.number);
     return (
       <Pressable
@@ -547,7 +549,7 @@ export default function DubbedDetailScreen() {
                     source={{ uri: posterSrc }}
                     style={StyleSheet.absoluteFill}
                     resizeMode="cover"
-                    resizeMethod="resize"
+                    resizeMethod={getPosterResizeMethod(tvMode)}
                     fadeDuration={0}
                   />
                 ) : (

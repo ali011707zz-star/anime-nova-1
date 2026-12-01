@@ -11,6 +11,7 @@ import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl } from "@/utils/api";
 import { isTvDevice, useTvMetrics, TvPressable as Pressable } from "@/utils/tv";
+import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
 import { useColors } from "@/hooks/useColors";
 import type { ThemePalette } from "@/constants/colors";
 
@@ -20,7 +21,8 @@ function useAnimationTheme() {
   return { colors, s };
 }
 
-const IMG = "https://image.tmdb.org/t/p/w342";
+const IMG_PHONE = "https://image.tmdb.org/t/p/w500";
+const IMG_TV = "https://image.tmdb.org/t/p/w342";
 
 type MediaType = "movie" | "tv";
 interface Genre { id: number; ar: string }
@@ -196,7 +198,7 @@ export default function AnimationsScreen() {
     >
       <View style={[s.cardImgWrap, tvMode && s.tvCardImgWrap]}>
         {item.poster_path ? (
-          <Image source={{ uri: `${IMG}${item.poster_path}` }} style={s.cardImg} />
+          <Image source={{ uri: `${tvMode ? IMG_TV : IMG_PHONE}${item.poster_path}` }} style={s.cardImg} resizeMethod={getPosterResizeMethod(tvMode)} />
         ) : (
           <View style={[s.cardImg, s.noImg]}>
             <Ionicons name="film" size={28} color={colors.textMuted} />
@@ -298,7 +300,7 @@ export default function AnimationsScreen() {
                       setSearchOpen(false); setSearchQ("");
                     }}>
                     {item.poster_path ? (
-                      <Image source={{ uri: `${IMG}${item.poster_path}` }} style={s.searchItemImg} />
+                      <Image source={{ uri: `${tvMode ? IMG_TV : IMG_PHONE}${item.poster_path}` }} style={s.searchItemImg} resizeMethod={getPosterResizeMethod(tvMode)} />
                     ) : (
                       <View style={[s.searchItemImg, s.noImg]}>
                         <Ionicons name="film" size={14} color={colors.textMuted} />

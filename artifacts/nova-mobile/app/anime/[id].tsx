@@ -31,6 +31,7 @@ import { useColors } from "@/hooks/useColors";
 import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import { formatMediaTitleHierarchy } from "@/utils/donghuaLogic.mjs";
 import { normalizeDetailParams, buildDetailFetchPlan, executeDetailFetchPlan } from "@/utils/animeDetailFetchLogic.mjs";
+import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { prewarmAnimeRiftCatalogOnPhone } from "@/utils/animeRiftClient";
 import type { ThemePalette } from "@/constants/colors";
 
@@ -59,9 +60,9 @@ query ($id: Int) {
     characters(sort:[ROLE,RELEVANCE], page:1, perPage:16) {
       edges { role node { id name { full } image { large } favourites } }
     }
-    relations { edges { relationType node { id title { romaji english } coverImage { large } averageScore format } } }
+    relations { edges { relationType node { id title { romaji english } coverImage { large extraLarge } averageScore format } } }
     recommendations(sort:RATING_DESC, page:1, perPage:12) {
-      nodes { mediaRecommendation { id title { romaji english } coverImage { large } averageScore genres } }
+      nodes { mediaRecommendation { id title { romaji english } coverImage { large extraLarge } averageScore genres } }
     }
     rankings { rank type context allTime year season }
   }
@@ -1288,8 +1289,16 @@ export default function AnimeDetailScreen() {
                      <Pressable key={n.id} onPress={() => router.push(`/anime/${n.id}`)} focusable={tvMode} nativeFocusOnly
                        style={({ focused }) => [d.relCard, tvMode && tvFocusStyle(focused)]}>
                       <View style={d.relImgWrap}>
-                        {n.coverImage?.large ? (
-                          <Image source={{ uri: n.coverImage.large }} style={d.relImg} />
+                        {(n.coverImage?.extraLarge || n.coverImage?.large) ? (
+                          <Image
+                            source={{
+                              uri: tvMode
+                                ? (n.coverImage.large || n.coverImage.extraLarge)
+                                : upgradePosterUrl(n.coverImage.extraLarge || n.coverImage.large, { tvMode: false }),
+                            }}
+                            style={d.relImg}
+                            resizeMethod={getPosterResizeMethod(tvMode)}
+                          />
                         ) : null}
                         <View style={d.relTypeBadge}>
                           <Text style={d.relTypeBadgeText}>{REL_TYPE[e.relationType] || e.relationType}</Text>
@@ -1336,8 +1345,16 @@ export default function AnimeDetailScreen() {
                      <Pressable key={rec.id} onPress={() => router.push(`/anime/${rec.id}`)} focusable={tvMode} nativeFocusOnly
                        style={({ focused }) => [d.simCard, tvMode && { width: Math.floor((width - 88 - 48) / 5), borderRadius: 12, padding: 2 }, tvMode && tvFocusStyle(focused)]}>
                       <View style={d.simImgWrap}>
-                        {rec.coverImage?.large ? (
-                          <Image source={{ uri: rec.coverImage.large }} style={d.simImg} />
+                        {(rec.coverImage?.extraLarge || rec.coverImage?.large) ? (
+                          <Image
+                            source={{
+                              uri: tvMode
+                                ? (rec.coverImage.large || rec.coverImage.extraLarge)
+                                : upgradePosterUrl(rec.coverImage.extraLarge || rec.coverImage.large, { tvMode: false }),
+                            }}
+                            style={d.simImg}
+                            resizeMethod={getPosterResizeMethod(tvMode)}
+                          />
                         ) : null}
                         {rec.averageScore ? (
                           <View style={d.simScore}>

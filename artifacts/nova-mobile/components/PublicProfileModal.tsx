@@ -17,6 +17,7 @@ import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
@@ -283,7 +284,7 @@ export function PublicProfileModal({
                           <Pressable key={`t5w:${w.id}`} onPress={() => openWork(w)} focusable={tvMode} style={({ focused }) => [st.shelfWork, tvMode && { borderRadius: 12, padding: 2 }, tvMode && tvFocusStyle(focused)]}>
                             <View style={st.shelfPosterWrap}>
                               {w.cover ? (
-                                <Image source={{ uri: w.cover }} style={st.shelfPoster} />
+                                <Image source={{ uri: upgradePosterUrl(w.cover, { tvMode }) }} style={st.shelfPoster} resizeMethod={getPosterResizeMethod(tvMode)} />
                               ) : (
                                 <View style={[st.shelfPoster, { backgroundColor: colors.surfaceElevated }]} />
                               )}
@@ -407,7 +408,7 @@ export function PublicProfileModal({
                         >
                           <View style={st.gridPosterWrap}>
                             {item.cover ? (
-                              <Image source={{ uri: item.cover }} style={st.gridPoster} />
+                              <Image source={{ uri: upgradePosterUrl(item.cover, { tvMode }) }} style={st.gridPoster} resizeMethod={getPosterResizeMethod(tvMode)} />
                             ) : (
                               <View style={[st.gridPoster, { backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" }]}>
                                 <Ionicons name="film-outline" size={20} color={colors.textMuted} />

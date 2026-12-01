@@ -13,6 +13,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
 import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
+import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
 const Pressable = TvPressable;
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { useColors } from "@/hooks/useColors";
@@ -317,7 +318,7 @@ const EpisodeRow = React.memo(function EpisodeRow({
         {/* Thumbnail on physical right */}
         <View style={[ep_s.thumbWrap, tvMode && ep_s.tvThumbWrap]}>
           {thumb ? (
-            <Image source={{ uri: thumb }} style={ep_s.thumb} resizeMode="cover" resizeMethod="resize" fadeDuration={tvMode ? 0 : 100} />
+            <Image source={{ uri: thumb }} style={ep_s.thumb} resizeMode="cover" resizeMethod={getPosterResizeMethod(tvMode)} fadeDuration={tvMode ? 0 : 100} />
           ) : (
             <View style={[ep_s.thumb, ep_s.thumbFallback]} />
           )}
