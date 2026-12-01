@@ -15,7 +15,7 @@ import {
 } from "./animeRiftLatestLogic.mjs";
 
 const RIFT_CACHE_DIR = "/opt/nova-cache";
-const RIFT_DEVICE_CACHE_PATH = `${RIFT_CACHE_DIR}/animerift-device-v2.json`;
+const RIFT_DEVICE_CACHE_PATH = `${RIFT_CACHE_DIR}/animerift-device-v3.json`;
 const RIFT_LATEST_CACHE_PATH = `${RIFT_CACHE_DIR}/animerift-latest.json`;
 const RIFT_LATEST_TTL_MS = 2 * 60_000;
 const RIFT_DISK_MAX_AGE_MS = 24 * 60 * 60_000;
@@ -148,7 +148,7 @@ function buildRiftHeaders(state: RiftServerDeviceState): Record<string, string> 
     "x-device-language": "ar",
     "x-installation-source": "IS_INSTALLED_FROM_APP_STORE",
     "x-device-release-version": ANIME_RIFT_APP_VERSION,
-    "x-device-os-id": "18.1",
+    "x-device-os-id": "17.5",
     "x-device-timezone": formatRiftDeviceTimezone(),
     "x-firebase-app-check": "null",
     "x-firebase-id": state.firebaseId,
@@ -217,7 +217,7 @@ async function registerRiftDeviceIfNeeded(state: RiftServerDeviceState, force = 
           device_info: JSON.stringify({
             model: "iPhone 15",
             brand: "Apple",
-            version: "18.1",
+            version: "17.5",
           }),
         }),
       );

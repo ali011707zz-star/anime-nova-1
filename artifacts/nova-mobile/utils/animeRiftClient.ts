@@ -53,11 +53,11 @@ const GATEWAYS = [
 ] as const;
 
 const CLIENT_UA = "Dart/3.10 (dart:io)";
-const APP_VERSION = "3.16.1";
+const APP_VERSION = "3.13.13";
 const DEVICE_OS = "ios";
-const DEVICE_OS_ID = "18.1";
+const DEVICE_OS_ID = "17.5";
 const INSTALLATION_SOURCE = "IS_INSTALLED_FROM_APP_STORE";
-const DEVICE_STORAGE_KEY = "@nova_animerift_device_v2";
+const DEVICE_STORAGE_KEY = "@nova_animerift_device_v3";
 const ANIME_MAP_STORAGE_KEY = "@nova_animerift_anime_map_v2";
 
 const MIN_REQUEST_GAP_MS = 180;

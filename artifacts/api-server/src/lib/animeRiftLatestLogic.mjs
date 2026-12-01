@@ -4,7 +4,7 @@ export const ANIME_RIFT_GATEWAYS = [
 ];
 
 export const ANIME_RIFT_CLIENT_UA = "Dart/3.10 (dart:io)";
-export const ANIME_RIFT_APP_VERSION = "3.16.1";
+export const ANIME_RIFT_APP_VERSION = "3.13.13";
 
 export function formatRiftDeviceTimezone(date = new Date()) {
   return `${date.toISOString().replace("Z", "")}000`;

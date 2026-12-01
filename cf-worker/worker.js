@@ -240,7 +240,7 @@ export default {
         "User-Agent": "Dart/3.10 (dart:io)",
         "x-platform": "mobile",
         "x-os": "ios",
-        "x-device-release-version": "3.16.1",
+        "x-device-release-version": "3.13.13",
         "x-device-language": "ar",
         "x-device-timezone": "Africa/Cairo",
         "x-installation-source": "IS_INSTALLED_FROM_APP_STORE",
