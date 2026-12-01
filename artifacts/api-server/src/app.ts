@@ -53,7 +53,10 @@ import {
   getClientIp,
   isTrustedInternalRequest,
   MOBILE_CLIENT_ID,
+  NOVA_FILM_CLIENT_ID,
   DEFAULT_MIN_MOBILE_VERSION,
+  DEFAULT_MIN_NOVA_FILM_VERSION,
+  LATEST_NOVA_FILM_VERSION,
   isOutdatedMobileUserAgent,
   getDeviceUserTokenInfo,
   validateDownloadToken,
@@ -273,14 +276,24 @@ export async function createApp(): Promise<Express> {
       if (isMediaProxyRequest) {
         console.warn(`[mobile-gate] rejected media path=${req.path} code=${identity.code}`);
       }
+      const rawUa = req.headers["user-agent"];
+      const uaStr = Array.isArray(rawUa) ? rawUa[0] : rawUa;
+      const isFilmClient =
+        clientHeader === NOVA_FILM_CLIENT_ID ||
+        (Array.isArray(clientHeader) && clientHeader.includes(NOVA_FILM_CLIENT_ID)) ||
+        /\bNovaFilm\//i.test(String(uaStr || ""));
+      const filmMin = process.env.NOVA_FILM_MIN_VERSION?.trim() || DEFAULT_MIN_NOVA_FILM_VERSION;
+      const filmLatest = process.env.NOVA_FILM_LATEST_VERSION?.trim() || LATEST_NOVA_FILM_VERSION;
       res.status(403).json({
-        error:
-          identity.code === "APK_TAMPERED"
+        error: isFilmClient
+          ? `هذه النسخة من NOVA FILM قديمة أو غير صالحة. يرجى التحديث إلى الإصدار v${filmLatest}.`
+          : identity.code === "APK_TAMPERED"
             ? "تم اكتشاف تعديل غير مصرح به على التطبيق. حمّل النسخة الرسمية من animenovaa.duckdns.org/app"
             : "هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً. حمّل النسخة الرسمية من animenovaa.duckdns.org/app",
         code: identity.code,
         officialDownloadRequired: true,
-        minVersion: DEFAULT_MIN_MOBILE_VERSION,
+        minVersion: isFilmClient ? filmMin : DEFAULT_MIN_MOBILE_VERSION,
+        ...(isFilmClient ? { latestVersion: filmLatest } : {}),
         apkUrl: "https://animenovaa.duckdns.org/nova.apk?v=1.0.10",
         officialUrl: "https://animenovaa.duckdns.org/app",
       });

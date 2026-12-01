@@ -17,6 +17,10 @@ export const MIN_CERT_ENFORCED_VERSION = "1.0.12";
 export const OFFICIAL_ANDROID_CERT_SHA256 =
   "16bc22491be7c87c964fdab6403331c5743a108b7113ac7da77301f5e602b39d";
 export const DEFAULT_MIN_NOVA2_VERSION = "0.1.0";
+export const NOVA_FILM_CLIENT_ID = "nova-film-mobile-v1";
+export const NOVA_FILM_PACKAGE_NAME = "com.nova.film";
+export const DEFAULT_MIN_NOVA_FILM_VERSION = "1.1.0";
+export const LATEST_NOVA_FILM_VERSION = "1.1.0";
 
 function isPrivateIpv4(host: string): boolean {
   const octets = host.split(".").map(Number);
@@ -215,11 +219,27 @@ function getAllowedCertFingerprints(): Set<string> {
 }
 
 /** Detect outdated mobile User-Agent headers even when X-Nova-Client is omitted (e.g. Image/Player fetches). */
+function getBlockedFilmVersions(): Set<string> {
+  return new Set(
+    String(process.env.NOVA_FILM_BLOCKED_VERSIONS || "")
+      .split(",")
+      .map((v) => v.trim().replace(/^v/i, ""))
+      .filter(Boolean),
+  );
+}
+
 export function isOutdatedMobileUserAgent(
   userAgent: string | string[] | undefined,
   minimum = process.env.NOVA_MIN_MOBILE_VERSION?.trim() || DEFAULT_MIN_MOBILE_VERSION,
 ): boolean {
   const ua = Array.isArray(userAgent) ? userAgent[0] ?? "" : userAgent ?? "";
+  const filmMatch = String(ua).match(/NovaFilm\/([0-9]+(?:\.[0-9]+)*)/i);
+  if (filmMatch) {
+    const filmVer = filmMatch[1].trim().replace(/^v/i, "");
+    const filmMin = process.env.NOVA_FILM_MIN_VERSION?.trim() || DEFAULT_MIN_NOVA_FILM_VERSION;
+    if (getBlockedFilmVersions().has(filmVer)) return true;
+    return !versionAtLeast(filmVer, filmMin);
+  }
   const match = String(ua).match(/NovaAnime\/([0-9]+(?:\.[0-9]+)*)/i);
   if (!match) return false;
   return !versionAtLeast(match[1], minimum);
@@ -243,11 +263,45 @@ export function validateMobileAppIdentity(
     clientId === MOBILE_CLIENT_ID && packageName === MOBILE_PACKAGE_NAME;
   const isNova2 =
     clientId === NOVA2_CLIENT_ID && packageName === NOVA2_PACKAGE_NAME;
-  if (!isLegacyMobile && !isNova2) {
-    if (clientId !== MOBILE_CLIENT_ID && clientId !== NOVA2_CLIENT_ID) {
+  const isNovaFilm =
+    clientId === NOVA_FILM_CLIENT_ID && packageName === NOVA_FILM_PACKAGE_NAME;
+  if (!isLegacyMobile && !isNova2 && !isNovaFilm) {
+    if (
+      clientId !== MOBILE_CLIENT_ID &&
+      clientId !== NOVA2_CLIENT_ID &&
+      clientId !== NOVA_FILM_CLIENT_ID
+    ) {
       return { ok: false, code: "INVALID_CLIENT" };
     }
     return { ok: false, code: "INVALID_PACKAGE" };
+  }
+
+  if (isNovaFilm) {
+    const normalizedFilmVer = version.trim().replace(/^v/i, "");
+    const filmMin = process.env.NOVA_FILM_MIN_VERSION?.trim() || DEFAULT_MIN_NOVA_FILM_VERSION;
+    const filmLatest = process.env.NOVA_FILM_LATEST_VERSION?.trim() || LATEST_NOVA_FILM_VERSION;
+    if (
+      !normalizedFilmVer ||
+      getBlockedFilmVersions().has(normalizedFilmVer) ||
+      !versionAtLeast(normalizedFilmVer, filmMin)
+    ) {
+      return { ok: false, code: "APP_UPDATE_REQUIRED" };
+    }
+    // Disable tamper/signature lock for the latest official NOVA FILM release,
+    // while keeping version & optional cert protection enforceable on older releases.
+    if (versionAtLeast(normalizedFilmVer, filmLatest)) {
+      return { ok: true };
+    }
+    if (tamperFlag === "1" || tamperFlag === "true") {
+      return { ok: false, code: "APK_TAMPERED" };
+    }
+    if (process.env.NOVA_FILM_REQUIRE_CERT === "1") {
+      const allowedCerts = getAllowedCertFingerprints();
+      if (!certHeader || !allowedCerts.has(certHeader)) {
+        return { ok: false, code: "APK_TAMPERED" };
+      }
+    }
+    return { ok: true };
   }
 
   // Exempt ONLY the internal test build (v1.0.11) from cert/tamper checks

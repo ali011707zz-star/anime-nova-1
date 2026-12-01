@@ -4,6 +4,10 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
 import { Router, type Request, type Response } from "express";
+import {
+  DEFAULT_MIN_NOVA_FILM_VERSION,
+  LATEST_NOVA_FILM_VERSION,
+} from "../lib/security.js";
 import { issueAnonToken, validateAnonToken, validateDownloadToken } from "../lib/security.js";
 import { getTelegramFilmSources } from "../lib/telegramStorage.js";
 import { pool } from "../lib/db.js";
@@ -1221,11 +1225,17 @@ router.get("/poster", async (req: Request, res: Response) => {
 });
 
 router.get("/config", (_req: Request, res: Response) => {
+  const latestVersion =
+    process.env.NOVA_FILM_LATEST_VERSION?.trim() || LATEST_NOVA_FILM_VERSION;
+  const minVersion =
+    process.env.NOVA_FILM_MIN_VERSION?.trim() || DEFAULT_MIN_NOVA_FILM_VERSION;
   res.json({
     app: "nova-film",
-    version: "1.0.10",
-    latestVersion: "1.0.10",
-    latestVersionCode: 10,
+    version: latestVersion,
+    latestVersion,
+    latestVersionCode: 11,
+    minVersion,
+    versionName: `NOVA FILM v${latestVersion}`,
     forceUpdate: false,
     maintenanceMode: false,
     catalogSource: "moviztime-vault",
