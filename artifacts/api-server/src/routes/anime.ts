@@ -121,7 +121,7 @@ async function pgTranslateSave(key: string, translated: string, from: string, to
 const router = Router();
 // Disabled by the user; keep these out of both availability probes and
 // playback extraction even if stale client/config data still requests them.
-const TEMPORARILY_DISABLED_SOURCE_SITES = new Set<string>(["animekai", "anineko", "consumet_gogo", "animedar", "anslayer", "anifox", "anime4up2", "sanime", "animeify"]);
+const TEMPORARILY_DISABLED_SOURCE_SITES = new Set<string>(["animekai", "anineko", "consumet_gogo", "animedar", "anslayer", "anifox", "anime4up2", "anime4up2_hard", "sanime", "animeify"]);
 
 async function pipeWebMediaBody(
   body: ReadableStream<Uint8Array> | null,
@@ -15181,7 +15181,7 @@ router.get("/anime/sources-stream", scraperQueueMiddleware, async (req, res) => 
       scheduleForceClose(scanDeadlineMs + 8_000);
       // Smart Early Stop: once healthy servers have appeared, don't keep the server & spinner
       // hanging for 40-60s waiting on slow/stalled providers.
-      const HARDSUB_CHECK_SITES = new Set(["animewitcher", "anime4up2_hard"]);
+      const HARDSUB_CHECK_SITES = new Set(["animewitcher"]);
       let earlyStopDone = false;
       let earlyStopResolve: ((v: boolean) => void) | null = null;
       const earlyStopPromise = new Promise<boolean>(resolve => { earlyStopResolve = resolve; });

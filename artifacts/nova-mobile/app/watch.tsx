@@ -284,6 +284,7 @@ const BLOCKED_SOURCE_SITES = new Set([
   "anslayer", "as",
   "anifox", "fx",
   "anime4up2", "ad 2",
+  "anime4up2_hard", "ad 1",
   "sanime", "sa",
   "animeify", "af",
 ]);
@@ -1844,7 +1845,7 @@ export default function WatchScreen() {
       setSlotStatus((curr) => {
         const next: Record<string, "ready"> = { ...cachedStatus };
         for (const [k, v] of Object.entries(curr)) {
-          if ((k.startsWith("donghua_ax:") || k.startsWith("donghua_ak:") || k.startsWith("donghua_ds:") || k.startsWith("animerift_cr2:") || k.startsWith("animerift_bbz:") || k.startsWith("animerift_cr2_dub:") || k.startsWith("anime4up2_hard:")) && v === "ready") {
+          if ((k.startsWith("donghua_ax:") || k.startsWith("donghua_ak:") || k.startsWith("donghua_ds:") || k.startsWith("animerift_cr2:") || k.startsWith("animerift_bbz:") || k.startsWith("animerift_cr2_dub:")) && v === "ready") {
             next[k] = "ready";
           }
         }
@@ -1861,7 +1862,7 @@ export default function WatchScreen() {
         `[playback-trace] id=${playbackTraceId} component=availability stage=hint_cache_hit rows=${hintRows}`,
       );
       if (Platform.OS !== "web" && !isDonghuaOriginRef.current) {
-        const needAd1 = !filteredCachedHints.anime4up2_hard;
+        const needAd1 = !BLOCKED_SOURCE_SITES.has("anime4up2_hard") && !filteredCachedHints.anime4up2_hard;
         const needRift = !filteredCachedHints.animerift_cr2 && !filteredCachedHints.animerift_bbz && !filteredCachedHints.animerift_cr2_dub;
         if (needAd1 || needRift) {
           const hintCtrl = new AbortController();
@@ -2043,7 +2044,7 @@ export default function WatchScreen() {
       }
       setAvailableSlots((curr) => {
         const merged: Record<string, Partial<Record<QualityKey, AvailableSlot>>> = { ...filteredStaged };
-        for (const phoneSite of ["donghua_ax", "donghua_ak", "donghua_ds", "animerift_cr2", "animerift_bbz", "animerift_cr2_dub", "anime4up2_hard"] as const) {
+        for (const phoneSite of ["donghua_ax", "donghua_ak", "donghua_ds", "animerift_cr2", "animerift_bbz", "animerift_cr2_dub"] as const) {
           if (curr[phoneSite] && !merged[phoneSite]) {
             merged[phoneSite] = curr[phoneSite];
           }
@@ -2059,7 +2060,7 @@ export default function WatchScreen() {
           }
         }
         for (const [k, v] of Object.entries(curr)) {
-          if ((k.startsWith("donghua_ax:") || k.startsWith("donghua_ak:") || k.startsWith("donghua_ds:") || k.startsWith("animerift_cr2:") || k.startsWith("animerift_bbz:") || k.startsWith("animerift_cr2_dub:") || k.startsWith("anime4up2_hard:")) && v === "ready") {
+          if ((k.startsWith("donghua_ax:") || k.startsWith("donghua_ak:") || k.startsWith("donghua_ds:") || k.startsWith("animerift_cr2:") || k.startsWith("animerift_bbz:") || k.startsWith("animerift_cr2_dub:")) && v === "ready") {
             nextStatus[k] = "ready";
           }
         }
@@ -2245,7 +2246,7 @@ export default function WatchScreen() {
       controller.abort();
     }, availabilityTimeoutMs);
     if (Platform.OS !== "web" && !isDonghuaOriginRef.current) {
-      void probeAd1AvailabilityOnPhone({
+      if (!BLOCKED_SOURCE_SITES.has("anime4up2_hard")) void probeAd1AvailabilityOnPhone({
         title: titleStr,
         english: englishStr,
         epNum,
