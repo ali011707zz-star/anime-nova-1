@@ -31,6 +31,9 @@ env:
   SENTRY_DISABLE_AUTO_UPLOAD: "true"
   NODE_ENV: production
 
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Build Standalone NOVA FILM APK
@@ -466,6 +469,19 @@ jobs:
           name: NovaFilm-v${{ steps.app_meta.outputs.version }}-b${{ steps.app_meta.outputs.version_code }}-r${{ github.run_number }}
           path: artifacts/nova-film/release-apk/*.apk
           retention-days: 30
+
+      - name: 🚀 Publish Direct APK Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="nova-film-v${{ steps.app_meta.outputs.version }}-b${{ steps.app_meta.outputs.version_code }}-r${{ github.run_number }}"
+          APK="artifacts/nova-film/release-apk/NovaFilm-v${{ steps.app_meta.outputs.version }}-b${{ steps.app_meta.outputs.version_code }}.apk"
+          gh release create "$TAG" "$APK" \
+            --target nova-film \
+            --title "NOVA FILM v${{ steps.app_meta.outputs.version }} (بناء ${{ steps.app_meta.outputs.version_code }})" \
+            --notes "ملف APK مباشر جاهز للتثبيت بدون فك ضغط." \
+            || gh release upload "$TAG" "$APK" --clobber
 
       - name: 📤 Upload build log (on failure)
         if: failure()
