@@ -304,8 +304,7 @@ async function extractRankedServerOnPhone(
       if (!(await probeDirectStream(directUrl, headers, signal))) directUrl = null;
     } else if (server.hostType === "archive") {
       directUrl = server.url;
-      headers = { Referer: "https://archive.org/", "User-Agent": PHONE_UA };
-      if (!(await probeDirectStream(directUrl, headers, signal))) directUrl = null;
+      if (!(await probeDirectStream(directUrl, undefined, signal))) directUrl = null;
     } else if (server.hostType === "mp4upload") {
       const r = await fetchWithTimeout(
         server.url,
@@ -323,36 +322,26 @@ async function extractRankedServerOnPhone(
       }
     } else if (server.hostType === "mediafire") {
       const key = parseMediafireKey(server.url);
-      if (key) {
-        try {
-          const apiRes = await fetchWithTimeout(
-            `https://www.mediafire.com/api/1.5/file/get_links.php?quick_key=${encodeURIComponent(key)}&response_format=json`,
-            { headers: { "User-Agent": PHONE_UA, Accept: "application/json" } },
-            4500,
-            signal,
-          );
-          if (apiRes.ok) {
-            const j = (await apiRes.json().catch(() => null)) as { response?: { links?: Array<{ normal_download?: string; download?: string }> } } | null;
-            const dl = j?.response?.links?.[0]?.normal_download || j?.response?.links?.[0]?.download;
-            if (typeof dl === "string" && dl.startsWith("http") && !dl.includes("mediafire.com/file")) {
-              directUrl = dl;
-            }
-          }
-        } catch {}
-      }
-      if (!directUrl && !signal?.aborted) {
-        const r = await fetchWithTimeout(
-          server.url,
-          { headers: { "User-Agent": PHONE_UA } },
-          5000,
-          signal,
-        );
-        if (r.ok) {
-          directUrl = parseMediafireDirectUrl(await r.text());
-        }
+      const mfPageUrl = key ? `https://www.mediafire.com/file/${key}/` : server.url;
+      const r = await fetchWithTimeout(
+        mfPageUrl,
+        {
+          headers: {
+            "User-Agent": PHONE_UA,
+            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+            Referer: "https://www.mediafire.com/",
+          },
+          redirect: "follow",
+        },
+        5500,
+        signal,
+      );
+      if (r.ok) {
+        directUrl = parseMediafireDirectUrl(await r.text());
       }
       if (directUrl) {
-        headers = { Referer: "https://www.mediafire.com/", "User-Agent": PHONE_UA };
+        headers = { "User-Agent": PHONE_UA };
         if (!(await probeDirectStream(directUrl, headers, signal))) directUrl = null;
       }
     } else if (server.hostType === "uqload") {

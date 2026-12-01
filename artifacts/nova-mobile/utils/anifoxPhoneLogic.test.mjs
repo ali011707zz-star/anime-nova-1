@@ -59,10 +59,11 @@ test("filters unsupported hosts and ranks fastest phone-direct hosts first for r
   const ranked720 = rankAnifoxServersForQuality(servers, "720p");
   assert.deepEqual(
     ranked720.map((s) => s.hostType),
-    ["direct_mp4", "mp4upload", "archive", "uqload"],
+    ["direct_mp4", "archive", "mp4upload", "uqload"],
   );
   assert.equal(classifyAnifoxHost("https://disk.yandex.com/i/abc"), null);
   assert.equal(classifyAnifoxHost("https://www.mp4upload.com/embed-xyz.html"), "mp4upload");
+  assert.equal(classifyAnifoxHost("https://www.mediafire.com/file/abc/ep1.mp4"), "mediafire");
 });
 
 test("direct host HTML parsers extract playable URLs cleanly", () => {

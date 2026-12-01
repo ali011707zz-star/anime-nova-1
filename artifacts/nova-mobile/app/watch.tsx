@@ -38,7 +38,7 @@ import { fetchHumanArabicSubtitleFromOpenSubtitles } from "@/utils/openSubtitles
 import { probeDonghuaAvailabilityOnPhone, resolveDonghuaSiteOnPhone, type DonghuaPhoneResolvedSource, type DonghuaSiteKey } from "@/utils/donghuaClient";
 import { probeAnimeRiftAvailabilityOnPhone, resolveAnimeRiftOnPhone, isAnimeRiftSite, type AnimeRiftSiteKey } from "@/utils/animeRiftClient";
 import { probeAnifoxAvailabilityOnPhone, resolveAnifoxOnPhone, type AnifoxPhoneResolvedSource } from "@/utils/anifoxPhoneClient";
-import { isPhoneDirectSite, pickNextCrossSiteFallback, resolveSiteTimeoutMs } from "@/utils/playbackPipelineLogic.mjs";
+import { isPhoneDirectSite, resolveSiteTimeoutMs } from "@/utils/playbackPipelineLogic.mjs";
 import { isAllowedSlotForDonghua } from "@/utils/donghuaLogic.mjs";
 import { anilistQuery, EPISODE_COUNT_QUERY } from "@/utils/anilist";
 import { secureFetch, secureStreamFetch, warmAuthToken, getAuthToken, getDownloadToken } from "@/utils/secureApi";
@@ -1038,29 +1038,29 @@ function ServerScanGif() {
   return <ServerScanVideoPlayer onFallback={handleFallback} />;
 }
 
-/* مهلة واقعية لكل مصدر — تُحترم فعلياً عبر resolveSiteTimeoutMs بدلاً من 60 ثانية قسرية */
-const SITE_TIMEOUT_MS = 30_000;
-const AVAILABILITY_TIMEOUT_MS = 32_000;
-const AVAILABILITY_FIRST_CHUNK_TIMEOUT_MS = 14_000;
-const AVAILABILITY_IDLE_CHUNK_TIMEOUT_MS = 15_000;
+/* مهلة مناسبة لكل مصدر تحترم سرعة الاستجابة ولا تقطع المصادر البطيئة قبل وقتها */
+const SITE_TIMEOUT_MS = 35_000;
+const AVAILABILITY_TIMEOUT_MS = 45_000;
+const AVAILABILITY_FIRST_CHUNK_TIMEOUT_MS = 18_000;
+const AVAILABILITY_IDLE_CHUNK_TIMEOUT_MS = 20_000;
 const SITE_TIMEOUT_MAP: Record<string, number> = {
-  nova_tg:           12_000,
-  nova_tg_dub:       12_000,
-  nova_vip:          12_000,
-  anifox:            14_000,
-  kawaii:            15_000,
-  animerift_cr2:     16_000,
-  animerift_bbz:     16_000,
-  animerift_cr2_dub: 16_000,
-  anime4up2_hard:    18_000,
-  donghua_ax:        18_000,
-  donghua_ak:        18_000,
-  donghua_ds:        18_000,
-  megaplay:          24_000,
-  megaplay_dub:      24_000,
-  reflix:            24_000,
-  reflix_dub:        24_000,
-  animewitcher:      28_000,
+  nova_tg:           25_000,
+  nova_tg_dub:       25_000,
+  nova_vip:          25_000,
+  anifox:            22_000,
+  kawaii:            22_000,
+  animerift_cr2:     28_000,
+  animerift_bbz:     28_000,
+  animerift_cr2_dub: 28_000,
+  anime4up2_hard:    22_000,
+  donghua_ax:        22_000,
+  donghua_ak:        22_000,
+  donghua_ds:        22_000,
+  reflix:            28_000,
+  reflix_dub:        28_000,
+  megaplay:          35_000,
+  megaplay_dub:      35_000,
+  animewitcher:      40_000,
 };
 /* ── Spinning loader ── */
 function SpinRing({ size = 36 }: { size?: number }) {
@@ -1351,14 +1351,10 @@ export default function WatchScreen() {
   useEffect(() => {
     setAudioModeTab("sub");
     attemptedAnifoxUrlsRef.current.clear();
-    crossSiteFallbackRef.current = { rootKey: "", triedSites: [] };
   }, [anime, epNum]);
   const [availabilityDone, setAvailabilityDone] = useState(false);
-  const [phoneProbesPending, setPhoneProbesPending] = useState(0);
   const [availabilityError, setAvailabilityError] = useState(false);
   const [availabilityAttempt, setAvailabilityAttempt] = useState(0);
-  const availableSlotsRef = useRef<Record<string, Partial<Record<QualityKey, AvailableSlot>>>>({});
-  availableSlotsRef.current = availableSlots;
 
   useEffect(() => {
     if (!isDonghuaOrigin) return;
@@ -1488,8 +1484,7 @@ export default function WatchScreen() {
   const progressivePlaybackRef = useRef<ProgressivePlayback | null>(null);
   const awFailedKeysRef = useRef<Set<string>>(new Set());
   const attemptedAnifoxUrlsRef = useRef<Set<string>>(new Set());
-  const crossSiteFallbackRef = useRef<{ rootKey: string; triedSites: string[] }>({ rootKey: "", triedSites: [] });
-  const handlePickSiteRef = useRef<(site: string, quality?: QualityKey, excludeKeys?: string[], skipQualityParam?: boolean, isCrossSiteAuto?: boolean) => Promise<void>>(async () => {});
+  const handlePickSiteRef = useRef<(site: string, quality?: QualityKey, excludeKeys?: string[], skipQualityParam?: boolean) => Promise<void>>(async () => {});
 
   /* ── تعقّب الـ mount ── */
   useEffect(() => {
@@ -1856,13 +1851,6 @@ export default function WatchScreen() {
           const hintCtrl = new AbortController();
           let hintCancelled = false;
           const mergedHints: AvailabilityHintRows = { ...cachedHints };
-          const hintPendingCount = (needAd1 ? 1 : 0) + (needRift ? 1 : 0) + (needAnifox ? 1 : 0);
-          setPhoneProbesPending(hintPendingCount);
-          const finishHintProbe = () => {
-            if (!hintCancelled && isMountedRef.current) {
-              setPhoneProbesPending((n) => Math.max(0, n - 1));
-            }
-          };
           if (needAd1) {
             void probeAd1AvailabilityOnPhone({
               title: titleStr,
@@ -1885,7 +1873,7 @@ export default function WatchScreen() {
                 [pickerSlotKey("anime4up2_hard", "480p")]: curr[pickerSlotKey("anime4up2_hard", "480p")] || "ready",
               }));
               storeAvailabilityHintRows(availabilityHintKey, mergedHints);
-            }).catch(() => {}).finally(finishHintProbe);
+            }).catch(() => {});
           }
           if (needRift) {
             void probeAnimeRiftAvailabilityOnPhone({
@@ -1921,7 +1909,7 @@ export default function WatchScreen() {
               setAvailableSlots((curr) => ({ ...curr, ...riftUpdates }));
               setSlotStatus((curr) => ({ ...statusUpdates, ...curr }));
               storeAvailabilityHintRows(availabilityHintKey, mergedHints);
-            }).catch(() => {}).finally(finishHintProbe);
+            }).catch(() => {});
           }
           if (needAnifox) {
             void probeAnifoxAvailabilityOnPhone({
@@ -1951,12 +1939,11 @@ export default function WatchScreen() {
               setAvailableSlots((curr) => (curr.anifox ? curr : { ...curr, anifox: fxTiers }));
               setSlotStatus((curr) => ({ ...statusUpdates, ...curr }));
               storeAvailabilityHintRows(availabilityHintKey, mergedHints);
-            }).catch(() => {}).finally(finishHintProbe);
+            }).catch(() => {});
           }
           return () => {
             hintCancelled = true;
             hintCtrl.abort();
-            setPhoneProbesPending(0);
           };
         }
       }
@@ -1967,7 +1954,6 @@ export default function WatchScreen() {
     const anifoxCtrl = new AbortController();
     availabilityAbortRef.current = controller;
     setAvailabilityDone(false);
-    setPhoneProbesPending(0);
     setAvailabilityError(false);
     setShowingAvailabilityHints(false);
     setAvailableSlots((curr) => {
@@ -2033,6 +2019,8 @@ export default function WatchScreen() {
          click-time fetch-source request still resolves this episode's link. */
       if (!site || !qk) return;
       if (isDonghuaOriginRef.current && !isAllowedSlotForDonghua(site)) return;
+      /* On native phone, FX (anifox) is probed and streamed 100% client-side; ignore legacy server rows */
+      if (Platform.OS !== "web" && site === "anifox" && row?.__phoneDirect !== true) return;
       const previous = stagedSlots[site]?.[qk];
       stagedSlots[site] = {
         ...stagedSlots[site],
@@ -2274,13 +2262,6 @@ export default function WatchScreen() {
       controller.abort();
     }, availabilityTimeoutMs);
     if (Platform.OS !== "web" && !isDonghuaOriginRef.current) {
-      setPhoneProbesPending(3);
-      const finishPhoneProbe = () => {
-        if (!cancelled && isMountedRef.current) {
-          setPhoneProbesPending((n) => Math.max(0, n - 1));
-        }
-      };
-
       void probeAd1AvailabilityOnPhone({
         title: titleStr,
         english: englishStr,
@@ -2301,7 +2282,7 @@ export default function WatchScreen() {
         }
         setAvailabilityError(false);
         storeAvailabilityHintRows(availabilityHintKey, stagedSlots);
-      }).catch(() => {}).finally(finishPhoneProbe);
+      }).catch(() => {});
 
       void probeAnimeRiftAvailabilityOnPhone({
         title: titleStr,
@@ -2334,7 +2315,7 @@ export default function WatchScreen() {
           setAvailabilityError(false);
           storeAvailabilityHintRows(availabilityHintKey, stagedSlots);
         }
-      }).catch(() => {}).finally(finishPhoneProbe);
+      }).catch(() => {});
 
       void probeAnifoxAvailabilityOnPhone({
         title: titleStr,
@@ -2350,6 +2331,7 @@ export default function WatchScreen() {
         for (const [q, count] of Object.entries(probe.availableQualities) as Array<[QualityKey, number | undefined]>) {
           if (!count || count <= 0) continue;
           applyRow({
+            __phoneDirect: true,
             site: "anifox",
             quality: q,
             serverCount: count,
@@ -2363,7 +2345,7 @@ export default function WatchScreen() {
           setAvailabilityError(false);
           storeAvailabilityHintRows(availabilityHintKey, stagedSlots);
         }
-      }).catch(() => {}).finally(finishPhoneProbe);
+      }).catch(() => {});
     }
     void run();
     return () => {
@@ -2373,7 +2355,6 @@ export default function WatchScreen() {
       controller.abort();
       riftCtrl.abort();
       anifoxCtrl.abort();
-      setPhoneProbesPending(0);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAwDubbed, anime, anilistId, sourceAnimeId, epNum, titleStr, englishStr, titleArStr, format, year, episodes, native, anslayerId, awAnimeId, isFromLatest, latestSource, availabilityAttempt, availabilityHintKey, playbackTraceId]);
@@ -2561,12 +2542,10 @@ export default function WatchScreen() {
     inFlightSitesRef.current.clear();
     fetchedSitesRef.current.clear();
     attemptedAnifoxUrlsRef.current.clear();
-    crossSiteFallbackRef.current = { rootKey: "", triedSites: [] };
     progressivePlaybackRef.current = null;
     setSlotStatus({});
     setAvailableSlots({});
     setAvailabilityDone(false);
-    setPhoneProbesPending(0);
     setAvailabilityError(false);
     setAvailabilityAttempt(v => v + 1);
   }
@@ -2630,8 +2609,10 @@ export default function WatchScreen() {
     }
     const initialPlayUrl = getPlayUrl(src);
     const isMediaFirePlayUrl =
-      initialPlayUrl.includes("/api/aw-dubbed/mf-stream") ||
-      /https?:\/\/download\d*\.mediafire\.com\//i.test(initialPlayUrl);
+      src.site !== "anifox" && (
+        initialPlayUrl.includes("/api/aw-dubbed/mf-stream") ||
+        /https?:\/\/download\d*\.mediafire\.com\//i.test(initialPlayUrl)
+      );
     if (isDirectStreamActive() && isMediaFirePlayUrl) {
       markActiveSlotStatus("fetching");
       void (async () => {
@@ -2727,36 +2708,8 @@ export default function WatchScreen() {
     setScreen("embed");
   }, [markActiveSlotStatus]);
 
-  const triggerCrossSiteFallback = useCallback((failedSite: string, quality?: QualityKey): boolean => {
-    if (!quality || isAwDubbed || !isMountedRef.current) return false;
-    const nextSite = pickNextCrossSiteFallback({
-      failedSite,
-      quality,
-      availableSlots: availableSlotsRef.current,
-      blockedSites: BLOCKED_SOURCE_SITES,
-      triedSites: crossSiteFallbackRef.current.triedSites,
-      pickerOrder: (STATIC_PICKER[quality] || []).map((item) => item.site),
-      maxHops: 2,
-      isAllowedSite: isDonghuaOriginRef.current ? isAllowedSlotForDonghua : null,
-    });
-    if (!nextSite) return false;
-    if (!crossSiteFallbackRef.current.triedSites.includes(failedSite)) {
-      crossSiteFallbackRef.current.triedSites.push(failedSite);
-    }
-    crossSiteFallbackRef.current.triedSites.push(nextSite);
-    console.info(
-      `[playback-trace] id=${playbackTraceId} component=fallback stage=cross_site_switch from=${failedSite} to=${nextSite} quality=${quality}`,
-    );
-    setTimeout(() => {
-      if (isMountedRef.current) {
-        void handlePickSiteRef.current(nextSite, quality, [], false, true);
-      }
-    }, 0);
-    return true;
-  }, [isAwDubbed, playbackTraceId]);
-
   /* ── جلب مصدر واحد عند ضغط المستخدم على زر المصدر ── */
-  const handlePickSite = useCallback(async (site: string, preferredQuality?: QualityKey, excludeKeys: string[] = [], skipQualityParam = false, isCrossSiteAuto = false) => {
+  const handlePickSite = useCallback(async (site: string, preferredQuality?: QualityKey, excludeKeys: string[] = [], skipQualityParam = false) => {
     if (tvMode && excludeKeys.length === 0 && Date.now() - pickerOpenedAtRef.current < 180) {
       return;
     }
@@ -2812,18 +2765,11 @@ export default function WatchScreen() {
       return;
     }
     if (BLOCKED_SOURCE_SITES.has(site.toLowerCase())) return;
-    if (excludeKeys.length === 0 && !isCrossSiteAuto) {
-      crossSiteFallbackRef.current = {
-        rootKey: `${site}::${preferredQuality || ""}`,
-        triedSites: [site],
-      };
-    }
     /* أوقف فحص التوفر بالخلفية فور ضغط المستخدم على سيرفر لمنع التزاحم في طابور السكرابر على الخادم */
     if (availabilityAbortRef.current) {
       availabilityAbortRef.current.abort();
       availabilityAbortRef.current = null;
       setAvailabilityDone(true);
-      setPhoneProbesPending(0);
     }
     /* أظهر استجابة اللمس فوراً. فحص صلاحية المشاهدة/الإعلان قد يستغرق
        ثواني، ولا ينبغي أن يبدو الزر ميتاً أثناء انتظاره. */
@@ -2932,7 +2878,6 @@ export default function WatchScreen() {
     let lookupStartedAt = Date.now();
     let bestAlternateCandidate: Src | null = null;
     let retryWithoutQuality = false;
-    let timedOutThisSite = false;
     const markQualityFailed = () => {
       if (!preferredQuality) return;
       setSlotStatus(prev => ({ ...prev, [pickerSlotKey(site, preferredQuality)]: "failed" }));
@@ -2945,10 +2890,7 @@ export default function WatchScreen() {
       /* تسجيل الـ controller لضمان إلغائه عند الخروج من الشاشة */
       siteCtrls.current.set(fetchKey, currentSiteCtrl);
       const timeout = resolveSiteTimeoutMs(site, SITE_TIMEOUT_MAP, SITE_TIMEOUT_MS);
-      tid = setTimeout(() => {
-        timedOutThisSite = true;
-        currentSiteCtrl.abort();
-      }, timeout);
+      tid = setTimeout(() => currentSiteCtrl.abort(), timeout);
 
       const acceptPlayableCandidate = (mapped: Src, candidateKey: string, kind?: string) => {
         receivedCandidate = true;
@@ -3330,18 +3272,12 @@ export default function WatchScreen() {
         if (isMountedRef.current) {
           fetchedSitesRef.current.delete(fetchKey);
           markQualityFailed();
-          if (timedOutThisSite && progressivePlaybackRef.current === playback) {
-            triggerCrossSiteFallback(site, preferredQuality);
-          }
         }
         return;
       }
       if (!receivedCandidate && !playback.retryPending && isMountedRef.current) {
         markQualityFailed();
         fetchedSitesRef.current.delete(fetchKey);
-        if (progressivePlaybackRef.current === playback) {
-          triggerCrossSiteFallback(site, preferredQuality);
-        }
       }
     } finally {
       /* نضمن مسح الـ timeout دائماً — حتى عند abort أو خطأ */
@@ -3373,7 +3309,7 @@ export default function WatchScreen() {
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anime, sourceAnimeId, epNum, titleStr, englishStr, titleArStr, format, year, episodes, native, playSrc, anslayerId, sources, playbackTraceId, triggerCrossSiteFallback]);
+  }, [anime, sourceAnimeId, epNum, titleStr, englishStr, titleArStr, format, year, episodes, native, playSrc, anslayerId, sources, playbackTraceId]);
   handlePickSiteRef.current = handlePickSite;
 
   /* ── مزامنة حالة التنزيل من Global Singleton ── */
@@ -4256,7 +4192,7 @@ export default function WatchScreen() {
         progressive.retryPending = true;
         return;
       }
-      const maxSiteRetries = isPhoneDirectSite(failedSite) ? (failedSite === "anifox" ? 4 : 2) : 12;
+      const maxSiteRetries = isPhoneDirectSite(failedSite) ? (failedSite === "anifox" ? 4 : 3) : 12;
       if (progressive.attemptedKeys.length < maxSiteRetries) {
         const quality = progressive.quality;
         const excluded = [...progressive.attemptedKeys];
@@ -4268,11 +4204,9 @@ export default function WatchScreen() {
             void handlePickSiteRef.current(progressive.site, quality, excluded);
           }
         }, 0);
-      } else {
-        triggerCrossSiteFallback(failedSite, progressive.quality);
       }
     }
-  }, [isAwDubbed, playingSrc, sources, saveProgress, srcCacheKey, playSrc, playbackTraceId, triggerCrossSiteFallback]);
+  }, [isAwDubbed, playingSrc, sources, saveProgress, srcCacheKey, playSrc, playbackTraceId]);
 
   const onRiftProgress = useCallback((pos: number, dur: number) => {
     if (Number.isFinite(pos) && pos >= 0) {
@@ -4526,7 +4460,63 @@ export default function WatchScreen() {
     const effectiveHeaders = (mustUseVps || isOwnVpsProxyUrl(resolvedPrimary))
       ? undefined
       : (headers || (resolvedPrimary.includes("pixeldrain.com/api/file/") ? { "User-Agent": MOBILE_DIRECT_UA } : undefined));
-    return [buildDeterministicPlayerSource({
+    const activeQuality = getSrcQuality(playingSrc);
+    const buildEntry = (entrySrc: Src, entryRawUrl: string, idx: number): PlayerSource | null => {
+      const entryHeaders = entrySrc.headers || extractProxyHeaders(entryRawUrl);
+      const entryType: PlayerSource["contentType"] =
+        entrySrc.directType === "hls" || /\.m3u8(?:[?#]|$)/i.test(entryRawUrl)
+          ? "hls"
+          : (entrySrc.directType === "mp4" || isAwDubbed || entryRawUrl.includes("pixeldrain.com/api/file/"))
+            ? "progressive"
+            : undefined;
+      const entryVps = !isDirectStreamActive() || isFixedVpsPlaybackSource({
+        url: entryRawUrl,
+        site,
+        deliveryMode: entrySrc.deliveryMode,
+        contentType: entryType,
+        headers: entryHeaders,
+      });
+      const entryResolved = entryVps
+        ? withPlaybackTrace(
+            isAwDubbed
+              ? resolveUrl(entryRawUrl, base)
+              : ensureVpsProxy(entryRawUrl, entryHeaders, base, entryType === "hls"),
+            `${playbackTraceId}-${idx}`,
+            base,
+          )
+        : resolveUrl(entryRawUrl, base);
+      if (!entryResolved) return null;
+      const entryDeliveryTag = isDirectStreamActive()
+        ? ` · ${getDeliveryBadge(entryResolved, entrySrc.deliveryMode).badgeLabel}`
+        : "";
+      const entryEffectiveHeaders = (entryVps || isOwnVpsProxyUrl(entryResolved))
+        ? undefined
+        : (entryHeaders || (entryResolved.includes("pixeldrain.com/api/file/") ? { "User-Agent": MOBILE_DIRECT_UA } : undefined));
+      return buildDeterministicPlayerSource({
+        url: entryResolved,
+        contentType: entryType,
+        headers: entryEffectiveHeaders,
+        referer: entryHeaders?.Referer || entryHeaders?.referer,
+        baseUrl: base,
+        deliveryMode: entryVps ? (entrySrc.deliveryMode || "vps-proxy") : entrySrc.deliveryMode,
+        label: (isAwDubbed
+          ? `سيرفر · ${entrySrc.name || "AW"}`
+          : `سيرفر · ${getSiteTag(site)}`) + entryDeliveryTag,
+        quality: getSrcQuality(entrySrc),
+        site,
+        subtitleUrl: subtitlesDisabledForSite(site)
+          ? undefined
+          : (entrySrc.subtitleUrl
+              ? resolveUrl(entrySrc.subtitleUrl, base)
+              : (KAWAII_SUBTITLE_SITES.has(site) || !isArabic ? globalSubUrl : undefined)),
+        isArabic,
+        wantsSmartSub: !isArabic && !subtitlesDisabledForSite(site),
+        skipIntro: entrySrc.skipIntro || episodeSkipTimes.intro,
+        skipOutro: entrySrc.skipOutro || episodeSkipTimes.outro,
+      });
+    };
+
+    const primaryBuilt = buildDeterministicPlayerSource({
       url: resolvedPrimary,
       contentType,
       headers: effectiveHeaders,
@@ -4536,7 +4526,7 @@ export default function WatchScreen() {
       label: (isAwDubbed
         ? `سيرفر · ${playingSrc.name || "AW"}`
         : `سيرفر · ${getSiteTag(site)}`) + deliveryTag,
-      quality: getSrcQuality(playingSrc),
+      quality: activeQuality,
       site,
       subtitleUrl: subtitlesDisabledForSite(site)
         ? undefined
@@ -4547,8 +4537,27 @@ export default function WatchScreen() {
       wantsSmartSub: !isArabic && !subtitlesDisabledForSite(site),
       skipIntro: playingSrc.skipIntro || episodeSkipTimes.intro,
       skipOutro: playingSrc.skipOutro || episodeSkipTimes.outro,
-    })];
-  }, [screen, playingSrc, globalSubUrl, playbackTraceId, isAwDubbed, episodeSkipTimes]);
+    });
+    const list: PlayerSource[] = [primaryBuilt];
+    const seenUrls = new Set<string>([primaryBuilt.url]);
+    if (!isAwDubbed) {
+      for (let i = 0; i < sources.length && list.length < 4; i++) {
+        const cand = sources[i];
+        if (!cand || cand === playingSrc) continue;
+        if ((cand.site || "") !== site) continue;
+        if (getSrcQuality(cand) !== activeQuality) continue;
+        if (!isDirectPlayable(cand)) continue;
+        const candRaw = getPlayUrl(cand);
+        if (!candRaw || seenUrls.has(candRaw)) continue;
+        const built = buildEntry(cand, candRaw, list.length);
+        if (built && !seenUrls.has(built.url)) {
+          seenUrls.add(built.url);
+          list.push(built);
+        }
+      }
+    }
+    return list;
+  }, [screen, playingSrc, sources, globalSubUrl, playbackTraceId, isAwDubbed, episodeSkipTimes]);
 
 
   const hasAvailableSlot = Object.values(availableSlots).some(slots => Object.keys(slots).length > 0);
@@ -4767,7 +4776,7 @@ export default function WatchScreen() {
             </View>
           )}
 
-          {(!availabilityDone || phoneProbesPending > 0) && !hasAvailableSlot && (
+          {!availabilityDone && !hasAvailableSlot && (
             <View style={d.availabilityState}>
               <Pressable
                 onPress={handleBack}
@@ -4809,14 +4818,14 @@ export default function WatchScreen() {
             </View>
           )}
 
-          {(!availabilityDone || phoneProbesPending > 0) && hasAvailableSlot && (
+          {!availabilityDone && hasAvailableSlot && (
             <View style={d.availabilityPartialState}>
               <SpinRing size={16} />
               <Text style={d.availabilityPartialText}>يتم فحص بقية المصادر…</Text>
             </View>
           )}
 
-         {availabilityDone && phoneProbesPending === 0 && !hasAvailableSlot && (
+         {availabilityDone && !hasAvailableSlot && (
            <View style={d.availabilityEmpty}>
              <Ionicons name={availabilityError ? "cloud-offline-outline" : "search"} size={34} color={colors.accent} />
              <Text style={d.availabilityEmptyTitle}>

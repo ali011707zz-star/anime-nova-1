@@ -12,9 +12,9 @@ export const ANIFOX_SITE_KEY = "anifox";
 
 const HOST_PRIORITY = Object.freeze({
   direct_mp4: 100,
-  mp4upload: 92,
-  archive: 85,
-  mediafire: 78,
+  mediafire: 95,
+  archive: 88,
+  mp4upload: 76,
   uqload: 65,
 });
 
@@ -177,10 +177,10 @@ export function classifyAnifoxHost(pageUrl) {
     return null;
   }
   if (/archive\.org\/download\/.*\.(?:mp4|mkv|webm)/i.test(lower)) return "archive";
-  if (/\.(?:mp4|mkv|webm)(?:[?#]|$)/i.test(lower)) return "direct_mp4";
-  if (lower.includes("mp4upload.com")) return "mp4upload";
-  if (lower.includes("mediafire.com")) return "mediafire";
+  if (lower.includes("mediafire.com") && !/\/\/download\d*\.mediafire\.com\//i.test(lower)) return "mediafire";
+  if (lower.includes("mp4upload.com") && !/\.mp4(?:[?#]|$)/i.test(lower)) return "mp4upload";
   if (lower.includes("uqload.is") || lower.includes("uqload.co") || lower.includes("uqload.com")) return "uqload";
+  if (/\.(?:mp4|mkv|webm)(?:[?#]|$)/i.test(lower)) return "direct_mp4";
   return null;
 }
 
