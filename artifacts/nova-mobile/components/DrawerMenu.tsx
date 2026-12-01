@@ -1,4 +1,6 @@
 import { CURRENT_APP_VERSION, openAppUpdateModal } from "@/components/AppUpdateModal";
+import { openJoinPartyModal } from "@/components/JoinPartyModal";
+import { useActivePartySession } from "@/utils/partySessionStore";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -90,6 +92,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
       : Math.min(winW * 0.82, 315);
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   const { watchHistory, favorites, theme, currentUser } = useApp();
+  const activeParty = useActivePartySession();
   const colors = useColors();
   const [userData, setUserData] = React.useState<UserData | null>(null);
   const visibleNavMain = tvMode ? NAV_MAIN.filter((item) => item.route !== "/manga") : NAV_MAIN;
@@ -384,6 +387,24 @@ export function DrawerMenu({ visible, onClose }: Props) {
           {visibleNavMain.map((item, idx) => (
             <DrawerItem key={item.label} item={item} tvMode={tvMode && visible} hasTVPreferredFocus={tvMode && visible && idx === 0} colors={colors} onPress={() => nav(item.route)} />
           ))}
+
+          {!tvMode ? (
+            <DrawerItem
+              item={{
+                icon: "people",
+                label: activeParty ? "غرفتي المشتركة (متصل)" : "الانضمام لغرفة مشاهدة",
+                route: "__join_party__",
+                badge: activeParty ? activeParty.code : "جديد",
+                color: activeParty ? "#22C55E" : "#A855F7",
+              }}
+              tvMode={false}
+              colors={colors}
+              onPress={() => {
+                onClose();
+                setTimeout(() => openJoinPartyModal(), 180);
+              }}
+            />
+          ) : null}
 
           {/* ── Library ── */}
           <SectionHeading label="مكتبتي" colors={colors} />

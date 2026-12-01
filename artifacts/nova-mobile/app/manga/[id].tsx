@@ -34,6 +34,7 @@ import { useColors } from "@/hooks/useColors";
 import { captureRef } from "react-native-view-shot";
 import { MangaClipCropModal } from "@/components/MangaClipCropModal";
 import { PartyOverlayModal, usePartyRoom } from "@/components/PartyOverlayModal";
+import { buildPartyNavigationTarget } from "@/utils/partySessionStore";
 import { recordMangaChapterReadForBadges } from "@/utils/achievements";
 import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
@@ -930,6 +931,16 @@ export default function MangaDetailScreen() {
     mode: "manga",
     mediaId: String(params.id || ""),
     title: arabicTitle || primaryTitle || "مانجا",
+    cover: String(params.cover || ""),
+    navParams: {
+      mangaId: String(params.id || ""),
+      title: arabicTitle || primaryTitle || "مانجا",
+      cover: String(params.cover || ""),
+      source: String(params.source || ""),
+    },
+    onNavigateToRoom: (room) => {
+      router.replace(buildPartyNavigationTarget(room) as any);
+    },
     getCurrentState: () => ({
       chapterSlug: activeChapterRef.current?.slug || null,
       chapterLabel: activeChapterRef.current ? `الفصل ${formatChapterNumber(activeChapterRef.current)}` : null,
@@ -2991,7 +3002,7 @@ export default function MangaDetailScreen() {
             onCreate={readParty.createRoom}
             onJoin={readParty.joinRoom}
             onSendChat={readParty.sendChat}
-            onSyncNow={() => void readParty.pushHostSync()}
+            onSyncNow={() => void readParty.pullGuestSyncNow()}
             onLeave={readParty.leaveRoom}
           />
         </View>

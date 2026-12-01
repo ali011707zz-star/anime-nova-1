@@ -17,6 +17,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as Sentry from "@sentry/react-native";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppUpdateModal } from "@/components/AppUpdateModal";
+import { JoinPartyModalHost } from "@/components/JoinPartyModal";
 import { AppProvider, useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import { loadRuntimeApiUrl } from "@/utils/baseUrl";
@@ -482,6 +483,7 @@ function RootContent({
         </Suspense>
       )}
       {!brandSplashVisible && <AppUpdateModal />}
+      {!brandSplashVisible && <JoinPartyModalHost />}
     </GestureHandlerRootView>
   );
 }

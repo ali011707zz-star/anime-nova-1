@@ -49,7 +49,7 @@ import {
   getSmartSleepEpisodes,
   setSmartSleepEpisodes,
 } from "@/utils/sleepTimerStore";
-import { PartyOverlayModal, usePartyRoom } from "./PartyOverlayModal";
+import { PartyOverlayModal, usePartyRoom, type PartyNavParams, type PartyRoom } from "./PartyOverlayModal";
 import { recordAnimeWatchedForBadges } from "@/utils/achievements";
 import {
   buildSkipScopeKey,
@@ -212,6 +212,9 @@ type Props = {
   onPrevEpisode?: () => void;
   onPreviousEpisode?: () => void;
   onEpisodeSelect?: (ep: number) => void;
+  partyNavParams?: PartyNavParams;
+  onPartyEpisodeChange?: (ep: number) => void;
+  onPartyNavigateRoom?: (room: PartyRoom) => void;
   onProgress?: (pos: number, dur: number) => void;
   initialPosition?: number;
   skipIntro?: { start: number; end: number };
@@ -516,6 +519,9 @@ function ExpoRiftPlayer({
   onNextEpisode,
   onPrevEpisode,
   onEpisodeSelect,
+  partyNavParams,
+  onPartyEpisodeChange,
+  onPartyNavigateRoom,
   onProgress,
   initialPosition,
   skipIntro: skipIntroProp,
@@ -2571,10 +2577,14 @@ function ExpoRiftPlayer({
   }, [sleepNextCountdown, onNextEpisode]);
 
   /* ─── Watch Party Hook (Ultra-Light In-Memory Room) ─── */
+  const partyEpisodeSwitchRef = useRef<number | null>(null);
   const party = usePartyRoom({
     mode: "anime",
-    mediaId: String(anilistId || title || "anime"),
+    mediaId: String(partyNavParams?.awSeries || anilistId || partyNavParams?.anime || title || "anime"),
     title: title || "أنمي",
+    cover: partyNavParams?.cover,
+    navParams: partyNavParams,
+    onNavigateToRoom: onPartyNavigateRoom,
     getCurrentState: () => ({
       playing: isPlayingRef.current,
       positionSec: Math.floor(Number((player as any)?.currentTime || 0)),
@@ -2583,8 +2593,22 @@ function ExpoRiftPlayer({
     onRemoteState: (remote) => {
       if (!aliveRef.current) return;
       try {
+        if (
+          remote.episodeNumber != null &&
+          episode != null &&
+          remote.episodeNumber !== episode &&
+          partyEpisodeSwitchRef.current !== remote.episodeNumber
+        ) {
+          partyEpisodeSwitchRef.current = remote.episodeNumber;
+          if (onPartyEpisodeChange) {
+            onPartyEpisodeChange(remote.episodeNumber);
+          } else if (onEpisodeSelect) {
+            onEpisodeSelect(remote.episodeNumber);
+          }
+          return;
+        }
         const localTime = Number((player as any)?.currentTime || 0);
-        if (Number.isFinite(remote.positionSec) && Math.abs(localTime - remote.positionSec) > 3.5) {
+        if (Number.isFinite(remote.positionSec) && Math.abs(localTime - remote.positionSec) > 2.5) {
           (player as any).currentTime = remote.positionSec;
         }
         if (remote.playing && !isPlayingRef.current) {
@@ -6014,6 +6038,45 @@ function ExpoRiftPlayer({
         </View>
       )}
 
+      {/* Floating Watch Party Reaction / Event Toast (Phone only, non-blocking) */}
+      {!tvMode && !showPartyModal && party.session && party.floatingToast ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 58,
+            left: 16,
+            maxWidth: "68%",
+            backgroundColor: "rgba(15, 23, 42, 0.86)",
+            borderWidth: 1,
+            borderColor: "rgba(168, 85, 247, 0.45)",
+            borderRadius: 14,
+            paddingHorizontal: 12,
+            paddingVertical: 6,
+            flexDirection: "row-reverse",
+            alignItems: "center",
+            gap: 6,
+            zIndex: 40,
+          }}
+        >
+          <Ionicons name="people" size={13} color="#C084FC" />
+          <Text
+            numberOfLines={1}
+            style={{
+              fontFamily: "Cairo_700Bold",
+              fontSize: 12,
+              color: "#FFFFFF",
+              textAlign: "right",
+              flexShrink: 1,
+            }}
+          >
+            {party.floatingToast.sender
+              ? `${party.floatingToast.sender}: ${party.floatingToast.text}`
+              : party.floatingToast.text}
+          </Text>
+        </View>
+      ) : null}
+
       {/* Watch Party Modal */}
       <PartyOverlayModal
         visible={!tvMode && showPartyModal}
@@ -6026,7 +6089,7 @@ function ExpoRiftPlayer({
         onCreate={party.createRoom}
         onJoin={party.joinRoom}
         onSendChat={party.sendChat}
-        onSyncNow={() => void party.pushHostSync()}
+        onSyncNow={() => void party.pullGuestSyncNow()}
         onLeave={party.leaveRoom}
       />
             </Animated.View>

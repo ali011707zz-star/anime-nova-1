@@ -31,6 +31,17 @@ router.post("/party/create", (req: Request, res: Response) => {
   });
 });
 
+router.get("/party/:code/preview", (req: Request, res: Response) => {
+  const code = String(req.params.code || "");
+  const result = store.previewRoom(code);
+  if (!result.ok) {
+    res.status(result.status || 404).json({ error: result.error });
+    return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.json(result);
+});
+
 router.post("/party/:code/join", (req: Request, res: Response) => {
   const code = String(req.params.code || "");
   const memberName = String(req.body?.memberName || "ضيف");

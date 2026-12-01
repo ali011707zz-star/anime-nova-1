@@ -19,53 +19,39 @@ import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
+import {
+  ActivePartySession,
+  cleanPartyDigits,
+  formatPartyCode,
+  getActivePartySession,
+  isSamePartyMedia,
+  leaveActivePartyRoom,
+  PartyMember,
+  PartyMessage,
+  PartyNavParams,
+  PartyRoom,
+  PartyRoomState,
+  setActivePartySession,
+  useActivePartySession,
+} from "@/utils/partySessionStore";
+
+export type {
+  ActivePartySession,
+  PartyMember,
+  PartyMessage,
+  PartyNavParams,
+  PartyRoom,
+  PartyRoomState,
+};
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 const QUICK_REACTIONS = ["🔥", "😂", "😱", "❤️", "👏", "🤯"];
 
-export interface PartyMember {
+export interface PartyFloatingToast {
   id: string;
-  name: string;
-  isHost: boolean;
-}
-
-export interface PartyMessage {
-  id: string;
-  system?: boolean;
-  memberId: string;
-  name: string;
   text: string;
-  createdAt: number;
-}
-
-export interface PartyRoomState {
-  playing: boolean;
-  positionSec: number;
-  episodeNumber: number | null;
-  chapterSlug: string | null;
-  chapterLabel: string | null;
-  scrollPct: number;
-  updatedAt: number;
-}
-
-export interface PartyRoom {
-  code: string;
-  mode: "anime" | "manga";
-  mediaId: string;
-  title: string;
-  cover?: string;
-  hostId: string;
-  version: number;
-  state: PartyRoomState;
-  members: PartyMember[];
-  messages: PartyMessage[];
-}
-
-export interface ActivePartySession {
-  code: string;
-  memberId: string;
-  isHost: boolean;
-  room: PartyRoom;
+  sender?: string;
+  system?: boolean;
 }
 
 export function usePartyRoom({
@@ -73,30 +59,67 @@ export function usePartyRoom({
   mediaId,
   title,
   cover,
+  navParams,
   getCurrentState,
   onRemoteState,
+  onNavigateToRoom,
 }: {
   mode: "anime" | "manga";
   mediaId: string;
   title: string;
   cover?: string;
+  navParams?: PartyNavParams;
   getCurrentState: () => Partial<PartyRoomState>;
   onRemoteState?: (state: PartyRoomState, room: PartyRoom) => void;
+  onNavigateToRoom?: (room: PartyRoom) => void;
 }) {
   const { currentUser } = useApp();
-  const [session, setSession] = useState<ActivePartySession | null>(null);
+  const globalSession = useActivePartySession();
+
+  // Only treat the global session as active for THIS player/reader if mode matches
+  const session = globalSession && globalSession.room.mode === mode ? globalSession : null;
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [floatingToast, setFloatingToast] = useState<PartyFloatingToast | null>(null);
 
-  const sessionRef = useRef<ActivePartySession | null>(null);
+  const sessionRef = useRef<ActivePartySession | null>(session);
   sessionRef.current = session;
   const onRemoteRef = useRef(onRemoteState);
   onRemoteRef.current = onRemoteState;
+  const onNavigateRef = useRef(onNavigateToRoom);
+  onNavigateRef.current = onNavigateToRoom;
   const getStateRef = useRef(getCurrentState);
   getStateRef.current = getCurrentState;
+  const navParamsRef = useRef(navParams);
+  navParamsRef.current = navParams;
   const lastRemoteUpdatedAtRef = useRef(0);
+  const lastToastMsgIdRef = useRef<string>("");
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const memberName = currentUser?.displayName || currentUser?.username || "مشاهد";
+
+  const triggerToast = useCallback((msg: PartyMessage) => {
+    if (!msg?.id || msg.id === lastToastMsgIdRef.current) return;
+    lastToastMsgIdRef.current = msg.id;
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setFloatingToast({
+      id: msg.id,
+      text: msg.text,
+      sender: msg.system ? undefined : msg.name,
+      system: Boolean(msg.system),
+    });
+    toastTimerRef.current = setTimeout(() => {
+      setFloatingToast(null);
+      toastTimerRef.current = null;
+    }, 3600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const createRoom = useCallback(async () => {
     if (busy) return null;
@@ -112,7 +135,8 @@ export function usePartyRoom({
           mode,
           mediaId: String(mediaId || "unknown"),
           title,
-          cover: cover || "",
+          cover: cover || navParamsRef.current?.cover || "",
+          navParams: navParamsRef.current || {},
           memberName,
           ...snap,
         }),
@@ -128,7 +152,9 @@ export function usePartyRoom({
         isHost: data.room.hostId === data.memberId,
         room: data.room,
       };
-      setSession(next);
+      const msgs = Array.isArray(data.room.messages) ? data.room.messages : [];
+      if (msgs.length) lastToastMsgIdRef.current = msgs[msgs.length - 1].id;
+      setActivePartySession(next);
       return next;
     } catch {
       setError("تعذر الاتصال بالخادم");
@@ -140,9 +166,9 @@ export function usePartyRoom({
 
   const joinRoom = useCallback(
     async (rawCode: string) => {
-      const code = String(rawCode || "").trim().toUpperCase();
-      if (code.length < 4) {
-        setError("أدخل كود الغرفة الصحيح");
+      const code = cleanPartyDigits(rawCode);
+      if (code.length < 6) {
+        setError("أدخل كود الغرفة المكون من 6 أرقام");
         return null;
       }
       if (busy) return null;
@@ -166,10 +192,16 @@ export function usePartyRoom({
           isHost: data.room.hostId === data.memberId,
           room: data.room,
         };
-        setSession(next);
-        if (data.room.state) {
-          lastRemoteUpdatedAtRef.current = data.room.state.updatedAt || Date.now();
-          onRemoteRef.current?.(data.room.state, data.room);
+        const msgs = Array.isArray(data.room.messages) ? data.room.messages : [];
+        if (msgs.length) lastToastMsgIdRef.current = msgs[msgs.length - 1].id;
+        setActivePartySession(next);
+
+        const joinedRoom: PartyRoom = data.room;
+        if (!isSamePartyMedia(joinedRoom, mode, mediaId)) {
+          onNavigateRef.current?.(joinedRoom);
+        } else if (joinedRoom.state) {
+          lastRemoteUpdatedAtRef.current = joinedRoom.state.updatedAt || Date.now();
+          onRemoteRef.current?.(joinedRoom.state, joinedRoom);
         }
         return next;
       } catch {
@@ -179,7 +211,7 @@ export function usePartyRoom({
         setBusy(false);
       }
     },
-    [busy, memberName]
+    [busy, memberName, mode, mediaId]
   );
 
   const pushHostSync = useCallback(async (patch?: Partial<PartyRoomState>) => {
@@ -187,7 +219,12 @@ export function usePartyRoom({
     if (!cur || !cur.isHost) return;
     try {
       const base = getBaseUrl();
-      const payload = { memberId: cur.memberId, ...getStateRef.current(), ...(patch || {}) };
+      const payload = {
+        memberId: cur.memberId,
+        ...getStateRef.current(),
+        ...(patch || {}),
+        navParams: navParamsRef.current || undefined,
+      };
       await secureFetch(`${base}/api/party/${encodeURIComponent(cur.code)}/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -197,6 +234,32 @@ export function usePartyRoom({
       /* non-fatal */
     }
   }, []);
+
+  const pullGuestSyncNow = useCallback(async () => {
+    const cur = sessionRef.current;
+    if (!cur) return;
+    if (cur.isHost) {
+      await pushHostSync();
+      return;
+    }
+    try {
+      const base = getBaseUrl();
+      const url = `${base}/api/party/${encodeURIComponent(cur.code)}/state?memberId=${encodeURIComponent(cur.memberId)}&since=0`;
+      const res = await secureFetch(url);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data?.room) return;
+      const nextRoom: PartyRoom = data.room;
+      const isHost = nextRoom.hostId === cur.memberId;
+      setActivePartySession({ code: cur.code, memberId: cur.memberId, isHost, room: nextRoom });
+      if (!isHost && nextRoom.state) {
+        lastRemoteUpdatedAtRef.current = nextRoom.state.updatedAt || Date.now();
+        onRemoteRef.current?.(nextRoom.state, nextRoom);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [pushHostSync]);
 
   const sendChat = useCallback(async (text: string) => {
     const cur = sessionRef.current;
@@ -215,8 +278,9 @@ export function usePartyRoom({
         return false;
       }
       if (data?.message) {
-        setSession((prev) =>
-          prev
+        lastToastMsgIdRef.current = data.message.id;
+        setActivePartySession((prev) =>
+          prev && prev.code === cur.code
             ? {
                 ...prev,
                 room: {
@@ -225,7 +289,7 @@ export function usePartyRoom({
                   messages: [...prev.room.messages, data.message].slice(-50),
                 },
               }
-            : null
+            : prev
         );
       }
       setError(null);
@@ -237,22 +301,35 @@ export function usePartyRoom({
   }, []);
 
   const leaveRoom = useCallback(async () => {
-    const cur = sessionRef.current;
-    setSession(null);
     setError(null);
-    if (!cur) return;
-    try {
-      const base = getBaseUrl();
-      await secureFetch(`${base}/api/party/${encodeURIComponent(cur.code)}/leave`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberId: cur.memberId }),
-      });
-    } catch {
-      /* ignore */
-    }
+    setFloatingToast(null);
+    await leaveActivePartyRoom();
   }, []);
 
+  // On mount with an existing active session (e.g., joined from Home or switched episode):
+  // - If host: immediately push current episode/chapter state so guests follow!
+  // - If guest: immediately apply latest room state (timestamp/play/episode) after player mounts!
+  useEffect(() => {
+    const cur = getActivePartySession();
+    if (!cur || cur.room.mode !== mode) return;
+    const msgs = Array.isArray(cur.room.messages) ? cur.room.messages : [];
+    if (msgs.length && !lastToastMsgIdRef.current) {
+      lastToastMsgIdRef.current = msgs[msgs.length - 1].id;
+    }
+    const t = setTimeout(() => {
+      const latest = sessionRef.current;
+      if (!latest) return;
+      if (latest.isHost) {
+        void pushHostSync();
+      } else if (latest.room.state) {
+        lastRemoteUpdatedAtRef.current = latest.room.state.updatedAt || Date.now();
+        onRemoteRef.current?.(latest.room.state, latest.room);
+      }
+    }, 900);
+    return () => clearTimeout(t);
+  }, [session?.code, mode, mediaId, pushHostSync]);
+
+  // Poll server state while session is active
   useEffect(() => {
     if (!session) return;
     let alive = true;
@@ -265,7 +342,7 @@ export function usePartyRoom({
         const res = await secureFetch(url);
         if (!alive) return;
         if (res.status === 404) {
-          setSession(null);
+          setActivePartySession(null);
           setError("انتهت الغرفة");
           return;
         }
@@ -274,7 +351,14 @@ export function usePartyRoom({
         if (data?.unchanged || !data?.room) return;
         const nextRoom: PartyRoom = data.room;
         const isHost = nextRoom.hostId === cur.memberId;
-        setSession({ code: cur.code, memberId: cur.memberId, isHost, room: nextRoom });
+
+        const nextMsgs = Array.isArray(nextRoom.messages) ? nextRoom.messages : [];
+        const newestMsg = nextMsgs[nextMsgs.length - 1];
+        if (newestMsg && newestMsg.id !== lastToastMsgIdRef.current && newestMsg.memberId !== cur.memberId) {
+          triggerToast(newestMsg);
+        }
+
+        setActivePartySession({ code: cur.code, memberId: cur.memberId, isHost, room: nextRoom });
         if (!isHost && nextRoom.state && nextRoom.state.updatedAt > lastRemoteUpdatedAtRef.current) {
           lastRemoteUpdatedAtRef.current = nextRoom.state.updatedAt;
           onRemoteRef.current?.(nextRoom.state, nextRoom);
@@ -284,41 +368,30 @@ export function usePartyRoom({
       }
     };
 
-    const pollTimer = setInterval(poll, 2600);
+    const pollTimer = setInterval(poll, 2400);
     const hostSyncTimer = setInterval(() => {
       if (sessionRef.current?.isHost) {
         void pushHostSync();
       }
-    }, 6000);
+    }, 5500);
 
     return () => {
       alive = false;
       clearInterval(pollTimer);
       clearInterval(hostSyncTimer);
     };
-  }, [session?.code, pushHostSync]);
-
-  useEffect(() => {
-    return () => {
-      const cur = sessionRef.current;
-      if (!cur) return;
-      const base = getBaseUrl();
-      void secureFetch(`${base}/api/party/${encodeURIComponent(cur.code)}/leave`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberId: cur.memberId }),
-      }).catch(() => {});
-    };
-  }, []);
+  }, [session?.code, pushHostSync, triggerToast]);
 
   return {
     session,
     busy,
     error,
     setError,
+    floatingToast,
     createRoom,
     joinRoom,
     pushHostSync,
+    pullGuestSyncNow,
     sendChat,
     leaveRoom,
   };
@@ -354,8 +427,7 @@ export function PartyOverlayModal({
   const colors = useColors();
   const { width, height } = useWindowDimensions();
   const isCompactLandscape = width > height && height < 540;
-
-  const [joinCode, setJoinCode] = useState("");
+  const [joinDigits, setJoinDigits] = useState("");
   const [chatText, setChatText] = useState("");
   const scrollRef = useRef<ScrollView>(null);
 
@@ -367,11 +439,21 @@ export function PartyOverlayModal({
 
   if (!visible) return null;
 
+  const formattedCode = session ? formatPartyCode(session.code) : "";
+
   const handleShareCode = () => {
     if (!session) return;
     const kind = mode === "manga" ? "قراءة مشتركة" : "مشاهدة مشتركة";
+    const epPart =
+      mode === "manga"
+        ? session.room.state?.chapterLabel
+          ? `\nالفصل: ${session.room.state.chapterLabel}`
+          : ""
+        : session.room.state?.episodeNumber
+          ? `\nالحلقة: ${session.room.state.episodeNumber}`
+          : "";
     void Share.share({
-      message: `انضم معي في غرفة ${kind} على Anime NOVA!\nالعمل: ${title}\nكود الغرفة: ${session.code}`,
+      message: `انضم معي في غرفة ${kind} على Anime NOVA!\nالعمل: ${session.room.title || title}${epPart}\nكود الغرفة: ${formattedCode}`,
     }).catch(() => {});
   };
 
@@ -420,7 +502,7 @@ export function PartyOverlayModal({
         )}
         {userMessagesCount === 0 ? (
           <Text style={[s.emptyChatHint, { color: colors.textMuted }]}>
-            الدردشة المباشرة جاهزة — اكتب رسالة أو أرسل تفاعلاً سريعاً بالأسفل!
+            أرسل رسالة أو اختر تفاعلاً سريعاً لبدء الدردشة...
           </Text>
         ) : null}
       </ScrollView>
@@ -430,18 +512,18 @@ export function PartyOverlayModal({
           <Pressable
             key={emoji}
             onPress={() => void onSendChat(emoji)}
-            style={[s.reactBtn, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}
+            style={[s.reactChip, { backgroundColor: colors.card, borderColor: colors.border }]}
           >
-            <Text style={{ fontSize: 14 }}>{emoji}</Text>
+            <Text style={s.reactEmoji}>{emoji}</Text>
           </Pressable>
         ))}
       </View>
 
-      <View style={[s.inputRow, { flexDirection: ROW_RTL }]}>
+      <View style={[s.chatInputRow, { flexDirection: ROW_RTL }]}>
         <TextInput
           value={chatText}
           onChangeText={setChatText}
-          placeholder="اكتب رسالة للأصدقاء..."
+          placeholder="اكتب رسالة للغرفة..."
           placeholderTextColor={colors.textMuted}
           maxLength={220}
           onSubmitEditing={() => void handleSend()}
@@ -470,31 +552,60 @@ export function PartyOverlayModal({
 
   const infoColumn = session ? (
     <View style={isCompactLandscape ? s.landscapeSideCol : { gap: 8 }}>
-      <View style={[s.roomBar, { backgroundColor: colors.card, borderColor: colors.border, flexDirection: isCompactLandscape ? "column" : ROW_RTL }]}>
+      <View
+        style={[
+          s.roomBar,
+          {
+            backgroundColor: colors.card,
+            borderColor: colors.border,
+            flexDirection: isCompactLandscape ? "column" : ROW_RTL,
+          },
+        ]}
+      >
         <View style={isCompactLandscape ? { width: "100%" } : { flex: 1 }}>
-          <Text style={[s.codeLabel, { color: colors.textMuted }]}>كود الغرفة (أعطه لصديقك)</Text>
-          <Text style={[s.codeVal, { color: colors.accent }]}>{session.code}</Text>
+          <Text style={[s.codeLabel, { color: colors.textMuted }]}>
+            كود الغرفة (أعطه لصديقك من الرئيسية)
+          </Text>
+          <Text selectable style={[s.codeVal, { color: colors.accent }]}>
+            {formattedCode}
+          </Text>
+          {mode === "anime" && session.room.state?.episodeNumber ? (
+            <Text style={[s.epSyncNote, { color: colors.textMuted }]}>
+              الحلقة الحالية: {session.room.state.episodeNumber}
+            </Text>
+          ) : null}
         </View>
-
-        <View style={{ flexDirection: ROW_RTL, gap: 6, flexWrap: "wrap", width: isCompactLandscape ? "100%" : undefined }}>
-          <Pressable onPress={handleShareCode} style={[s.barBtn, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}>
+        <View
+          style={{
+            flexDirection: ROW_RTL,
+            gap: 6,
+            flexWrap: "wrap",
+            width: isCompactLandscape ? "100%" : undefined,
+          }}
+        >
+          <Pressable
+            onPress={handleShareCode}
+            style={[s.barBtn, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}
+          >
             <Ionicons name="share-social-outline" size={14} color={colors.accent} />
             <Text style={[s.barBtnText, { color: colors.accent }]}>مشاركة</Text>
           </Pressable>
-
-          {session.isHost && onSyncNow ? (
-            <Pressable onPress={onSyncNow} style={[s.barBtn, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
+          {onSyncNow ? (
+            <Pressable
+              onPress={onSyncNow}
+              style={[s.barBtn, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}
+            >
               <Ionicons name="sync-outline" size={14} color={colors.textPrimary} />
-              <Text style={[s.barBtnText, { color: colors.textPrimary }]}>مزامنة</Text>
+              <Text style={[s.barBtnText, { color: colors.textPrimary }]}>
+                {session.isHost ? "بث الوقت" : "مزامنة الآن"}
+              </Text>
             </Pressable>
           ) : null}
-
           <Pressable onPress={() => void onLeave()} style={s.leaveBtn}>
             <Ionicons name="exit-outline" size={14} color="#F87171" />
           </Pressable>
         </View>
       </View>
-
       <ScrollView
         horizontal={!isCompactLandscape}
         showsHorizontalScrollIndicator={false}
@@ -532,10 +643,15 @@ export function PartyOverlayModal({
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={[
           s.backdrop,
-          isCompactLandscape && { justifyContent: "center", alignItems: "center", paddingHorizontal: 14, paddingVertical: 10 },
+          isCompactLandscape && {
+            justifyContent: "center",
+            alignItems: "center",
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+          },
         ]}
       >
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <Pressable focusable={false} style={StyleSheet.absoluteFill} onPress={onClose} />
         <View
           style={[
             s.sheet,
@@ -551,7 +667,7 @@ export function PartyOverlayModal({
               </Text>
               {!isCompactLandscape ? (
                 <Text style={[s.sub, { color: colors.textMuted }]} numberOfLines={1}>
-                  {title}
+                  {session?.room.title || title}
                 </Text>
               ) : null}
             </View>
@@ -580,7 +696,7 @@ export function PartyOverlayModal({
                   <>
                     <Ionicons name="people" size={17} color={colors.buttonText} />
                     <Text style={[s.primaryBtnText, { color: colors.buttonText }]}>
-                      إنشاء غرفة جديدة ودعوة الأصدقاء
+                      إنشاء غرفة جديدة (كود من 6 أرقام)
                     </Text>
                   </>
                 )}
@@ -588,30 +704,30 @@ export function PartyOverlayModal({
 
               <View style={s.dividerRow}>
                 <View style={[s.divLine, { backgroundColor: colors.border }]} />
-                <Text style={[s.divText, { color: colors.textMuted }]}>أو الانضمام بكود</Text>
+                <Text style={[s.divText, { color: colors.textMuted }]}>أو الانضمام بكود صديق</Text>
                 <View style={[s.divLine, { backgroundColor: colors.border }]} />
               </View>
 
               <View style={[s.joinRow, { flexDirection: ROW_RTL }]}>
                 <TextInput
-                  value={joinCode}
-                  onChangeText={(t) => setJoinCode(t.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))}
-                  placeholder="أدخل كود الغرفة (6 رموز)"
+                  value={formatPartyCode(joinDigits)}
+                  onChangeText={(t) => setJoinDigits(cleanPartyDigits(t))}
+                  placeholder="000 000"
                   placeholderTextColor={colors.textMuted}
-                  autoCapitalize="characters"
-                  maxLength={6}
+                  keyboardType="number-pad"
+                  maxLength={7}
                   style={[
                     s.codeInput,
                     { backgroundColor: colors.card, borderColor: colors.border, color: colors.textPrimary },
                   ]}
                 />
                 <Pressable
-                  onPress={() => void onJoin(joinCode)}
-                  disabled={busy || joinCode.length < 4}
+                  onPress={() => void onJoin(joinDigits)}
+                  disabled={busy || joinDigits.length < 6}
                   style={[
                     s.joinBtn,
                     {
-                      backgroundColor: joinCode.length >= 4 ? colors.accent : colors.surfaceElevated,
+                      backgroundColor: joinDigits.length >= 6 ? colors.accent : colors.surfaceElevated,
                       opacity: busy ? 0.6 : 1,
                     },
                   ]}
@@ -619,7 +735,7 @@ export function PartyOverlayModal({
                   <Text
                     style={[
                       s.joinBtnText,
-                      { color: joinCode.length >= 4 ? colors.buttonText : colors.textMuted },
+                      { color: joinDigits.length >= 6 ? colors.buttonText : colors.textMuted },
                     ]}
                   >
                     انضمام
@@ -629,8 +745,8 @@ export function PartyOverlayModal({
 
               <Text style={[s.hintText, { color: colors.textMuted }]}>
                 {mode === "manga"
-                  ? "يتحكم مضيف الغرفة بمزامنة الفصل مع دردشة فورية بجانب القارئ."
-                  : "يتحكم مضيف الغرفة بالتشغيل والإيقاف والوقت للجميع مع دردشة فورية."}
+                  ? "يتحكم المضيف بمزامنة الفصل تلقائياً مع دردشة فورية بجانب القارئ."
+                  : "ينتقل أصدقاؤك تلقائياً لنفس الأنمي ونفس الحلقة مع مزامنة الوقت والتشغيل ودردشة فورية."}
               </Text>
             </ScrollView>
           ) : isCompactLandscape ? (
@@ -651,136 +767,146 @@ export function PartyOverlayModal({
 }
 
 const s = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.62)" },
+  backdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.68)",
+    justifyContent: "flex-end",
+  },
   sheet: {
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
-    borderTopWidth: 1,
-    padding: 14,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    padding: 15,
+    maxHeight: "82%",
     gap: 10,
-    maxHeight: "86%",
   },
   sheetLandscape: {
-    width: "96%",
+    width: "92%",
     maxWidth: 740,
     height: "92%",
-    maxHeight: "92%",
+    maxHeight: "94%",
     borderRadius: 18,
-    borderWidth: 1,
+    borderBottomWidth: 1,
     padding: 12,
     gap: 8,
   },
   header: { alignItems: "center", gap: 10 },
-  title: { fontSize: 15, fontFamily: "Cairo_800ExtraBold", textAlign: "right" },
-  sub: { fontSize: 11.5, fontFamily: "Cairo_500Medium", textAlign: "right" },
-  closeBtn: { width: 32, height: 32, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  title: { fontFamily: "Cairo_700Bold", fontSize: 15, textAlign: "right" },
+  sub: { fontFamily: "Cairo_400Regular", fontSize: 11.5, textAlign: "right" },
+  closeBtn: { width: 32, height: 32, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   errBox: {
-    flexDirection: ROW_RTL,
+    flexDirection: "row-reverse",
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
-    backgroundColor: "rgba(239,68,68,0.14)",
+    backgroundColor: "rgba(239,68,68,0.13)",
     borderWidth: 1,
-    borderColor: "rgba(239,68,68,0.4)",
+    borderColor: "rgba(239,68,68,0.3)",
+    borderRadius: 11,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
   },
-  errText: { color: "#FCA5A5", fontSize: 11.5, fontFamily: "Cairo_700Bold", flex: 1, textAlign: "right" },
-  lobby: { gap: 10, paddingBottom: 8 },
+  errText: { flex: 1, fontFamily: "Cairo_600SemiBold", fontSize: 11.5, color: "#F87171", textAlign: "right" },
+  lobby: { gap: 11, paddingBottom: 6 },
   primaryBtn: {
-    flexDirection: ROW_RTL,
+    height: 44,
+    borderRadius: 13,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    paddingVertical: 11,
-    borderRadius: 13,
+    gap: 7,
   },
-  primaryBtnText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold" },
-  dividerRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  primaryBtnText: { fontFamily: "Cairo_700Bold", fontSize: 13.5 },
+  dividerRow: { flexDirection: "row", alignItems: "center", gap: 8, marginVertical: 2 },
   divLine: { flex: 1, height: 1 },
-  divText: { fontSize: 11, fontFamily: "Cairo_600SemiBold" },
+  divText: { fontFamily: "Cairo_600SemiBold", fontSize: 11 },
   joinRow: { gap: 8, alignItems: "center" },
   codeInput: {
     flex: 1,
+    height: 44,
     borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 14,
-    fontFamily: "Cairo_800ExtraBold",
+    fontFamily: "Cairo_700Bold",
+    fontSize: 18,
+    letterSpacing: 3,
     textAlign: "center",
-    letterSpacing: 2,
   },
-  joinBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 12 },
-  joinBtnText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold" },
-  hintText: { fontSize: 11, fontFamily: "Cairo_500Medium", textAlign: "center", lineHeight: 18 },
-  roomWrap: { gap: 8, paddingBottom: 4 },
-  landscapeSplit: {
-    flex: 1,
-    flexDirection: ROW_RTL,
-    gap: 10,
-    minHeight: 0,
-  },
-  landscapeSideCol: {
-    width: "39%",
-    gap: 8,
-  },
-  chatCol: {
-    gap: 7,
-    minHeight: 0,
-  },
-  roomBar: { borderRadius: 12, borderWidth: 1, padding: 9, alignItems: "center", gap: 8 },
-  codeLabel: { fontSize: 10, fontFamily: "Cairo_600SemiBold", textAlign: "right" },
-  codeVal: { fontSize: 17, fontFamily: "Cairo_800ExtraBold", letterSpacing: 2, textAlign: "right" },
+  joinBtn: { height: 44, paddingHorizontal: 18, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  joinBtnText: { fontFamily: "Cairo_700Bold", fontSize: 13 },
+  hintText: { fontFamily: "Cairo_400Regular", fontSize: 11.5, textAlign: "center", lineHeight: 18 },
+  roomWrap: { gap: 9 },
+  landscapeSplit: { flex: 1, flexDirection: "row-reverse", gap: 10, minHeight: 0 },
+  landscapeSideCol: { width: 225, gap: 8 },
+  roomBar: { borderRadius: 14, borderWidth: 1, padding: 10, gap: 8, alignItems: "center" },
+  codeLabel: { fontFamily: "Cairo_400Regular", fontSize: 10.5, textAlign: "right" },
+  codeVal: { fontFamily: "Cairo_700Bold", fontSize: 22, letterSpacing: 3, textAlign: "right" },
+  epSyncNote: { fontFamily: "Cairo_600SemiBold", fontSize: 10.5, textAlign: "right" },
   barBtn: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 4,
+    height: 31,
     paddingHorizontal: 9,
-    paddingVertical: 6,
     borderRadius: 9,
     borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
   },
-  barBtnText: { fontSize: 11, fontFamily: "Cairo_700Bold" },
+  barBtnText: { fontFamily: "Cairo_700Bold", fontSize: 11 },
   leaveBtn: {
     width: 31,
     height: 31,
     borderRadius: 9,
     backgroundColor: "rgba(239,68,68,0.14)",
     borderWidth: 1,
-    borderColor: "rgba(239,68,68,0.4)",
+    borderColor: "rgba(239,68,68,0.3)",
     alignItems: "center",
     justifyContent: "center",
   },
-  membersRow: { gap: 6, paddingVertical: 2 },
+  membersRow: { gap: 6, flexDirection: "row-reverse" },
   memberChip: {
-    flexDirection: ROW_RTL,
+    flexDirection: "row-reverse",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: 999,
+    borderRadius: 10,
     borderWidth: 1,
   },
-  memberText: { fontSize: 10.5, fontFamily: "Cairo_700Bold" },
-  chatBox: { borderRadius: 12, borderWidth: 1 },
-  sysMsg: { fontSize: 10.5, fontFamily: "Cairo_600SemiBold", textAlign: "center" },
-  emptyChatHint: { fontSize: 11, fontFamily: "Cairo_500Medium", textAlign: "center", marginTop: 10 },
-  msgBubble: { maxWidth: "84%", borderRadius: 11, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 5 },
-  msgName: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", textAlign: "right" },
-  msgText: { fontSize: 12, fontFamily: "Cairo_600SemiBold", textAlign: "right" },
-  reactRow: { justifyContent: "space-between", gap: 5 },
-  reactBtn: { flex: 1, height: 30, borderRadius: 8, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  inputRow: { gap: 7, alignItems: "center" },
-  chatInput: {
-    flex: 1,
-    borderRadius: 11,
+  memberText: { fontFamily: "Cairo_600SemiBold", fontSize: 11 },
+  chatCol: { gap: 7 },
+  chatBox: { borderRadius: 14, borderWidth: 1 },
+  sysMsg: { fontFamily: "Cairo_400Regular", fontSize: 11, textAlign: "center" },
+  emptyChatHint: { fontFamily: "Cairo_400Regular", fontSize: 11.5, textAlign: "center", marginTop: 20 },
+  msgBubble: {
+    maxWidth: "84%",
+    borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 10,
-    paddingVertical: 7,
-    fontSize: 12,
-    fontFamily: "Cairo_600SemiBold",
+    paddingVertical: 6,
+    gap: 2,
+  },
+  msgName: { fontFamily: "Cairo_700Bold", fontSize: 10.5, textAlign: "right" },
+  msgText: { fontFamily: "Cairo_400Regular", fontSize: 12.5, textAlign: "right" },
+  reactRow: { gap: 6, justifyContent: "space-between" },
+  reactChip: {
+    flex: 1,
+    height: 32,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reactEmoji: { fontSize: 16 },
+  chatInputRow: { gap: 7, alignItems: "center" },
+  chatInput: {
+    flex: 1,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontFamily: "Cairo_400Regular",
+    fontSize: 12.5,
     textAlign: "right",
   },
-  sendBtn: { width: 38, height: 38, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  sendBtn: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
 });

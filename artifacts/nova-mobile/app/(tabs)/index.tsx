@@ -13,6 +13,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { DrawerMenu } from "@/components/DrawerMenu";
 import { RandomPickerModal } from "@/components/RandomPickerModal";
+import { openJoinPartyModal } from "@/components/JoinPartyModal";
+import { useActivePartySession } from "@/utils/partySessionStore";
 import { HeroSection } from "@/components/HeroSection";
 import { SectionHeader } from "@/components/SectionHeader";
 import { SectionRow, SkeletonRow } from "@/components/SectionRow";
@@ -96,6 +98,7 @@ export default function HomeScreen() {
   const { width, height } = useWindowDimensions();
   const [showDrawer, setShowDrawer] = useState(false);
   const [showRandomPicker, setShowRandomPicker] = useState(false);
+  const activeParty = useActivePartySession();
   const [headerSearch, setHeaderSearch] = useState("");
   const [activeTvSectionIdx, setActiveTvSectionIdx] = useState(-1);
   const { tv: isTvLayout, size: scaleSize } = useTvMetrics();
@@ -2057,7 +2060,33 @@ export default function HomeScreen() {
             </Pressable>
           </View>
           <View style={styles.headerSpacer} />
-          <View style={{ flexDirection: I18nManager.isRTL ? "row-reverse" : "row", alignItems: "center", gap: scaleSize(10, 14), flexShrink: 0 }}>
+          <View style={{ flexDirection: I18nManager.isRTL ? "row-reverse" : "row", alignItems: "center", gap: scaleSize(8, 14), flexShrink: 0 }}>
+            {!isTvLayout ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="الانضمام لغرفة مشاهدة"
+                onPress={() => openJoinPartyModal()}
+                style={{
+                  height: 34,
+                  paddingHorizontal: 9,
+                  borderRadius: 11,
+                  backgroundColor: activeParty ? "rgba(34,197,94,0.16)" : colors.surface,
+                  borderWidth: 1,
+                  borderColor: activeParty ? "rgba(34,197,94,0.5)" : colors.border,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                }}
+              >
+                <Ionicons name="people-outline" size={15} color={activeParty ? "#22C55E" : colors.text} />
+                <Text style={{ fontFamily: "Cairo_700Bold", fontSize: 11, color: activeParty ? "#22C55E" : colors.text }} numberOfLines={1}>
+                  {activeParty ? "غرفتي" : "غرفة"}
+                </Text>
+                {activeParty ? (
+                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: "#22C55E" }} />
+                ) : null}
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="اقتراحات عشوائية"

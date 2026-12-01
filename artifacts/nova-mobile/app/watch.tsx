@@ -11,6 +11,7 @@ import { WebView } from "react-native-webview";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { RiftPlayer, PlayerSource } from "@/components/RiftPlayer";
+import { buildPartyNavigationTarget, formatPartyCode, leaveActivePartyRoom, useActivePartySession } from "@/utils/partySessionStore";
 import { HiddenResolverWebView, ResolvedStream } from "@/components/HiddenResolverWebView";
 import {
   extractDirectStreamOnPhone,
@@ -1141,6 +1142,7 @@ export default function WatchScreen() {
   }>();
   const insets   = useSafeAreaInsets();
   const router   = useRouter();
+  const activePartySession = useActivePartySession();
   const { addToHistory, watchHistory } = useApp();
   const { colors, d } = useWatchStyles();
   const { tv: tvMode } = useTvMetrics();
@@ -4466,6 +4468,25 @@ export default function WatchScreen() {
         onNextEpisode={canGoNextEpisode ? onRiftNextEpisode : undefined}
         onPrevEpisode={canGoPrevEpisode ? onRiftPrevEpisode : undefined}
         onEpisodeSelect={onRiftEpisodeSelect}
+        partyNavParams={{
+          anime: String(sourceAnimeId || anime || ""),
+          anilistId: !isAwDubbed && sourceAnimeId ? String(sourceAnimeId) : undefined,
+          title: titleStr || displayTitle,
+          english: englishStr || undefined,
+          titleAr: titleArStr || undefined,
+          cover: coverUrl || undefined,
+          format: format || undefined,
+          totalEps: playerTotalEps ? String(playerTotalEps) : undefined,
+          year: year || undefined,
+          native: native || undefined,
+          anslayerId: anslayerId || undefined,
+          awAnimeId: awAnimeId || undefined,
+          awSeries: isAwDubbed && awSeries ? String(awSeries) : undefined,
+        }}
+        onPartyEpisodeChange={onRiftEpisodeSelect}
+        onPartyNavigateRoom={(room) => {
+          router.replace(buildPartyNavigationTarget(room) as any);
+        }}
         onDownloadCurrent={playingDownloadMeta ? () => { void handleDownloadCurrentPlaying(); } : undefined}
         downloadState={playingDownloadMeta ? (downloadStates[playingDownloadMeta.stateKey] || "idle") : "idle"}
         downloadProgress={playingDownloadMeta ? (downloadProgress[playingDownloadMeta.stateKey] ?? 0) : 0}
@@ -4596,7 +4617,47 @@ export default function WatchScreen() {
       </View>
 
       <TvFocusGuideView autoFocus={false} style={d.tvFocusGuide}>
-        <ScrollView
+              {!tvMode && activePartySession?.room?.mode === "anime" ? (
+        <View
+          style={{
+            marginHorizontal: 14,
+            marginBottom: 8,
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+            borderRadius: 13,
+            backgroundColor: "rgba(168, 85, 247, 0.14)",
+            borderWidth: 1,
+            borderColor: "rgba(168, 85, 247, 0.42)",
+            flexDirection: ROW_RTL,
+            alignItems: "center",
+            gap: 8,
+          }}
+        >
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: "#22C55E" }} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontFamily: "Cairo_700Bold", fontSize: 12, color: colors.textPrimary, textAlign: "right" }} numberOfLines={1}>
+              متصل بالغرفة #{formatPartyCode(activePartySession.code)} · الحلقة {activePartySession.room.state?.episodeNumber || epNum}
+            </Text>
+            <Text style={{ fontFamily: "Cairo_400Regular", fontSize: 11, color: colors.textMuted, textAlign: "right" }} numberOfLines={1}>
+              اختر سيرفراً الآن لتبدأ المزامنة والدردشة تلقائياً
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => void leaveActivePartyRoom()}
+            style={{
+              paddingHorizontal: 9,
+              paddingVertical: 5,
+              borderRadius: 9,
+              backgroundColor: "rgba(239,68,68,0.16)",
+              borderWidth: 1,
+              borderColor: "rgba(239,68,68,0.35)",
+            }}
+          >
+            <Text style={{ fontFamily: "Cairo_700Bold", fontSize: 11, color: "#F87171" }}>مغادرة</Text>
+          </Pressable>
+        </View>
+      ) : null}
+<ScrollView
         focusable={false}
           showsVerticalScrollIndicator={false}
           removeClippedSubviews={false}

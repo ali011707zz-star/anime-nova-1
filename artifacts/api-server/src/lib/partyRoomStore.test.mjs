@@ -1,20 +1,41 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPartyRoomStore } from "./partyRoomStore.mjs";
+import { createPartyRoomStore, normalizeRoomCode } from "./partyRoomStore.mjs";
 
-test("party room lifecycle: create, join, host sync, guest sync blocked, chat rate limit, leave", () => {
+test("party room uses 6-digit numeric codes, supports spaced input, previewRoom, navParams, and episode switch", () => {
   const store = createPartyRoomStore({ MAX_ROOMS: 2, MAX_MEMBERS_PER_ROOM: 2, CHAT_RATE_LIMIT_MS: 1000 });
   const t0 = 1_000_000;
 
   const created = store.createRoom(
-    { mode: "anime", mediaId: "21856", title: "My Hero Academia", memberName: "علي", episodeNumber: 3, playing: true, positionSec: 45 },
+    {
+      mode: "anime",
+      mediaId: "21856",
+      title: "My Hero Academia",
+      cover: "https://example.com/mha.jpg",
+      memberName: "علي",
+      episodeNumber: 3,
+      playing: true,
+      positionSec: 45,
+      navParams: { anime: "21856", anilistId: "21856", title: "My Hero Academia", totalEps: "25" },
+    },
     t0
   );
   assert.equal(created.ok, true);
-  assert.equal(created.code.length, 6);
+  assert.match(created.code, /^[1-9]\d{5}$/);
   assert.equal(created.room.members.length, 1);
+  assert.equal(created.room.navParams.anime, "21856");
 
-  const joined = store.joinRoom(created.code, "أحمد", t0 + 100);
+  // Preview works with spaced numeric code and does NOT join
+  const spaced = `${created.code.slice(0, 3)} ${created.code.slice(3)}`;
+  assert.equal(normalizeRoomCode(spaced), created.code);
+  const preview = store.previewRoom(spaced, t0 + 50);
+  assert.equal(preview.ok, true);
+  assert.equal(preview.preview.hostName, "علي");
+  assert.equal(preview.preview.membersCount, 1);
+  assert.equal(preview.preview.state.episodeNumber, 3);
+  assert.equal(preview.preview.navParams.totalEps, "25");
+
+  const joined = store.joinRoom(spaced, "أحمد", t0 + 100);
   assert.equal(joined.ok, true);
   assert.equal(joined.room.members.length, 2);
 
@@ -28,10 +49,19 @@ test("party room lifecycle: create, join, host sync, guest sync blocked, chat ra
   assert.equal(guestSync.ok, false);
   assert.equal(guestSync.status, 403);
 
-  const hostSync = store.syncRoomState(created.code, created.memberId, { playing: false, positionSec: 120 }, t0 + 400);
+  // Host switches episode -> posts system notice and updates episodeNumber
+  const hostSync = store.syncRoomState(
+    created.code,
+    created.memberId,
+    { playing: true, positionSec: 0, episodeNumber: 4 },
+    t0 + 400
+  );
   assert.equal(hostSync.ok, true);
-  assert.equal(hostSync.state.positionSec, 120);
-  assert.equal(hostSync.state.playing, false);
+  assert.equal(hostSync.state.episodeNumber, 4);
+
+  const stateAfterSwitch = store.getRoomState(created.code, joined.memberId, 0, t0 + 450);
+  assert.equal(stateAfterSwitch.room.state.episodeNumber, 4);
+  assert.ok(stateAfterSwitch.room.messages.some((m) => m.system && m.text.includes("الحلقة 4")));
 
   // Unchanged poll returns lightweight payload
   const pollSame = store.getRoomState(created.code, joined.memberId, hostSync.version, t0 + 500);
@@ -65,8 +95,6 @@ test("party room enforces max rooms cap and idle TTL eviction", () => {
   const r2 = store.createRoom({ mode: "manga", mediaId: "naruto", memberName: "أحمد" }, t0 + 100);
   assert.equal(r2.ok, false);
   assert.equal(r2.status, 503);
-
-  // After TTL, old room auto-evicts and new room succeeds
   const r3 = store.createRoom({ mode: "manga", mediaId: "naruto", memberName: "أحمد" }, t0 + 6000);
   assert.equal(r3.ok, true);
 });
