@@ -437,7 +437,7 @@ query ($ids: [Int]) {
       volumes
       averageScore
       title { romaji english }
-      coverImage { extraLarge large medium }
+      coverImage { large medium }
       relations {
         edges {
           relationType
@@ -453,7 +453,7 @@ query ($ids: [Int]) {
             volumes
             averageScore
             title { romaji english }
-            coverImage { extraLarge large medium }
+            coverImage { large medium }
           }
         }
       }

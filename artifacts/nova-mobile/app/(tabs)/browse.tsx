@@ -206,9 +206,7 @@ const AnimeCard = React.memo(function AnimeCard({
 }) {
   const fmt = anime.format ? FORMAT_AR[anime.format] : null;
   const isFilm = anime.format === "MOVIE";
-  const posterUri = tvMode
-    ? (anime.coverImage?.large || anime.coverImage?.extraLarge || "")
-    : upgradePosterUrl(anime.coverImage?.extraLarge || anime.coverImage?.large || "", { tvMode: false });
+  const posterUri = upgradePosterUrl(anime.coverImage?.large || anime.coverImage?.extraLarge || "", { tvMode });
   return (
     <Pressable
       onPress={() => onPressAnime(anime)}
@@ -288,14 +286,14 @@ const AnimeCard = React.memo(function AnimeCard({
 /* ── Genre query to get a cover image ── */
 const GENRE_COVER_QUERY = (genre: string) => `
 query { Page(page:1,perPage:1) {
-  media(type:ANIME,genre:"${genre}",sort:[POPULARITY_DESC]){id coverImage{large extraLarge}}
+  media(type:ANIME,genre:"${genre}",sort:[POPULARITY_DESC]){id coverImage{large}}
 }}`;
 
 const BROWSE_QUERY = (sort: string, format: string, season: string, year: string, genre: string, status: string, country: "JP" | "CN" = "JP") => `
 query ($page: Int) {
   Page(page: $page, perPage: 30) {
     media(type:ANIME, countryOfOrigin:"${country}", isAdult:false, genre_not_in:["Hentai"], sort:[${sort || "POPULARITY_DESC"}]${format ? `, format:${format}` : ""}${season ? `, season:${season}` : ""}${year ? `, seasonYear:${year}` : ""}${genre ? `, genre:"${genre}"` : ""}${status ? `, status:${status}` : `, status_not_in:[NOT_YET_RELEASED,CANCELLED]`}) {
-      id countryOfOrigin title { romaji english native } coverImage { large extraLarge } averageScore episodes format status startDate { year } genres
+      id countryOfOrigin title { romaji english native } coverImage { large } averageScore episodes format status startDate { year } genres
     }
   }
 }`;

@@ -373,10 +373,8 @@ export function MediaCatalogGrid({
     const hasArabicTitle = /[\u0600-\u06FF]/.test(title);
     const hasDualEnglish = Boolean(arTitle && enTitle && arTitle.trim() !== enTitle.trim());
     const year = item.startDate?.year || null;
-    const rawCover = tvMode
-      ? (item.coverImage?.large || item.coverImage?.extraLarge)
-      : (item.coverImage?.extraLarge || item.coverImage?.large);
-    const cover = proxyPosterUrl(rawCover, { tvMode }) || rawCover;
+    const rawCover = item.coverImage?.large || item.coverImage?.extraLarge;
+    const cover = proxyPosterUrl(rawCover, { tvMode, surface: "card" }) || rawCover;
     const cardSubtitle = hasDualEnglish
       ? enTitle
       : (variant === "manga" ? mangaOriginLabel(item.countryOfOrigin, item.source) : formatLabel(item.format));

@@ -239,9 +239,7 @@ export default function ScheduleScreen() {
                 {/* Right Cover Image */}
                 <Image
                   source={{
-                    uri: tvMode
-                      ? item.media.coverImage.large
-                      : upgradePosterUrl(item.media.coverImage.extraLarge || item.media.coverImage.large, { tvMode: false }),
+                    uri: upgradePosterUrl(item.media.coverImage.large || item.media.coverImage.extraLarge || "", { tvMode }),
                   }}
                   style={styles.scheduleImg}
                   resizeMode="cover"

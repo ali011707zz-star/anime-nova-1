@@ -39,6 +39,7 @@ import { recordMangaChapterReadForBadges } from "@/utils/achievements";
 import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
 import { proxyPosterUrl } from "@/utils/media";
+import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
 import { translateMangaGenre } from "@/utils/mangaLocalization";
 import {
   ActiveMangaDownload,
@@ -980,9 +981,9 @@ export default function MangaDetailScreen() {
     (tvMode ? (manga?.coverImage?.large || manga?.coverImage?.extraLarge) : (manga?.coverImage?.extraLarge || manga?.coverImage?.large)) ||
     params.cover ||
     "";
-  const cover = proxyPosterUrl(rawCover, { tvMode }) || rawCover;
+  const cover = proxyPosterUrl(rawCover, { tvMode, surface: "hero" }) || rawCover;
   const rawBanner = manga?.bannerImage || manga?.banner || cover;
-  const banner = proxyPosterUrl(rawBanner, { tvMode }) || rawBanner;
+  const banner = proxyPosterUrl(rawBanner, { tvMode, surface: "hero" }) || rawBanner;
   const currentSource = manga?.source || inferredSource;
 
   const effectiveReadingMode = useMemo(
@@ -1426,7 +1427,7 @@ export default function MangaDetailScreen() {
           <View style={styles.heroContent}>
             <View style={[styles.posterCard, { borderColor: colors.border }]}>
               {cover ? (
-                <Image source={{ uri: cover }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                <Image source={{ uri: cover }} style={StyleSheet.absoluteFill} resizeMode="cover" resizeMethod={getPosterResizeMethod(tvMode, "hero")} />
               ) : (
                 <View style={styles.center}>
                   <Ionicons name="book-outline" size={32} color={colors.textMuted} />

@@ -107,11 +107,11 @@ export const HeroSection = React.memo(function HeroSection({
           source={{
             uri: tvMode
               ? (anime.bannerImage || anime.coverImage.large || anime.coverImage.extraLarge)
-              : upgradePosterUrl(anime.bannerImage || anime.coverImage.extraLarge || anime.coverImage.large, { tvMode: false }),
+              : upgradePosterUrl(anime.bannerImage || anime.coverImage.extraLarge || anime.coverImage.large, { tvMode: false, surface: "hero" }),
           }}
           style={StyleSheet.absoluteFill}
           resizeMode="cover"
-          resizeMethod={getPosterResizeMethod(tvMode)}
+          resizeMethod={getPosterResizeMethod(tvMode, "hero")}
           fadeDuration={tvMode ? 0 : 250}
         />
         {/* Backdrop tap area sits BEHIND the CTA buttons (no nested Pressable conflict on Android) */}

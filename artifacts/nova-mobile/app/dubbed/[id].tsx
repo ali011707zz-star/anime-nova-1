@@ -154,7 +154,8 @@ export default function DubbedDetailScreen() {
       ? [{ label: "قائمة الحلقات", arabicToonsId: `${carateenProvider}:${showId}` }]
       : legacySeasons;
   const imgSrc = img ? (() => { try { return decodeURIComponent(img); } catch { return img; } })() : null;
-  const posterSrc = imgSrc?.startsWith("http") ? imgSrc : (imgSrc ? `${apiBase()}${imgSrc}` : null);
+  const rawPosterSrc = imgSrc?.startsWith("http") ? imgSrc : (imgSrc ? `${apiBase()}${imgSrc}` : null);
+  const posterSrc = rawPosterSrc ? upgradePosterUrl(rawPosterSrc, { tvMode, surface: "hero" }) : null;
   const { isFavorite, setFavoriteStatus, removeFavorite, getFavoriteStatus } = useApp();
   const favKey = useMemo(() => {
     if (isSd2Entry) return `sd2:${sd2Slug}`;
@@ -549,7 +550,7 @@ export default function DubbedDetailScreen() {
                     source={{ uri: posterSrc }}
                     style={StyleSheet.absoluteFill}
                     resizeMode="cover"
-                    resizeMethod={getPosterResizeMethod(tvMode)}
+                    resizeMethod={getPosterResizeMethod(tvMode, "hero")}
                     fadeDuration={0}
                   />
                 ) : (

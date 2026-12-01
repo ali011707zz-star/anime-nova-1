@@ -60,9 +60,9 @@ query ($id: Int) {
     characters(sort:[ROLE,RELEVANCE], page:1, perPage:16) {
       edges { role node { id name { full } image { large } favourites } }
     }
-    relations { edges { relationType node { id title { romaji english } coverImage { large extraLarge } averageScore format } } }
+    relations { edges { relationType node { id title { romaji english } coverImage { large } averageScore format } } }
     recommendations(sort:RATING_DESC, page:1, perPage:12) {
-      nodes { mediaRecommendation { id title { romaji english } coverImage { large extraLarge } averageScore genres } }
+      nodes { mediaRecommendation { id title { romaji english } coverImage { large } averageScore genres } }
     }
     rankings { rank type context allTime year season }
   }
@@ -793,8 +793,16 @@ export default function AnimeDetailScreen() {
         <View style={[d.hero, tvMode && d.tvHero]}>
           {(anime.bannerImage || anime.coverImage?.extraLarge || anime.coverImage?.large) ? (
             <Image
-              source={{ uri: anime.bannerImage || anime.coverImage?.extraLarge || anime.coverImage?.large }}
+              source={{
+                uri: upgradePosterUrl(
+                  tvMode
+                    ? (anime.bannerImage || anime.coverImage?.large || anime.coverImage?.extraLarge)
+                    : (anime.bannerImage || anime.coverImage?.extraLarge || anime.coverImage?.large),
+                  { tvMode, surface: "hero" },
+                ),
+              }}
               style={StyleSheet.absoluteFill}
+              resizeMethod={getPosterResizeMethod(tvMode, "hero")}
             />
           ) : null}
           <LinearGradient
@@ -1292,9 +1300,7 @@ export default function AnimeDetailScreen() {
                         {(n.coverImage?.extraLarge || n.coverImage?.large) ? (
                           <Image
                             source={{
-                              uri: tvMode
-                                ? (n.coverImage.large || n.coverImage.extraLarge)
-                                : upgradePosterUrl(n.coverImage.extraLarge || n.coverImage.large, { tvMode: false }),
+                              uri: upgradePosterUrl(n.coverImage.large || n.coverImage.extraLarge || "", { tvMode }),
                             }}
                             style={d.relImg}
                             resizeMethod={getPosterResizeMethod(tvMode)}
@@ -1348,9 +1354,7 @@ export default function AnimeDetailScreen() {
                         {(rec.coverImage?.extraLarge || rec.coverImage?.large) ? (
                           <Image
                             source={{
-                              uri: tvMode
-                                ? (rec.coverImage.large || rec.coverImage.extraLarge)
-                                : upgradePosterUrl(rec.coverImage.extraLarge || rec.coverImage.large, { tvMode: false }),
+                              uri: upgradePosterUrl(rec.coverImage.large || rec.coverImage.extraLarge || "", { tvMode }),
                             }}
                             style={d.simImg}
                             resizeMethod={getPosterResizeMethod(tvMode)}

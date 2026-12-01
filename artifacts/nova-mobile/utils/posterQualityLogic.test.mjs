@@ -6,72 +6,88 @@ import {
   resolveTmdbPosterSize,
 } from "./posterQualityLogic.mjs";
 
-test("phone mode upgrades AniList anime & manga medium covers to large HD", () => {
+test("card mode gently upgrades only blurry thumbnails while keeping standard cards lightweight", () => {
+  // AniList small -> medium (GraphQL large), while medium stays medium (lightweight)
   assert.equal(
-    upgradePosterUrl("https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx20-abc.jpg"),
-    "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20-abc.jpg",
-  );
-  assert.equal(
-    upgradePosterUrl("https://s4.anilist.co/file/anilistcdn/media/manga/cover/small/bx30002-xyz.png"),
-    "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx30002-xyz.png",
-  );
-});
-
-test("phone mode upgrades MyAnimeList anime & manga posters to large l suffix", () => {
-  assert.equal(
-    upgradePosterUrl("https://cdn.myanimelist.net/images/manga/2/253146.jpg"),
-    "https://cdn.myanimelist.net/images/manga/2/253146l.jpg",
-  );
-  assert.equal(
-    upgradePosterUrl("https://cdn.myanimelist.net/images/anime/10/47347t.webp"),
-    "https://cdn.myanimelist.net/images/anime/10/47347l.webp",
-  );
-  assert.equal(
-    upgradePosterUrl("https://cdn.myanimelist.net/images/manga/2/253146l.jpg"),
-    "https://cdn.myanimelist.net/images/manga/2/253146l.jpg",
-  );
-});
-
-test("phone mode upgrades MangaDex 256px covers to 512px and TMDB w342 to w500/w780", () => {
-  assert.equal(
-    upgradePosterUrl("https://uploads.mangadex.org/covers/abc-123/file.jpg.256.jpg"),
-    "https://uploads.mangadex.org/covers/abc-123/file.jpg.512.jpg",
-  );
-  assert.equal(
-    upgradePosterUrl("https://image.tmdb.org/t/p/w342/poster.jpg"),
-    "https://image.tmdb.org/t/p/w500/poster.jpg",
-  );
-  assert.equal(
-    upgradePosterUrl("https://image.tmdb.org/t/p/w342/poster.jpg", { preferLargeTmdb: true }),
-    "https://image.tmdb.org/t/p/w780/poster.jpg",
-  );
-  assert.equal(
-    upgradePosterUrl("https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/poster.jpg"),
-    "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w500/poster.jpg",
-  );
-});
-
-test("TV mode stays balanced (keeps medium AniList & w342 TMDB and uses resize method)", () => {
-  assert.equal(
-    upgradePosterUrl("https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx20-abc.jpg", { tvMode: true }),
+    upgradePosterUrl("https://s4.anilist.co/file/anilistcdn/media/anime/cover/small/bx20-abc.jpg", { tvMode: false }),
     "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx20-abc.jpg",
   );
   assert.equal(
-    upgradePosterUrl("https://image.tmdb.org/t/p/w500/poster.jpg", { tvMode: true }),
-    "https://image.tmdb.org/t/p/w342/poster.jpg",
+    upgradePosterUrl("https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx20-abc.jpg", { tvMode: false }),
+    "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx20-abc.jpg",
+  );
+  // MAL tiny t.jpg -> .jpg, while .jpg stays lightweight .jpg on cards
+  assert.equal(
+    upgradePosterUrl("https://cdn.myanimelist.net/images/manga/1/12345t.jpg", { tvMode: false }),
+    "https://cdn.myanimelist.net/images/manga/1/12345.jpg",
   );
   assert.equal(
-    upgradePosterUrl("https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w500/poster.jpg", { tvMode: true }),
-    "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/poster.jpg",
+    upgradePosterUrl("https://cdn.myanimelist.net/images/manga/1/12345.jpg", { tvMode: false }),
+    "https://cdn.myanimelist.net/images/manga/1/12345.jpg",
   );
-  assert.equal(getPosterResizeMethod(true), "resize");
-  assert.equal(getPosterResizeMethod(false), "auto");
-  assert.equal(resolveTmdbPosterSize("w500", true), "w342");
-  assert.equal(resolveTmdbPosterSize("w342", false), "w500");
+  // MangaDex stays .256.jpg on cards
+  assert.equal(
+    upgradePosterUrl("https://uploads.mangadex.org/covers/abc/def.jpg.256.jpg", { tvMode: false }),
+    "https://uploads.mangadex.org/covers/abc/def.jpg.256.jpg",
+  );
+  // TMDB normalizes both blurry w185 and heavy w500 to lightweight w342 on cards
+  assert.equal(
+    upgradePosterUrl("https://image.tmdb.org/t/p/w185/xyz.jpg", { tvMode: false }),
+    "https://image.tmdb.org/t/p/w342/xyz.jpg",
+  );
+  assert.equal(
+    upgradePosterUrl("https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w500/xyz.jpg", { tvMode: false }),
+    "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/xyz.jpg",
+  );
 });
 
-test("leaves unrelated custom manga/manhwa CDN URLs untouched", () => {
-  const azora = "https://storage.azorafly.com/upload/series/featured/abc/cover.jpg";
-  assert.equal(upgradePosterUrl(azora), azora);
-  assert.equal(upgradePosterUrl(azora, { tvMode: true }), azora);
+test("hero/detail showcase mode upgrades to crisp HD on phones/tablets", () => {
+  assert.equal(
+    upgradePosterUrl("https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx20-abc.jpg", { tvMode: false, surface: "hero" }),
+    "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx20-abc.jpg",
+  );
+  assert.equal(
+    upgradePosterUrl("https://cdn.myanimelist.net/images/manga/1/12345.jpg", { tvMode: false, surface: "hero" }),
+    "https://cdn.myanimelist.net/images/manga/1/12345l.jpg",
+  );
+  assert.equal(
+    upgradePosterUrl("https://uploads.mangadex.org/covers/abc/def.jpg.256.jpg", { tvMode: false, surface: "hero" }),
+    "https://uploads.mangadex.org/covers/abc/def.jpg.512.jpg",
+  );
+  assert.equal(
+    upgradePosterUrl("https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/xyz.jpg", { tvMode: false, surface: "hero" }),
+    "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w500/xyz.jpg",
+  );
+});
+
+test("TV mode stays balanced even on hero surfaces", () => {
+  assert.equal(
+    upgradePosterUrl("https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx20-abc.jpg", { tvMode: true, surface: "hero" }),
+    "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx20-abc.jpg",
+  );
+  assert.equal(
+    upgradePosterUrl("https://image.tmdb.org/t/p/w500/xyz.jpg", { tvMode: true, surface: "hero" }),
+    "https://image.tmdb.org/t/p/w342/xyz.jpg",
+  );
+});
+
+test("getPosterResizeMethod uses resize on all cards and auto only on phone/tablet hero showcase", () => {
+  assert.equal(getPosterResizeMethod(false), "resize");
+  assert.equal(getPosterResizeMethod(false, "card"), "resize");
+  assert.equal(getPosterResizeMethod(true, "card"), "resize");
+  assert.equal(getPosterResizeMethod(false, "hero"), "auto");
+  assert.equal(getPosterResizeMethod(true, "hero"), "resize");
+});
+
+test("resolveTmdbPosterSize keeps cards/TV at w342 and phone hero at w500", () => {
+  assert.equal(resolveTmdbPosterSize("w500", false, "card"), "w342");
+  assert.equal(resolveTmdbPosterSize("w185", false, "card"), "w342");
+  assert.equal(resolveTmdbPosterSize("w342", false, "hero"), "w500");
+  assert.equal(resolveTmdbPosterSize("w500", true, "hero"), "w342");
+});
+
+test("leaves custom manga/manhwa CDN URLs untouched", () => {
+  const custom = "https://cdn.olympustaff.com/uploads/series/poster-123.webp";
+  assert.equal(upgradePosterUrl(custom, { tvMode: false, surface: "card" }), custom);
+  assert.equal(upgradePosterUrl(custom, { tvMode: false, surface: "hero" }), custom);
 });

@@ -66,7 +66,7 @@ export const HOME_PRIMARY_QUERY = `
 query NovaHomePrimary {
   trending: Page(page: 1, perPage: 20) {
     media(sort: TRENDING_DESC, type: ANIME, countryOfOrigin: "JP", isAdult: false, genre_not_in: ["Hentai"]) {
-      id title { romaji english } coverImage { large extraLarge } averageScore episodes status format nextAiringEpisode { episode airingAt }
+      id title { romaji english } coverImage { large } averageScore episodes status format nextAiringEpisode { episode airingAt }
     }
   }
   popular: Page(page: 1, perPage: 20) {
@@ -76,7 +76,7 @@ query NovaHomePrimary {
   }
   airing: Page(page: 1, perPage: 20) {
     media(status: RELEASING, sort: POPULARITY_DESC, type: ANIME, countryOfOrigin: "JP", isAdult: false, genre_not_in: ["Hentai"]) {
-      id title { romaji english } coverImage { large extraLarge } averageScore episodes nextAiringEpisode { episode airingAt }
+      id title { romaji english } coverImage { large } averageScore episodes nextAiringEpisode { episode airingAt }
     }
   }
 }`;
@@ -86,17 +86,17 @@ export const HOME_SECONDARY_QUERY = `
 query NovaHomeSecondary {
   topRated: Page(page: 1, perPage: 14) {
     media(sort: SCORE_DESC, type: ANIME, countryOfOrigin: "JP", format_in: [TV, MOVIE], isAdult: false, genre_not_in: ["Hentai"], averageScore_greater: 75) {
-      id title { romaji english } coverImage { large extraLarge } averageScore episodes status format
+      id title { romaji english } coverImage { large } averageScore episodes status format
     }
   }
   movies: Page(page: 1, perPage: 20) {
     media(format: MOVIE, type: ANIME, sort: POPULARITY_DESC) {
-      id title { romaji english } coverImage { large extraLarge } averageScore episodes status format
+      id title { romaji english } coverImage { large } averageScore episodes status format
     }
   }
   isekai: Page(page: 1, perPage: 14) {
     media(type: ANIME, genre_in: ["Isekai"], countryOfOrigin: "JP", format_in: [TV, ONA, MOVIE], isAdult: false) {
-      id title { romaji english } coverImage { large extraLarge } averageScore episodes status format
+      id title { romaji english } coverImage { large } averageScore episodes status format
     }
   }
 }`;
@@ -133,7 +133,7 @@ export const SEARCH_QUERY = `
 query SearchAnime($search: String!, $page: Int, $genre: String, $format: MediaFormat) {
   Page(page: $page, perPage: 30) {
     media(search: $search, type: ANIME, countryOfOrigin: "JP", isAdult: false, genre_not_in: ["Hentai"], genre: $genre, format: $format) {
-      id title { romaji english } coverImage { large extraLarge } averageScore episodes format status genres
+      id title { romaji english } coverImage { large } averageScore episodes format status genres
     }
   }
 }`;
@@ -142,7 +142,7 @@ export const BROWSE_QUERY = `
 query BrowseAnime($page: Int, $genre: String, $format: MediaFormat, $sort: [MediaSort]) {
   Page(page: $page, perPage: 30) {
     media(type: ANIME, countryOfOrigin: "JP", isAdult: false, genre_not_in: ["Hentai"], genre: $genre, format: $format, sort: $sort) {
-      id title { romaji english } coverImage { large extraLarge } averageScore episodes format status genres
+      id title { romaji english } coverImage { large } averageScore episodes format status genres
     }
   }
 }`;
@@ -154,7 +154,7 @@ query AnimeDetail($id: Int!) {
     description averageScore popularity episodes status format genres
     studios(isMain: true) { nodes { name } }
     nextAiringEpisode { episode airingAt }
-    relations { edges { relationType node { id title { romaji } coverImage { large extraLarge } type } } }
+    relations { edges { relationType node { id title { romaji } coverImage { large } type } } }
     characters(sort: ROLE, role: MAIN) { edges { role node { name { full } image { large } } } }
     tags { name rank isMediaSpoiler }
     startDate { year month day }
@@ -231,7 +231,7 @@ query TodayEpisodes($gt: Int!, $lt: Int!) {
     airingSchedules(airingAt_greater: $gt, airingAt_lesser: $lt, sort: TIME_DESC) {
       episode airingAt
       media {
-        id title { romaji english } coverImage { large extraLarge } averageScore popularity
+        id title { romaji english } coverImage { large } averageScore popularity
         format isAdult genres
       }
     }
@@ -245,7 +245,7 @@ query TodayEpisodesPaged($gt: Int!, $lt: Int!, $page: Int!) {
     airingSchedules(airingAt_greater: $gt, airingAt_lesser: $lt, sort: TIME) {
       episode airingAt
       media {
-        id title { romaji english } coverImage { large extraLarge } averageScore popularity
+        id title { romaji english } coverImage { large } averageScore popularity
         format isAdult genres
       }
     }
@@ -316,7 +316,7 @@ query Schedule($airingAt_greater: Int!, $airingAt_lesser: Int!) {
   Page(page: 1, perPage: 50) {
     airingSchedules(airingAt_greater: $airingAt_greater, airingAt_lesser: $airingAt_lesser, sort: TIME) {
       id airingAt episode
-      media { id title { romaji english } coverImage { large extraLarge } averageScore }
+      media { id title { romaji english } coverImage { large } averageScore }
     }
   }
 }`;

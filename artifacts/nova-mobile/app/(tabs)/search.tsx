@@ -255,9 +255,7 @@ const AnimeCard = React.memo(function AnimeCard({
 }) {
   const fmt = anime.format ? FORMAT_AR[anime.format] || anime.format : null;
   const isFilm = anime.format === "MOVIE";
-  const coverUri = tvMode
-    ? (anime.coverImage?.large || anime.coverImage?.extraLarge)
-    : upgradePosterUrl(anime.coverImage?.extraLarge || anime.coverImage?.large, { tvMode: false });
+  const coverUri = upgradePosterUrl(anime.coverImage?.large || anime.coverImage?.extraLarge || "", { tvMode });
   return (
     <Pressable
       onPress={() => onPressAnime(anime)}

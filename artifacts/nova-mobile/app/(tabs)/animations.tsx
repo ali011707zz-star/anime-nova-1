@@ -21,7 +21,7 @@ function useAnimationTheme() {
   return { colors, s };
 }
 
-const IMG_PHONE = "https://image.tmdb.org/t/p/w500";
+const IMG_PHONE = "https://image.tmdb.org/t/p/w342";
 const IMG_TV = "https://image.tmdb.org/t/p/w342";
 
 type MediaType = "movie" | "tv";
