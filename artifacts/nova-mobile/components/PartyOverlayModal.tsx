@@ -640,7 +640,7 @@ export function PartyOverlayModal({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={[
           s.backdrop,
           isCompactLandscape && {
@@ -710,12 +710,15 @@ export function PartyOverlayModal({
 
               <View style={[s.joinRow, { flexDirection: ROW_RTL }]}>
                 <TextInput
-                  value={formatPartyCode(joinDigits)}
+                  value={joinDigits}
                   onChangeText={(t) => setJoinDigits(cleanPartyDigits(t))}
-                  placeholder="000 000"
+                  placeholder="123456"
                   placeholderTextColor={colors.textMuted}
                   keyboardType="number-pad"
-                  maxLength={7}
+                  maxLength={6}
+                  autoCorrect={false}
+                  textAlign="center"
+                  textAlignVertical="center"
                   style={[
                     s.codeInput,
                     { backgroundColor: colors.card, borderColor: colors.border, color: colors.textPrimary },
@@ -823,14 +826,18 @@ const s = StyleSheet.create({
   joinRow: { gap: 8, alignItems: "center" },
   codeInput: {
     flex: 1,
-    height: 44,
+    height: 48,
     borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 12,
-    fontFamily: "Cairo_700Bold",
-    fontSize: 18,
-    letterSpacing: 3,
+    paddingVertical: 0,
+    fontFamily: Platform.OS === "android" ? "sans-serif-medium" : "Cairo_700Bold",
+    fontWeight: "700",
+    fontSize: 19,
+    letterSpacing: 5,
     textAlign: "center",
+    textAlignVertical: "center",
+    includeFontPadding: false,
   },
   joinBtn: { height: 44, paddingHorizontal: 18, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   joinBtnText: { fontFamily: "Cairo_700Bold", fontSize: 13 },

@@ -122,7 +122,10 @@ export function useActivePartySession(): ActivePartySession | null {
 }
 
 export function cleanPartyDigits(raw: string): string {
-  return String(raw || "").replace(/\D+/g, "").slice(0, 6);
+  const normalized = String(raw || "")
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+  return normalized.replace(/\D+/g, "").slice(0, 6);
 }
 
 export function formatPartyCode(raw: string): string {

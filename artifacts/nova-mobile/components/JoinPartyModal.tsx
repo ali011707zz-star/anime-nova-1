@@ -6,6 +6,7 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -159,13 +160,19 @@ export function JoinPartyModal({
     : "";
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={s.backdrop}
       >
         <Pressable focusable={false} style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[s.sheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <ScrollView
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ gap: 12 }}
+          >
           <View style={[s.header, { flexDirection: ROW_RTL }]}>
             <View style={{ flex: 1 }}>
               <Text style={[s.title, { color: colors.textPrimary }]}>غرفة المشاهدة الجماعية</Text>
@@ -213,13 +220,17 @@ export function JoinPartyModal({
             <Text style={[s.fieldLabel, { color: colors.textSecondary }]}>كود الغرفة (6 أرقام)</Text>
             <View style={[s.codeBox, { backgroundColor: colors.card, borderColor: preview ? colors.accent : colors.border }]}>
               <TextInput
-                value={formatPartyCode(digits)}
+                value={digits}
                 onChangeText={(t) => setDigits(cleanPartyDigits(t))}
-                placeholder="000 000"
+                placeholder="123456"
                 placeholderTextColor={colors.textMuted}
                 keyboardType="number-pad"
-                maxLength={7}
-                autoFocus={!activeSession}
+                returnKeyType="done"
+                maxLength={6}
+                autoCorrect={false}
+                autoComplete="off"
+                textAlign="center"
+                textAlignVertical="center"
                 style={[s.codeInput, { color: colors.textPrimary }]}
               />
               {loadingPreview ? (
@@ -292,6 +303,7 @@ export function JoinPartyModal({
               </Text>
             </View>
           )}
+          </ScrollView>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -338,7 +350,7 @@ const s = StyleSheet.create({
   inputWrap: { gap: 6 },
   fieldLabel: { fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "right" },
   codeBox: {
-    height: 54,
+    height: 58,
     borderRadius: 15,
     borderWidth: 1.5,
     flexDirection: "row",
@@ -348,10 +360,15 @@ const s = StyleSheet.create({
   },
   codeInput: {
     flex: 1,
-    fontFamily: "Cairo_700Bold",
-    fontSize: 24,
-    letterSpacing: 4,
+    height: 52,
+    paddingVertical: 0,
+    fontFamily: Platform.OS === "android" ? "sans-serif-medium" : "Cairo_700Bold",
+    fontWeight: "700",
+    fontSize: 23,
+    letterSpacing: 6,
     textAlign: "center",
+    textAlignVertical: "center",
+    includeFontPadding: false,
   },
   inputSpinner: { position: "absolute", left: 14 },
   clearBtn: { position: "absolute", left: 12, padding: 4 },
