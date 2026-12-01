@@ -8,6 +8,7 @@ import pinoHttp from "pino-http";
 import router from "./routes";
 import userdataRouter from "./routes/userdata.js";
 import customListsRouter from "./routes/customLists.js";
+import publicProfileRouter from "./routes/publicProfile.js";
 import commentsRouter from "./routes/comments.js";
 import adminRouter from "./routes/admin.js";
 import dbRelayRouter from "./routes/dbRelay.js";
@@ -372,6 +373,7 @@ export async function createApp(): Promise<Express> {
   app.use("/api", notificationsRouter);
   app.use("/api", userdataRouter);
   app.use("/api", customListsRouter);
+  app.use("/api", publicProfileRouter);
   app.use("/api", deviceLinkRouter);
   app.use("/api", commentsRouter);
   app.use("/api", analyticsRouter);

@@ -28,6 +28,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getWatchContentId, useApp } from "@/context/AppContext";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
 import { CustomListPickerModal } from "@/components/CustomListPickerModal";
+import { CreatorWorksModal } from "@/components/CreatorWorksModal";
 import { getWatchlistStatusMeta, WatchlistStatus } from "@/utils/watchlistStatus";
 import { useColors } from "@/hooks/useColors";
 import { captureRef } from "react-native-view-shot";
@@ -1210,6 +1211,7 @@ export default function MangaDetailScreen() {
   const watchStatusMeta = isFav ? getWatchlistStatusMeta(currentWatchStatus) : null;
   const [showWatchlist, setShowWatchlist] = useState(false);
   const [showCustomLists, setShowCustomLists] = useState(false);
+  const [showAuthorModal, setShowAuthorModal] = useState(false);
 
   const handleChapterDownload = useCallback(
     async (ch: MangaChapter) => {
@@ -1699,15 +1701,24 @@ export default function MangaDetailScreen() {
               </Text>
             </View>
 
-            <View style={styles.infoItem}>
-              <Text style={[styles.infoLabel, { color: colors.textMuted }]}>المؤلف / الرسام</Text>
+            <Pressable
+              disabled={!(manga?.author || manga?.artist)}
+              onPress={() => setShowAuthorModal(true)}
+              style={styles.infoItem}
+            >
+              <Text style={[styles.infoLabel, { color: colors.textMuted }]}>
+                {(manga?.author || manga?.artist) ? "المؤلف / الرسام (أعماله ↗)" : "المؤلف / الرسام"}
+              </Text>
               <Text
-                style={[styles.infoValue, { color: colors.textPrimary }]}
+                style={[
+                  styles.infoValue,
+                  { color: (manga?.author || manga?.artist) ? (colors.homeAccent || "#38bdf8") : colors.textPrimary },
+                ]}
                 numberOfLines={1}
               >
                 {manga?.author || manga?.artist || "غير محدد"}
               </Text>
-            </View>
+            </Pressable>
           </View>
         </View>
 
@@ -2983,6 +2994,12 @@ export default function MangaDetailScreen() {
         onRemove={isFav ? () => void removeFavorite(favNumericId) : undefined}
         onOpenCustomLists={() => setShowCustomLists(true)}
         onClose={() => setShowWatchlist(false)}
+      />
+      <CreatorWorksModal
+        visible={showAuthorModal}
+        onClose={() => setShowAuthorModal(false)}
+        mode="author"
+        creatorName={manga?.author || manga?.artist || ""}
       />
       <CustomListPickerModal
         visible={showCustomLists}

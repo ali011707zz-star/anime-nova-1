@@ -5,13 +5,16 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import React, { useEffect, useState, useCallback } from "react";
 import {
-  ActivityIndicator, Image, Platform, ScrollView,
+  ActivityIndicator, Image, Platform, ScrollView, Switch,
   StyleSheet, Text, TextInput, View, useWindowDimensions, I18nManager,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { AchievementsPanel } from "@/components/AchievementsPanel";
 import { SavedClipsAlbumPanel } from "@/components/SavedClipsAlbumPanel";
+import { WrappedCardPanel } from "@/components/WrappedCardPanel";
+import { Top5ShelfPanel } from "@/components/Top5ShelfPanel";
+import { fetchAndSyncPublicPrefs, savePublicPrefs } from "@/utils/top5Store";
 import { loadAutoAchievementState } from "@/utils/achievements";
 import { resolveFavoriteRouteTarget, useApp } from "@/context/AppContext";
 import { getBaseUrl } from "@/utils/api";
@@ -54,7 +57,7 @@ type MobileUser = {
   profileImageUrl?: string | null;
 };
 
-type ProfileTab = "username" | "avatar" | "favorites" | "comments" | "achievements" | "clips";
+type ProfileTab = "username" | "avatar" | "favorites" | "comments" | "achievements" | "clips" | "wrapped" | "top5";
 
 export default function ProfileScreen() {
   const colors = useColors();
@@ -80,6 +83,8 @@ export default function ProfileScreen() {
             : "username";
   const [activeTab, setActiveTab] = useState<ProfileTab>(initialTab);
   const [equippedBadge, setEquippedBadge] = useState<string | null>(null);
+  const [isPublicProfile, setIsPublicProfile] = useState<boolean>(true);
+  const [savingPrivacy, setSavingPrivacy] = useState<boolean>(false);
 
   useEffect(() => {
     if (routeParams.tab === "achievements" || routeParams.tab === "clips") {
@@ -182,6 +187,24 @@ export default function ProfileScreen() {
     })();
     return () => { isMounted = false; };
   }, [base]);
+
+  useEffect(() => {
+    fetchAndSyncPublicPrefs().then((p) => setIsPublicProfile(p.isPublic)).catch(() => {});
+  }, [user?.id]);
+
+  const handleTogglePublicProfile = async (nextVal: boolean) => {
+    setIsPublicProfile(nextVal);
+    setSavingPrivacy(true);
+    try {
+      const current = await fetchAndSyncPublicPrefs();
+      await savePublicPrefs({ ...current, isPublic: nextVal });
+      showMsg(nextVal ? "ملفك الشخصي الآن ظاهر للآخرين ✓" : "تم إخفاء ملفك الشخصي عن الآخرين ✓", true);
+    } catch {
+      showMsg("تم حفظ التفضيل محلياً", true);
+    } finally {
+      setSavingPrivacy(false);
+    }
+  };
 
   const colorIdx = Math.min((user?.avatarColor ?? 0) % AVATAR_COLORS.length, AVATAR_COLORS.length - 1);
   const [g1, g2] = AVATAR_COLORS[colorIdx];
@@ -326,7 +349,7 @@ export default function ProfileScreen() {
   };
 
   if (!user) {
-    if (activeTab === "achievements" || activeTab === "clips") {
+    if (activeTab === "achievements" || activeTab === "clips" || activeTab === "wrapped" || activeTab === "top5") {
       return (
         <View style={[s.container, { backgroundColor: colors.background }]}>
           <View style={[s.header, { paddingTop: topPad + 10, backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
@@ -361,6 +384,10 @@ export default function ProfileScreen() {
           >
             {activeTab === "achievements" ? (
               <AchievementsPanel onBadgeChanged={setEquippedBadge} />
+            ) : activeTab === "wrapped" ? (
+              <WrappedCardPanel />
+            ) : activeTab === "top5" ? (
+              <Top5ShelfPanel />
             ) : (
               <SavedClipsAlbumPanel />
             )}
@@ -455,6 +482,8 @@ export default function ProfileScreen() {
           style={{ marginBottom: 14 }}
         >
           {[
+            { id: "wrapped" as const, label: "ملخصي", icon: "sparkles-outline" as const },
+            { id: "top5" as const, label: "أفضل 5", icon: "star-outline" as const },
             { id: "achievements" as const, label: "الإنجازات", icon: "trophy-outline" as const },
             { id: "clips" as const, label: "ألبومي", icon: "images-outline" as const },
             { id: "username" as const, label: "اليوزر والاسم", icon: null },
@@ -521,6 +550,24 @@ export default function ProfileScreen() {
                 placeholder="@username"
                 placeholderTextColor="#38bdf8"
                 style={[s.fieldInput, { color: "#38bdf8", textAlign: "left" }]}
+              />
+            </View>
+
+            <View style={{ marginTop: 18, paddingTop: 14, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.08)", flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <View style={{ flex: 1, alignItems: "flex-end" }}>
+                <Text style={{ color: "#f8fafc", fontSize: 13.5, fontFamily: "Cairo_700Bold" }}>
+                  إظهار ملفي الشخصي للآخرين
+                </Text>
+                <Text style={{ color: "#94a3b8", fontSize: 11.5, fontFamily: "Cairo_600SemiBold", textAlign: "right", marginTop: 2 }}>
+                  يتيح للمستخدمين رؤية مفضلاتك ومشاهداتك وأفضل 5 عند الضغط على اسمك في التعليقات
+                </Text>
+              </View>
+              <Switch
+                value={isPublicProfile}
+                disabled={savingPrivacy}
+                onValueChange={handleTogglePublicProfile}
+                trackColor={{ false: "#334155", true: "#0ea5e9" }}
+                thumbColor="#ffffff"
               />
             </View>
 
@@ -733,6 +780,18 @@ export default function ProfileScreen() {
         {/* ── TAB 6: ألبوم لقطات المانهوا ── */}
         {activeTab === "clips" && (
           <SavedClipsAlbumPanel />
+        )}
+
+        {activeTab === "wrapped" && (
+          <WrappedCardPanel
+            displayName={user.displayName}
+            username={user.username}
+            avatarUrl={user.profileImageUrl}
+          />
+        )}
+
+        {activeTab === "top5" && (
+          <Top5ShelfPanel />
         )}
             </ScrollView>
     </View>

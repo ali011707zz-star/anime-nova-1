@@ -80,3 +80,54 @@ export function evaluateCommentSpoiler(
 
   return { hidden: false, mentionedEpisode, explicitSpoiler: false, reason: "" };
 }
+
+
+/* ── Verified Completion Review Badge ([[DONE]]) ───────────────────────────── */
+export const VERIFIED_DONE_MARKER = "[[DONE]]";
+
+export function hasVerifiedDoneMarker(text?: string | null): boolean {
+  if (!text) return false;
+  return text.includes(VERIFIED_DONE_MARKER);
+}
+
+export function stripCommentMetaMarkers(text?: string | null): string {
+  if (!text) return "";
+  return text.replace(/\[\[DONE\]\]\s*/g, "").trim();
+}
+
+export function encodeCommentWithMeta(
+  rawText: string,
+  options: { isSpoiler?: boolean; isVerifiedDone?: boolean }
+): string {
+  let out = rawText.trim();
+  if (options.isSpoiler && !hasExplicitSpoilerTag(out)) {
+    out = `[حرق] ${out}`;
+  }
+  if (options.isVerifiedDone && !hasVerifiedDoneMarker(out)) {
+    out = `${VERIFIED_DONE_MARKER} ${out}`;
+  }
+  return out;
+}
+
+export function isWorkCompletedByUser(input: {
+  animeId?: number | null;
+  totalEps?: number | null;
+  favorites?: Array<{ id?: number; watchStatus?: string; episodes?: number | null }>;
+  watchHistory?: Array<{ animeId?: number; ep?: number; totalEps?: number }>;
+}): boolean {
+  const id = Number(input.animeId);
+  if (!Number.isFinite(id) || id <= 0) return false;
+
+  const fav = (input.favorites || []).find((f) => Number(f?.id) === id);
+  if (fav?.watchStatus === "completed") return true;
+
+  let knownTotal = Number(input.totalEps) || Number(fav?.episodes) || 0;
+  let maxEp = 0;
+  for (const h of input.watchHistory || []) {
+    if (Number(h?.animeId) === id) {
+      if (Number(h?.ep) > maxEp) maxEp = Number(h.ep);
+      if (!knownTotal && Number(h?.totalEps) > 0) knownTotal = Number(h.totalEps);
+    }
+  }
+  return knownTotal > 0 && maxEp >= knownTotal;
+}

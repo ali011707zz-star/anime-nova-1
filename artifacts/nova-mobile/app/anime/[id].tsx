@@ -20,6 +20,8 @@ import { getYoutubeEmbedUrl, getYoutubeReferer } from "@/utils/youtube";
 import { YoutubeTrailerModal } from "@/components/YoutubeTrailerModal";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
 import { CustomListPickerModal } from "@/components/CustomListPickerModal";
+import { CreatorWorksModal } from "@/components/CreatorWorksModal";
+import { buildSmartRecReason } from "@/utils/smartRecsLogic";
 import { AnimeQuickSmartBars, AnimeWatchOrderTab, useAnimeWatchOrder } from "@/components/AnimeSmartPanels";
 import { EpisodeAlertBell } from "@/components/EpisodeAlertBell";
 import { getWatchlistStatusMeta, WatchlistStatus } from "@/utils/watchlistStatus";
@@ -51,14 +53,14 @@ query ($id: Int) {
     averageScore meanScore popularity favourites
     nextAiringEpisode { airingAt episode timeUntilAiring }
     genres tags { name rank }
-    studios { nodes { name isAnimationStudio } }
+    studios { nodes { id name isAnimationStudio } }
     trailer { id site thumbnail }
     characters(sort:[ROLE,RELEVANCE], page:1, perPage:16) {
       edges { role node { id name { full } image { large } favourites } }
     }
     relations { edges { relationType node { id title { romaji english } coverImage { large } averageScore format } } }
     recommendations(sort:RATING_DESC, page:1, perPage:12) {
-      nodes { mediaRecommendation { id title { romaji english } coverImage { large } averageScore } }
+      nodes { mediaRecommendation { id title { romaji english } coverImage { large } averageScore genres } }
     }
     rankings { rank type context allTime year season }
   }
@@ -262,6 +264,7 @@ export default function AnimeDetailScreen() {
   const [showRating, setShowRating] = useState(false);
   const [showWatchlist, setShowWatchlist] = useState(false);
   const [showCustomLists, setShowCustomLists] = useState(false);
+  const [showStudioModal, setShowStudioModal] = useState(false);
   const [myRating, setMyRating] = useState(0);
   const [saved, setSaved] = useState(false);
   const [warnDismissed, setWarnDismissed] = useState(false);
@@ -640,12 +643,13 @@ export default function AnimeDetailScreen() {
   const score = anime.meanScore ? (anime.meanScore / 10).toFixed(1) : (anime.averageScore ? (anime.averageScore / 10).toFixed(1) : null);
   const allTimeRank = anime.rankings?.find((r: any) => r.allTime && r.type === "RATED")?.rank || anime.rankings?.[0]?.rank;
   const ageRating = getAgeRating(anime.genres || [], anime.isAdult);
+  const primaryStudioNode = anime.studios?.nodes?.find((s: any) => s.isAnimationStudio) || anime.studios?.nodes?.[0] || null;
   const studio = anime.studios?.nodes
     ?.filter((s: any) => s.isAnimationStudio)
     .map((s: any) => s.name)
     .filter(Boolean)
     .slice(0, 2)
-    .join(" / ") || anime.studios?.nodes?.[0]?.name;
+    .join(" / ") || primaryStudioNode?.name;
   const airingPeriod = [
     STATUS_MAP[anime.status] || anime.status,
     anime.seasonYear || anime.startDate?.year,
@@ -974,7 +978,11 @@ export default function AnimeDetailScreen() {
               tvMode && tvFocusStyle(focused),
             ]}
           >
-            {studio ? <MetaCard label="الاستوديو المنتج" value={studio} badge /> : null}
+            {studio ? (
+              <Pressable onPress={() => setShowStudioModal(true)} style={{ width: "48%" }}>
+                <MetaCard label="الاستوديو المنتج (أعماله ↗)" value={studio} badge wide />
+              </Pressable>
+            ) : null}
             {anime.source ? <MetaCard label="المصدر الأصلي" value={SOURCE_MAP[anime.source] || anime.source} /> : null}
             {anime.duration ? <MetaCard label="مدة الحلقة" value={fmtRuntime(anime.duration) || ""} /> : null}
             {airingPeriod ? <MetaCard label="فترة العرض" value={airingPeriod} /> : null}
@@ -1138,9 +1146,10 @@ export default function AnimeDetailScreen() {
               <Text style={d.emptyTabText}>لا توجد توصيات</Text>
             ) : (
               <View style={d.simGrid}>
-                {recs.slice(0, 12).map((n: any) => {
+                {recs.slice(0, 12).map((n: any, recIdx: number) => {
                   const rec = n.mediaRecommendation;
                   if (!rec) return null;
+                  const smartReason = buildSmartRecReason(anime, rec, recIdx);
                   return (
                      <Pressable key={rec.id} onPress={() => router.push(`/anime/${rec.id}`)} focusable={tvMode} nativeFocusOnly
                        style={({ focused }) => [d.simCard, tvMode && { width: Math.floor((width - 88 - 48) / 5), borderRadius: 12, padding: 2 }, tvMode && tvFocusStyle(focused)]}>
@@ -1166,6 +1175,12 @@ export default function AnimeDetailScreen() {
                             {simAr && simEn && simAr.trim() !== simEn.trim() ? (
                               <Text style={[d.simSubtitle, { writingDirection: "rtl", textAlign: "right" }]} numberOfLines={1}>{simAr}</Text>
                             ) : null}
+                            <View style={{ marginTop: 4, flexDirection: ROW_RTL, alignItems: "center", gap: 3, backgroundColor: `${smartReason.accentColor}1A`, borderColor: `${smartReason.accentColor}44`, borderWidth: 1, borderRadius: 7, paddingHorizontal: 5, paddingVertical: 3 }}>
+                              <Ionicons name={smartReason.icon} size={9} color={smartReason.accentColor} />
+                              <Text style={{ flex: 1, color: smartReason.accentColor, fontSize: 8.5, fontFamily: "Cairo_700Bold", textAlign: "right" }} numberOfLines={2}>
+                                {smartReason.hook}
+                              </Text>
+                            </View>
                           </>
                         );
                       })()}
@@ -1261,6 +1276,13 @@ export default function AnimeDetailScreen() {
         onOpenCustomLists={() => setShowCustomLists(true)}
         customListsCount={anime ? getItemCustomListIds(String(anime.id), "anime").length : 0}
         onClose={() => setShowWatchlist(false)}
+      />
+      <CreatorWorksModal
+        visible={showStudioModal}
+        onClose={() => setShowStudioModal(false)}
+        mode="studio"
+        creatorName={primaryStudioNode?.name || studio || ""}
+        studioId={primaryStudioNode?.id || null}
       />
       <CustomListPickerModal
         visible={showCustomLists}

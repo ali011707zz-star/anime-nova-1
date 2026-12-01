@@ -12,7 +12,8 @@ import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from
 import { useColors } from "@/hooks/useColors";
 import { useRouter } from "expo-router";
 import { useApp } from "@/context/AppContext";
-import { evaluateCommentSpoiler } from "@/utils/commentSpoilerLogic";
+import { encodeCommentWithMeta, evaluateCommentSpoiler, hasVerifiedDoneMarker, isWorkCompletedByUser, stripCommentMetaMarkers } from "@/utils/commentSpoilerLogic";
+import { PublicProfileModal } from "@/components/PublicProfileModal";
 import { loadAutoAchievementState } from "@/utils/achievements";
 
 const AUTH_KEY = "nova-mobile-user";
@@ -42,6 +43,7 @@ interface Props {
   animeId?: number;
   tmdbId?: string;
   episodeNumber?: number | null;
+  totalEpisodes?: number | null;
   title?: string;
 }
 
@@ -91,7 +93,7 @@ function Avatar({ username, avatarUrl, size = 36 }: { username: string; avatarUr
   );
 }
 
-export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber, title }: Props) {
+export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber, totalEpisodes, title }: Props) {
   const insets = useSafeAreaInsets();
   const colors = useColors();
   const { tv: tvMode } = useTvMetrics();
@@ -106,6 +108,11 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set());
   const [equippedBadge, setEquippedBadge] = useState<string | null>(null);
   const [customProgressCap, setCustomProgressCap] = useState<number | null>(null);
+  const [inspectUser, setInspectUser] = useState<{ id: string; name?: string; avatar?: string | null } | null>(null);
+  const isCompletedWork = React.useMemo(
+    () => isWorkCompletedByUser({ animeId, totalEps: totalEpisodes, favorites, watchHistory }),
+    [animeId, totalEpisodes, favorites, watchHistory]
+  );
 
   const inferredMaxEp = React.useMemo(() => {
     let maxEp = episodeNumber != null ? Math.max(0, Number(episodeNumber)) : 0;
@@ -211,7 +218,7 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
     try {
       const base = getBaseUrl();
       const displayName = myUser?.displayName || myUser?.username || "مستخدم";
-      const finalText = markAsSpoiler && !/\[حرق\]/.test(text) ? `[حرق] ${text.trim()}` : text.trim();
+      const finalText = encodeCommentWithMeta(text, { isSpoiler: markAsSpoiler, isVerifiedDone: isCompletedWork });
       const body: any = {
         text:       finalText,
         username:   displayName,
@@ -285,12 +292,28 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
     return (
       <View key={c.id} style={[cs.commentCard, isReply && cs.replyCard]}>
         <View style={cs.commentWrap}>
-          <Avatar username={c.username} avatarUrl={c.avatarUrl} size={isReply ? 30 : 36} />
+          <Pressable
+            disabled={!c.userId}
+            onPress={() => c.userId && setInspectUser({ id: c.userId, name: c.username, avatar: c.avatarUrl })}
+          >
+            <Avatar username={c.username} avatarUrl={c.avatarUrl} size={isReply ? 30 : 36} />
+          </Pressable>
 
           <View style={cs.commentBodyCol}>
             <View style={cs.commentMeta}>
               <View style={cs.commentUserGroup}>
-                <Text style={[cs.commentUser, { color: colors.textPrimary }]} numberOfLines={1}>{c.username}</Text>
+                <Pressable
+                  disabled={!c.userId}
+                  onPress={() => c.userId && setInspectUser({ id: c.userId, name: c.username, avatar: c.avatarUrl })}
+                >
+                  <Text style={[cs.commentUser, { color: colors.textPrimary }]} numberOfLines={1}>{c.username}</Text>
+                </Pressable>
+                {hasVerifiedDoneMarker(c.text) ? (
+                  <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 3, backgroundColor: "rgba(16,185,129,0.16)", borderColor: "rgba(16,185,129,0.45)", borderWidth: 1, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1.5 }}>
+                    <Ionicons name="checkmark-circle" size={10} color="#34d399" />
+                    <Text style={{ color: "#34d399", fontSize: 9.5, fontFamily: "Cairo_700Bold" }}>أنهى العمل ✓</Text>
+                  </View>
+                ) : null}
                 {c.userId === myUser?.id && equippedBadge ? (
                   <View style={[cs.userBadgePill, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}>
                     <Ionicons name="ribbon" size={9} color={colors.accent} />
@@ -338,7 +361,7 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
                   </View>
                 );
               }
-              return <Text style={[cs.commentText, { color: colors.textPrimary }]}>{c.text}</Text>;
+              return <Text style={[cs.commentText, { color: colors.textPrimary }]}>{stripCommentMetaMarkers(c.text)}</Text>;
             })()}
 
             <View style={cs.commentActions}>
@@ -559,6 +582,12 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
                   {markAsSpoiler ? "سيُوسَم التعليق كحرق" : "وسم التعليق كحرق"}
                 </Text>
               </Pressable>
+              {isCompletedWork ? (
+                <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 4, backgroundColor: "rgba(16,185,129,0.14)", borderColor: "rgba(16,185,129,0.4)", borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
+                  <Ionicons name="checkmark-circle" size={11} color="#34d399" />
+                  <Text style={{ color: "#34d399", fontSize: 10.5, fontFamily: "Cairo_700Bold" }}>أنهيت العمل ✓</Text>
+                </View>
+              ) : null}
             </View>
             <View style={cs.inputRow}>
               <Avatar
@@ -601,6 +630,13 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
           </View>
         )}
       </KeyboardAvoidingView>
+      <PublicProfileModal
+        visible={inspectUser !== null}
+        userId={inspectUser?.id || null}
+        fallbackName={inspectUser?.name}
+        fallbackAvatar={inspectUser?.avatar}
+        onClose={() => setInspectUser(null)}
+      />
     </View>
   );
 

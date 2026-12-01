@@ -13,7 +13,8 @@ import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from
 import { useColors } from "@/hooks/useColors";
 import type { ThemePalette } from "@/constants/colors";
 import { useApp } from "@/context/AppContext";
-import { evaluateCommentSpoiler } from "@/utils/commentSpoilerLogic";
+import { encodeCommentWithMeta, evaluateCommentSpoiler, hasVerifiedDoneMarker, isWorkCompletedByUser, stripCommentMetaMarkers } from "@/utils/commentSpoilerLogic";
+import { PublicProfileModal } from "@/components/PublicProfileModal";
 import { loadAutoAchievementState } from "@/utils/achievements";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
@@ -98,6 +99,11 @@ export default function CommentsPage() {
   const { watchHistory, favorites } = useApp();
   const [spoilerShield, setSpoilerShield] = useState(true);
   const [markAsSpoiler, setMarkAsSpoiler] = useState(false);
+  const [inspectUser, setInspectUser] = useState<{ id: string; name?: string; avatar?: string | null } | null>(null);
+  const isCompletedWork = useMemo(
+    () => isWorkCompletedByUser({ animeId, favorites, watchHistory }),
+    [animeId, favorites, watchHistory]
+  );
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set());
   const [activeBadge, setActiveBadge] = useState<string | null>(null);
   const [customCap, setCustomCap] = useState<number | null>(null);
@@ -186,7 +192,7 @@ export default function CommentsPage() {
     setPosting(true);
     setPostError(null);
     try {
-      const finalText = markAsSpoiler && !/\[حرق\]/.test(text) ? `[حرق] ${text.trim()}` : text.trim();
+      const finalText = encodeCommentWithMeta(text, { isSpoiler: markAsSpoiler, isVerifiedDone: isCompletedWork });
       const body: any = {
         text: finalText,
         username: myDisplayName || myUsername || "مستخدم",
@@ -287,13 +293,29 @@ export default function CommentsPage() {
         ]}
       >
         <View style={s.commentRow}>
-          <Avatar username={authorName} avatarUrl={c.avatarUrl} size={isReply ? 30 : 38} />
+          <Pressable
+            disabled={!c.userId}
+            onPress={() => c.userId && setInspectUser({ id: c.userId, name: authorName, avatar: c.avatarUrl })}
+          >
+            <Avatar username={authorName} avatarUrl={c.avatarUrl} size={isReply ? 30 : 38} />
+          </Pressable>
 
           <View style={s.commentBodyCol}>
             {/* Header Row: User Info on Right, Time on Left */}
             <View style={s.commentHeaderRow}>
               <View style={s.commentUserGroup}>
-                <Text style={s.commentUser} numberOfLines={1}>{authorName}</Text>
+                <Pressable
+                  disabled={!c.userId}
+                  onPress={() => c.userId && setInspectUser({ id: c.userId, name: authorName, avatar: c.avatarUrl })}
+                >
+                  <Text style={s.commentUser} numberOfLines={1}>{authorName}</Text>
+                </Pressable>
+                {hasVerifiedDoneMarker(c.text) ? (
+                  <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 3, backgroundColor: "rgba(16,185,129,0.16)", borderColor: "rgba(16,185,129,0.45)", borderWidth: 1, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1.5 }}>
+                    <Ionicons name="checkmark-circle" size={10} color="#34d399" />
+                    <Text style={{ color: "#34d399", fontSize: 9.5, fontFamily: "Cairo_700Bold" }}>أنهى العمل ✓</Text>
+                  </View>
+                ) : null}
                 {c.userId && myUserId && c.userId === myUserId && activeBadge ? (
                   <View style={s.badgePill}>
                     <Ionicons name="ribbon" size={10} color={colors.accent} />
@@ -347,7 +369,7 @@ export default function CommentsPage() {
               }
               return (
                 <View style={s.commentTextWrap}>
-                  <Text style={s.commentText}>{c.text}</Text>
+                  <Text style={s.commentText}>{stripCommentMetaMarkers(c.text)}</Text>
                 </View>
               );
             })()}
@@ -560,6 +582,12 @@ export default function CommentsPage() {
               {markAsSpoiler ? "سيُوسَم التعليق كحرق" : "وسم التعليق كحرق"}
             </Text>
           </Pressable>
+          {isCompletedWork ? (
+            <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 4, backgroundColor: "rgba(16,185,129,0.14)", borderColor: "rgba(16,185,129,0.4)", borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
+              <Ionicons name="checkmark-circle" size={11} color="#34d399" />
+              <Text style={{ color: "#34d399", fontSize: 10.5, fontFamily: "Cairo_700Bold" }}>أنهيت العمل ✓</Text>
+            </View>
+          ) : null}
         </View>
         <View style={s.inputRow}>
           <Avatar username={myDisplayName || myUsername || "م"} size={38} />
@@ -599,6 +627,13 @@ export default function CommentsPage() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+      <PublicProfileModal
+        visible={inspectUser !== null}
+        userId={inspectUser?.id || null}
+        fallbackName={inspectUser?.name}
+        fallbackAvatar={inspectUser?.avatar}
+        onClose={() => setInspectUser(null)}
+      />
     </View>
   );
 }
