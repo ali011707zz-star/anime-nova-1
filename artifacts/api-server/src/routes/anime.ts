@@ -21263,7 +21263,7 @@ async function jikanFallback(body: any): Promise<any | null> {
       try {
         const armR = await fetch(
           `https://arm.haglund.dev/api/v2/ids?source=anilist&id=${vars.id}`,
-          { headers: { "Accept": "application/json" }, signal: AbortSignal.timeout(5000) }
+          { headers: { "Accept": "application/json" }, signal: AbortSignal.timeout(3500) }
         );
         if (armR.ok) {
           const armD = await armR.json();
@@ -21271,7 +21271,7 @@ async function jikanFallback(body: any): Promise<any | null> {
           if (malId) {
             const jR = await fetch(`https://api.jikan.moe/v4/anime/${malId}`, {
               headers: { "Accept": "application/json", "User-Agent": "AnimeNova/1.0" },
-              signal: AbortSignal.timeout(8000),
+              signal: AbortSignal.timeout(4500),
             });
             if (jR.ok) {
               const jD = await jR.json();
@@ -21285,7 +21285,7 @@ async function jikanFallback(body: any): Promise<any | null> {
       try {
         const jR2 = await fetch(`https://api.jikan.moe/v4/anime/${vars.id}`, {
           headers: { "Accept": "application/json", "User-Agent": "AnimeNova/1.0" },
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.timeout(4500),
         });
         if (jR2.ok) {
           const jD2 = await jR2.json();
@@ -21570,14 +21570,17 @@ async function anilistFetchAndCache(body: any, cacheKey: string, ttl: number): P
         "Accept-Language": "en-US,en;q=0.9,ar;q=0.8",
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(7000),
     });
     if (!r.ok) return null;
     const data = await r.json() as any;
     if (data?.errors?.length) return null;
+    const isMediaIdMiss = Boolean(body?.variables?.id) && !data?.data?.Media;
     _anilistDown = false;
     _anilistDownSince = 0;
-    metaCacheSet(cacheKey, data, ttl, "anilist").catch(() => {});
+    if (!isMediaIdMiss) {
+      metaCacheSet(cacheKey, data, ttl, "anilist").catch(() => {});
+    }
     cacheAnimeSlugsFromAniListResponse(data);
     // خزّن البوستر+القصة في poster cache إذا كانت استجابة Media فردية
     if (data?.data?.Media) extractAndCachePoster(data);
@@ -21596,7 +21599,8 @@ async function handleAnilistRequest(req: Request, res: Response) {
   // بيانات Jikan بـ MAL IDs، فنتخطاه حتى تعود AniList للعمل
   if (true) {
     const cached = await metaCacheGet(cacheKey);
-    if (cached) {
+    const isPoisonedIdNull = isIdQuery && !cached?.data?.data?.Media;
+    if (cached && !isPoisonedIdNull) {
       // ✅ Stale-While-Revalidate: إذا تجاوز الكاش 30 يوم → أرسله فوراً وحدّث خلفياً
       if (cached.stale && !_anilistDown) {
         anilistFetchAndCache(body, cacheKey, ttl).catch(() => {});

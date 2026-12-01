@@ -9,6 +9,7 @@ import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics, respo
 import { getPosterUri, getTvPosterUri } from "@/utils/media";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { formatMediaTitleHierarchy } from "@/utils/donghuaLogic.mjs";
+import { buildAnimeDetailRoute } from "@/utils/animeDetailFetchLogic.mjs";
 
 type Props = {
   anime: AnilistMedia;
@@ -77,7 +78,7 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
 
   return (
     <Pressable
-      onPress={() => router.push(`/anime/${anime.id}?title=${encodeURIComponent(anime.title.romaji)}&english=${encodeURIComponent(anime.title.english || "")}`)}
+      onPress={() => { const route = buildAnimeDetailRoute(anime); if (route) router.push(route as any); }}
       focusable={tvMode && tvFocusable}
       nativeFocusOnly
       hasTVPreferredFocus={hasTVPreferredFocus}

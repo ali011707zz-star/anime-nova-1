@@ -11,6 +11,7 @@ import { useColors } from "@/hooks/useColors";
 import { TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { formatMediaTitleHierarchy } from "@/utils/donghuaLogic.mjs";
+import { buildAnimeDetailRoute } from "@/utils/animeDetailFetchLogic.mjs";
 
 type Props = {
   items: AnilistMedia[];
@@ -69,14 +70,23 @@ export const HeroSection = React.memo(function HeroSection({
   const radius = tvMode ? 20 : Math.round(20 * s);
   const safeIndex = activeIdx % items.length;
 
+  const navLockUntilRef = useRef<number>(0);
+
   const openDetails = (anime: AnilistMedia) => {
+    const now = Date.now();
+    if (now < navLockUntilRef.current) return;
+    const route = buildAnimeDetailRoute(anime);
+    if (!route) return;
+    navLockUntilRef.current = now + 600;
     pauseAutoScroll(5000);
-    router.push(
-      `/anime/${anime.id}?title=${encodeURIComponent(anime.title.romaji)}&english=${encodeURIComponent(anime.title.english || "")}` as any,
-    );
+    router.push(route as any);
   };
 
   const openWatch = (anime: AnilistMedia) => {
+    const now = Date.now();
+    if (now < navLockUntilRef.current) return;
+    if (!anime?.id) return;
+    navLockUntilRef.current = now + 600;
     pauseAutoScroll(5000);
     router.push({ pathname: "/episodes/[id]", params: { id: anime.id } } as any);
   };
@@ -244,6 +254,7 @@ export const HeroSection = React.memo(function HeroSection({
             {/* CTAs — independent non-nested Pressables with generous touch area */}
             <View pointerEvents="box-none" style={[styles.btnRow, { gap: Math.round(8 * s), alignItems: "center", zIndex: 10, elevation: 6 }]}>
               <Pressable
+                unstable_pressDelay={0}
                 onPressIn={() => pauseAutoScroll(6500)}
                 onPress={() => openWatch(anime)}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
@@ -271,6 +282,7 @@ export const HeroSection = React.memo(function HeroSection({
                 <Text style={[styles.watchBtnText, { fontSize: Math.round(11.5 * s) }]}>مشاهدة الآن</Text>
               </Pressable>
               <Pressable
+                unstable_pressDelay={0}
                 onPressIn={() => pauseAutoScroll(6500)}
                 onPress={() => openDetails(anime)}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}

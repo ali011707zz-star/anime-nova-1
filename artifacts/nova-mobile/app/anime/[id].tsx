@@ -30,6 +30,7 @@ import { useTvFocusMemory } from "@/utils/tvFocus";
 import { useColors } from "@/hooks/useColors";
 import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import { formatMediaTitleHierarchy } from "@/utils/donghuaLogic.mjs";
+import { normalizeDetailParams, buildDetailFetchPlan, executeDetailFetchPlan } from "@/utils/animeDetailFetchLogic.mjs";
 import { prewarmAnimeRiftCatalogOnPhone } from "@/utils/animeRiftClient";
 import type { ThemePalette } from "@/constants/colors";
 
@@ -331,8 +332,19 @@ export default function AnimeDetailScreen() {
   }, []);
 
   useEffect(() => {
-    if (!id) return;
-    const cachedMem = _animeMemoryCache.get(String(id));
+    const normalized = normalizeDetailParams({ id, src, title, english, cover, ep });
+    if (!normalized.validId) {
+      setAnime(null);
+      setLoadError(true);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    const isActive = () => !cancelled && isMountedRef.current;
+    const cacheId = normalized.rawId;
+
+    const cachedMem = _animeMemoryCache.get(cacheId);
     if (cachedMem?.anime) {
       setAnime(cachedMem.anime);
       if (cachedMem.descAr) setDescAr(cachedMem.descAr);
@@ -342,12 +354,12 @@ export default function AnimeDetailScreen() {
       setAnime(null);
       setDescAr(null);
       setAutoTitleAr(null);
-      AsyncStorage.getItem(`nova:anime-detail:v1:${id}`).then(raw => {
-        if (!raw || !isMountedRef.current) return;
+      AsyncStorage.getItem(`nova:anime-detail:v1:${cacheId}`).then(raw => {
+        if (!raw || !isActive()) return;
         try {
           const parsed = JSON.parse(raw);
           if (parsed?.anime) {
-            _animeMemoryCache.set(String(id), parsed);
+            _animeMemoryCache.set(cacheId, parsed);
             setAnime((prev: any) => prev || parsed.anime);
             if (parsed.descAr) setDescAr((prev: any) => prev || parsed.descAr);
             setLoading(false);
@@ -358,71 +370,70 @@ export default function AnimeDetailScreen() {
     setLoadError(false);
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000);
-
     const base = getBaseUrl();
-    const source = Array.isArray(src) ? src[0] : src;
-    const sourceTitle = (Array.isArray(title) ? title[0] : title)
-      || (Array.isArray(english) ? english[0] : english)
-      || "";
-    const sourceCover = (Array.isArray(cover) ? cover[0] : cover) || "";
-    const sourceEpisode = parseInt((Array.isArray(ep) ? ep[0] : ep) || "0", 10) || 0;
-    const useProxy = async (query: string, variables: Record<string, unknown>) => {
-      const response = await fetch(`${base}/api/anilist`, {
+    const { source, sourceTitle, sourceCover, sourceEpisode } = normalized;
+
+    const queryViaProxy = async (
+      query: string,
+      variables: Record<string, unknown>,
+      signal: AbortSignal,
+    ) => {
+      const response = await secureFetch(`${base}/api/anilist`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ query, variables }),
-        signal: controller.signal,
+        signal,
       });
-      if (!response.ok) throw new Error(`anilist_${response.status}`);
-      return response.json();
-    };
-    const useDirect = async (query: string, variables: Record<string, unknown>) => {
-      const response = await fetch(`${base}/api/anilist`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, variables }),
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error(`anilist_${response.status}`);
-      return response.json();
-    };
-    const fetchDetails = async (viaProxy: boolean): Promise<any> => {
-      if ((source === "mal" || source === "kitsu") && id) {
-        const response = await fetch(
-          `${base}/api/anime/meta-by-id?id=${encodeURIComponent(id)}&source=${source}`,
-          { signal: controller.signal },
-        );
-        if (!response.ok) throw new Error(`metadata_${response.status}`);
-        return response.json();
-      }
-      /* AnimeSlayer cards carry a catalog id, not an AniList id. Search by
-         the title whenever the route explicitly identifies that source, and
-         also when an old card contains a non-numeric catalog id. */
-      if ((source === "anslayer" || !/^\d+$/.test(String(id || ""))) && sourceTitle.trim()) {
-        return (viaProxy ? useProxy : useDirect)(
-          DETAIL_BY_SEARCH_QUERY,
-          { search: sourceTitle.trim() },
-        );
-      }
-      return (viaProxy ? useProxy : useDirect)(
-        DETAIL_QUERY,
-        { id: parseInt(id, 10) },
-      );
+      if (!response.ok) throw new Error(`anilist_proxy_${response.status}`);
+      const json: any = await response.json();
+      return json?.data?.Media || null;
     };
 
-    fetchDetails(true).then(async data => {
-      let a = data.data?.Media;
-      if (!a) {
-        try {
-          a = (await fetchDetails(false)).data?.Media;
-        } catch {
-          // The final source-specific fallback below keeps the card usable.
-        }
+    const queryDirectAnilist = async (
+      query: string,
+      variables: Record<string, unknown>,
+      signal: AbortSignal,
+    ) => {
+      const response = await fetch("https://graphql.anilist.co", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ query, variables }),
+        signal,
+      });
+      if (!response.ok) throw new Error(`anilist_direct_${response.status}`);
+      const json: any = await response.json();
+      if (json?.errors?.length && !json?.data?.Media) {
+        throw new Error("anilist_direct_graphql_error");
       }
-       if (!a && (source === "anslayer" || !/^\d+$/.test(String(id || ""))) && sourceTitle.trim()) {
+      return json?.data?.Media || null;
+    };
+
+    const fetchPlan = buildDetailFetchPlan(normalized);
+
+    executeDetailFetchPlan(
+      fetchPlan,
+      {
+        fetchMetaById: async (targetId, targetSource, signal) => {
+          const response = await secureFetch(
+            `${base}/api/anime/meta-by-id?id=${encodeURIComponent(targetId)}&source=${targetSource}`,
+            { signal },
+          );
+          if (!response.ok) throw new Error(`metadata_${response.status}`);
+          const json: any = await response.json();
+          return json?.data?.Media || null;
+        },
+        fetchProxyById: (numericId, signal) => queryViaProxy(DETAIL_QUERY, { id: numericId }, signal),
+        fetchDirectById: (numericId, signal) => queryDirectAnilist(DETAIL_QUERY, { id: numericId }, signal),
+        fetchProxyBySearch: (search, signal) => queryViaProxy(DETAIL_BY_SEARCH_QUERY, { search }, signal),
+        fetchDirectBySearch: (search, signal) => queryDirectAnilist(DETAIL_BY_SEARCH_QUERY, { search }, signal),
+      },
+      controller.signal,
+    ).then((resolved) => {
+      if (!isActive()) return;
+      let a = resolved;
+      if (!a && (source === "anslayer" || !normalized.isNumericId) && sourceTitle) {
         a = {
-          id: parseInt(id, 10),
+          id: parseInt(cacheId, 10) || 0,
           idMal: null,
           title: { romaji: sourceTitle, english: sourceTitle, native: sourceTitle },
           description: "",
@@ -438,19 +449,23 @@ export default function AnimeDetailScreen() {
           nextAiringEpisode: null, rankings: [], trailer: null, isAdult: false,
         };
       }
-      if (!a) { setLoadError(true); return; }
+      if (!a) {
+        setLoadError(true);
+        return;
+      }
       setAnime(a);
-      _animeMemoryCache.set(String(id), { anime: a });
+      setLoadError(false);
+      _animeMemoryCache.set(cacheId, { anime: a });
       if (a?.id) _animeMemoryCache.set(String(a.id), { anime: a });
-      AsyncStorage.setItem(`nova:anime-detail:v1:${id}`, JSON.stringify({ anime: a })).catch(() => {});
+      AsyncStorage.setItem(`nova:anime-detail:v1:${cacheId}`, JSON.stringify({ anime: a })).catch(() => {});
       if (a?.nextAiringEpisode?.timeUntilAiring) {
         setCountdown(a.nextAiringEpisode.timeUntilAiring);
       }
       if (a?.description) {
         setDescLoading(true);
-        const cacheKey = `desc-ar-${id}`;
+        const cacheKey = `desc-ar-${cacheId}`;
         AsyncStorage.getItem(cacheKey).then(cached => {
-          if (controller.signal.aborted) return;
+          if (!isActive() || controller.signal.aborted) return;
           if (cached && /[\u0600-\u06FF]/.test(cached)) { setDescAr(cached); setDescLoading(false); return; }
           const stripped = stripHtml(a.description).substring(0, 550);
           const attemptTranslate = async (attempt = 0) => {
@@ -458,7 +473,7 @@ export default function AnimeDetailScreen() {
               const r2 = await secureFetch(`${base}/api/anime/translate?text=${encodeURIComponent(stripped)}&from=en&to=ar&kind=synopsis`, { signal: controller.signal });
               if (!r2.ok) throw new Error(`http_${r2.status}`);
               const d2: any = await r2.json();
-              if (controller.signal.aborted) return;
+              if (!isActive() || controller.signal.aborted) return;
               const t = typeof d2?.translated === "string" ? d2.translated.trim() : "";
               if (t && /[\u0600-\u06FF]/.test(t) && t.length > 10) {
                 setDescAr(t);
@@ -468,16 +483,16 @@ export default function AnimeDetailScreen() {
               }
               throw new Error("no_arabic");
             } catch (e: any) {
-              if (e?.name === "AbortError" || controller.signal.aborted) return;
+              if (!isActive() || e?.name === "AbortError" || controller.signal.aborted) return;
               if (attempt < 1) {
                 await new Promise((res) => setTimeout(res, 700));
-                if (!controller.signal.aborted) return attemptTranslate(attempt + 1);
+                if (isActive() && !controller.signal.aborted) return attemptTranslate(attempt + 1);
               }
-              setDescLoading(false);
+              if (isActive()) setDescLoading(false);
             }
           };
           void attemptTranslate(0);
-        });
+        }).catch(() => { if (isActive()) setDescLoading(false); });
       } else {
         setDescLoading(false);
       }
@@ -487,9 +502,9 @@ export default function AnimeDetailScreen() {
           || getKnownArabicAnimeTitle(a?.id, a?.title?.english, a?.title?.romaji);
         const primaryForAr = (a?.title?.english || a?.title?.romaji || "").trim();
         if (!knownTitleAr && primaryForAr) {
-          const titleCacheKey = `title-ar-${id}`;
+          const titleCacheKey = `title-ar-${cacheId}`;
           AsyncStorage.getItem(titleCacheKey).then(cachedTitle => {
-            if (controller.signal.aborted) return;
+            if (!isActive() || controller.signal.aborted) return;
             if (cachedTitle && /[\u0600-\u06FF]/.test(cachedTitle)) {
               setAutoTitleAr(cachedTitle);
               return;
@@ -497,7 +512,7 @@ export default function AnimeDetailScreen() {
             secureFetch(`${base}/api/anime/translate?text=${encodeURIComponent(primaryForAr)}&from=en&to=ar&kind=title`, { signal: controller.signal })
               .then(r2 => r2.json())
               .then(d2 => {
-                if (controller.signal.aborted) return;
+                if (!isActive() || controller.signal.aborted) return;
                 const t = typeof d2?.translated === "string" ? d2.translated.trim() : "";
                 if (t && /[\u0600-\u06FF]/.test(t) && t.length > 1) {
                   setAutoTitleAr(t);
@@ -508,14 +523,23 @@ export default function AnimeDetailScreen() {
           }).catch(() => {});
         }
       }
-    }).catch(() => { if (isMountedRef.current) { setDescLoading(false); setLoadError(true); } })
-      .finally(() => { clearTimeout(timeoutId); if (isMountedRef.current) setLoading(false); });
+    }).catch(() => {
+      if (isActive()) {
+        setDescLoading(false);
+        setLoadError(true);
+      }
+    }).finally(() => {
+      if (isActive()) setLoading(false);
+    });
 
-    AsyncStorage.getItem(`my-rating-${id}`).then(v => { if (isMountedRef.current && v) setMyRating(parseInt(v)); });
-    AsyncStorage.getItem(`saved-${id}`).then(v => { if (isMountedRef.current && v === "1") setSaved(true); });
-    AsyncStorage.getItem(`adult-warn-${id}`).then(v => { if (isMountedRef.current && v === "1") setWarnDismissed(true); });
+    AsyncStorage.getItem(`my-rating-${cacheId}`).then(v => { if (isActive() && v) setMyRating(parseInt(v)); }).catch(() => {});
+    AsyncStorage.getItem(`saved-${cacheId}`).then(v => { if (isActive() && v === "1") setSaved(true); }).catch(() => {});
+    AsyncStorage.getItem(`adult-warn-${cacheId}`).then(v => { if (isActive() && v === "1") setWarnDismissed(true); }).catch(() => {});
 
-    return () => { clearTimeout(timeoutId); controller.abort(); };
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [id, src, title, english, cover, ep, retryTick]);
 
   /* Update countdown timer every minute */
