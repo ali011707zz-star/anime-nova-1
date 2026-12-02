@@ -29,6 +29,8 @@ import {
   subscribeActiveDownloads,
 } from "@/utils/downloadManager";
 import { DownloadMethodModal } from "@/components/DownloadMethodModal";
+import { PosterZoomModal } from "@/components/PosterZoomModal";
+import { copyTextToClipboard } from "@/utils/clipboard";
 import {
   getDownloadMethodPref,
   isAdmAvailableOnDevice,
@@ -174,6 +176,8 @@ export default function StardimaServersScreen() {
   const [openingServerId, setOpeningServerId] = useState("");
   const [retryKey, setRetryKey] = useState(0);
   const [dlStates, setDlStates] = useState<Record<string, "idle" | "fetching" | "downloading" | "done" | "error">>({});
+  const [posterZoomOpen, setPosterZoomOpen] = useState(false);
+  const [copiedTitleToast, setCopiedTitleToast] = useState(false);
   const [pendingAdmServer, setPendingAdmServer] = useState<CatalogServer | null>(null);
   const [dlProgress, setDlProgress] = useState<Record<string, number>>({});
   const requestRef = useRef<AbortController | null>(null);
@@ -618,7 +622,7 @@ export default function StardimaServersScreen() {
       ) : (
         <ScrollView focusable={false} contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 20) + 28 }]}>
           <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <View style={styles.infoPosterWrap}>
+            <TvPressable onPress={() => poster && setPosterZoomOpen(true)} focusable={tvMode && Boolean(poster)} style={({ focused }) => [styles.infoPosterWrap, tvMode && focused && tvFocusStyle(true)]}>
               <View style={[styles.infoPosterGlow, { backgroundColor: colors.accentSurface }]} />
               {poster ? (
                 <Image
@@ -641,9 +645,9 @@ export default function StardimaServersScreen() {
                   <Ionicons name="film-outline" size={24} color={colors.accent} />
                 </View>
               )}
-            </View>
+            </TvPressable>
             <View style={styles.infoTextWrap}>
-              <Text style={[styles.infoTitle, { color: colors.textPrimary }]} numberOfLines={2}>{title}</Text>
+              <TvPressable onLongPress={async () => { if (await copyTextToClipboard(title)) { setCopiedTitleToast(true); setTimeout(() => setCopiedTitleToast(false), 1800); } }} delayLongPress={320} focusable={false}><Text style={[styles.infoTitle, { color: colors.textPrimary }]} numberOfLines={2}>{title}</Text></TvPressable>
               <View style={styles.infoEpRow}>
                 <View
                   style={[
@@ -863,6 +867,13 @@ export default function StardimaServersScreen() {
           {actionError ? <Text style={[styles.message, { color: colors.destructive }]}>{actionError}</Text> : null}
         </ScrollView>
       )}
+      <PosterZoomModal visible={posterZoomOpen} uri={poster || null} title={title} onClose={() => setPosterZoomOpen(false)} />
+      {copiedTitleToast ? (
+        <View style={{ position: "absolute", bottom: Math.max(insets.bottom, 20) + 20, alignSelf: "center", flexDirection: ROW_RTL, alignItems: "center", gap: 7, backgroundColor: "rgba(15,23,42,0.95)", borderWidth: 1, borderColor: "rgba(16,185,129,0.45)", paddingHorizontal: 14, paddingVertical: 9, borderRadius: 12 }}>
+          <Ionicons name="checkmark-circle" size={15} color="#10B981" />
+          <Text style={{ color: "#fff", fontSize: 12, fontFamily: "Cairo_700Bold" }}>تم نسخ الاسم إلى الحافظة</Text>
+        </View>
+      ) : null}
       {!tvMode && (
         <DownloadMethodModal
           visible={Boolean(pendingAdmServer)}

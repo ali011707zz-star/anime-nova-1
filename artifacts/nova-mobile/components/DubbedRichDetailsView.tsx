@@ -1,52 +1,90 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  View,
-  Text,
+  ActivityIndicator,
+  Dimensions,
+  I18nManager,
   Image,
+  Modal,
+  Platform,
   ScrollView,
   StyleSheet,
-  ActivityIndicator,
-  I18nManager,
-  Platform,
+  Text,
+  useWindowDimensions,
+  View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { TvPressable as Pressable, useTvMetrics, tvFocusStyle } from "@/utils/tv";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as ScreenOrientation from "expo-screen-orientation";
+import { useColors } from "@/hooks/useColors";
+import type { ThemePalette } from "@/constants/colors";
 import { getBaseUrl } from "@/utils/api";
+import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { copyTextToClipboard } from "@/utils/clipboard";
+import { SafePosterImage } from "@/components/SafePosterImage";
 import { PosterZoomModal } from "@/components/PosterZoomModal";
 import { YoutubeTrailerModal } from "@/components/YoutubeTrailerModal";
-import { copyTextToClipboard } from "@/utils/clipboard";
 
-// Guarantees child[0] is ALWAYS on the physical RIGHT of the phone screen regardless of OS RTL flag.
+const { width: W } = Dimensions.get("window");
 const ROW_RTL = (I18nManager.isRTL ? "row" : "row-reverse") as "row" | "row-reverse";
 
-export interface RichMetaPayload {
-  titleAr: string | null;
-  titleEn: string | null;
-  overviewAr: string | null;
-  backdropUrl: string | null;
-  posterUrl: string | null;
-  year: number | null;
-  rating: number | null;
-  genresAr: string[];
-  statusAr: string | null;
-  studio: string | null;
-  episodeRuntime: number | null;
-  trailerYoutubeId: string | null;
-  characters: Array<{ id: string; name: string; role: string; image: string | null }>;
+export type RichCharacter = {
+  id: string;
+  name: string;
+  characterName?: string;
+  role?: "MAIN" | "SUPPORTING" | string;
+  image?: string | null;
+};
+
+export type DubbedRichMeta = {
+  matched: boolean;
+  source?: string;
+  titleAr?: string | null;
+  titleEn?: string | null;
+  overviewAr?: string | null;
+  posterUrl?: string | null;
+  backdropUrl?: string | null;
+  rating?: number | null;
+  voteCount?: number | null;
+  year?: number | null;
+  statusAr?: string | null;
+  genresAr?: string[];
+  runtimeMin?: number | null;
+  studio?: string | null;
+  trailerYoutubeId?: string | null;
+  characters?: RichCharacter[];
+};
+
+const _richMetaCache = new Map<string, DubbedRichMeta>();
+
+function hasArabicText(text: string | null | undefined): boolean {
+  if (!text) return false;
+  const ar = (text.match(/[\u0600-\u06FF]/g) || []).length;
+  return ar >= 8;
 }
 
-const richMetaMemCache = new Map<string, RichMetaPayload>();
-
-function hasArabicScript(s: string | null | undefined): boolean {
-  if (!s) return false;
-  const ar = s.match(/[\u0600-\u06FF]/g) || [];
-  const lat = s.match(/[A-Za-z]/g) || [];
-  return ar.length >= 10 && ar.length >= lat.length;
+function fmtRuntime(min?: number | null): string | null {
+  if (!min || min <= 0) return null;
+  if (min >= 60) {
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    return m > 0 ? `${h} س ${m} د` : `${h} ساعة`;
+  }
+  return `${min} دقيقة`;
 }
 
-export interface DubbedRichDetailsViewProps {
+function hashStringToId(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h) || 1;
+}
+
+export interface DubbedRichDetailsProps {
   title: string;
   titleEn?: string | null;
   poster?: string | null;
@@ -55,21 +93,148 @@ export interface DubbedRichDetailsViewProps {
   accentColor?: string;
   mediaType?: "tv" | "movie";
   localOverviewAr?: string | null;
-  localYear?: number | null;
-  localRating?: number | null;
+  localYear?: number | string | null;
   localGenresAr?: string[];
+  localScore?: number | null;
+  localVoteCount?: number | null;
+  localRuntimeMin?: number | null;
+  localStudio?: string | null;
+  localStatusAr?: string | null;
+  localTrailerYoutubeId?: string | null;
+  localCharacters?: RichCharacter[];
+  skipRemoteMeta?: boolean;
   seasonsCount?: number;
   episodesCount?: number;
   episodesLoading?: boolean;
   episodesError?: string | null;
-  resumeEpisodeLabel?: string | null;
+  lastWatchedEp?: number | null;
   isFavorite?: boolean;
   favoriteLabel?: string;
+  favoriteColor?: string;
+  favoriteIcon?: string;
+  ratingStorageKey?: string;
   onToggleFavorite?: () => void;
   onWatchNow: () => void;
   onOpenEpisodes: () => void;
   onBack: () => void;
   onRetryEpisodes?: () => void;
+}
+
+function useDetailStyles() {
+  const colors = useColors();
+  const d = useMemo(() => createDetailStyles(colors), [colors]);
+  return { colors, d };
+}
+
+function SectionHeader({ title, tvMode = false }: { title: string; tvMode?: boolean }) {
+  const { d } = useDetailStyles();
+  return (
+    <View style={[d.sectionHeader, tvMode && d.tvSectionHeader]}>
+      <View style={[d.sectionBar, tvMode && d.tvSectionBar]} />
+      <Text style={[d.sectionTitle, tvMode && d.tvSectionTitle]}>{title}</Text>
+    </View>
+  );
+}
+
+function MetaCard({
+  label,
+  value,
+  badge = false,
+  wide = false,
+}: {
+  label: string;
+  value: string;
+  badge?: boolean;
+  wide?: boolean;
+}) {
+  const { d } = useDetailStyles();
+  return (
+    <View style={[d.metaCard, wide && d.metaCardWide]}>
+      <Text style={d.metaLabel} numberOfLines={1}>
+        {label}
+      </Text>
+      {badge ? (
+        <View style={d.metaBadge}>
+          <Text style={d.metaBadgeText} numberOfLines={1}>
+            {value}
+          </Text>
+        </View>
+      ) : (
+        <Text style={d.metaCardValue} numberOfLines={wide ? 2 : 1}>
+          {value}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function CharCard({
+  c,
+  animeId,
+  animeTitle,
+  favIds,
+  onToggle,
+  tvMode = false,
+  columns = 3,
+}: {
+  c: { numericId: number; role: string; name: string; sub?: string; image: string | null };
+  animeId: number;
+  animeTitle: string;
+  favIds: number[];
+  onToggle: (char: { id: number; name: string; image: string; role: string; animeId: number; animeTitle: string }) => void;
+  tvMode?: boolean;
+  columns?: number;
+}) {
+  const { d } = useDetailStyles();
+  const { width } = useWindowDimensions();
+  const isFav = favIds.includes(c.numericId);
+  const horizontalPad = tvMode ? 88 : 32;
+  const gap = 12;
+  const cardWidth = Math.max(82, Math.floor((width - horizontalPad - gap * (columns - 1)) / columns));
+
+  const toggleItem = () =>
+    onToggle({
+      id: c.numericId,
+      name: c.name || "",
+      image: c.image || "",
+      role: c.role || "MAIN",
+      animeId,
+      animeTitle,
+    });
+
+  return (
+    <Pressable
+      onPress={tvMode ? toggleItem : undefined}
+      focusable={tvMode}
+      style={({ focused }) => [
+        d.charCard,
+        { width: cardWidth },
+        tvMode && { borderRadius: 12, padding: 2 },
+        tvMode && tvFocusStyle(focused),
+      ]}
+    >
+      <View style={[d.charImgWrap, { width: cardWidth }, c.role === "MAIN" && d.charImgMain]}>
+        {c.image ? (
+          <Image source={{ uri: c.image }} style={d.charImg} resizeMode="cover" />
+        ) : (
+          <View style={[d.charImg, { alignItems: "center", justifyContent: "center" }]}>
+            <Ionicons name="person" size={24} color="rgba(255,255,255,0.28)" />
+          </View>
+        )}
+        <Pressable
+          onPress={toggleItem}
+          focusable={false}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          style={[d.charHeartBtn, isFav && d.charHeartBtnActive]}
+        >
+          <Ionicons name={isFav ? "heart" : "heart-outline"} size={13} color={isFav ? "#fff" : "rgba(255,255,255,0.9)"} />
+        </Pressable>
+      </View>
+      <Text style={[d.charName, { width: cardWidth }]} numberOfLines={2}>
+        {c.name}
+      </Text>
+    </Pressable>
+  );
 }
 
 export function DubbedRichDetailsView({
@@ -78,925 +243,1180 @@ export function DubbedRichDetailsView({
   poster,
   backdrop,
   sectionLabel,
-  accentColor = "#06B6D4",
   mediaType = "tv",
   localOverviewAr,
   localYear,
-  localRating,
   localGenresAr,
+  localScore,
+  localVoteCount,
+  localRuntimeMin,
+  localStudio,
+  localStatusAr,
+  localTrailerYoutubeId,
+  localCharacters,
+  skipRemoteMeta = false,
   seasonsCount = 1,
   episodesCount = 0,
   episodesLoading = false,
   episodesError = null,
-  resumeEpisodeLabel = null,
+  lastWatchedEp = null,
   isFavorite = false,
   favoriteLabel,
+  favoriteColor,
+  favoriteIcon,
+  ratingStorageKey,
   onToggleFavorite,
   onWatchNow,
   onOpenEpisodes,
   onBack,
   onRetryEpisodes,
-}: DubbedRichDetailsViewProps) {
+}: DubbedRichDetailsProps) {
+  const { colors, d } = useDetailStyles();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
-  const topPad = Platform.OS === "web" ? 8 : Math.max(insets.top, 14);
-  const bottomPad = Platform.OS === "web" ? 18 : Math.max(insets.bottom, 16);
+  const topPad = Platform.OS === "web" ? 0 : insets.top;
 
-  const [meta, setMeta] = useState<RichMetaPayload | null>(null);
-  const [metaLoading, setMetaLoading] = useState(true);
-  const [expandStory, setExpandStory] = useState(false);
-  const [posterZoom, setPosterZoom] = useState(false);
-  const [trailerVisible, setTrailerVisible] = useState(false);
-  const [copyToast, setCopyToast] = useState<string | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cacheKey = `${mediaType}:${(title || "").trim().toLowerCase()}:${(titleEn || "").trim().toLowerCase()}`;
+  const [meta, setMeta] = useState<DubbedRichMeta | null>(() => _richMetaCache.get(cacheKey) || null);
+  const [metaLoading, setMetaLoading] = useState(!skipRemoteMeta && !_richMetaCache.has(cacheKey));
+  const [showFullStory, setShowFullStory] = useState(false);
+  const [posterZoomOpen, setPosterZoomOpen] = useState(false);
+  const [trailerOpen, setTrailerOpen] = useState(false);
+  const [copiedToast, setCopiedToast] = useState(false);
+  const [myRating, setMyRating] = useState<number>(0);
+  const [showRating, setShowRating] = useState(false);
+  const [favCharIds, setFavCharIds] = useState<number[]>([]);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const effectiveRatingKey = ratingStorageKey || `dubbed-rich:${cacheKey}`;
+  const contentNumericId = useMemo(() => hashStringToId(effectiveRatingKey), [effectiveRatingKey]);
 
   useEffect(() => {
-    const cleanT = String(title || "").trim();
-    const cleanEn = String(titleEn || "").trim();
-    if (!cleanT && !cleanEn) {
+    if (tvMode || Platform.OS === "web") return;
+    if (trailerOpen) {
+      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+    } else {
+      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+    }
+    return () => {
+      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+    };
+  }, [trailerOpen, tvMode]);
+
+  useEffect(() => {
+    AsyncStorage.getItem("fav-chars")
+      .then((raw) => {
+        if (!raw) return;
+        const list = JSON.parse(raw);
+        if (Array.isArray(list)) setFavCharIds(list.map((c: any) => Number(c.id)).filter(Boolean));
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    AsyncStorage.getItem("user-ratings")
+      .then((raw) => {
+        if (!raw) return;
+        const ratings = JSON.parse(raw);
+        const val = ratings[effectiveRatingKey];
+        if (val) setMyRating(Number(val));
+      })
+      .catch(() => {});
+  }, [effectiveRatingKey]);
+
+  const toggleChar = useCallback(
+    async (char: { id: number; name: string; image: string; role: string; animeId: number; animeTitle: string }) => {
+      try {
+        const raw = await AsyncStorage.getItem("fav-chars");
+        const list: any[] = raw ? JSON.parse(raw) : [];
+        const exists = list.some((c) => Number(c.id) === char.id);
+        const updated = exists
+          ? list.filter((c) => Number(c.id) !== char.id)
+          : [...list, { ...char, addedAt: Date.now() }];
+        await AsyncStorage.setItem("fav-chars", JSON.stringify(updated));
+        setFavCharIds(updated.map((c) => Number(c.id)).filter(Boolean));
+      } catch {}
+    },
+    [],
+  );
+
+  const submitRating = useCallback(
+    async (r: number) => {
+      setMyRating(r);
+      setShowRating(false);
+      try {
+        const raw = await AsyncStorage.getItem("user-ratings");
+        const ratings = raw ? JSON.parse(raw) : {};
+        if (r === 0) {
+          delete ratings[effectiveRatingKey];
+        } else {
+          ratings[effectiveRatingKey] = r;
+        }
+        await AsyncStorage.setItem("user-ratings", JSON.stringify(ratings));
+      } catch {}
+    },
+    [effectiveRatingKey],
+  );
+
+  useEffect(() => {
+    if (skipRemoteMeta) {
       setMetaLoading(false);
       return;
     }
-    const key = `${cleanT}|${cleanEn}|${mediaType}`.toLowerCase();
-    const cached = richMetaMemCache.get(key);
+    const cleanTitle = (title || "").trim();
+    if (!cleanTitle) {
+      setMetaLoading(false);
+      return;
+    }
+    const cached = _richMetaCache.get(cacheKey);
     if (cached) {
       setMeta(cached);
       setMetaLoading(false);
       return;
     }
-
     let alive = true;
     const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 14000);
     setMetaLoading(true);
-    const qs = new URLSearchParams();
-    if (cleanT) qs.set("title", cleanT);
-    if (cleanEn) qs.set("titleEn", cleanEn);
-    qs.set("mediaType", mediaType);
+    const qs = new URLSearchParams({ title: cleanTitle, mediaType });
+    if (titleEn && titleEn.trim()) qs.set("titleEn", titleEn.trim());
 
     fetch(`${getBaseUrl()}/api/dubbed/rich-meta?${qs.toString()}`, { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : null))
-      .then((json) => {
+      .then((data: DubbedRichMeta | null) => {
         if (!alive) return;
-        const m = json?.meta as RichMetaPayload | undefined;
-        if (m) {
-          richMetaMemCache.set(key, m);
-          setMeta(m);
+        if (data && typeof data === "object") {
+          _richMetaCache.set(cacheKey, data);
+          setMeta(data);
         }
       })
       .catch(() => {})
       .finally(() => {
+        clearTimeout(timer);
         if (alive) setMetaLoading(false);
       });
 
     return () => {
       alive = false;
+      clearTimeout(timer);
       ctrl.abort();
     };
-  }, [title, titleEn, mediaType]);
+  }, [cacheKey, title, titleEn, mediaType, skipRemoteMeta]);
 
-  const handleCopyTitle = useCallback(() => {
-    const target = (title || meta?.titleAr || meta?.titleEn || "").trim();
-    if (!target) return;
-    void copyTextToClipboard(target).then((ok) => {
-      if (!ok) return;
-      setCopyToast("تم نسخ اسم العمل إلى الحافظة");
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-      toastTimer.current = setTimeout(() => setCopyToast(null), 2200);
-    });
-  }, [title, meta?.titleAr, meta?.titleEn]);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
-  const displayPoster = poster || meta?.posterUrl || null;
-  const displayBackdrop = backdrop || meta?.backdropUrl || displayPoster;
-  const displayYear = localYear || meta?.year || null;
-  const displayRating = localRating || meta?.rating || null;
-  const displayGenres = (localGenresAr && localGenresAr.length > 0)
-    ? localGenresAr
-    : (meta?.genresAr || []);
-  // Strictly Arabic-only story: prefer verified Arabic local overview or Arabic translated TMDB overview
-  const arabicOverview = hasArabicScript(localOverviewAr)
-    ? String(localOverviewAr).trim()
-    : (meta?.overviewAr && hasArabicScript(meta.overviewAr) ? meta.overviewAr.trim() : null);
-  const trailerId = meta?.trailerYoutubeId || null;
-  const characters = meta?.characters || [];
-  const isSingleMovie = mediaType === "movie" && episodesCount <= 1;
+  const handleCopyTitle = useCallback(async () => {
+    const clean = (title || "").trim();
+    if (!clean) return;
+    const ok = await copyTextToClipboard(clean);
+    if (ok) {
+      setCopiedToast(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedToast(false), 1800);
+    }
+  }, [title]);
+
+  const displayTitle = (title || meta?.titleAr || "عمل مدبلج").trim();
+  const englishTitle = (titleEn || meta?.titleEn || "").trim();
+  const posterUri = poster || meta?.posterUrl || null;
+  const bannerUri = backdrop || meta?.backdropUrl || posterUri;
+
+  // Strictly Arabic-only story — NEVER raw English and NEVER fake filler text
+  const storyAr = useMemo(() => {
+    if (hasArabicText(localOverviewAr)) return localOverviewAr!.trim();
+    if (hasArabicText(meta?.overviewAr)) return meta!.overviewAr!.trim();
+    return "";
+  }, [localOverviewAr, meta?.overviewAr]);
+
+  const ratingNum = useMemo(() => {
+    const r = localScore ?? meta?.rating ?? null;
+    return typeof r === "number" && r > 0 ? r : null;
+  }, [localScore, meta?.rating]);
+  const scoreText = ratingNum ? ratingNum.toFixed(1) : null;
+  const voteCount = localVoteCount ?? meta?.voteCount ?? null;
+
+  const year = localYear || meta?.year || null;
+  const runtimeMin = localRuntimeMin || meta?.runtimeMin || null;
+  const studio = localStudio || meta?.studio || null;
+  const statusAr = localStatusAr || meta?.statusAr || null;
+  const trailerYT = localTrailerYoutubeId || meta?.trailerYoutubeId || null;
+
+  const genresAr = useMemo(() => {
+    const combined = [...(localGenresAr || []), ...(meta?.genresAr || [])].filter(Boolean);
+    return Array.from(new Set(combined)).slice(0, 8);
+  }, [localGenresAr, meta?.genresAr]);
+
+  const characters = useMemo(() => {
+    const raw = (localCharacters && localCharacters.length > 0 ? localCharacters : meta?.characters) || [];
+    return raw.slice(0, 15).map((c, idx) => ({
+      numericId: hashStringToId(`${c.id || c.name || idx}`),
+      name: c.characterName ? `${c.characterName}` : c.name,
+      sub: c.characterName && c.name && c.characterName !== c.name ? c.name : undefined,
+      role: c.role || (idx < 6 ? "MAIN" : "SUPPORTING"),
+      image: c.image || null,
+    }));
+  }, [localCharacters, meta?.characters]);
+
+  const mainChars = useMemo(() => characters.filter((c) => c.role === "MAIN").slice(0, 9), [characters]);
+  const suppChars = useMemo(() => characters.filter((c) => c.role !== "MAIN").slice(0, 10), [characters]);
+
+  const isMovie = mediaType === "movie" && episodesCount <= 1;
+  const primaryAction = isMovie ? onWatchNow : onOpenEpisodes;
+  const primaryTitle = isMovie
+    ? "مشاهدة الفيلم الآن"
+    : lastWatchedEp
+      ? `متابعة المشاهدة (الحلقة ${lastWatchedEp})`
+      : "مشاهدة الآن";
+  const primarySub = isMovie
+    ? "اختر السيرفر المناسب وابدأ المشاهدة فوراً"
+    : "تصفح الحلقات والمواسم وابدأ المشاهدة فوراً";
+  const primaryPillText = isMovie
+    ? "فيلم"
+    : episodesCount > 0
+      ? `${episodesCount} حلقة`
+      : "الحلقات";
+
+  const activeFavColor = favoriteColor || "#8B5CF6";
+  const activeFavIcon = favoriteIcon || (isFavorite ? "bookmark" : "bookmark-outline");
+  const cta = getPrimaryCtaMetrics({ width, tvMode });
 
   return (
-    <View style={styles.root}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: bottomPad + 28 }}
-      >
-        {/* ── Hero Backdrop + Top Header (Physical Top-Right Back Arrow) ── */}
-        <View style={[styles.heroWrap, tvMode && styles.tvHeroWrap]}>
-          {displayBackdrop ? (
-            <Image
-              source={{ uri: displayBackdrop }}
-              style={StyleSheet.absoluteFill}
-              resizeMode="cover"
-              blurRadius={Platform.OS === "ios" ? 10 : 4}
-            />
+    <View style={[d.container, { paddingTop: topPad }]}>
+      {/* ── Top Bar: Exact match of app/dubbed-anime/[slug].tsx & app/anime/[id].tsx ── */}
+      <View style={[d.topBar, tvMode && d.tvTopBar]}>
+        <Pressable
+          onPress={onBack}
+          focusable={tvMode}
+          testID="nova-tv-header-action"
+          accessibilityRole="button"
+          accessibilityLabel="رجوع"
+          style={({ focused }) => [d.topBarBack, tvMode && d.tvTopBarBack, tvMode && tvFocusStyle(focused)]}
+        >
+          <Ionicons name="chevron-forward" size={20} color={colors.textPrimary} />
+        </Pressable>
+        <Text style={[d.topBarTitle, tvMode && d.tvTopBarTitle]} numberOfLines={1}>
+          {displayTitle}
+        </Text>
+        <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 8 }}>
+          {statusAr ? (
+            <View style={[d.topBarStatus, tvMode && d.tvTopBarStatus]}>
+              <View style={d.topBarStatusDot} />
+              <Text style={[d.topBarStatusText, tvMode && d.tvTopBarStatusText]}>{statusAr}</Text>
+            </View>
           ) : null}
-          <LinearGradient
-            colors={["rgba(5,8,17,0.45)", "rgba(5,8,17,0.82)", "#050811"]}
-            style={StyleSheet.absoluteFill}
-          />
-
-          {/* Top Bar: Physical Top-Right Back Arrow + Top-Left Favorite */}
-          <View style={[styles.topBar, { paddingTop: topPad + 4 }]}>
+          {onToggleFavorite ? (
             <Pressable
-              onPress={onBack}
+              onPress={onToggleFavorite}
               focusable={tvMode}
               accessibilityRole="button"
-              accessibilityLabel="رجوع"
-              style={({ pressed, focused }) => [
-                styles.circleBtn,
-                pressed && { opacity: 0.78 },
+              accessibilityLabel="قائمتي"
+              style={({ focused }) => [
+                d.topBarBack,
+                tvMode && d.tvTopBarBack,
+                isFavorite && { backgroundColor: activeFavColor + "20", borderColor: activeFavColor + "55" },
                 tvMode && tvFocusStyle(focused),
               ]}
             >
-              <Ionicons name="chevron-forward" size={tvMode ? 25 : 21} color="#F8FAFC" />
+              <Ionicons
+                name={activeFavIcon as any}
+                size={19}
+                color={isFavorite ? activeFavColor : colors.textPrimary}
+              />
             </Pressable>
-
-            {onToggleFavorite ? (
-              <Pressable
-                onPress={onToggleFavorite}
-                focusable={tvMode}
-                accessibilityRole="button"
-                accessibilityLabel={isFavorite ? "إزالة من المفضلة" : "إضافة للمفضلة"}
-                style={({ pressed, focused }) => [
-                  styles.favTopBtn,
-                  isFavorite && {
-                    backgroundColor: "rgba(244, 63, 94, 0.22)",
-                    borderColor: "rgba(244, 63, 94, 0.55)",
-                  },
-                  pressed && { opacity: 0.8 },
-                  tvMode && tvFocusStyle(focused),
-                ]}
-              >
-                <Ionicons
-                  name={isFavorite ? "heart" : "heart-outline"}
-                  size={tvMode ? 22 : 18}
-                  color={isFavorite ? "#FB7185" : "#E2E8F0"}
-                />
-                {favoriteLabel ? (
-                  <Text style={[styles.favTopText, isFavorite && { color: "#FDA4AF" }]}>
-                    {favoriteLabel}
-                  </Text>
-                ) : null}
-              </Pressable>
-            ) : (
-              <View style={{ width: 42 }} />
-            )}
-          </View>
-
-          {/* Main Poster + Title & Meta Row */}
-          <View style={styles.heroContentRow}>
-            <Pressable
-              onPress={() => displayPoster && setPosterZoom(true)}
-              focusable={tvMode && Boolean(displayPoster)}
-              accessibilityRole="button"
-              accessibilityLabel="تكبير البوستر"
-              style={({ pressed, focused }) => [
-                styles.posterWrap,
-                tvMode && styles.tvPosterWrap,
-                pressed && { opacity: 0.86, transform: [{ scale: 0.98 }] },
-                tvMode && tvFocusStyle(focused),
-              ]}
-            >
-              {displayPoster ? (
-                <Image source={{ uri: displayPoster }} style={styles.posterImg} resizeMode="cover" />
-              ) : (
-                <View style={styles.posterFallback}>
-                  <Ionicons name="film-outline" size={34} color="#64748B" />
-                </View>
-              )}
-              {displayPoster ? (
-                <View pointerEvents="none" style={styles.zoomHint}>
-                  <Ionicons name="expand-outline" size={12} color="#F8FAFC" />
-                </View>
-              ) : null}
-            </Pressable>
-
-            <View style={styles.heroInfoCol}>
-              <View style={[styles.sectionPill, { backgroundColor: `${accentColor}22`, borderColor: `${accentColor}66` }]}>
-                <Text style={[styles.sectionPillText, { color: accentColor }]}>{sectionLabel}</Text>
-              </View>
-
-              <Pressable
-                onLongPress={handleCopyTitle}
-                delayLongPress={380}
-                focusable={false}
-              >
-                <Text style={[styles.titleAr, tvMode && styles.tvTitleAr]} numberOfLines={3}>
-                  {title}
-                </Text>
-              </Pressable>
-
-              {(meta?.titleEn || titleEn) && (meta?.titleEn || titleEn) !== title ? (
-                <Pressable onLongPress={handleCopyTitle} delayLongPress={380} focusable={false}>
-                  <Text style={styles.titleEn} numberOfLines={1}>
-                    {meta?.titleEn || titleEn}
-                  </Text>
-                </Pressable>
-              ) : null}
-
-              {/* Metadata Pills */}
-              <View style={styles.metaPillsRow}>
-                {displayRating ? (
-                  <View style={[styles.metaPill, styles.ratingPill]}>
-                    <Ionicons name="star" size={12} color="#FACC15" />
-                    <Text style={[styles.metaPillText, { color: "#FDE047" }]}>{displayRating.toFixed(1)}</Text>
-                  </View>
-                ) : null}
-                {displayYear ? (
-                  <View style={styles.metaPill}>
-                    <Text style={styles.metaPillText}>{displayYear}</Text>
-                  </View>
-                ) : null}
-                {meta?.statusAr ? (
-                  <View style={styles.metaPill}>
-                    <Text style={styles.metaPillText}>{meta.statusAr}</Text>
-                  </View>
-                ) : null}
-                {seasonsCount > 1 ? (
-                  <View style={styles.metaPill}>
-                    <Text style={styles.metaPillText}>{seasonsCount} مواسم</Text>
-                  </View>
-                ) : null}
-                {episodesCount > 0 && !isSingleMovie ? (
-                  <View style={styles.metaPill}>
-                    <Text style={styles.metaPillText}>{episodesCount} حلقة</Text>
-                  </View>
-                ) : null}
-                {meta?.episodeRuntime ? (
-                  <View style={styles.metaPill}>
-                    <Text style={styles.metaPillText}>{meta.episodeRuntime} د</Text>
-                  </View>
-                ) : null}
-              </View>
-            </View>
-          </View>
+          ) : null}
         </View>
+      </View>
 
-        {/* ── Main CTA Buttons (Watch Now + Browse Episodes) ── */}
-        <View style={styles.bodyPad}>
-          {episodesError && episodesCount === 0 ? (
-            <View style={styles.errorCard}>
-              <Ionicons name="cloud-offline-outline" size={20} color="#F87171" />
-              <Text style={styles.errorText}>{episodesError}</Text>
-              {onRetryEpisodes ? (
-                <Pressable
-                  onPress={onRetryEpisodes}
-                  focusable={tvMode}
-                  style={({ focused }) => [styles.retryBtn, tvMode && tvFocusStyle(focused)]}
-                >
-                  <Text style={styles.retryBtnText}>إعادة المحاولة</Text>
-                </Pressable>
-              ) : null}
-            </View>
+      <ScrollView
+        focusable={false}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[{ paddingBottom: Math.max(insets.bottom, 20) + 84 }, tvMode && d.tvContent]}
+      >
+        {/* ── Hero Banner ── */}
+        <View style={[d.hero, tvMode && d.tvHero]}>
+          {bannerUri ? (
+            <Image source={{ uri: bannerUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
           ) : (
-            <View style={styles.ctaStack}>
-              <Pressable
-                onPress={isSingleMovie ? onWatchNow : onOpenEpisodes}
-                disabled={episodesLoading && episodesCount === 0}
-                focusable={tvMode}
-                hasTVPreferredFocus={tvMode}
-                style={({ pressed, focused }) => [
-                  styles.primaryCtaWrap,
-                  (pressed || (episodesLoading && episodesCount === 0)) && { opacity: 0.85 },
-                  tvMode && tvFocusStyle(focused),
-                ]}
-              >
-                <LinearGradient
-                  colors={[accentColor, "#4F46E5"]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.primaryCtaGrad}
-                >
-                  {episodesLoading && episodesCount === 0 ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Ionicons name="play" size={tvMode ? 22 : 18} color="#FFFFFF" />
-                  )}
-                  <View style={{ alignItems: "flex-end", flex: 1 }}>
-                    <Text style={[styles.primaryCtaTitle, tvMode && styles.tvPrimaryCtaTitle]}>
-                      {episodesLoading && episodesCount === 0
-                        ? "جارٍ تجهيز الحلقات..."
-                        : isSingleMovie
-                          ? "مشاهدة الفيلم الآن"
-                          : resumeEpisodeLabel
-                            ? `متابعة المشاهدة (${resumeEpisodeLabel})`
-                            : "مشاهدة الآن — عرض الحلقات"}
-                    </Text>
-                    <Text style={styles.primaryCtaSub}>
-                      {isSingleMovie
-                        ? "انتقل مباشرة لاختيار السيرفر والمشاهدة"
-                        : "تصفح الحلقات والمواسم ثم اختر السيرفر المناسب"}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-back" size={20} color="rgba(255,255,255,0.85)" />
-                </LinearGradient>
-              </Pressable>
-
-              {!isSingleMovie && resumeEpisodeLabel ? (
-                <Pressable
-                  onPress={onWatchNow}
-                  focusable={tvMode}
-                  style={({ pressed, focused }) => [
-                    styles.secondaryCta,
-                    pressed && { opacity: 0.82 },
-                    tvMode && tvFocusStyle(focused),
-                  ]}
-                >
-                  <Ionicons name="play-circle-outline" size={18} color={accentColor} />
-                  <Text style={[styles.secondaryCtaText, { color: accentColor }]}>
-                    تشغيل مباشر: {resumeEpisodeLabel}
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.surfaceElevated }]} />
           )}
+          <LinearGradient
+            colors={["rgba(9,9,11,0.05)", "rgba(9,9,11,0.52)", colors.background]}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
 
-          {/* ── Arabic Genres ── */}
-          {displayGenres.length > 0 ? (
-            <View style={styles.genresWrap}>
-              {displayGenres.map((g) => (
-                <View key={g} style={styles.genreChip}>
-                  <Text style={styles.genreChipText}>{g}</Text>
+        {/* ── Cover (Physical Right) + Title & Badges ── */}
+        <View style={[d.infoRow, tvMode && d.tvInfoRow]}>
+          <Pressable
+            onPress={() => posterUri && setPosterZoomOpen(true)}
+            focusable={tvMode && Boolean(posterUri)}
+            accessibilityRole="button"
+            accessibilityLabel="تكبير البوستر"
+            style={({ focused }) => [
+              { borderRadius: 16 },
+              tvMode && tvFocusStyle(focused),
+            ]}
+          >
+            <SafePosterImage
+              uri={posterUri}
+              fallbackUris={[meta?.posterUrl, meta?.backdropUrl, bannerUri]}
+              style={[d.cover, tvMode && d.tvCover]}
+              resizeMode="cover"
+            />
+          </Pressable>
+
+          <View style={d.infoText}>
+            <Pressable onLongPress={() => void handleCopyTitle()} delayLongPress={320} focusable={false}>
+              <Text style={[d.titleMain, d.titleArabicMain, tvMode && d.tvTitleMain]} numberOfLines={2}>
+                {displayTitle}
+              </Text>
+            </Pressable>
+            {englishTitle && englishTitle.toLowerCase() !== displayTitle.toLowerCase() ? (
+              <Text
+                style={[d.titleArabic, tvMode && d.tvTitleArabic]}
+                numberOfLines={1}
+              >
+                {englishTitle}
+              </Text>
+            ) : null}
+            <View style={d.badgeRow}>
+              <View
+                style={[
+                  d.badge,
+                  { backgroundColor: "rgba(16,185,129,0.16)", borderColor: "rgba(16,185,129,0.45)" },
+                ]}
+              >
+                <Ionicons name="volume-high" size={11} color="#10B981" />
+                <Text style={{ fontSize: 11, fontFamily: "Cairo_700Bold", color: "#10B981" }}>
+                  {sectionLabel}
+                </Text>
+              </View>
+              <View style={[d.badge, d.badgeDefault]}>
+                <Text style={d.badgeDefaultText}>{isMovie ? "فيلم" : "مسلسل"}</Text>
+              </View>
+              {year ? (
+                <View style={[d.badge, d.badgeDefault]}>
+                  <Text style={d.badgeDefaultText}>{year}</Text>
                 </View>
-              ))}
-              {meta?.studio ? (
-                <View style={[styles.genreChip, { borderColor: "rgba(56,189,248,0.3)" }]}>
-                  <Ionicons name="business-outline" size={11} color="#38BDF8" />
-                  <Text style={[styles.genreChipText, { color: "#BAE6FD" }]}>{meta.studio}</Text>
+              ) : null}
+              {episodesCount > 0 && !isMovie ? (
+                <View style={[d.badge, d.badgeDefault]}>
+                  <Text style={d.badgeDefaultText}>{episodesCount} حلقة</Text>
+                </View>
+              ) : null}
+              {scoreText ? (
+                <View style={[d.badge, d.badgeScore]}>
+                  <Ionicons name="star" size={11} color="#38BDF8" />
+                  <Text style={d.badgeScoreText}>{scoreText}</Text>
                 </View>
               ) : null}
             </View>
-          ) : null}
-
-          {/* ── Arabic-Only Story Section ── */}
-          <View style={styles.sectionBlock}>
-            <View style={styles.sectionHeadRow}>
-              <View style={[styles.sectionAccentBar, { backgroundColor: accentColor }]} />
-              <Text style={[styles.sectionHeading, tvMode && styles.tvSectionHeading]}>القصة</Text>
-            </View>
-            {metaLoading && !arabicOverview ? (
-              <View style={styles.storySkeletonBox}>
-                <ActivityIndicator size="small" color={accentColor} />
-                <Text style={styles.storyMutedText}>جارٍ جلب القصة بالعربية...</Text>
-              </View>
-            ) : arabicOverview ? (
-              <View style={styles.storyCard}>
-                <Text
-                  style={[styles.storyText, tvMode && styles.tvStoryText]}
-                  numberOfLines={expandStory ? undefined : 4}
-                >
-                  {arabicOverview}
-                </Text>
-                {arabicOverview.length > 180 ? (
-                  <Pressable
-                    onPress={() => setExpandStory((v) => !v)}
-                    focusable={tvMode}
-                    style={({ focused }) => [styles.expandBtn, tvMode && tvFocusStyle(focused)]}
-                  >
-                    <Text style={[styles.expandBtnText, { color: accentColor }]}>
-                      {expandStory ? "عرض أقل" : "اقرأ المزيد"}
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : (
-              <View style={styles.storyCard}>
-                <Text style={styles.storyMutedText}>
-                  استمتع بمشاهدة {title} مدبلجاً بالعربية بجودة عالية على Anime NOVA.
-                </Text>
-              </View>
-            )}
           </View>
+        </View>
 
-          {/* ── YouTube Trailer Card (when available) ── */}
-          {trailerId ? (
-            <View style={styles.sectionBlock}>
-              <View style={styles.sectionHeadRow}>
-                <View style={[styles.sectionAccentBar, { backgroundColor: "#EF4444" }]} />
-                <Text style={[styles.sectionHeading, tvMode && styles.tvSectionHeading]}>العرض الدعائي</Text>
-              </View>
-              <Pressable
-                onPress={() => setTrailerVisible(true)}
-                focusable={tvMode}
-                style={({ pressed, focused }) => [
-                  styles.trailerCard,
-                  tvMode && styles.tvTrailerCard,
-                  pressed && { opacity: 0.88 },
-                  tvMode && tvFocusStyle(focused),
+        {/* ── Watch CTA Bar (EXACT match of app/dubbed-anime/[slug].tsx & app/anime/[id].tsx) ── */}
+        <View style={{ paddingHorizontal: 16, marginTop: 16 }}>
+          <Pressable
+            onPress={primaryAction}
+            disabled={episodesLoading && episodesCount === 0}
+            focusable={tvMode}
+            hasTVPreferredFocus={tvMode}
+            testID={tvMode ? "nova-tv-preferred-focus" : undefined}
+            style={({ focused }) => [
+              d.watchBtn,
+              {
+                width: "100%",
+                maxWidth: cta.maxWidth,
+                alignSelf: cta.maxWidth ? "center" : undefined,
+                minHeight: cta.minHeight,
+                borderRadius: cta.borderRadius,
+                paddingHorizontal: cta.paddingHorizontal,
+                paddingVertical: cta.paddingVertical,
+                opacity: episodesLoading && episodesCount === 0 ? 0.78 : 1,
+              },
+              tvMode && tvFocusStyle(focused),
+            ]}
+          >
+            <View style={[d.watchBtnRight, { gap: cta.gap }]}>
+              <View
+                style={[
+                  d.watchBtnIcon,
+                  { width: cta.iconBoxSize, height: cta.iconBoxSize, borderRadius: cta.iconBoxRadius },
                 ]}
               >
-                <Image
-                  source={{ uri: `https://img.youtube.com/vi/${trailerId}/hqdefault.jpg` }}
-                  style={StyleSheet.absoluteFill}
-                  resizeMode="cover"
-                />
-                <LinearGradient
-                  colors={["rgba(0,0,0,0.2)", "rgba(0,0,0,0.82)"]}
-                  style={StyleSheet.absoluteFill}
-                />
-                <View style={styles.trailerPlayCircle}>
-                  <Ionicons name="play" size={26} color="#FFFFFF" style={{ marginLeft: 3 }} />
-                </View>
-                <View style={styles.trailerFooter}>
-                  <View style={styles.ytBadge}>
-                    <Ionicons name="logo-youtube" size={14} color="#EF4444" />
-                    <Text style={styles.ytBadgeText}>YouTube</Text>
-                  </View>
-                  <Text style={styles.trailerLabel}>اضغط لمشاهدة الإعلان الرسمي</Text>
-                </View>
-              </Pressable>
-            </View>
-          ) : null}
-
-          {/* ── Characters / Cast Rail (when available) ── */}
-          {characters.length > 0 ? (
-            <View style={styles.sectionBlock}>
-              <View style={styles.sectionHeadRow}>
-                <View style={[styles.sectionAccentBar, { backgroundColor: "#A855F7" }]} />
-                <Text style={[styles.sectionHeading, tvMode && styles.tvSectionHeading]}>الشخصيات</Text>
+                {episodesLoading && episodesCount === 0 ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Ionicons name="play" size={cta.iconSize} color="#fff" style={{ marginLeft: 2 }} />
+                )}
               </View>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 10, paddingVertical: 4, flexDirection: ROW_RTL }}
-              >
-                {characters.map((ch) => (
-                  <View key={ch.id} style={[styles.charCard, tvMode && styles.tvCharCard]}>
-                    {ch.image ? (
-                      <Image source={{ uri: ch.image }} style={styles.charAvatar} resizeMode="cover" />
-                    ) : (
-                      <View style={[styles.charAvatar, styles.charFallback]}>
-                        <Ionicons name="person" size={24} color="#64748B" />
-                      </View>
-                    )}
-                    <Text style={styles.charName} numberOfLines={2}>{ch.name}</Text>
-                    <Text style={styles.charRole} numberOfLines={1}>{ch.role}</Text>
-                  </View>
-                ))}
-              </ScrollView>
+              <View style={d.watchBtnTextWrap}>
+                <Text
+                  style={[d.watchBtnText, { fontSize: cta.titleSize, lineHeight: cta.titleLineHeight }]}
+                  numberOfLines={1}
+                >
+                  {episodesLoading && episodesCount === 0 ? "جاري تجهيز الحلقات..." : primaryTitle}
+                </Text>
+                <Text
+                  style={[d.watchBtnSub, { fontSize: cta.subSize, lineHeight: cta.subLineHeight }]}
+                  numberOfLines={1}
+                >
+                  {primarySub}
+                </Text>
+              </View>
             </View>
+            <View
+              style={[
+                d.watchBtnEpPill,
+                { paddingHorizontal: cta.pillPadH, paddingVertical: cta.pillPadV, borderRadius: cta.pillRadius },
+              ]}
+            >
+              <Ionicons name="chevron-back" size={12} color="#fff" />
+              <Text style={[d.watchBtnEpPillText, { fontSize: cta.pillTextSize }]}>{primaryPillText}</Text>
+            </View>
+          </Pressable>
+
+          {episodesError ? (
+            <Pressable
+              onPress={onRetryEpisodes}
+              focusable={tvMode && Boolean(onRetryEpisodes)}
+              style={({ focused }) => [d.errorBanner, tvMode && tvFocusStyle(focused)]}
+            >
+              <Ionicons name="alert-circle-outline" size={16} color="#F87171" />
+              <Text style={d.errorBannerText} numberOfLines={2}>
+                {episodesError}
+              </Text>
+              {onRetryEpisodes ? <Text style={d.errorRetryText}>إعادة</Text> : null}
+            </Pressable>
           ) : null}
         </View>
+
+        {/* ── 3-col Action Grid (Matches app/anime/[id].tsx & app/dubbed-anime/[slug].tsx) ── */}
+        <View style={[d.actionGrid, tvMode && d.tvActionGrid]}>
+          {[
+            {
+              key: "episodes",
+              icon: isMovie ? "server-outline" : "list-outline",
+              activeIcon: isMovie ? "server" : "list",
+              label: isMovie ? "السيرفرات" : "الحلقات",
+              active: false,
+              activeColor: "#38BDF8",
+              onPress: primaryAction,
+            },
+            ...(onToggleFavorite
+              ? [
+                  {
+                    key: "fav",
+                    icon: "bookmark-outline",
+                    activeIcon: activeFavIcon,
+                    label: isFavorite && favoriteLabel ? favoriteLabel : "قائمتي",
+                    active: isFavorite,
+                    activeColor: activeFavColor,
+                    onPress: onToggleFavorite,
+                  },
+                ]
+              : []),
+            {
+              key: "rating",
+              icon: "star-outline",
+              activeIcon: "star",
+              label: myRating > 0 ? `تقييمي (${myRating}/10)` : "تقييمي",
+              active: myRating > 0,
+              activeColor: "#FBBF24",
+              onPress: () => setShowRating(true),
+            },
+          ].map(({ key, icon, activeIcon, label, active, activeColor, onPress }) => (
+            <Pressable
+              key={key}
+              onPress={onPress}
+              focusable={tvMode}
+              style={({ focused }) => [
+                d.actionBtn,
+                tvMode && d.tvActionBtn,
+                active && { backgroundColor: activeColor + "18", borderColor: activeColor + "45" },
+                tvMode && tvFocusStyle(focused),
+              ]}
+            >
+              <Ionicons
+                name={(active ? activeIcon : icon) as any}
+                size={tvMode ? 18 : 16}
+                color={active ? activeColor : colors.textPrimary}
+              />
+              <Text style={[d.actionBtnLabel, tvMode && d.tvActionBtnLabel, active && { color: activeColor }]} numberOfLines={1}>
+                {label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        {/* ── Global Stats & Rating Box ── */}
+        {scoreText ? (
+          <Pressable
+            focusable={tvMode}
+            style={({ focused }) => [d.malBox, { marginHorizontal: 16 }, tvMode && tvFocusStyle(focused)]}
+          >
+            <View style={d.malHeader}>
+              <Text style={d.malTitle}>الإحصائيات والتقييم العالمي</Text>
+              <Text style={d.malId}>{meta?.source === "anilist" ? "AniList" : "TMDB"}</Text>
+            </View>
+            <View style={d.malStats}>
+              <View style={d.malStat}>
+                <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 5 }}>
+                  <Text style={d.malStatVal}>{scoreText}</Text>
+                  <Ionicons name="star" size={14} color="#38BDF8" />
+                </View>
+                <Text style={d.malStatSub}>
+                  {voteCount ? `${voteCount.toLocaleString()} مصوت` : "التقييم العام"}
+                </Text>
+              </View>
+              <View style={[d.malStat, d.malStatDivider]}>
+                <Text style={d.malStatVal}>{year || "—"}</Text>
+                <Text style={d.malStatSub}>سنة الإصدار</Text>
+              </View>
+              <View style={[d.malStat, d.malStatDivider]}>
+                <Text style={d.malStatVal}>
+                  {isMovie ? (runtimeMin ? `${runtimeMin} د` : "فيلم") : episodesCount > 0 ? episodesCount : seasonsCount}
+                </Text>
+                <Text style={d.malStatSub}>
+                  {isMovie ? "المدة" : episodesCount > 0 ? "عدد الحلقات" : "المواسم"}
+                </Text>
+              </View>
+            </View>
+          </Pressable>
+        ) : null}
+
+        {/* ── Synopsis (Arabic ONLY — never English, never fake filler) ── */}
+        {storyAr ? (
+          <View style={[d.section, tvMode && d.tvSection]}>
+            <SectionHeader title="القصة" tvMode={tvMode} />
+            <Pressable
+              onPress={() => setShowFullStory((f) => !f)}
+              focusable={tvMode}
+              style={({ focused }) => [d.descBox, tvMode && d.tvDescBox, tvMode && tvFocusStyle(focused)]}
+            >
+              <Text style={[d.descText, tvMode && d.tvBodyText]} numberOfLines={showFullStory ? undefined : 4}>
+                {storyAr}
+              </Text>
+              {storyAr.length > 180 ? (
+                <View style={[d.readMoreBtn, tvMode && d.tvReadMoreBtn]}>
+                  <Text style={[d.readMoreText, tvMode && d.tvReadMoreText]}>
+                    {showFullStory ? "عرض أقل" : "قراءة المزيد"}
+                  </Text>
+                  <Ionicons name={showFullStory ? "chevron-up" : "chevron-down"} size={14} color={colors.textPrimary} />
+                </View>
+              ) : null}
+            </Pressable>
+          </View>
+        ) : metaLoading ? (
+          <View style={[d.section, tvMode && d.tvSection]}>
+            <SectionHeader title="القصة" tvMode={tvMode} />
+            <View style={[d.descBox, { flexDirection: ROW_RTL, alignItems: "center", gap: 8 }]}>
+              <ActivityIndicator size="small" color="#0EA5E9" />
+              <Text style={[d.descText, { color: colors.textMuted }]}>جارٍ جلب التفاصيل بالعربية...</Text>
+            </View>
+          </View>
+        ) : null}
+
+        {/* ── Genres ── */}
+        {genresAr.length > 0 ? (
+          <ScrollView
+            horizontal
+            focusable={false}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: 16, gap: 8, marginTop: 14, flexDirection: ROW_RTL }}
+          >
+            {genresAr.map((g) => (
+              <View key={g} style={[d.genreChip, tvMode && d.tvGenreChip]}>
+                <Text style={[d.genreChipText, tvMode && d.tvGenreChipText]}>{g}</Text>
+              </View>
+            ))}
+          </ScrollView>
+        ) : null}
+
+        {/* ── Production Metadata (`معلومات الإنتاج`) ── */}
+        <View style={[d.section, tvMode && d.tvSection]}>
+          <SectionHeader title="معلومات الإنتاج" tvMode={tvMode} />
+          <Pressable
+            focusable={tvMode}
+            style={({ focused }) => [
+              d.metaGrid,
+              tvMode && { borderRadius: 16, padding: 4 },
+              tvMode && tvFocusStyle(focused),
+            ]}
+          >
+            {studio ? <MetaCard label="الاستوديو المنتج" value={studio} badge /> : null}
+            <MetaCard label="الدبلجة" value={sectionLabel || "مدبلج للعربية"} badge />
+            {runtimeMin ? (
+              <MetaCard label={isMovie ? "مدة الفيلم" : "مدة الحلقة"} value={fmtRuntime(runtimeMin) || ""} />
+            ) : !isMovie && seasonsCount > 0 ? (
+              <MetaCard label="عدد المواسم" value={seasonsCount === 1 ? "موسم واحد" : `${seasonsCount} مواسم`} />
+            ) : null}
+            {year ? <MetaCard label="سنة الإصدار" value={String(year)} /> : null}
+            {statusAr ? <MetaCard label="الحالة" value={statusAr} /> : null}
+            {englishTitle && englishTitle.toLowerCase() !== displayTitle.toLowerCase() ? (
+              <MetaCard label="الاسم الإنجليزي" value={englishTitle} wide />
+            ) : null}
+          </Pressable>
+        </View>
+
+        {/* ── YouTube Trailer (`الإعلان الدعائي`) ── */}
+        {trailerYT ? (
+          <View style={[d.section, tvMode && d.tvSection]}>
+            <SectionHeader title="الإعلان الدعائي" tvMode={tvMode} />
+            <Pressable
+              onPress={() => setTrailerOpen(true)}
+              focusable={tvMode}
+              style={({ focused }) => [d.trailerBtn, tvMode && tvFocusStyle(focused)]}
+            >
+              <Image
+                source={{ uri: `https://img.youtube.com/vi/${trailerYT}/hqdefault.jpg` }}
+                style={d.trailerImg}
+              />
+              <LinearGradient colors={["transparent", "rgba(0,0,0,0.8)"]} style={StyleSheet.absoluteFill} />
+              <View style={d.trailerPlayBtn}>
+                <View style={d.trailerPlay}>
+                  <Ionicons name="play" size={24} color="#fff" style={{ marginLeft: 2 }} />
+                </View>
+              </View>
+              <View style={d.trailerBottom}>
+                <Text style={d.trailerLabel}>العرض الدعائي</Text>
+                <Text style={d.trailerSub}>انقر للمشاهدة</Text>
+              </View>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {/* ── Characters (`الشخصيات`) ── */}
+        {characters.length > 0 ? (
+          <View style={[d.section, tvMode && d.tvSection]}>
+            <SectionHeader title="الشخصيات" tvMode={tvMode} />
+            {mainChars.length > 0 ? (
+              <>
+                {suppChars.length > 0 ? <Text style={d.tabSubTitle}>الشخصيات الرئيسية</Text> : null}
+                <View style={[d.charGrid, tvMode && d.tvCharGrid]}>
+                  {mainChars.map((c) => (
+                    <CharCard
+                      key={c.numericId}
+                      c={c}
+                      animeId={contentNumericId}
+                      animeTitle={displayTitle}
+                      favIds={favCharIds}
+                      onToggle={toggleChar}
+                      tvMode={tvMode}
+                      columns={tvMode ? 5 : 3}
+                    />
+                  ))}
+                </View>
+              </>
+            ) : null}
+            {suppChars.length > 0 ? (
+              <>
+                <Text style={[d.tabSubTitle, { marginTop: 14 }]}>الشخصيات الداعمة</Text>
+                {tvMode ? (
+                  <View style={[d.charGrid, d.tvCharGrid]}>
+                    {suppChars.map((c) => (
+                      <CharCard
+                        key={c.numericId}
+                        c={c}
+                        animeId={contentNumericId}
+                        animeTitle={displayTitle}
+                        favIds={favCharIds}
+                        onToggle={toggleChar}
+                        tvMode={tvMode}
+                        columns={5}
+                      />
+                    ))}
+                  </View>
+                ) : (
+                  <ScrollView horizontal focusable={false} showsHorizontalScrollIndicator={false}>
+                    <View style={[d.charGrid, d.charGridHorizontal]}>
+                      {suppChars.map((c) => (
+                        <CharCard
+                          key={c.numericId}
+                          c={c}
+                          animeId={contentNumericId}
+                          animeTitle={displayTitle}
+                          favIds={favCharIds}
+                          onToggle={toggleChar}
+                          tvMode={false}
+                          columns={5}
+                        />
+                      ))}
+                    </View>
+                  </ScrollView>
+                )}
+              </>
+            ) : null}
+          </View>
+        ) : null}
       </ScrollView>
 
-      <PosterZoomModal
-        visible={posterZoom}
-        uri={displayPoster}
-        title={title}
-        subtitle={sectionLabel}
-        onClose={() => setPosterZoom(false)}
-      />
-
-      <YoutubeTrailerModal
-        visible={trailerVisible}
-        videoId={trailerId}
-        title={title}
-        onClose={() => setTrailerVisible(false)}
-        tvMode={tvMode}
-      />
-
-      {copyToast ? (
-        <View pointerEvents="none" style={styles.copyToast}>
-          <Ionicons name="checkmark-circle" size={16} color="#38BDF8" />
-          <Text style={styles.copyToastText}>{copyToast}</Text>
+      {/* ── Copied Toast ── */}
+      {copiedToast ? (
+        <View style={[d.copiedToast, { bottom: Math.max(insets.bottom, 20) + 20 }]}>
+          <Ionicons name="checkmark-circle" size={16} color="#10B981" />
+          <Text style={d.copiedToastText}>تم نسخ الاسم إلى الحافظة</Text>
         </View>
+      ) : null}
+
+      {/* ── Rating Modal (Matches app/dubbed-anime/[slug].tsx & app/anime/[id].tsx) ── */}
+      {showRating ? (
+        <Modal transparent animationType="slide" onRequestClose={() => setShowRating(false)}>
+          <View style={d.ratingOverlay}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowRating(false)} focusable={false} />
+            <View style={[d.ratingSheet, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}>
+              <Text style={d.ratingTitle}>قيّم هذا العمل</Text>
+              <Text style={d.ratingSub} numberOfLines={1}>
+                {displayTitle}
+              </Text>
+              <View style={d.ratingBtns}>
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => {
+                  const active = myRating === num;
+                  return (
+                    <Pressable
+                      key={num}
+                      onPress={() => void submitRating(num)}
+                      focusable={tvMode}
+                      style={({ focused }) => [
+                        d.ratingNum,
+                        active && d.ratingNumActive,
+                        tvMode && tvFocusStyle(focused),
+                      ]}
+                    >
+                      <Text style={[d.ratingNumText, active && d.ratingNumTextActive]}>{num}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {myRating > 0 ? (
+                <Pressable onPress={() => void submitRating(0)} focusable={tvMode} style={{ paddingVertical: 8 }}>
+                  <Text
+                    style={{
+                      color: colors.destructive,
+                      fontSize: 12,
+                      fontFamily: "Cairo_700Bold",
+                      textAlign: "center",
+                    }}
+                  >
+                    حذف التقييم
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        </Modal>
+      ) : null}
+
+      <PosterZoomModal
+        visible={posterZoomOpen}
+        uri={posterUri}
+        title={displayTitle}
+        onClose={() => setPosterZoomOpen(false)}
+      />
+
+      {trailerYT ? (
+        <YoutubeTrailerModal
+          visible={trailerOpen}
+          videoId={trailerYT}
+          title={displayTitle}
+          onClose={() => setTrailerOpen(false)}
+        />
       ) : null}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: "#050811",
-  },
-  heroWrap: {
-    minHeight: 270,
-    paddingBottom: 18,
-  },
-  tvHeroWrap: {
-    minHeight: 320,
-  },
-  topBar: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingBottom: 12,
-  },
-  circleBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    backgroundColor: "rgba(15, 23, 42, 0.8)",
-    borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.28)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  favTopBtn: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    height: 40,
-    borderRadius: 14,
-    backgroundColor: "rgba(15, 23, 42, 0.8)",
-    borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.26)",
-  },
-  favTopText: {
-    fontSize: 12,
-    fontFamily: "Cairo_700Bold",
-    color: "#E2E8F0",
-  },
-  heroContentRow: {
-    flexDirection: ROW_RTL,
-    paddingHorizontal: 16,
-    gap: 14,
-    alignItems: "flex-end",
-  },
-  posterWrap: {
-    width: 116,
-    height: 170,
-    borderRadius: 16,
-    overflow: "hidden",
-    backgroundColor: "#0F172A",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.16)",
-    shadowColor: "#000",
-    shadowOpacity: 0.5,
-    shadowRadius: 16,
-    elevation: 10,
-  },
-  tvPosterWrap: {
-    width: 148,
-    height: 216,
-  },
-  posterImg: {
-    width: "100%",
-    height: "100%",
-  },
-  posterFallback: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  zoomHint: {
-    position: "absolute",
-    bottom: 6,
-    left: 6,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: "rgba(2, 6, 23, 0.78)",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.25)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  heroInfoCol: {
-    flex: 1,
-    alignItems: "flex-end",
-    paddingBottom: 2,
-  },
-  sectionPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 2.5,
-    borderRadius: 8,
-    borderWidth: 1,
-    marginBottom: 6,
-  },
-  sectionPillText: {
-    fontSize: 10.5,
-    fontFamily: "Cairo_700Bold",
-  },
-  titleAr: {
-    fontSize: 19,
-    lineHeight: 27,
-    fontFamily: "Cairo_800ExtraBold",
-    color: "#F8FAFC",
-    textAlign: "right",
-  },
-  tvTitleAr: {
-    fontSize: 25,
-    lineHeight: 34,
-  },
-  titleEn: {
-    fontSize: 12,
-    fontFamily: "Cairo_600SemiBold",
-    color: "#94A3B8",
-    marginTop: 2,
-    textAlign: "right",
-  },
-  metaPillsRow: {
-    flexDirection: ROW_RTL,
-    flexWrap: "wrap",
-    gap: 6,
-    marginTop: 9,
-  },
-  metaPill: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-    backgroundColor: "rgba(15, 23, 42, 0.85)",
-    borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.22)",
-  },
-  ratingPill: {
-    backgroundColor: "rgba(250, 204, 21, 0.14)",
-    borderColor: "rgba(250, 204, 21, 0.38)",
-  },
-  metaPillText: {
-    fontSize: 11,
-    fontFamily: "Cairo_700Bold",
-    color: "#CBD5E1",
-  },
-  bodyPad: {
-    paddingHorizontal: 16,
-  },
-  ctaStack: {
-    gap: 10,
-    marginBottom: 14,
-  },
-  primaryCtaWrap: {
-    borderRadius: 16,
-    overflow: "hidden",
-  },
-  primaryCtaGrad: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  primaryCtaTitle: {
-    fontSize: 15,
-    fontFamily: "Cairo_800ExtraBold",
-    color: "#FFFFFF",
-    textAlign: "right",
-  },
-  tvPrimaryCtaTitle: {
-    fontSize: 18,
-  },
-  primaryCtaSub: {
-    fontSize: 11,
-    fontFamily: "Cairo_600SemiBold",
-    color: "rgba(255,255,255,0.82)",
-    textAlign: "right",
-    marginTop: 1,
-  },
-  secondaryCta: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 11,
-    borderRadius: 14,
-    backgroundColor: "rgba(15, 23, 42, 0.85)",
-    borderWidth: 1,
-    borderColor: "rgba(56, 189, 248, 0.32)",
-  },
-  secondaryCtaText: {
-    fontSize: 13,
-    fontFamily: "Cairo_700Bold",
-  },
-  errorCard: {
-    padding: 14,
-    borderRadius: 14,
-    backgroundColor: "rgba(239, 68, 68, 0.12)",
-    borderWidth: 1,
-    borderColor: "rgba(239, 68, 68, 0.35)",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 14,
-  },
-  errorText: {
-    fontSize: 12.5,
-    fontFamily: "Cairo_700Bold",
-    color: "#FCA5A5",
-    textAlign: "center",
-  },
-  retryBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 7,
-    borderRadius: 10,
-    backgroundColor: "rgba(56, 189, 248, 0.18)",
-    borderWidth: 1,
-    borderColor: "rgba(56, 189, 248, 0.4)",
-  },
-  retryBtnText: {
-    fontSize: 12,
-    fontFamily: "Cairo_700Bold",
-    color: "#38BDF8",
-  },
-  genresWrap: {
-    flexDirection: ROW_RTL,
-    flexWrap: "wrap",
-    gap: 7,
-    marginBottom: 14,
-  },
-  genreChip: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 10,
-    backgroundColor: "rgba(15, 23, 42, 0.82)",
-    borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.18)",
-  },
-  genreChipText: {
-    fontSize: 11.5,
-    fontFamily: "Cairo_700Bold",
-    color: "#CBD5E1",
-  },
-  sectionBlock: {
-    marginTop: 14,
-  },
-  sectionHeadRow: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 9,
-  },
-  sectionAccentBar: {
-    width: 4,
-    height: 18,
-    borderRadius: 2,
-  },
-  sectionHeading: {
-    fontSize: 15.5,
-    fontFamily: "Cairo_800ExtraBold",
-    color: "#F8FAFC",
-  },
-  tvSectionHeading: {
-    fontSize: 19,
-  },
-  storySkeletonBox: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 10,
-    padding: 14,
-    borderRadius: 15,
-    backgroundColor: "rgba(15, 23, 42, 0.65)",
-    borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.14)",
-  },
-  storyCard: {
-    padding: 14,
-    borderRadius: 15,
-    backgroundColor: "rgba(15, 23, 42, 0.7)",
-    borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.14)",
-  },
-  storyText: {
-    fontSize: 13.5,
-    lineHeight: 23,
-    fontFamily: "Cairo_400Regular",
-    color: "#E2E8F0",
-    textAlign: "right",
-    writingDirection: "rtl",
-  },
-  tvStoryText: {
-    fontSize: 16,
-    lineHeight: 27,
-  },
-  storyMutedText: {
-    fontSize: 12.5,
-    fontFamily: "Cairo_600SemiBold",
-    color: "#94A3B8",
-    textAlign: "right",
-  },
-  expandBtn: {
-    alignSelf: "flex-start",
-    marginTop: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  expandBtnText: {
-    fontSize: 12,
-    fontFamily: "Cairo_700Bold",
-  },
-  trailerCard: {
-    height: 195,
-    borderRadius: 16,
-    overflow: "hidden",
-    backgroundColor: "#0F172A",
-    borderWidth: 1,
-    borderColor: "rgba(239, 68, 68, 0.35)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tvTrailerCard: {
-    height: 240,
-  },
-  trailerPlayCircle: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: "rgba(239, 68, 68, 0.92)",
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#EF4444",
-    shadowOpacity: 0.55,
-    shadowRadius: 14,
-    elevation: 10,
-  },
-  trailerFooter: {
-    position: "absolute",
-    bottom: 10,
-    left: 12,
-    right: 12,
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  ytBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-    backgroundColor: "rgba(2, 6, 23, 0.8)",
-  },
-  ytBadgeText: {
-    fontSize: 11,
-    fontFamily: "Cairo_700Bold",
-    color: "#F8FAFC",
-  },
-  trailerLabel: {
-    fontSize: 12,
-    fontFamily: "Cairo_700Bold",
-    color: "#F8FAFC",
-  },
-  charCard: {
-    width: 96,
-    padding: 8,
-    borderRadius: 14,
-    backgroundColor: "rgba(15, 23, 42, 0.78)",
-    borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.14)",
-    alignItems: "center",
-  },
-  tvCharCard: {
-    width: 116,
-  },
-  charAvatar: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    marginBottom: 7,
-    backgroundColor: "#1E293B",
-  },
-  charFallback: {
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  charName: {
-    fontSize: 11,
-    fontFamily: "Cairo_700Bold",
-    color: "#F8FAFC",
-    textAlign: "center",
-    lineHeight: 15,
-  },
-  charRole: {
-    fontSize: 9.5,
-    fontFamily: "Cairo_600SemiBold",
-    color: "#94A3B8",
-    textAlign: "center",
-    marginTop: 2,
-  },
-  copyToast: {
-    position: "absolute",
-    bottom: 28,
-    alignSelf: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 14,
-    backgroundColor: "rgba(15, 23, 42, 0.94)",
-    borderWidth: 1,
-    borderColor: "rgba(56, 189, 248, 0.55)",
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 8,
-    zIndex: 50,
-  },
-  copyToastText: {
-    fontFamily: "Cairo_700Bold",
-    fontSize: 12.5,
-    color: "#F8FAFC",
-  },
-});
+function createDetailStyles(colors: ThemePalette) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+    topBar: {
+      height: 54,
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 10,
+      paddingHorizontal: 14,
+      backgroundColor: colors.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    topBarTitle: {
+      flex: 1,
+      textAlign: "right",
+      color: colors.textPrimary,
+      fontSize: 15,
+      lineHeight: 22,
+      fontFamily: "Cairo_800ExtraBold",
+    },
+    topBarStatus: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 5,
+      borderRadius: 20,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    topBarStatusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#10B981" },
+    topBarStatusText: { fontSize: 11, lineHeight: 16, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
+    topBarBack: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    hero: { height: 240, justifyContent: "flex-end", overflow: "hidden" },
+    infoRow: { flexDirection: ROW_RTL, paddingHorizontal: 16, marginTop: -76, gap: 14, alignItems: "flex-end" },
+    cover: { width: 112, height: 162, borderRadius: 16, borderWidth: 2, borderColor: "rgba(255,255,255,0.12)" },
+    infoText: { flex: 1, paddingBottom: 6, gap: 6 },
+    titleMain: {
+      fontSize: 20,
+      fontFamily: "Cairo_800ExtraBold",
+      color: colors.textPrimary,
+      lineHeight: 28,
+      textAlign: "right",
+      writingDirection: "rtl",
+    },
+    titleArabicMain: { writingDirection: "rtl", textAlign: "right" },
+    titleArabic: {
+      fontSize: 13,
+      color: colors.textSecondary,
+      fontFamily: "Cairo_700Bold",
+      lineHeight: 19,
+      textAlign: "left",
+      writingDirection: "ltr",
+    },
+    tvTitleArabic: { fontSize: 14, lineHeight: 21 },
+    badgeRow: { flexDirection: ROW_RTL, gap: 6, flexWrap: "wrap", marginTop: 4 },
+    badge: {
+      borderRadius: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderWidth: 1,
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 4,
+    },
+    badgeDefault: { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+    badgeDefaultText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
+    badgeScore: { backgroundColor: "rgba(14,165,233,0.15)", borderColor: "rgba(56,189,248,0.35)" },
+    badgeScoreText: { fontSize: 11, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
+    watchBtn: {
+      minHeight: 62,
+      borderRadius: 16,
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      backgroundColor: "#0EA5E9",
+    },
+    watchBtnRight: { flexDirection: ROW_RTL, alignItems: "center", gap: 12, flex: 1 },
+    watchBtnIcon: {
+      width: 38,
+      height: 38,
+      backgroundColor: "rgba(0,0,0,0.22)",
+      borderRadius: 12,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    watchBtnTextWrap: { flex: 1, alignItems: "flex-end", gap: 1 },
+    watchBtnText: {
+      fontSize: 16,
+      fontFamily: "Cairo_800ExtraBold",
+      color: "#fff",
+      lineHeight: 22,
+      textAlign: "right",
+    },
+    watchBtnSub: {
+      fontSize: 10,
+      fontFamily: "Cairo_600SemiBold",
+      color: "rgba(255,255,255,0.86)",
+      lineHeight: 15,
+      textAlign: "right",
+    },
+    watchBtnEpPill: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 4,
+      backgroundColor: "rgba(0,0,0,0.22)",
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: "rgba(255,255,255,0.18)",
+    },
+    watchBtnEpPillText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "#fff" },
+    errorBanner: {
+      marginTop: 10,
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      borderRadius: 12,
+      backgroundColor: "rgba(239,68,68,0.12)",
+      borderWidth: 1,
+      borderColor: "rgba(239,68,68,0.3)",
+    },
+    errorBannerText: { flex: 1, color: "#FCA5A5", fontSize: 12, fontFamily: "Cairo_600SemiBold", textAlign: "right" },
+    errorRetryText: { color: "#fff", fontSize: 12, fontFamily: "Cairo_700Bold" },
+    actionGrid: { flexDirection: ROW_RTL, gap: 10, paddingHorizontal: 16, marginTop: 12 },
+    actionBtn: {
+      flex: 1,
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 7,
+      minHeight: 46,
+      paddingVertical: 11,
+      paddingHorizontal: 8,
+      borderRadius: 14,
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    actionBtnLabel: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
+    malBox: {
+      borderRadius: 18,
+      overflow: "hidden",
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.card,
+      marginTop: 14,
+    },
+    malHeader: {
+      flexDirection: ROW_RTL,
+      justifyContent: "space-between",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    malTitle: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textSecondary },
+    malId: { fontSize: 11, color: colors.textPrimary, fontFamily: "Cairo_700Bold" },
+    malStats: { flexDirection: ROW_RTL },
+    malStat: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 14 },
+    malStatDivider: { borderRightWidth: 1, borderRightColor: colors.border },
+    malStatVal: { fontSize: 18, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
+    malStatSub: { fontSize: 10, color: colors.textMuted, fontFamily: "Cairo_400Regular", marginTop: 3 },
+    section: { paddingHorizontal: 16, marginTop: 18 },
+    sectionHeader: { flexDirection: ROW_RTL, alignItems: "center", gap: 8, marginBottom: 10 },
+    sectionBar: { width: 4, height: 18, backgroundColor: "#0EA5E9", borderRadius: 2 },
+    sectionTitle: { fontSize: 15, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
+    descBox: {
+      backgroundColor: colors.card,
+      borderRadius: 16,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    descText: {
+      fontSize: 13,
+      color: colors.textPrimary,
+      lineHeight: 24,
+      fontFamily: "Cairo_400Regular",
+      textAlign: "right",
+    },
+    readMoreBtn: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      marginTop: 12,
+      paddingTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+    },
+    readMoreText: { fontSize: 12, color: colors.textPrimary, fontFamily: "Cairo_700Bold" },
+    genreChip: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 20,
+      backgroundColor: colors.accentSurface,
+      borderWidth: 1,
+      borderColor: colors.accentBorder,
+    },
+    genreChipText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.accent },
+    metaGrid: { flexDirection: "row-reverse", flexWrap: "wrap", columnGap: 8, rowGap: 8 },
+    metaCard: {
+      width: "48%",
+      minHeight: 68,
+      justifyContent: "space-between",
+      gap: 7,
+      padding: 11,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.card,
+    },
+    metaCardWide: { width: "100%" },
+    metaLabel: { fontSize: 10, color: colors.textMuted, fontFamily: "Cairo_400Regular", textAlign: "right" },
+    metaCardValue: { fontSize: 12, color: colors.textPrimary, fontFamily: "Cairo_700Bold", textAlign: "right" },
+    metaBadge: {
+      alignSelf: "flex-end",
+      backgroundColor: colors.accentSurface,
+      borderRadius: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      maxWidth: "100%",
+    },
+    metaBadgeText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: colors.accent },
+    trailerBtn: {
+      height: 180,
+      borderRadius: 16,
+      overflow: "hidden",
+      position: "relative",
+      backgroundColor: "#111",
+    },
+    trailerImg: { width: "100%", height: "100%", resizeMode: "cover" },
+    trailerPlayBtn: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    trailerPlay: {
+      width: 56,
+      height: 56,
+      backgroundColor: "rgba(255,0,0,0.85)",
+      borderRadius: 28,
+      alignItems: "center",
+      justifyContent: "center",
+      shadowColor: "#FF0000",
+      shadowOpacity: 0.5,
+      shadowRadius: 12,
+      elevation: 8,
+    },
+    trailerBottom: { position: "absolute", bottom: 0, left: 0, right: 0, padding: 12 },
+    trailerLabel: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: "#fff", textAlign: "right" },
+    trailerSub: {
+      fontSize: 10,
+      color: "rgba(255,255,255,0.55)",
+      fontFamily: "Cairo_400Regular",
+      marginTop: 2,
+      textAlign: "right",
+    },
+    tabSubTitle: {
+      fontSize: 10,
+      color: colors.textSecondary,
+      fontFamily: "Cairo_700Bold",
+      marginBottom: 10,
+      textAlign: "right",
+    },
+    charGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", columnGap: 12, rowGap: 12 },
+    charGridHorizontal: { flexWrap: "nowrap", justifyContent: "flex-start" },
+    charCard: { alignItems: "center", gap: 4 },
+    charImgWrap: {
+      aspectRatio: 0.72,
+      borderRadius: 10,
+      overflow: "hidden",
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceElevated,
+      position: "relative",
+    },
+    charImgMain: { borderColor: colors.accent, borderWidth: 2 },
+    charImg: { width: "100%", height: "100%" },
+    charHeartBtn: {
+      position: "absolute",
+      bottom: 4,
+      right: 4,
+      backgroundColor: "rgba(0,0,0,0.65)",
+      borderRadius: 10,
+      padding: 5,
+      zIndex: 20,
+      elevation: 8,
+      borderWidth: 1.5,
+      borderColor: "rgba(255,255,255,0.35)",
+    },
+    charHeartBtnActive: { backgroundColor: "rgba(244,63,94,0.85)", borderColor: "#f43f5e" },
+    charName: {
+      fontSize: 10,
+      color: colors.textSecondary,
+      fontFamily: "Cairo_400Regular",
+      textAlign: "center",
+      lineHeight: 15,
+    },
+    copiedToast: {
+      position: "absolute",
+      alignSelf: "center",
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 7,
+      backgroundColor: "rgba(15,23,42,0.95)",
+      borderWidth: 1,
+      borderColor: "rgba(16,185,129,0.45)",
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      borderRadius: 12,
+    },
+    copiedToastText: { color: "#fff", fontSize: 12, fontFamily: "Cairo_700Bold" },
+    ratingOverlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: "flex-end" },
+    ratingSheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 28,
+      borderTopRightRadius: 28,
+      padding: 24,
+      gap: 16,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+    },
+    ratingTitle: { fontSize: 18, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary, textAlign: "center" },
+    ratingSub: { fontSize: 12, color: colors.textMuted, fontFamily: "Cairo_400Regular", textAlign: "center" },
+    ratingBtns: { flexDirection: "row", flexWrap: "wrap", gap: 8, justifyContent: "center" },
+    ratingNum: {
+      width: 44,
+      height: 44,
+      borderRadius: 14,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    ratingNumActive: { backgroundColor: colors.accentSurface, borderColor: colors.accent },
+    ratingNumText: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: colors.textSecondary },
+    ratingNumTextActive: { color: colors.textPrimary },
+    tvContent: { paddingHorizontal: 28, paddingBottom: 100 },
+    tvTopBar: { height: 52, paddingHorizontal: 22 },
+    tvTopBarTitle: { fontSize: 15, lineHeight: 22 },
+    tvTopBarStatus: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 9 },
+    tvTopBarStatusText: { fontSize: 11, lineHeight: 17 },
+    tvTopBarBack: { width: 38, height: 38, borderRadius: 11 },
+    tvCharGrid: { columnGap: 12, rowGap: 12 },
+    tvSection: { marginTop: 16 },
+    tvSectionHeader: { gap: 8, marginBottom: 10 },
+    tvSectionBar: { width: 3.5, height: 18, borderRadius: 2 },
+    tvSectionTitle: { fontSize: 16, lineHeight: 24 },
+    tvActionGrid: { paddingHorizontal: 16, gap: 10, marginTop: 12 },
+    tvHero: { height: 220 },
+    tvInfoRow: { paddingHorizontal: 24, gap: 16, marginTop: -68 },
+    tvCover: { width: 124, height: 180, borderRadius: 14 },
+    tvTitleMain: { fontSize: 21, lineHeight: 29 },
+    tvBodyText: { fontSize: 14, lineHeight: 23 },
+    tvActionBtn: { minHeight: 52, paddingVertical: 10, borderRadius: 14, gap: 7 },
+    tvActionBtnLabel: { fontSize: 13, lineHeight: 20 },
+    tvDescBox: { padding: 16, borderRadius: 15 },
+    tvReadMoreBtn: { minHeight: 40, paddingHorizontal: 16, borderRadius: 11, backgroundColor: colors.accentSurface },
+    tvReadMoreText: { fontSize: 13, lineHeight: 20 },
+    tvGenreChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14 },
+    tvGenreChipText: { fontSize: 12, lineHeight: 18 },
+  });
+}

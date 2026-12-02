@@ -49,6 +49,8 @@ import {
   subscribeActiveDownloads,
 } from "@/utils/downloadManager";
 import { DownloadMethodModal } from "@/components/DownloadMethodModal";
+import { PosterZoomModal } from "@/components/PosterZoomModal";
+import { copyTextToClipboard } from "@/utils/clipboard";
 import {
   getDownloadMethodPref,
   isAdmAvailableOnDevice,
@@ -153,6 +155,8 @@ export default function DubbedWatchScreen() {
   const [resumeTime, setResumeTime] = useState(0);
   const [episodeList, setEpisodeList] = useState<DubbedEpRef[]>([]);
   const [dlStates, setDlStates] = useState<Record<string, "idle" | "fetching" | "downloading" | "done" | "error">>({});
+  const [posterZoomOpen, setPosterZoomOpen] = useState(false);
+  const [copiedTitleToast, setCopiedTitleToast] = useState(false);
   const [pendingAdmSlot, setPendingAdmSlot] = useState<DubbedServerSlot | null>(null);
   const [dlProgress, setDlProgress] = useState<Record<string, number>>({});
 
@@ -2049,7 +2053,7 @@ export default function DubbedWatchScreen() {
       >
         {/* ── Info Card (Matching app/watch.tsx) ── */}
         <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <View style={styles.infoPosterWrap}>
+          <Pressable onPress={() => posterUrl && setPosterZoomOpen(true)} focusable={tvMode && Boolean(posterUrl)} style={({ focused }) => [styles.infoPosterWrap, tvMode && tvFocusStyle(focused)]}>
             <View style={[styles.infoPosterGlow, { backgroundColor: colors.accentSurface }]} />
             {posterUrl ? (
               <Image
@@ -2072,11 +2076,13 @@ export default function DubbedWatchScreen() {
                 <Ionicons name="film-outline" size={24} color={colors.accent} />
               </View>
             )}
-          </View>
+          </Pressable>
           <View style={styles.infoMeta}>
-            <Text style={[styles.infoTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-              {title}
-            </Text>
+            <Pressable onLongPress={async () => { if (await copyTextToClipboard(title)) { setCopiedTitleToast(true); setTimeout(() => setCopiedTitleToast(false), 1800); } }} delayLongPress={320} focusable={false}>
+              <Text style={[styles.infoTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+                {title}
+              </Text>
+            </Pressable>
             {compactSeason ? (
               <Text style={[styles.infoSeasonSub, { color: colors.textSecondary }]} numberOfLines={1}>
                 {compactSeason}
@@ -2411,6 +2417,13 @@ export default function DubbedWatchScreen() {
           }}
         />
       )}
+      <PosterZoomModal visible={posterZoomOpen} uri={posterUrl || null} title={title} onClose={() => setPosterZoomOpen(false)} />
+      {copiedTitleToast ? (
+        <View style={{ position: "absolute", bottom: Math.max(insets.bottom, 20) + 20, alignSelf: "center", flexDirection: ROW_RTL, alignItems: "center", gap: 7, backgroundColor: "rgba(15,23,42,0.95)", borderWidth: 1, borderColor: "rgba(16,185,129,0.45)", paddingHorizontal: 14, paddingVertical: 9, borderRadius: 12 }}>
+          <Ionicons name="checkmark-circle" size={15} color="#10B981" />
+          <Text style={{ color: "#fff", fontSize: 12, fontFamily: "Cairo_700Bold" }}>تم نسخ الاسم إلى الحافظة</Text>
+        </View>
+      ) : null}
       {!tvMode && (
         <DownloadMethodModal
           visible={Boolean(pendingAdmSlot)}
