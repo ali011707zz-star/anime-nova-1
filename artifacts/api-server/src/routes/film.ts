@@ -2482,6 +2482,64 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
     // 3) Western/Foreign titles ONLY: run Vault + TMDB title resolution + Multi-CDN in parallel
     // (Skipped completely on Arabic/Turkish/Dubbed/Indian titles!)
     if (!isRegionalEwOnly) {
+      const runMultiCdn = async (titleForCdn: string, realIdForCdn: number | null) => {
+        if (!titleForCdn || res.writableEnded) return;
+        try {
+          const port = Number(process.env.PORT || 5000);
+          const tok = issueAnonToken().token;
+          const qs = new URLSearchParams({
+            tmdbId: String(realIdForCdn || ""),
+            type,
+            season: String(season),
+            ep: String(ep),
+            title: titleForCdn,
+            mobile: "1",
+          });
+          const up = await fetch(`http://127.0.0.1:${port}/api/animation/sources-stream?${qs.toString()}`, {
+            headers: {
+              "x-app-token": tok,
+              "x-nova-client": "nova-anime-mobile-v1",
+              "x-nova-package": "com.nova.anime",
+              "x-nova-version": "1.0.10",
+            },
+            signal: AbortSignal.timeout(5500),
+          });
+          if (up.ok && up.body) {
+            const reader = up.body.getReader();
+            const dec = new TextDecoder();
+            let buf = "";
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buf += dec.decode(value, { stream: true });
+              const blocks = buf.split("\n\n");
+              buf = blocks.pop() || "";
+              for (const blk of blocks) {
+                const evMatch = blk.match(/^event:\s*(\S+)/m);
+                const dtMatch = blk.match(/^data:\s*(.+)$/m);
+                if (evMatch?.[1] === "source" && dtMatch?.[1]) {
+                  try {
+                    const sObj = JSON.parse(dtMatch[1]);
+                    if (sObj && (sObj.url || sObj.directUrl || sObj.proxyUrl) && !/dahmer/i.test(String(sObj.label || sObj.site || ""))) {
+                      const direct = toDirectOnlySource(sObj);
+                      if (direct && !res.writableEnded) {
+                        sendEvent("source", direct);
+                        emitted++;
+                      }
+                    }
+                  } catch {}
+                }
+              }
+            }
+          }
+        } catch {}
+      };
+
+      const hasLatinTitleNow = Boolean(effectiveTitleEn && /[A-Za-z]{2,}/.test(effectiveTitleEn));
+      if (hasLatinTitleNow) {
+        parallelTasks.push(runMultiCdn(effectiveTitleEn, effectiveRealTmdbId));
+      }
+
       parallelTasks.push(
         (async () => {
           try {
@@ -2515,46 +2573,36 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
                 emitted++;
               }
             }
+            if (!hasLatinTitleNow && nextTitleEn && /[A-Za-z]{2,}/.test(nextTitleEn)) {
+              await runMultiCdn(nextTitleEn, effectiveRealTmdbId);
+            }
           } catch {}
         })(),
       );
-    }
-
-    let extStarted = false;
-    const runExtBounded = (hint: string, capMs: number) => {
-      if (extStarted || !hint || isRegionalEwOnly || res.writableEnded) return Promise.resolve();
-      extStarted = true;
-      return Promise.race([
-        resolveExternalFilmStreams({
-          id: 0,
-          type,
-          season,
-          ep,
-          titleHint: hint,
-          clientExtract,
-          onSource: (sObj) => {
-            if (res.writableEnded) return;
-            const direct = toDirectOnlySource(sObj);
-            if (!direct) return;
-            sendEvent("source", direct);
-            emitted++;
-          },
-        }).catch(() => []),
-        new Promise((r) => setTimeout(r, capMs)),
-      ]);
-    };
-
-    if (!isRegionalEwOnly && effectiveTitleEn && /[A-Za-z]{2,}/.test(effectiveTitleEn)) {
-      parallelTasks.push(runExtBounded(effectiveTitleEn, 4000));
     }
 
     if (parallelTasks.length > 0) {
       await Promise.allSettled(parallelTasks);
     }
 
-    // If titleEn only became available after Vault/TMDB lookup, run bounded fallback once
-    if (!extStarted && emitted < 4 && effectiveTitleEn && !isRegionalEwOnly) {
-      await runExtBounded(effectiveTitleEn, 3500);
+    // Bonus live streams from TopCinema & EgyDead ONLY for Western/Foreign titles if fewer than 4 servers
+    if (emitted < 4 && effectiveTitleEn && !isRegionalEwOnly) {
+      try {
+        await resolveExternalFilmStreams({
+          id: 0,
+          type,
+          season,
+          ep,
+          titleHint: effectiveTitleEn,
+          clientExtract,
+          onSource: (sObj) => {
+            const direct = toDirectOnlySource(sObj);
+            if (!direct) return;
+            sendEvent("source", direct);
+            emitted++;
+          },
+        });
+      } catch {}
     }
     sendEvent("done", { ok: true, count: emitted });
     res.end();
