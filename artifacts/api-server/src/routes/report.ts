@@ -2,7 +2,7 @@ import { Router, type Request } from "express";
 import { sbInsert, sbSelect } from "../lib/supabaseClient.js";
 import { getEnvOrDb } from "../lib/dbConfig.js";
 import { getEmailUser } from "../auth/emailAuth.js";
-import { checkRateLimit } from "../lib/security.js";
+import { checkRateLimit, getMobileUserId } from "../lib/security.js";
 
 const router = Router();
 
@@ -111,6 +111,91 @@ router.get("/api/report/list", async (req: Request, res) => {
     console.error("[report] list error:", err);
     res.status(500).json({ ok: false, error: "فشل جلب التقارير" });
   }
+});
+
+
+// ── طلب إضافة أنمي أو كرتون أو مانجا ────────────────────────────────────────
+router.post("/api/report/request", async (req, res) => {
+  const ip =
+    (req.headers["x-forwarded-for"] as string)?.split(",")[0].trim() ||
+    req.socket.remoteAddress || "unknown";
+  const authUid = getMobileUserId(req) || (req.session as any)?.userId || (req.session as any)?.emailUserId || null;
+  const rateKey = authUid ? `content_req:u:${authUid}` : `content_req:ip:${ip}`;
+
+  // حد أقصى طلبان كل 12 ساعة لمنع الإزعاج مع إتاحة تصحيح الخطأ
+  if (!checkRateLimit(rateKey, 2, 12 * 60 * 60 * 1000)) {
+    res.status(429).json({
+      ok: false,
+      error: "لقد أرسلت طلباتك المسموحة حالياً. يمكنك إرسال طلب جديد بعد 12 ساعة.",
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    title?: string;
+    category?: string;
+    note?: string;
+    userDisplayName?: string;
+  };
+
+  const title = typeof body.title === "string" ? body.title.trim().slice(0, 180) : "";
+  const category = typeof body.category === "string" ? body.category.trim() : "anime_sub";
+  const note = typeof body.note === "string" ? body.note.trim().slice(0, 500) : "";
+  const userDisplayName = typeof body.userDisplayName === "string" ? body.userDisplayName.trim().slice(0, 120) : "";
+
+  if (title.length < 2) {
+    res.status(400).json({ ok: false, error: "يرجى كتابة اسم الأنمي أو الكرتون بشكل واضح" });
+    return;
+  }
+
+  const categoryLabels: Record<string, string> = {
+    anime_sub: "🇯🇵 أنمي مترجم",
+    anime_dub: "🎙️ أنمي مدبلج",
+    cartoon:   "🎬 كرتون / أنيميشن",
+    manga:     "📖 مانجا / مانهوا",
+  };
+  const catLabel = categoryLabels[category] || categoryLabels.anime_sub;
+  const composedMsg = `[${catLabel}] ${title}${note ? ` — ملاحظة: ${note}` : ""}`;
+
+  try {
+    await sbInsert("reports", {
+      type:              "content",
+      message:           composedMsg,
+      page:              `content_request:${category}`,
+      user_display_name: userDisplayName || null,
+    });
+  } catch (dbErr) {
+    console.warn("[report/request] Supabase save skipped:", (dbErr as Error)?.message);
+  }
+
+  const botToken = await getBotToken();
+  const chatId   = await getChatId();
+  if (botToken && chatId) {
+    const safeText = (s: string) => s.replace(/[*_`\[\]]/g, "");
+    const lines = [
+      "🎬 *طلب عمل جديد — Anime NOVA*",
+      "",
+      `📂 *التصنيف:* ${catLabel}`,
+      `🏷️ *الاسم:* ${safeText(title)}`,
+      userDisplayName ? `👤 *المستخدم:* ${safeText(userDisplayName)}` : "",
+      note ? `📝 *ملاحظة:* ${safeText(note)}` : "",
+      "",
+      `🕐 ${new Date().toLocaleString("ar-SA", { timeZone: "Asia/Riyadh" })}`,
+    ].filter(Boolean);
+
+    fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: lines.join("\n"),
+        parse_mode: "Markdown",
+      }),
+      signal: AbortSignal.timeout(8_000),
+    }).catch((err) => console.warn("[report/request] Telegram send failed:", err));
+  }
+
+  res.json({ ok: true });
 });
 
 export default router;

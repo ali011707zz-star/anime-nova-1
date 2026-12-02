@@ -18,6 +18,7 @@ import * as Sentry from "@sentry/react-native";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppUpdateModal } from "@/components/AppUpdateModal";
 import { JoinPartyModalHost } from "@/components/JoinPartyModal";
+import { RequestContentModalHost } from "@/components/RequestContentModal";
 import { AppProvider, useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import { loadRuntimeApiUrl } from "@/utils/baseUrl";
@@ -211,6 +212,7 @@ function RootLayoutNav() {
         <Stack.Screen name="manga/[id]" options={{ headerShown: false, animation: "slide_from_bottom" }} />
         <Stack.Screen name="seasons" options={{ headerShown: false }} />
         <Stack.Screen name="stats" options={{ headerShown: false }} />
+        <Stack.Screen name="leaderboard" options={{ headerShown: false, animation: "slide_from_right" }} />
         <Stack.Screen name="upcoming" options={{ headerShown: false }} />
         <Stack.Screen name="watch" options={watchScreenOptions} />
         <Stack.Screen name="animation/[type]/[id]" options={{ headerShown: false, animation: "slide_from_bottom" }} />
@@ -484,6 +486,7 @@ function RootContent({
       )}
       {!brandSplashVisible && <AppUpdateModal />}
       {!brandSplashVisible && <JoinPartyModalHost />}
+      {!brandSplashVisible && <RequestContentModalHost />}
     </GestureHandlerRootView>
   );
 }

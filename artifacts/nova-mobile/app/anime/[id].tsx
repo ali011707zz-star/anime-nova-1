@@ -21,6 +21,8 @@ import { YoutubeTrailerModal } from "@/components/YoutubeTrailerModal";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
 import { CustomListPickerModal } from "@/components/CustomListPickerModal";
 import { CreatorWorksModal } from "@/components/CreatorWorksModal";
+import { PosterZoomModal } from "@/components/PosterZoomModal";
+import { copyTextToClipboard } from "@/utils/clipboard";
 import { buildSmartRecReason } from "@/utils/smartRecsLogic";
 import { AnimeQuickSmartBars, AnimeWatchOrderTab, useAnimeWatchOrder } from "@/components/AnimeSmartPanels";
 import { EpisodeAlertBell } from "@/components/EpisodeAlertBell";
@@ -267,6 +269,19 @@ export default function AnimeDetailScreen() {
   const [showWatchlist, setShowWatchlist] = useState(false);
   const [showCustomLists, setShowCustomLists] = useState(false);
   const [showStudioModal, setShowStudioModal] = useState(false);
+  const [posterZoomVisible, setPosterZoomVisible] = useState(false);
+  const [copyToastText, setCopyToastText] = useState<string | null>(null);
+  const copyToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handleCopyTitle = useCallback((rawTitle: string) => {
+    const clean = String(rawTitle || "").trim();
+    if (!clean) return;
+    void copyTextToClipboard(clean).then((ok) => {
+      if (!ok) return;
+      setCopyToastText("تم نسخ اسم الأنمي إلى الحافظة");
+      if (copyToastTimerRef.current) clearTimeout(copyToastTimerRef.current);
+      copyToastTimerRef.current = setTimeout(() => setCopyToastText(null), 2200);
+    });
+  }, []);
   const [showEnglishDesc, setShowEnglishDesc] = useState(false);
   const [descRetrying, setDescRetrying] = useState(false);
   const [myRating, setMyRating] = useState(0);
@@ -813,25 +828,49 @@ export default function AnimeDetailScreen() {
 
         {/* ── Cover (Physical Right) + Title & Badges ── */}
         <View style={[d.infoRow, tvMode && d.tvInfoRow]}>
-          <SafePosterImage
-            uri={anime.coverImage?.extraLarge || anime.coverImage?.large}
-            fallbackUris={[
-              anime.coverImage?.large,
-              anime.bannerImage,
-              anime.id ? `https://img.anili.st/media/${anime.id}` : undefined,
+          <Pressable
+            onPress={() => setPosterZoomVisible(true)}
+            focusable={tvMode}
+            accessibilityRole="button"
+            accessibilityLabel="تكبير البوستر"
+            style={({ pressed, focused }) => [
+              { borderRadius: 14, overflow: "hidden" },
+              pressed && { opacity: 0.86 },
+              tvMode && tvFocusStyle(focused),
             ]}
-            style={[d.cover, tvMode && d.tvCover]}
-            resizeMode="cover"
-          />
+          >
+            <SafePosterImage
+              uri={anime.coverImage?.extraLarge || anime.coverImage?.large}
+              fallbackUris={[
+                anime.coverImage?.large,
+                anime.bannerImage,
+                anime.id ? `https://img.anili.st/media/${anime.id}` : undefined,
+              ]}
+              style={[d.cover, tvMode && d.tvCover]}
+              resizeMode="cover"
+            />
+          </Pressable>
           <View style={d.infoText}>
             <>
-              <Text style={[d.titleMain, tvMode && d.tvTitleMain, { writingDirection: "ltr", textAlign: "left" }]} numberOfLines={2}>
-                {mediaTitles?.primary || anime.title?.english || anime.title?.romaji || "عنوان غير متاح"}
-              </Text>
-              {mediaTitles?.arabic ? (
-                <Text style={[d.titleArabic, tvMode && d.tvTitleArabic, { writingDirection: "rtl", textAlign: "right" }]} numberOfLines={1}>
-                  {mediaTitles.arabic}
+              <Pressable
+                onLongPress={() => handleCopyTitle(mediaTitles?.primary || anime.title?.english || anime.title?.romaji || "")}
+                delayLongPress={380}
+                focusable={false}
+              >
+                <Text style={[d.titleMain, tvMode && d.tvTitleMain, { writingDirection: "ltr", textAlign: "left" }]} numberOfLines={2}>
+                  {mediaTitles?.primary || anime.title?.english || anime.title?.romaji || "عنوان غير متاح"}
                 </Text>
+              </Pressable>
+              {mediaTitles?.arabic ? (
+                <Pressable
+                  onLongPress={() => handleCopyTitle(mediaTitles.arabic || "")}
+                  delayLongPress={380}
+                  focusable={false}
+                >
+                  <Text style={[d.titleArabic, tvMode && d.tvTitleArabic, { writingDirection: "rtl", textAlign: "right" }]} numberOfLines={1}>
+                    {mediaTitles.arabic}
+                  </Text>
+                </Pressable>
               ) : null}
               {mediaTitles?.original ? (
                 <Text style={[d.titleNative, { writingDirection: "ltr", textAlign: "left" }]} numberOfLines={1}>
@@ -1487,6 +1526,38 @@ export default function AnimeDetailScreen() {
         creatorName={primaryStudioNode?.name || studio || ""}
         studioId={primaryStudioNode?.id || null}
       />
+      <PosterZoomModal
+        visible={posterZoomVisible}
+        uri={anime?.coverImage?.extraLarge || anime?.coverImage?.large || (anime?.id ? `https://img.anili.st/media/${anime.id}` : null)}
+        title={mediaTitles?.primary || anime?.title?.english || anime?.title?.romaji || ""}
+        subtitle={mediaTitles?.arabic || undefined}
+        onClose={() => setPosterZoomVisible(false)}
+      />
+      {copyToastText ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            bottom: 32,
+            alignSelf: "center",
+            paddingHorizontal: 16,
+            paddingVertical: 9,
+            borderRadius: 14,
+            backgroundColor: "rgba(15, 23, 42, 0.94)",
+            borderWidth: 1,
+            borderColor: "rgba(56, 189, 248, 0.55)",
+            flexDirection: ROW_RTL,
+            alignItems: "center",
+            gap: 8,
+            zIndex: 50,
+          }}
+        >
+          <Ionicons name="checkmark-circle" size={16} color="#38BDF8" />
+          <Text style={{ fontFamily: "Cairo_700Bold", fontSize: 12.5, color: "#F8FAFC" }}>
+            {copyToastText}
+          </Text>
+        </View>
+      ) : null}
       <CustomListPickerModal
         visible={showCustomLists}
         onClose={() => setShowCustomLists(false)}

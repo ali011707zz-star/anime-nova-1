@@ -14,7 +14,7 @@ import {
   I18nManager,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { useRouter } from "expo-router";
+import { useRouter, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { DrawerMenu } from "@/components/DrawerMenu";
 import { useColors } from "@/hooks/useColors";
@@ -104,7 +104,14 @@ export default function LatestEpisodesScreen() {
   const { width, height } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
   const [items, setItems] = useState<LatestEpisodeItem[]>([]);
-  const [filter, setFilter] = useState<LatestFilter>("all");
+  const params = useLocalSearchParams<{ filter?: string }>();
+  const initialFilter: LatestFilter =
+    params.filter === "dubbed" || params.filter === "cartoon"
+      ? "dubbed"
+      : params.filter === "all" || params.filter === "today" || params.filter === "top"
+        ? (params.filter as LatestFilter)
+        : "subbed";
+  const [filter, setFilter] = useState<LatestFilter>(initialFilter);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -178,9 +185,9 @@ export default function LatestEpisodesScreen() {
 
   const cardWidth = Math.max(96, (width - 32 - 20) / 3);
   const filters: Array<{ id: LatestFilter; label: string }> = [
+    { id: "subbed", label: "أحدث الأنمي" },
+    { id: "dubbed", label: "أحدث الكرتون" },
     { id: "all", label: "الكل" },
-    { id: "subbed", label: "مترجم" },
-    { id: "dubbed", label: "مدبلج" },
     { id: "today", label: "حلقات اليوم" },
     { id: "top", label: "الأعلى تقييماً" },
   ];
@@ -207,7 +214,7 @@ export default function LatestEpisodesScreen() {
                 </View>
               </View>
               <Text style={styles.subtitle} numberOfLines={1}>
-                أحدث الحلقات المترجمة والمدبلجة (أنمي · أنيميشن · كرتون 2)
+                أحدث حلقات الأنمي والكرتون والأنيميشن المدبلج
               </Text>
             </View>
           </View>
@@ -354,6 +361,32 @@ export default function LatestEpisodesScreen() {
                       {item.sectionLabel}
                     </Text>
                   </View>
+                ) : !tvMode && !item.dubbedKind && (item.animeId || item.anilistId) && filter !== "top" ? (
+                  <Pressable
+                    onPress={(e) => {
+                      e?.stopPropagation?.();
+                      const targetId = item.animeId || item.anilistId;
+                      if (targetId) router.push(`/anime/${targetId}` as any);
+                    }}
+                    hitSlop={6}
+                    accessibilityLabel="تفاصيل الأنمي"
+                    style={{
+                      position: "absolute",
+                      top: 6,
+                      left: 6,
+                      width: 24,
+                      height: 24,
+                      borderRadius: 12,
+                      backgroundColor: "rgba(9, 14, 26, 0.84)",
+                      borderWidth: 1,
+                      borderColor: "rgba(56, 189, 248, 0.55)",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      zIndex: 5,
+                    }}
+                  >
+                    <Ionicons name="information" size={14} color="#38BDF8" />
+                  </Pressable>
                 ) : null}
                 {item.averageScore != null && filter === "top" && (
                   <View style={styles.scoreBadge}>

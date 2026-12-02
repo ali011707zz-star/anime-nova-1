@@ -1,4 +1,6 @@
 import { CURRENT_APP_VERSION, openAppUpdateModal } from "@/components/AppUpdateModal";
+import { openRequestContentModal } from "@/components/RequestContentModal";
+import { getAutoNextSameServer, setAutoNextSameServer } from "@/utils/autoNextSetting";
 import { Ionicons } from "@expo/vector-icons";
 import * as Google from "expo-auth-session/providers/google";
 import { makeRedirectUri } from "expo-auth-session";
@@ -1899,6 +1901,10 @@ export default function SettingsScreen() {
 
   const { toast, show: showToast } = useToast();
   const [notifs, setNotifs] = useState(true);
+  const [autoNextSameServer, setAutoNextSameServerState] = useState(true);
+  useEffect(() => {
+    void getAutoNextSameServer().then(setAutoNextSameServerState);
+  }, []);
   const [pushRegistered, setPushRegistered] = useState(false);
   const [notifsReady, setNotifsReady] = useState(false);
   const [notifsBusy, setNotifsBusy] = useState(false);
@@ -2572,6 +2578,43 @@ export default function SettingsScreen() {
           </Card>
         </View>
 
+        {/* ══════ المشغّل والتشغيل ══════ */}
+        <SectionHeader title="المشغّل والتشغيل" icon="تشغيل" />
+        <View style={{ paddingHorizontal: 16 }}>
+          <Card>
+            <View style={ts.navRow}>
+              <View style={[ts.navIcon, { backgroundColor: "rgba(6,182,212,0.12)" }]}>
+                <Ionicons name="play-skip-forward" size={16} color="#06b6d4" />
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                focusable={tvMode}
+                onPress={() => {
+                  const next = !autoNextSameServer;
+                  setAutoNextSameServerState(next);
+                  void setAutoNextSameServer(next);
+                }}
+                style={({ focused }) => [ts.navText, { alignItems: "flex-end", borderRadius: 10, paddingHorizontal: 4 }, tvMode && tvFocusStyle(focused)]}
+              >
+                <Text style={[ts.navLabel, { color: colors.textPrimary }]}>تشغيل الحلقة التالية على نفس السيرفر</Text>
+                <Text style={[ts.navSub, { color: colors.textSecondary }]}>
+                  يُشغّل الحلقة القادمة تلقائياً من نفس السيرفر ويعود للقائمة إن لم تتوفر
+                </Text>
+              </Pressable>
+              <Switch
+                value={autoNextSameServer}
+                onValueChange={(value) => {
+                  setAutoNextSameServerState(value);
+                  void setAutoNextSameServer(value);
+                }}
+                trackColor={{ false: colors.border, true: colors.accent }}
+                thumbColor={autoNextSameServer ? colors.accent : colors.surfaceElevated}
+                ios_backgroundColor={colors.border}
+              />
+            </View>
+          </Card>
+        </View>
+
         {/* ══════ عن التطبيق ══════ */}
         <SectionHeader title="عن التطبيق" icon="حول" />
         <View style={{ paddingHorizontal: 16 }}>
@@ -2583,6 +2626,13 @@ export default function SettingsScreen() {
               sub="اضغط للتحقق من التحديثات وتثبيتها مباشرة داخل التطبيق"
               onPress={() => openAppUpdateModal()}
             />
+            {!tvMode && (
+              <NavRow
+                icon="film-outline" iconColor="#06b6d4" iconBg="rgba(6,182,212,0.12)"
+                label="طلب أنمي أو كرتون" sub="أرسل لنا اسم العمل الذي تريد إضافته للتطبيق"
+                onPress={() => openRequestContentModal()}
+              />
+            )}
             {/* Report issue */}
             <NavRow
               icon="alert-circle" iconColor="#38bdf8" iconBg="rgba(56,189,248,0.10)"

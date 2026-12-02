@@ -386,7 +386,42 @@ export default function ProfileScreen() {
             contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 14, paddingBottom: 50 }}
           >
             {activeTab === "achievements" ? (
-              <AchievementsPanel onBadgeChanged={setEquippedBadge} />
+              <View>
+            <Pressable
+              onPress={() => router.push("/leaderboard" as any)}
+              focusable={tvMode}
+              style={({ pressed, focused }) => [
+                {
+                  flexDirection: "row-reverse",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  paddingHorizontal: 14,
+                  paddingVertical: 12,
+                  borderRadius: 15,
+                  marginBottom: 12,
+                  backgroundColor: "rgba(250, 204, 21, 0.12)",
+                  borderWidth: 1,
+                  borderColor: "rgba(250, 204, 21, 0.38)",
+                },
+                pressed && { opacity: 0.82 },
+                tvMode && tvFocusStyle(focused),
+              ]}
+            >
+              <View style={{ flexDirection: "row-reverse", alignItems: "center", gap: 10 }}>
+                <Ionicons name="trophy" size={20} color="#FACC15" />
+                <View style={{ alignItems: "flex-end" }}>
+                  <Text style={{ fontSize: 13.5, fontFamily: "Cairo_800ExtraBold", color: "#F8FAFC" }}>
+                    ترتيبي في لوحة الشرف 🏆
+                  </Text>
+                  <Text style={{ fontSize: 11, fontFamily: "Cairo_400Regular", color: "#CBD5E1" }}>
+                    شاهد أبرز المستخدمين ونجوم الأسبوع
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-back" size={18} color="#FACC15" />
+            </Pressable>
+                <AchievementsPanel onBadgeChanged={setEquippedBadge} />
+              </View>
             ) : activeTab === "wrapped" ? (
               <WrappedCardPanel />
             ) : activeTab === "top5" ? (
@@ -778,7 +813,42 @@ export default function ProfileScreen() {
         )}
         {/* ── TAB 5: الأوسمة والإنجازات ── */}
         {activeTab === "achievements" && (
-          <AchievementsPanel onBadgeChanged={setEquippedBadge} />
+          <View style={{ paddingHorizontal: 14 }}>
+            <Pressable
+              onPress={() => router.push("/leaderboard" as any)}
+              focusable={tvMode}
+              style={({ pressed, focused }) => [
+                {
+                  flexDirection: "row-reverse",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  paddingHorizontal: 14,
+                  paddingVertical: 12,
+                  borderRadius: 15,
+                  marginBottom: 12,
+                  backgroundColor: "rgba(250, 204, 21, 0.12)",
+                  borderWidth: 1,
+                  borderColor: "rgba(250, 204, 21, 0.38)",
+                },
+                pressed && { opacity: 0.82 },
+                tvMode && tvFocusStyle(focused),
+              ]}
+            >
+              <View style={{ flexDirection: "row-reverse", alignItems: "center", gap: 10 }}>
+                <Ionicons name="trophy" size={20} color="#FACC15" />
+                <View style={{ alignItems: "flex-end" }}>
+                  <Text style={{ fontSize: 13.5, fontFamily: "Cairo_800ExtraBold", color: "#F8FAFC" }}>
+                    ترتيبي في لوحة الشرف 🏆
+                  </Text>
+                  <Text style={{ fontSize: 11, fontFamily: "Cairo_400Regular", color: "#CBD5E1" }}>
+                    شاهد أبرز المستخدمين ونجوم الأسبوع
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-back" size={18} color="#FACC15" />
+            </Pressable>
+            <AchievementsPanel onBadgeChanged={setEquippedBadge} />
+          </View>
         )}
 
         {/* ── TAB 6: ألبوم لقطات المانهوا ── */}

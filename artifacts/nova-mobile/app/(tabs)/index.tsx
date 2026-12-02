@@ -121,9 +121,9 @@ export default function HomeScreen() {
   const scrollTodayEpsIntoView = todayEpsFocusScroll.scrollToFocusedIndex;
   const scrollDubbedRailIntoView = dubbedFocusScroll.scrollToFocusedIndex;
   const scrollMangaRailIntoView = mangaFocusScroll.scrollToFocusedIndex;
-  type LatestHomeTab = "episodes" | "manga";
+  type LatestHomeTab = "episodes" | "cartoon" | "manga";
   const [activeLatestTab, setActiveLatestTab] = useState<LatestHomeTab>("episodes");
-  type AnimeUnifiedHomeTab = "airing" | "popular" | "movies";
+  type AnimeUnifiedHomeTab = "airing" | "topRated" | "popular" | "movies";
   const [activeAnimeTab, setActiveAnimeTab] = useState<AnimeUnifiedHomeTab>("airing");
   type DubbedHomeTab = "anime" | "animation" | "spacetoon" | "cartoon" | "cartoon2";
   const [activeDubbedTab, setActiveDubbedTab] = useState<DubbedHomeTab>("anime");
@@ -153,6 +153,11 @@ export default function HomeScreen() {
     staleTime: 5 * 60 * 1000,
   });
 
+  const { data: topRated, refetch: refetchTopRated } = useQuery({
+    queryKey: ["topRated"],
+    queryFn: () => anilistQuery<{ Page: { media: AnilistMedia[] } }>(TOP_RATED_QUERY, { page: 1 }),
+    staleTime: 5 * 60 * 1000,
+  });
   const { data: movies, refetch: refetchM } = useQuery({
     queryKey: ["animeMovies"],
     queryFn: () => anilistQuery<{ Page: { media: AnilistMedia[] } }>(MOVIES_QUERY),
@@ -190,6 +195,8 @@ export default function HomeScreen() {
   /* أحدث الحلقات — أنمي مترجم + الأقسام المدبلجة (أنمي مدبلج، أنيميشن مدبلج، كرتون مدبلج 2) */
   type TodayEp = LatestEpisodeItem;
   const [todayEps, setTodayEps] = useState<TodayEp[]>([]);
+  const latestAnimeEps = useMemo(() => todayEps.filter((ep) => !ep.dubbedKind), [todayEps]);
+  const latestCartoonEps = useMemo(() => todayEps.filter((ep) => Boolean(ep.dubbedKind)), [todayEps]);
   const [todayChecking, setTodayChecking] = useState(true);
   const [latestManga, setLatestManga] = useState<MangaLatestItem[]>([]);
   const [latestMangaChecking, setLatestMangaChecking] = useState(true);
@@ -409,15 +416,21 @@ export default function HomeScreen() {
     stardimaAnimation.items.slice(0, 7).map((item) => ({ kind: "stardima" as const, item })),
   ), [awDubbedSeries, stardimaAnimation.items]);
   const airingList = airing?.Page?.media || [];
+  const topRatedList = topRated?.Page?.media || [];
   const moviesList = movies?.Page?.media || [];
   const isekaiList = isekai?.Page?.media || [];
-
-  /* الويب يبني الـHero من الأكثر شعبية ذات الـbanner، وليس من TRENDING. */
-  /* Randomize from the full popular catalog so the hero is not fixed to the
-     same first four titles on every client. */
+  /* إبراز الأنميات الرائجة والموسمية الحالية في البانر الرئيسي (مع احتياطي للأكثر شعبية) */
   const heroSampleRef = useRef<AnilistMedia[]>([]);
   const heroItems = useMemo(() => {
-    const candidates = popularList.filter((m) => m.bannerImage);
+    const seen = new Set<number>();
+    const freshPool: AnilistMedia[] = [];
+    for (const item of [...trendingList, ...airingList]) {
+      if (item?.bannerImage && !seen.has(item.id)) {
+        seen.add(item.id);
+        freshPool.push(item);
+      }
+    }
+    const candidates = freshPool.length >= 4 ? freshPool : popularList.filter((m) => m.bannerImage);
     if (!candidates.length) return [];
     const targetCount = isTvLayout ? 4 : 8;
     if (heroSampleRef.current.length > 0 && heroSampleRef.current.length <= targetCount) {
@@ -426,7 +439,7 @@ export default function HomeScreen() {
     const sampled = randomSample(candidates, targetCount);
     heroSampleRef.current = sampled;
     return sampled;
-  }, [popularList, isTvLayout]);
+  }, [trendingList, airingList, popularList, isTvLayout]);
   const recentHistory = watchHistory.slice(0, 10);
   const railCardWidth = getRailCardWidth(width, isTvLayout ? 5 : 3);
   const railSidePadding = getRailSidePadding(width);
@@ -438,7 +451,7 @@ export default function HomeScreen() {
   const refresh = async () => {
     heroSampleRef.current = [];
     await Promise.all([
-      refetchT(), refetchP(), refetchA(), refetchM(), refetchIsekai(), refetchHomeNews(),
+      refetchT(), refetchP(), refetchA(), refetchTopRated(), refetchM(), refetchIsekai(), refetchHomeNews(),
       ...(isTvLayout ? [] : [refetchManhwa(), refetchJpManga()]),
       fetchActiveDubbedTab(activeDubbedTab, true),
     ]);
@@ -702,16 +715,42 @@ export default function HomeScreen() {
         {section.kind === "todayEps" && (todayEps.length > 0 || todayChecking || latestManga.length > 0 || latestMangaChecking) && (
           <View style={{ marginTop: 24 }}>
             <SectionHeader
-              onSeeAll={() => router.push((activeLatestTab === "manga" ? "/manga" : "/latest") as any)}
+              onSeeAll={() =>
+                router.push(
+                  (activeLatestTab === "manga"
+                    ? "/manga"
+                    : activeLatestTab === "cartoon"
+                      ? "/latest?filter=dubbed"
+                      : "/latest?filter=subbed") as any,
+                )
+              }
               focusable={isTvLayout && sectionFocusable}
               onFocus={handleSectionFocus}
             >
               <View style={styles.sectionRightRow}>
-                <Text style={{ fontSize: isTvLayout ? 22 : 15 }}>{activeLatestTab === "manga" ? "📖" : "📺"}</Text>
-                <Text style={[styles.sectionTitle, isTvLayout && styles.tvSectionTitle, { color: colors.text }]}>
-                  {activeLatestTab === "manga" ? "أحدث الفصول" : "أحدث الحلقات"}
+                <Text style={{ fontSize: isTvLayout ? 22 : 15 }}>
+                  {activeLatestTab === "manga" ? "📖" : activeLatestTab === "cartoon" ? "🎬" : "📺"}
                 </Text>
-                <View style={[styles.continueAccent, { backgroundColor: activeLatestTab === "manga" ? "#F59E0B" : (colors.homeAccent || "#06b6d4") }]} />
+                <Text style={[styles.sectionTitle, isTvLayout && styles.tvSectionTitle, { color: colors.text }]}>
+                  {activeLatestTab === "manga"
+                    ? "أحدث الفصول"
+                    : activeLatestTab === "cartoon"
+                      ? "أحدث الكرتون"
+                      : "أحدث الأنمي"}
+                </Text>
+                <View
+                  style={[
+                    styles.continueAccent,
+                    {
+                      backgroundColor:
+                        activeLatestTab === "manga"
+                          ? "#F59E0B"
+                          : activeLatestTab === "cartoon"
+                            ? "#8B5CF6"
+                            : (colors.homeAccent || "#06b6d4"),
+                    },
+                  ]}
+                />
               </View>
             </SectionHeader>
             <ScrollView
@@ -722,8 +761,9 @@ export default function HomeScreen() {
               contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: 8, flexDirection: "row", alignItems: "center" }}
             >
               {([
-                { key: "episodes" as const, label: "أحدث الحلقات", color: "#06b6d4" },
-                { key: "manga" as const, label: "المانجا والمانهوا", color: "#F59E0B" },
+                { key: "episodes" as const, label: "أحدث الأنمي", color: "#06b6d4" },
+                { key: "cartoon" as const, label: "أحدث الكرتون", color: "#8B5CF6" },
+                ...(isTvLayout ? [] : [{ key: "manga" as const, label: "المانجا والمانهوا", color: "#F59E0B" }]),
               ]).map((tabOpt) => {
                 const isActive = activeLatestTab === tabOpt.key;
                 return (
@@ -769,13 +809,16 @@ export default function HomeScreen() {
                 );
               })}
             </ScrollView>
-            {activeLatestTab === "episodes" ? (
-              todayChecking && todayEps.length === 0 ? (
+            {activeLatestTab === "episodes" || activeLatestTab === "cartoon" ? (
+              todayChecking && (activeLatestTab === "cartoon" ? latestCartoonEps.length === 0 : latestAnimeEps.length === 0) ? (
                 <SkeletonRow />
               ) : (
                 <FlatList
                   ref={todayEpsListRef}
-                  data={isTvLayout ? todayEps.slice(0, 24) : todayEps}
+                  data={(() => {
+                    const list = activeLatestTab === "cartoon" ? latestCartoonEps : latestAnimeEps;
+                    return isTvLayout ? list.slice(0, 24) : list;
+                  })()}
                   horizontal
                   nestedScrollEnabled
                   onScrollToIndexFailed={({ index }) => {
@@ -846,6 +889,32 @@ export default function HomeScreen() {
                             {ep.sectionLabel}
                           </Text>
                         </View>
+                      ) : !isTvLayout && !ep.dubbedKind && (ep.animeId || ep.anilistId) ? (
+                        <Pressable
+                          onPress={(e) => {
+                            e?.stopPropagation?.();
+                            const targetId = ep.animeId || ep.anilistId;
+                            if (targetId) router.push(`/anime/${targetId}` as any);
+                          }}
+                          hitSlop={6}
+                          accessibilityLabel="تفاصيل الأنمي"
+                          style={{
+                            position: "absolute",
+                            top: 6,
+                            left: 6,
+                            width: 24,
+                            height: 24,
+                            borderRadius: 12,
+                            backgroundColor: "rgba(9, 14, 26, 0.82)",
+                            borderWidth: 1,
+                            borderColor: "rgba(56, 189, 248, 0.55)",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            zIndex: 5,
+                          }}
+                        >
+                          <Ionicons name="information" size={14} color="#38BDF8" />
+                        </Pressable>
                       ) : null}
                       {(() => {
                         const epArRaw = ep.titleAr || ep.title_ar || (!ep.dubbedKind ? getKnownArabicAnimeTitle(ep.animeId || ep.anilistId, ep.english || ep.name, ep.romaji || ep.name) : ep.name);
@@ -1016,6 +1085,14 @@ export default function HomeScreen() {
               color: "#06b6d4",
               items: airingList,
               onSeeAll: () => router.push({ pathname: "/browse", params: { status: "RELEASING", sort: "POPULARITY_DESC" } } as any),
+            },
+            {
+              key: "topRated" as const,
+              label: "الأعلى تقييماً",
+              icon: "🏆",
+              color: "#10B981",
+              items: topRatedList,
+              onSeeAll: () => router.push({ pathname: "/browse", params: { sort: "SCORE_DESC" } } as any),
             },
             {
               key: "popular" as const,

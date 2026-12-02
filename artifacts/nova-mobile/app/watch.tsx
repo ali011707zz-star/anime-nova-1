@@ -57,6 +57,9 @@ import {
 import { reconcileDownloadButtonStates } from "@/utils/downloadIntegrityLogic.mjs";
 import { openIsolatedPlayer } from "@/lib/isolatedPlayer";
 import { DownloadMethodModal } from "@/components/DownloadMethodModal";
+import { PosterZoomModal } from "@/components/PosterZoomModal";
+import { copyTextToClipboard } from "@/utils/clipboard";
+import { getAutoNextSameServer, subscribeAutoNextSameServer } from "@/utils/autoNextSetting";
 import {
   getDownloadMethodPref,
   isAdmAvailableOnDevice,
@@ -1129,6 +1132,7 @@ export default function WatchScreen() {
     fromLatest, latestSource: latestSourceParam,
     mode, awSeries: awSeriesParam, awSeasonLabel: awSeasonLabelParam,
     awSeasonIndex: awSeasonIndexParam, awSeasons: awSeasonsParam, awKey: awKeyParam,
+    autoPlayNext: autoPlayNextParam, autoSite: autoSiteParam, autoQuality: autoQualityParam,
   } = useLocalSearchParams<{
     anime: string; ep: string; title: string; english: string;
     format?: string; etitle?: string; totalEps?: string;
@@ -1139,6 +1143,7 @@ export default function WatchScreen() {
     fromLatest?: string; latestSource?: string;
     mode?: string; awSeries?: string; awSeasonLabel?: string;
     awSeasonIndex?: string; awSeasons?: string; awKey?: string;
+    autoPlayNext?: string; autoSite?: string; autoQuality?: string;
   }>();
   const insets   = useSafeAreaInsets();
   const router   = useRouter();
@@ -1292,6 +1297,47 @@ export default function WatchScreen() {
     )
     : totalEpsCount;
   const displayTitle = englishStr || titleStr || titleArStr;
+  const [posterZoomVisible, setPosterZoomVisible] = useState(false);
+  const [copyToastText, setCopyToastText] = useState<string | null>(null);
+  const copyToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoNextEnabledRef = useRef(true);
+  const lastPlayedSlotRef = useRef<{ site: string; quality: QualityKey } | null>(null);
+  const autoNextTriggeredKeyRef = useRef<string>("");
+  const [autoNextState, setAutoNextState] = useState<"idle" | "attempting" | "fallback" | "cancelled">("idle");
+  const [autoNextNotice, setAutoNextNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    void getAutoNextSameServer().then((enabled) => {
+      autoNextEnabledRef.current = enabled;
+    });
+    return subscribeAutoNextSameServer((enabled) => {
+      autoNextEnabledRef.current = enabled;
+    });
+  }, []);
+
+  const handleCopyAnimeTitle = useCallback(() => {
+    const target = (displayTitle || titleArStr || titleStr || "").trim();
+    if (!target) return;
+    void copyTextToClipboard(target).then((ok) => {
+      if (!ok) return;
+      setCopyToastText("تم نسخ اسم الأنمي إلى الحافظة");
+      if (copyToastTimerRef.current) clearTimeout(copyToastTimerRef.current);
+      copyToastTimerRef.current = setTimeout(() => setCopyToastText(null), 2200);
+    });
+  }, [displayTitle, titleArStr, titleStr]);
+
+  const canOpenAnimeDetails = Boolean((!isAwDubbed && (sourceAnimeId || anime)) || (isAwDubbed && awKey));
+  const handleOpenAnimeDetails = useCallback(() => {
+    if (isAwDubbed) {
+      if (awKey) {
+        router.push({ pathname: "/aw-dubbed/[key]", params: { key: awKey } } as any);
+      }
+      return;
+    }
+    const targetId = String(sourceAnimeId || anime || "").trim();
+    if (!targetId) return;
+    router.push({ pathname: "/anime/[id]", params: { id: targetId } } as any);
+  }, [isAwDubbed, awKey, sourceAnimeId, anime, router]);
 
   const analyticsRef = useRef<ReturnType<typeof startMobileWatchAnalytics> | null>(null);
   const analyticsAnimeKey = anime || awSeries || displayTitle;
@@ -2436,7 +2482,7 @@ export default function WatchScreen() {
   }, []);
 
   /* ── Navigate episode ── */
-  const goToAwEpisode = useCallback((seasonIndex: number, episodeNumber: number) => {
+  const goToAwEpisode = useCallback((seasonIndex: number, episodeNumber: number, auto = false) => {
     const season = awSeasons[seasonIndex];
     if (
       !isAwDubbed
@@ -2481,6 +2527,13 @@ export default function WatchScreen() {
         awSeasonIndex: String(seasonIndex),
         awSeasons: JSON.stringify(awSeasons),
         awKey: awKey || undefined,
+        ...(auto && autoNextEnabledRef.current && lastPlayedSlotRef.current?.site
+          ? {
+              autoPlayNext: "1",
+              autoSite: lastPlayedSlotRef.current.site,
+              autoQuality: lastPlayedSlotRef.current.quality,
+            }
+          : {}),
       },
     } as any);
   }, [
@@ -2488,9 +2541,9 @@ export default function WatchScreen() {
     saveProgress, router, titleStr, englishStr, titleArStr, coverUrl, awKey,
   ]);
 
-  const goEp = useCallback((n: number, _auto = false) => {
+  const goEp = useCallback((n: number, auto = false) => {
     if (isAwDubbed) {
-      goToAwEpisode(awSeasonIndex, n);
+      goToAwEpisode(awSeasonIndex, n, auto);
       return;
     }
     /* An unknown upper bound is fail-closed: the next button must never
@@ -2530,7 +2583,11 @@ export default function WatchScreen() {
     const anilistParam = sourceAnimeId
       ? `&anilistId=${encodeURIComponent(sourceAnimeId)}`
       : "";
-    router.replace(`/watch?anime=${sourceAnimeId || anime}&ep=${n}&title=${encodeURIComponent(titleStr)}&english=${encodeURIComponent(englishStr)}&format=${encodeURIComponent(format || "")}${totalParam}${coverParam}${arParam}${anslayerParam}${awAnimeParam}${latestParams}${nativeParam}${yearParam}${episodesParam}${titlesParam}${anilistParam}`);
+    const autoSlot = auto && autoNextEnabledRef.current ? lastPlayedSlotRef.current : null;
+    const autoParams = autoSlot?.site
+      ? `&autoPlayNext=1&autoSite=${encodeURIComponent(autoSlot.site)}&autoQuality=${encodeURIComponent(autoSlot.quality || "720p")}`
+      : "";
+    router.replace(`/watch?anime=${sourceAnimeId || anime}&ep=${n}&title=${encodeURIComponent(titleStr)}&english=${encodeURIComponent(englishStr)}&format=${encodeURIComponent(format || "")}${totalParam}${coverParam}${arParam}${anslayerParam}${awAnimeParam}${latestParams}${nativeParam}${yearParam}${episodesParam}${titlesParam}${anilistParam}${autoParams}`);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     isAwDubbed, goToAwEpisode, awSeasonIndex, saveProgress, coverUrl, titleArStr,
@@ -2570,6 +2627,11 @@ export default function WatchScreen() {
   }, []);
 
   const playSrc = useCallback((src: Src) => {
+    const trackedSite = isAwDubbed ? (src.awPickerKey || src.site) : src.site;
+    const trackedQuality = ((isAwDubbed ? src.awQualityKey : getSrcQuality(src)) || "720p") as QualityKey;
+    if (trackedSite) {
+      lastPlayedSlotRef.current = { site: trackedSite, quality: trackedQuality };
+    }
     const subtitleUrl = subtitlesDisabledForSite(src.site)
       ? undefined
       : normalizeProviderSubtitleUrl(src.site || "", (globalSubUrl && globalSubUrl.includes("dl.opensubtitles.org") ? globalSubUrl : (src.subtitleUrl || globalSubUrl)), getBaseUrl());
@@ -4155,12 +4217,81 @@ export default function WatchScreen() {
     analyticsRef.current?.markProgress?.(pos);
   }, [progressKey]);
 
-  const onRiftNextEpisode = useCallback(() => {
-    if (isAwDubbed) {
-      if (awNextTarget) goToAwEpisode(awNextTarget.seasonIndex, awNextTarget.episode);
+  /* ── التشغيل التلقائي للحلقة التالية على نفس السيرفر مع العودة الذكية للقائمة ── */
+  const autoSiteClean = safeDecodeURIComponent(autoSiteParam).trim();
+  const autoQualityClean = (safeDecodeURIComponent(autoQualityParam).trim() || "720p") as QualityKey;
+
+  useEffect(() => {
+    const runKey = `${anime || awSeries || ""}:${epNum}:${autoSiteClean}:${autoQualityClean}`;
+    if (autoPlayNextParam !== "1" || !autoSiteClean || !autoNextEnabledRef.current) {
+      setAutoNextState("idle");
+      setAutoNextNotice(null);
       return;
     }
-    if (canGoNextEpisode) goEp(epNum + 1, true);
+    if (autoNextTriggeredKeyRef.current === runKey) return;
+    autoNextTriggeredKeyRef.current = runKey;
+
+    let cancelled = false;
+    setAutoNextState("attempting");
+    setAutoNextNotice(null);
+
+    const launchTimer = setTimeout(() => {
+      if (cancelled) return;
+      void handlePickSite(autoSiteClean, autoQualityClean);
+    }, 280);
+
+    const timeoutTimer = setTimeout(() => {
+      if (cancelled) return;
+      setAutoNextState((cur) => {
+        if (cur !== "attempting") return cur;
+        setAutoNextNotice("السيرفر السابق غير متوفر حالياً لهذه الحلقة — اختر سيرفراً آخر");
+        return "fallback";
+      });
+    }, 14_000);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(launchTimer);
+      clearTimeout(timeoutTimer);
+    };
+  }, [anime, awSeries, epNum, autoPlayNextParam, autoSiteClean, autoQualityClean, handlePickSite]);
+
+  useEffect(() => {
+    if (screen === "native" || screen === "embed") {
+      if (autoNextState !== "idle") {
+        setAutoNextState("idle");
+        setAutoNextNotice(null);
+      }
+      return;
+    }
+    if (autoNextState === "attempting" && autoSiteClean) {
+      const slotKey = pickerSlotKey(autoSiteClean, autoQualityClean);
+      if (slotStatus[slotKey] === "failed") {
+        setAutoNextState("fallback");
+        setAutoNextNotice("السيرفر السابق غير متوفر لهذه الحلقة — اختر سيرفراً آخر");
+      }
+    }
+  }, [screen, autoNextState, autoSiteClean, autoQualityClean, slotStatus]);
+
+  const cancelAutoNext = useCallback(() => {
+    setAutoNextState("cancelled");
+    setAutoNextNotice(null);
+    if (autoSiteClean) {
+      const ctrl = siteCtrls.current.get(autoSiteClean);
+      if (ctrl) {
+        ctrl.abort();
+        siteCtrls.current.delete(autoSiteClean);
+      }
+      inFlightSitesRef.current.delete(autoSiteClean);
+    }
+  }, [autoSiteClean]);
+
+  const onRiftNextEpisode = useCallback(() => {
+    if (isAwDubbed) {
+      if (awNextTarget) goToAwEpisode(awNextTarget.seasonIndex, awNextTarget.episode, screen === "native" || screen === "embed");
+      return;
+    }
+    if (canGoNextEpisode) goEp(epNum + 1, screen === "native" || screen === "embed");
   }, [isAwDubbed, awNextTarget, goToAwEpisode, canGoNextEpisode, goEp, epNum]);
   const onRiftPrevEpisode = useCallback(() => {
     if (isAwDubbed) {
@@ -4581,12 +4712,18 @@ export default function WatchScreen() {
           style={({ focused }) => [d.headerBack, tvMode && d.tvHeaderActionBtn, tvMode && tvFocusStyle(focused)]}>
           <Ionicons name="chevron-forward" size={tvMode ? 25 : 19} color={colors.textPrimary} />
         </Pressable>
-        <View style={d.headerCenter}>
+        <Pressable
+          style={d.headerCenter}
+          onPress={canOpenAnimeDetails ? handleOpenAnimeDetails : undefined}
+          onLongPress={handleCopyAnimeTitle}
+          delayLongPress={380}
+          focusable={false}
+        >
           <Text style={[d.headerTitle, tvMode && d.tvHeaderTitle]} numberOfLines={1}>{displayTitle}</Text>
           <Text style={[d.headerSub, tvMode && d.tvHeaderSub]} numberOfLines={1}>
             الحلقة {epNum}{arEpTitle && arEpTitle !== `الحلقة ${epNum}` ? ` · ${arEpTitle}` : ""}
           </Text>
-        </View>
+        </Pressable>
         <View style={d.headerLeft}>
           <Pressable disabled={!canGoPrevEpisode} onPress={onRiftPrevEpisode} focusable={tvMode && canGoPrevEpisode} nativeFocusOnly
             testID="nova-tv-header-action"
@@ -4665,9 +4802,85 @@ export default function WatchScreen() {
           contentContainerStyle={[d.scrollContent, tvMode && d.tvScrollContent]}
         >
 
+        {/* ── Auto-next same server banner / fallback notice ── */}
+        {autoNextState === "attempting" ? (
+          <View
+            style={{
+              marginBottom: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 10,
+              borderRadius: 14,
+              backgroundColor: "rgba(6, 182, 212, 0.14)",
+              borderWidth: 1,
+              borderColor: "rgba(56, 189, 248, 0.42)",
+              flexDirection: ROW_RTL,
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 10,
+            }}
+          >
+            <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 8, flex: 1 }}>
+              <ActivityIndicator size="small" color="#38BDF8" />
+              <Text style={{ fontFamily: "Cairo_700Bold", fontSize: tvMode ? 15 : 12, color: "#E0F2FE", textAlign: "right", flexShrink: 1 }}>
+                جارٍ تشغيل الحلقة التالية على نفس السيرفر...
+              </Text>
+            </View>
+            <Pressable
+              onPress={cancelAutoNext}
+              focusable={tvMode}
+              style={({ focused }) => [
+                {
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 9,
+                  backgroundColor: "rgba(15, 23, 42, 0.85)",
+                  borderWidth: 1,
+                  borderColor: "rgba(148, 163, 184, 0.35)",
+                },
+                tvMode && tvFocusStyle(focused),
+              ]}
+            >
+              <Text style={{ fontFamily: "Cairo_700Bold", fontSize: tvMode ? 13 : 11, color: "#CBD5E1" }}>
+                اختيار سيرفر آخر
+              </Text>
+            </Pressable>
+          </View>
+        ) : autoNextNotice ? (
+          <View
+            style={{
+              marginBottom: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 9,
+              borderRadius: 13,
+              backgroundColor: "rgba(245, 158, 11, 0.13)",
+              borderWidth: 1,
+              borderColor: "rgba(245, 158, 11, 0.38)",
+              flexDirection: ROW_RTL,
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <Ionicons name="information-circle" size={17} color="#FBBF24" />
+            <Text style={{ flex: 1, fontFamily: "Cairo_700Bold", fontSize: tvMode ? 14 : 11.5, color: "#FDE68A", textAlign: "right" }}>
+              {autoNextNotice}
+            </Text>
+          </View>
+        ) : null}
+
         {/* ── Info card ── */}
         <View style={[d.infoCard, tvMode && d.tvInfoCard]}>
-          <View style={[d.infoPosterWrap, tvMode && d.tvInfoPosterWrap]}>
+          <Pressable
+            onPress={() => setPosterZoomVisible(true)}
+            focusable={tvMode}
+            accessibilityRole="button"
+            accessibilityLabel="تكبير البوستر"
+            style={({ pressed, focused }) => [
+              d.infoPosterWrap,
+              tvMode && d.tvInfoPosterWrap,
+              pressed && { opacity: 0.86, transform: [{ scale: 0.98 }] },
+              tvMode && tvFocusStyle(focused),
+            ]}
+          >
             <View style={[d.infoPosterGlow, tvMode && d.tvInfoPosterGlow]} />
             <SafePosterImage
               uri={coverUrl}
@@ -4675,19 +4888,79 @@ export default function WatchScreen() {
               style={[d.infoPoster, tvMode && d.tvInfoPoster]}
               resizeMode="cover"
             />
-          </View>
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                bottom: 5,
+                left: 5,
+                width: 22,
+                height: 22,
+                borderRadius: 11,
+                backgroundColor: "rgba(2, 6, 23, 0.78)",
+                borderWidth: 1,
+                borderColor: "rgba(255, 255, 255, 0.24)",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Ionicons name="expand-outline" size={12} color="#E2E8F0" />
+            </View>
+          </Pressable>
           <View style={d.infoMeta}>
-            <Text style={[d.infoTitle, tvMode && d.tvInfoTitle]} numberOfLines={2}>{displayTitle}</Text>
+            <Pressable
+              onPress={canOpenAnimeDetails ? handleOpenAnimeDetails : undefined}
+              onLongPress={handleCopyAnimeTitle}
+              delayLongPress={380}
+              focusable={tvMode && canOpenAnimeDetails}
+              accessibilityRole="button"
+              accessibilityLabel="فتح تفاصيل الأنمي أو الضغط المطول للنسخ"
+              style={({ pressed, focused }) => [
+                { borderRadius: 8, paddingHorizontal: 2 },
+                pressed && { opacity: 0.78 },
+                tvMode && tvFocusStyle(focused),
+              ]}
+            >
+              <Text style={[d.infoTitle, tvMode && d.tvInfoTitle]} numberOfLines={2}>{displayTitle}</Text>
+            </Pressable>
             {arEpTitle && arEpTitle !== `الحلقة ${epNum}` ? (
               <Text style={{ fontSize: tvMode ? 15 : 12, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, textAlign: "right", writingDirection: "rtl", marginTop: 2 }} numberOfLines={1}>
                 {arEpTitle}
               </Text>
             ) : null}
-            <View style={d.infoEpRow}>
+            <View style={[d.infoEpRow, { flexWrap: "wrap", gap: 6 }]}>
               <View style={[d.infoEpBadge, tvMode && d.tvInfoEpBadge]}>
                 <Ionicons name="play-circle" size={tvMode ? 22 : 10} color={colors.accent} />
                 <Text style={[d.infoEpText, tvMode && d.tvInfoEpText]}>الحلقة {epNum}</Text>
               </View>
+              {canOpenAnimeDetails ? (
+                <Pressable
+                  onPress={handleOpenAnimeDetails}
+                  focusable={tvMode}
+                  accessibilityRole="button"
+                  accessibilityLabel="تفاصيل الأنمي"
+                  style={({ pressed, focused }) => [
+                    {
+                      flexDirection: ROW_RTL,
+                      alignItems: "center",
+                      gap: 4,
+                      paddingHorizontal: tvMode ? 12 : 9,
+                      paddingVertical: tvMode ? 5 : 3.5,
+                      borderRadius: 10,
+                      backgroundColor: "rgba(56, 189, 248, 0.14)",
+                      borderWidth: 1,
+                      borderColor: "rgba(56, 189, 248, 0.38)",
+                    },
+                    pressed && { opacity: 0.8 },
+                    tvMode && tvFocusStyle(focused),
+                  ]}
+                >
+                  <Ionicons name="information-circle-outline" size={tvMode ? 18 : 13} color="#38BDF8" />
+                  <Text style={{ fontFamily: "Cairo_700Bold", fontSize: tvMode ? 14 : 11, color: "#38BDF8" }}>
+                    تفاصيل الأنمي
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           </View>
         </View>
@@ -5421,6 +5694,38 @@ export default function WatchScreen() {
             onResolved={handleHiddenResolved}
             onFailed={handleHiddenFailed}
           />
+        </View>
+      ) : null}
+      <PosterZoomModal
+        visible={posterZoomVisible}
+        uri={coverUrl || coverFallbackUri || (anime ? `https://img.anili.st/media/${anime}` : null)}
+        title={displayTitle}
+        subtitle={`الحلقة ${epNum}`}
+        onClose={() => setPosterZoomVisible(false)}
+      />
+      {copyToastText ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            bottom: 32,
+            alignSelf: "center",
+            paddingHorizontal: 16,
+            paddingVertical: 9,
+            borderRadius: 14,
+            backgroundColor: "rgba(15, 23, 42, 0.94)",
+            borderWidth: 1,
+            borderColor: "rgba(56, 189, 248, 0.55)",
+            flexDirection: ROW_RTL,
+            alignItems: "center",
+            gap: 8,
+            zIndex: 50,
+          }}
+        >
+          <Ionicons name="checkmark-circle" size={16} color="#38BDF8" />
+          <Text style={{ fontFamily: "Cairo_700Bold", fontSize: 12.5, color: "#F8FAFC" }}>
+            {copyToastText}
+          </Text>
         </View>
       ) : null}
     </View>

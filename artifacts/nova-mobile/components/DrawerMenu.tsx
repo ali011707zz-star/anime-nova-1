@@ -1,5 +1,6 @@
 import { CURRENT_APP_VERSION, openAppUpdateModal } from "@/components/AppUpdateModal";
 import { openJoinPartyModal } from "@/components/JoinPartyModal";
+import { openRequestContentModal } from "@/components/RequestContentModal";
 import { useActivePartySession } from "@/utils/partySessionStore";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
@@ -54,6 +55,7 @@ const NAV_MAIN: NavItem[] = [
   { icon: "layers",          label: "المواسم",                route: "/seasons",            color: "#f59e0b" },
   { icon: "book",            label: "المانجا",                route: "/manga",              color: "#10b981" },
   { icon: "stats-chart",     label: "الإحصائيات العالمية",   route: "/stats",              color: "#0ea5e9" },
+  { icon: "trophy",          label: "أبرز المستخدمين",       route: "/leaderboard",        badge: "جديد", color: "#F59E0B" },
   { icon: "sparkles",        label: "قادم قريباً",            route: "/upcoming",           color: "#ec4899" },
   { icon: "tv",              label: "الأنمي والكرتون المدبلج", route: "/aw-dubbed?tab=anime", badge: "جديد", color: "#06b6d4" },
   { icon: "download",        label: "تنزيلاتي",              route: "/(tabs)/downloads",   color: "#8B5CF6" },
@@ -452,6 +454,23 @@ export function DrawerMenu({ visible, onClose }: Props) {
               setTimeout(() => openAppUpdateModal(), 180);
             }}
           />
+          {!tvMode ? (
+            <DrawerItem
+              item={{
+                icon: "film-outline",
+                label: "طلب أنمي أو كرتون",
+                route: "",
+                showChevron: false,
+                color: "#06b6d4",
+              }}
+              tvMode={false}
+              colors={colors}
+              onPress={() => {
+                onClose();
+                setTimeout(() => openRequestContentModal(), 180);
+              }}
+            />
+          ) : null}
           {NAV_OTHER.map((item) => (
             <DrawerItem key={item.label} item={item} tvMode={tvMode && visible} colors={colors} onPress={() => nav(item.route)} />
           ))}

@@ -5,6 +5,7 @@ import {
   KeyboardAvoidingView, Modal, Alert, useWindowDimensions, I18nManager,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { openRequestContentModal } from "@/components/RequestContentModal";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -683,6 +684,24 @@ export default function SearchScreen() {
             {activeFilterCount > 0 && (
               <Pressable onPress={clearFilters} style={s.emptyBtn}>
                 <Text style={s.emptyBtnText}>إزالة الفلاتر</Text>
+              </Pressable>
+            )}
+            {!tvMode && (
+              <Pressable
+                onPress={() => openRequestContentModal(query || "")}
+                style={[
+                  s.emptyBtn,
+                  {
+                    marginTop: 10,
+                    backgroundColor: "rgba(6, 182, 212, 0.16)",
+                    borderWidth: 1,
+                    borderColor: "rgba(56, 189, 248, 0.45)",
+                  },
+                ]}
+              >
+                <Text style={[s.emptyBtnText, { color: "#38BDF8" }]}>
+                  لم تجد ما تبحث عنه؟ اطلبه الآن 🎬
+                </Text>
               </Pressable>
             )}
           </View>
