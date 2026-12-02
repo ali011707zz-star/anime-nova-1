@@ -20,6 +20,7 @@ import {
   parseVidlinkM3U8,
   pathKey,
   pickAflaamSearchResult,
+  parseAflaamPageYear,
   pickAkwamEpisode,
   pickCastleMovieId,
   pickVidlinkPlaybackHeaders,
@@ -32,7 +33,7 @@ const DESKTOP_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
 
 const TMDB_READ_KEY = "439c478a771f35c05022f9feabcca01c";
-const AKWAM_BASES = ["https://akwam.ss", "https://ak.sv", "https://akwam.cx"];
+const AKWAM_BASES = ["https://akwam.ss"];
 const AKWAM_PAGE_OK = /entry-title|widget-body|link-show|series-episodes|col-lg-auto|navbar|<source\b|<video\b/i;
 
 const AFLAAM_BASE = "https://aflaam.com";
@@ -134,6 +135,20 @@ function dedupeProviderRun(
   return job;
 }
 
+let _cachedNativeFetch: typeof fetch | null = null;
+async function getPhoneFetch(): Promise<typeof fetch> {
+  if (_cachedNativeFetch) return _cachedNativeFetch;
+  try {
+    const mod = await import("expo/fetch");
+    if (typeof mod?.fetch === "function") {
+      _cachedNativeFetch = mod.fetch as unknown as typeof fetch;
+      return _cachedNativeFetch;
+    }
+  } catch {}
+  return fetch;
+}
+void getPhoneFetch();
+
 async function timedFetch(
   url: string,
   init: RequestInit,
@@ -143,13 +158,66 @@ async function timedFetch(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const onAbort = () => ctrl.abort();
-  outerSignal?.addEventListener("abort", onAbort);
+  outerSignal?.addEventListener("abort", onAbort, { once: true });
   try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
+    const fn = await getPhoneFetch();
+    const { body: _b, ...rest } = init;
+    return await (fn(url, {
+      ...rest,
+      ...(_b != null ? { body: _b as any } : {}),
+      signal: ctrl.signal,
+    } as any) as unknown as Promise<Response>);
   } finally {
     clearTimeout(timer);
     outerSignal?.removeEventListener("abort", onAbort);
   }
+}
+
+async function verifyPlayableDirectLink(
+  link: FilmServerLink,
+  outerSignal?: AbortSignal,
+  timeoutMs = 3800,
+): Promise<boolean> {
+  if (outerSignal?.aborted) return false;
+  const playUrl = String(link.url || link.directUrl || "").trim();
+  if (!/^https?:\/\//i.test(playUrl)) return false;
+  const isHls = link.kind === "hls" || link.type === "hls" || playUrl.toLowerCase().includes(".m3u8");
+  const baseHeaders: Record<string, string> = {
+    ...(link.headers && typeof link.headers === "object" ? link.headers : {}),
+  };
+  try {
+    const res = await timedFetch(
+      playUrl,
+      {
+        method: "GET",
+        headers: isHls ? baseHeaders : { ...baseHeaders, Range: "bytes=0-511" },
+        redirect: "follow",
+      },
+      timeoutMs,
+      outerSignal,
+    );
+    if (res.status !== 200 && res.status !== 206) return false;
+    const ct = String(res.headers.get("content-type") || "").toLowerCase();
+    if (isHls) {
+      const txt = await res.text();
+      return txt.includes("#EXTM3U");
+    }
+    if (/text\/html|application\/json|text\/plain/i.test(ct)) return false;
+    return /video|octet|mp4|mpeg|stream/i.test(ct) || res.status === 206;
+  } catch {
+    return false;
+  }
+}
+
+async function filterLiveVerifiedLinks(
+  links: FilmServerLink[],
+  signal?: AbortSignal,
+): Promise<FilmServerLink[]> {
+  if (!links.length || signal?.aborted) return [];
+  const checks = await Promise.all(
+    links.map(async (item) => ((await verifyPlayableDirectLink(item, signal)) ? item : null)),
+  );
+  return checks.filter((x): x is FilmServerLink => Boolean(x));
 }
 
 async function fetchTmdbMetaOnPhone(
@@ -249,7 +317,7 @@ async function akwamGetHtml(
           },
           redirect: "follow",
         },
-        8000,
+        5800,
         signal,
       );
       const body = await res.text();
@@ -354,7 +422,7 @@ export async function resolveAkwamOnPhone(params: PhoneDirectParams): Promise<Fi
             note: "مباشر من الهاتف • مترجم عربي",
           });
         }
-        return out;
+        return filterLiveVerifiedLinks(out, params.signal);
       };
 
       if (isMovie) {
@@ -423,11 +491,11 @@ async function aflaamFetchHtml(
           "User-Agent": DESKTOP_UA,
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
           "Accept-Language": "ar,en;q=0.8",
-          Referer: referer,
+          Referer: encodeNonAsciiUrl(referer),
         },
         redirect: "follow",
       },
-      8000,
+      5800,
       signal,
     );
     if (!res.ok) return null;
@@ -440,7 +508,7 @@ async function aflaamFetchHtml(
 
 export async function resolveAflaamOnPhone(params: PhoneDirectParams): Promise<FilmServerLink[]> {
   if (params.signal?.aborted) return [];
-  const { titles, englishTitle } = await resolveTitlesAndYear(params);
+  const { titles, englishTitle, year: targetYear } = await resolveTitlesAndYear(params);
   if (titles.length === 0 || params.signal?.aborted) return [];
 
   const season = Math.max(1, Number(params.season || 1));
@@ -508,7 +576,7 @@ export async function resolveAflaamOnPhone(params: PhoneDirectParams): Promise<F
       }
 
       const media = extractAflaamMediaFromHtml(html, finalUrl, AFLAAM_BASE);
-      return media.map((m) => {
+      const rawAf = media.map((m) => {
         const tier = qualityToTier(m.quality);
         return {
           id: `aflaam-${cacheKey}-${m.quality}`,
@@ -528,11 +596,12 @@ export async function resolveAflaamOnPhone(params: PhoneDirectParams): Promise<F
           clientSideOnly: true,
           headers: {
             "User-Agent": DESKTOP_UA,
-            Referer: m.referer || finalUrl,
+            Referer: encodeNonAsciiUrl(m.referer || finalUrl),
           },
           note: "مباشر من الهاتف • مترجم عربي",
         };
       });
+      return filterLiveVerifiedLinks(rawAf, params.signal);
     } catch {
       return [];
     }
@@ -695,7 +764,7 @@ export async function resolveCastleOnPhone(params: PhoneDirectParams): Promise<F
         parsed = parseCastleVideoStreams(videoJson);
       }
 
-      return parsed.map((item) => {
+      const rawCs = parsed.map((item) => {
         const tier = qualityToTier(item.quality);
         return {
           id: `castle-${cacheKey}-${item.quality}`,
@@ -717,6 +786,7 @@ export async function resolveCastleOnPhone(params: PhoneDirectParams): Promise<F
           note: "بث مباشر HLS من الهاتف",
         };
       });
+      return filterLiveVerifiedLinks(rawCs, params.signal);
     } catch {
       return [];
     }
@@ -794,7 +864,7 @@ export async function resolveVidLinkOnPhone(params: PhoneDirectParams): Promise<
         } catch {}
       }
 
-      return allItems.map((item) => {
+      const rawVl = allItems.map((item) => {
         const tier = qualityToTier(item.quality);
         return {
           id: `vidlink-${cacheKey}-${item.quality}`,
@@ -816,6 +886,7 @@ export async function resolveVidLinkOnPhone(params: PhoneDirectParams): Promise<
           note: "بث مباشر سريع من الهاتف",
         };
       });
+      return filterLiveVerifiedLinks(rawVl, params.signal);
     } catch {
       return [];
     }

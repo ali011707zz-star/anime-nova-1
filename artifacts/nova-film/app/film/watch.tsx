@@ -20,7 +20,6 @@ import { SafePosterImage } from "@/components/SafePosterImage";
 import type { ThemePalette } from "@/constants/colors";
 import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/baseUrl";
-import { resolveVixSrcClient } from "@/utils/vixsrcClient";
 import { resolveArabicDirectProvidersOnPhone, resolveGlobalDirectProvidersOnPhone } from "@/utils/phoneDirectProviders";
 import { resolveEgyWatchOnPhone } from "@/utils/egyWatchClient";
 import {
@@ -358,7 +357,7 @@ export default function FilmWatchScreen() {
     return () => controller.abort();
   }, [detail?.egyWatchId, detail?.egyWatchType, paramEwId, tmdbType, currentSeason, currentEpNum, refreshNonce]);
 
-    // Trigger client-side Cobalt (CB / VixSrc) immediately when detail.realTmdbId arrives (Western/Animation only!)
+    // Trigger client-side direct providers (CS, VL, AK, AF) when detail.realTmdbId arrives
   useEffect(() => {
     const rid = detail?.realTmdbId;
     const oLang = String(paramOrigLang || detail?.originalLanguage || "").trim().toLowerCase();
@@ -370,21 +369,6 @@ export default function FilmWatchScreen() {
       ["ar", "tr", "hi", "ta", "te", "ml"].includes(oLang);
     if (isRegional || !rid || !Number.isFinite(rid) || rid <= 0) return;
     const controller = new AbortController();
-    void resolveVixSrcClient({
-      tmdbId: rid,
-      type: tmdbType,
-      season: currentSeason,
-      episode: currentEpNum,
-      forceRefresh: refreshNonce > 0,
-      signal: controller.signal,
-    }).then((cbLink) => {
-      if (!cbLink || controller.signal.aborted) return;
-      setSources((prev) => {
-        const playUrl = resolveFilmPlayableUrl(cbLink);
-        if (!playUrl || prev.some((x) => x.site === "cb" || resolveFilmPlayableUrl(x) === playUrl)) return prev;
-        return [cbLink, ...prev];
-      });
-    });
     void resolveGlobalDirectProvidersOnPhone({
       tmdbId: rid,
       type: tmdbType,

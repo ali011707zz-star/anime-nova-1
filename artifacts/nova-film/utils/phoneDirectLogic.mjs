@@ -486,7 +486,19 @@ export function pickAflaamSearchResult(html, pageUrl, wantedTitles, mediaType = 
       bestUrl = href;
     }
   }
-  return bestScore >= 65 ? bestUrl : null;
+  return bestScore >= 80 ? bestUrl : null;
+}
+
+export function parseAflaamPageYear(html) {
+  const text = String(html || "");
+  const titleM = text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (titleM) {
+    const ym = titleM[1].match(/\b(19\d{2}|20\d{2})\b/);
+    if (ym) return parseInt(ym[1], 10);
+  }
+  const metaM = text.match(/(?:السنة|سنة الانتاج|إنتاج|year)[^0-9]{0,30}(19\d{2}|20\d{2})/i);
+  if (metaM) return parseInt(metaM[1], 10);
+  return null;
 }
 
 export function findAflaamEpisodeUrl(html, baseUrl, season, episode) {
@@ -531,7 +543,7 @@ export function isAflaamJunkMediaUrl(url) {
   const u = String(url || "").toLowerCase();
   if (!u || !/^https?:\/\//i.test(u)) return true;
   if (/\/uploads\/v\.mp4(?:\?|$)/i.test(u)) return true;
-  if (/(?:promo|trailer|intro|report|sample|ads?\/)/i.test(u) && /aflaam\.com/i.test(u)) return true;
+  if (/(?:^|[\/_-])(?:promo|trailer|intro|report|sample|ads?)\//i.test(u) && /aflaam\.com/i.test(u)) return true;
   if (/\.(?:jpg|jpeg|png|webp|gif|svg)(?:\?|$)/i.test(u)) return true;
   return false;
 }

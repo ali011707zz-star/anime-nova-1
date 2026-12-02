@@ -1,4 +1,3 @@
-import { resolveVixSrcClient } from "./vixsrcClient";
 import {
   resolveArabicDirectProvidersOnPhone,
   resolveGlobalDirectProvidersOnPhone,
@@ -418,25 +417,6 @@ export async function streamFilmSources(params: {
     params.onSource(item);
   };
 
-  let vixPromise: Promise<void> | null = null;
-  const triggerVixSrc = (realId: number | null | undefined) => {
-    if (isRegionalSkipCb || vixPromise || !realId || !Number.isFinite(Number(realId)) || Number(realId) <= 0) return;
-    vixPromise = resolveVixSrcClient({
-      tmdbId: Number(realId),
-      type: mediaType,
-      season: params.season,
-      episode: params.episode,
-      forceRefresh: params.forceRefresh,
-      signal: params.signal,
-    })
-      .then((cbLink) => {
-        if (cbLink && !params.signal?.aborted) {
-          emitUnique(cbLink);
-        }
-      })
-      .catch(() => {});
-  };
-
   let globalDirectPromise: Promise<void> | null = null;
   const triggerGlobalDirect = (realId: number | null | undefined) => {
     if (isRegionalSkipCb || globalDirectPromise) return;
@@ -494,8 +474,7 @@ export async function streamFilmSources(params: {
   // Start direct-from-phone Arabic providers (Akwam + Aflaam) immediately on mount
   triggerArabicDirect(params.realTmdbId);
 
-  // Start client-side Cobalt (VixSrc) + Castle + VidLink immediately if realTmdbId is already known
-  triggerVixSrc(params.realTmdbId);
+  // Start client-side Castle + VidLink immediately if realTmdbId is already known
   triggerGlobalDirect(params.realTmdbId);
   // Start direct client-side EgyWatch (EG, TK, UQ, EB, VS) immediately on phone (0% VPS load!)
   let egyWatchStartedKey = "";
@@ -549,13 +528,11 @@ export async function streamFilmSources(params: {
       if (rawCache) {
         const parsed = JSON.parse(rawCache) as { ts: number; items: FilmServerLink[]; realTmdbId?: number | null };
         if (parsed?.items?.length > 0 && Date.now() - parsed.ts < SOURCES_CACHE_TTL) {
-          triggerVixSrc(parsed.realTmdbId);
           triggerGlobalDirect(parsed.realTmdbId);
           triggerArabicDirect(parsed.realTmdbId);
           parsed.items.forEach((item) => emitUnique(item));
           if (egyWatchPromises.length > 0) await Promise.allSettled(egyWatchPromises);
           if (arabicDirectPromises.length > 0) await Promise.allSettled(arabicDirectPromises);
-          if (vixPromise) await vixPromise;
           if (globalDirectPromise) await globalDirectPromise;
           params.onDone?.();
           return collected;
@@ -606,7 +583,6 @@ export async function streamFilmSources(params: {
             const rid = Number(data.realTmdbId);
             if (Number.isFinite(rid) && rid > 0) {
               discoveredRealTmdbId = rid;
-              triggerVixSrc(rid);
               triggerGlobalDirect(rid);
               triggerArabicDirect(rid);
             }
@@ -685,20 +661,19 @@ export async function streamFilmSources(params: {
     // Graceful stop on network abort/timeout
   }
 
-  if (pendingExtracts.length > 0) {
-    await Promise.allSettled(pendingExtracts);
-  }
-  if (egyWatchPromises.length > 0) {
-    await Promise.allSettled(egyWatchPromises);
-  }
-  if (arabicDirectPromises.length > 0) {
-    await Promise.allSettled(arabicDirectPromises);
-  }
-  if (vixPromise) {
-    await vixPromise;
-  }
-  if (globalDirectPromise) {
-    await globalDirectPromise;
+  const bgAll: Promise<unknown>[] = [
+    ...pendingExtracts,
+    ...egyWatchPromises,
+    ...arabicDirectPromises,
+    ...(globalDirectPromise ? [globalDirectPromise] : []),
+  ];
+  if (bgAll.length > 0) {
+    // If fast servers already arrived, cap remaining wait to 3.5s so the UI spinner never stalls.
+    const graceMs = collected.length > 0 ? 3500 : 6500;
+    await Promise.race([
+      Promise.allSettled(bgAll),
+      new Promise((r) => setTimeout(r, graceMs)),
+    ]);
   }
 
   // Safety fallback: if Android direct extraction + SSE returned 0 servers (e.g. local ISP blocked

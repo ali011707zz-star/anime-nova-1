@@ -127,23 +127,25 @@ test("buildConsistentEgyWatchHeaders returns a single consistent Chrome UA witho
   assert.equal("Referer" in h, false);
 });
 
-test("selectEgyWatchServers sorts fastest hosts ahead of slow hosts and honors uaBound filters", () => {
+test("selectEgyWatchServers prunes verified dead hosts, sorts fastest first, and honors uaBound filters", () => {
   const raw = [
     { server: "Server Okhd", link: "https://mp5.okhd.site/embed-1.html" },
     { server: "Server Film77", link: "https://rty1.film77.xyz/embed-2.html" },
+    { server: "Uqload Old", link: "https://uqload.net/embed-x.html" },
+    { server: "Anafast Old", link: "https://anafast.org/embed-y.html" },
+    { server: "VidSpeed Old", link: "https://vidspeed.org/embed-5.html" },
     { server: "Server Egybest", link: "https://egybestvid.com/embed-3.html" },
     { server: "StreamRuby", link: "https://stmruby.com/e/4" },
-    { server: "VidSpeed", link: "https://vidspeed.org/embed-5.html" },
+    { server: "VidSpeed Cyou", link: "https://vidspeed.cyou/embed-6.html" },
+    { server: "Hanerix", link: "https://hanerix.com/embed-7.html" },
     { server: "Server Turki", link: "https://eisk.badmoussi.com/api/servers?id=1" },
   ];
   const all = selectEgyWatchServers(raw, { includeUaBound: true, maxPerCode: 3, maxTotal: 8 });
   assert.equal(all[0].code === "TK" || all[0].code === "EG", true);
-  const ebIdx = all.findIndex((s) => s.link.includes("egybestvid"));
-  const film77Idx = all.findIndex((s) => s.link.includes("film77"));
-  const vsFastIdx = all.findIndex((s) => s.link.includes("vidspeed"));
-  const okhdIdx = all.findIndex((s) => s.link.includes("okhd"));
-  assert.ok(ebIdx < film77Idx, "egybestvid should be prioritized ahead of slower film77");
-  assert.ok(vsFastIdx < okhdIdx, "vidspeed should be prioritized ahead of okhd");
+  assert.equal(all.some((s) => /film77|okhd|uqload.net|anafast.org|vidspeed.org/i.test(s.link)), false, "verified dead/broken hosts must be filtered out");
+  const vsFastIdx = all.findIndex((s) => s.link.includes("vidspeed.cyou"));
+  const hanerixIdx = all.findIndex((s) => s.link.includes("hanerix"));
+  assert.ok(vsFastIdx >= 0 && hanerixIdx >= 0 && vsFastIdx < hanerixIdx, "vidspeed.cyou should be prioritized ahead of slower hanerix");
 
   const nonUa = selectEgyWatchServers(raw, { includeUaBound: false });
   assert.equal(nonUa.every((s) => !s.uaBound), true);

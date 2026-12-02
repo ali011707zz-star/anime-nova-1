@@ -79,3 +79,5 @@ export function pickVidlinkPlaybackHeaders(
   isHls: boolean,
   apiHeaders?: Record<string, string>,
 ): Record<string, string>;
+
+export function parseAflaamPageYear(html: string): number | null;

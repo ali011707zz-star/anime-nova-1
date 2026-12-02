@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   extractAflaamMediaFromHtml,
+  isAflaamJunkMediaUrl,
+  parseAflaamPageYear,
   extractAkwamVideoSources,
   parseCastleVideoStreams,
   pickAflaamSearchResult,
@@ -116,4 +118,31 @@ test("pickVidlinkPlaybackHeaders strips Referer/Mozilla UA for hakunaymatata dir
   assert.equal(h["User-Agent"], "okhttp/4.9.3");
   assert.equal(h.Referer, undefined);
   assert.equal(h.Origin, undefined);
+});
+
+import { unpackPackerBlocks } from "./directStreamModeLogic.mjs";
+
+test("isAflaamJunkMediaUrl keeps /download/...Aflaam.com.mp4 links (no download/ false positive on ads?/)", () => {
+  const realUrl = "https://af3.dl365s.com/download/1796298841/6b1006d902a84/Venom.2018.1080p.BluRay.Aflaam.com.mp4";
+  assert.equal(isAflaamJunkMediaUrl(realUrl), false);
+  assert.equal(isAflaamJunkMediaUrl("https://aflaam.com/uploads/v.mp4"), true);
+  assert.equal(isAflaamJunkMediaUrl("https://aflaam.com/ads/banner.mp4"), true);
+  const html = `<video><source\n  src="${realUrl}"\n  type="video/mp4"\n  size="1080"\n/></video>`;
+  const extracted = extractAflaamMediaFromHtml(html, "https://aflaam.com/watch/1", "https://aflaam.com");
+  assert.equal(extracted.length, 1);
+  assert.equal(extracted[0].url, realUrl);
+  assert.equal(extracted[0].quality, "1080p");
+});
+
+test("parseAflaamPageYear extracts release year from page title or metadata", () => {
+  assert.equal(parseAflaamPageYear("<title>مشاهدة فيلم Inception 2010 مترجم</title>"), 2010);
+  assert.equal(parseAflaamPageYear("<div>السنة: 2024</div>"), 2024);
+  assert.equal(parseAflaamPageYear("<title>No year here</title>"), null);
+});
+
+test("unpackPackerBlocks handles escaped single quotes followed by commas (updown.cam pattern)", () => {
+  const packed = "eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+c.toString(a)+'\\\\b','g'),k[c]);return p}('0({1:\\'2://3.4/5.6\\',7:8})',10,9,'setup|file|https|cdn|example|video|mp4|width|1280'.split('|')))";
+  const blocks = unpackPackerBlocks(packed);
+  assert.equal(blocks.length, 1);
+  assert.ok(blocks[0].includes("https://cdn.example/video.mp4"));
 });
