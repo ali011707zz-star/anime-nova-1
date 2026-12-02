@@ -66,7 +66,7 @@ async function verifyExtractedStream(
       const txt = await res.text();
       return txt.includes("#EXTM3U");
     }
-    if (/text/html|application/json/i.test(ct)) return false;
+    if (/text\/html|application\/json/i.test(ct)) return false;
     return /video|octet|mp4|mpeg|stream/i.test(ct) || res.status === 206;
   } catch {
     return false;

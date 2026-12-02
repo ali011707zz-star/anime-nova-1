@@ -576,7 +576,7 @@ export async function resolveAflaamOnPhone(params: PhoneDirectParams): Promise<F
       }
 
       const media = extractAflaamMediaFromHtml(html, finalUrl, AFLAAM_BASE);
-      const rawAf = media.map((m) => {
+      const rawAf: FilmServerLink[] = media.map((m) => {
         const tier = qualityToTier(m.quality);
         return {
           id: `aflaam-${cacheKey}-${m.quality}`,
@@ -764,7 +764,7 @@ export async function resolveCastleOnPhone(params: PhoneDirectParams): Promise<F
         parsed = parseCastleVideoStreams(videoJson);
       }
 
-      const rawCs = parsed.map((item) => {
+      const rawCs: FilmServerLink[] = parsed.map((item) => {
         const tier = qualityToTier(item.quality);
         return {
           id: `castle-${cacheKey}-${item.quality}`,
@@ -864,7 +864,7 @@ export async function resolveVidLinkOnPhone(params: PhoneDirectParams): Promise<
         } catch {}
       }
 
-      const rawVl = allItems.map((item) => {
+      const rawVl: FilmServerLink[] = allItems.map((item) => {
         const tier = qualityToTier(item.quality);
         return {
           id: `vidlink-${cacheKey}-${item.quality}`,
