@@ -1489,6 +1489,11 @@ function isUnsupportedEmbedHost(hostname: string): boolean {
     h.includes("mixdrop") ||
     h.includes("mega.nz") ||
     h.includes("luluvdo.") ||
+    h.includes("lulustream.") ||
+    h.includes("vidtube.") ||
+    h.includes("byse") ||
+    h.includes("filemoon") ||
+    h.includes("mfw09.") ||
     h.includes("firestream.") ||
     h.includes("frstream.")
   );
@@ -1869,7 +1874,8 @@ export async function resolveExternalFilmStreams(params: {
   onSource?: (src: ExternalResolvedSource) => void;
 }): Promise<ExternalResolvedSource[]> {
   const ce = Boolean(params.clientExtract);
-  const cacheKey = `strm:v2:${ce ? "ce1" : "ce0"}:${params.id}:${params.type}:s${params.season}:e${params.ep}`;
+  const idOrTitleKey = params.id > 0 ? String(params.id) : `t:${canonicalTitleKey(params.titleHint || "", params.type)}`;
+  const cacheKey = `strm:v3:${ce ? "ce1" : "ce0"}:${idOrTitleKey}:${params.type}:s${params.season}:e${params.ep}`;
   const cached = streamCache.get(cacheKey);
   if (cached && cached.length > 0) {
     cached.forEach((s) => params.onSource?.(s));
@@ -1888,7 +1894,7 @@ export async function resolveExternalFilmStreams(params: {
         .toLowerCase()
         .replace(/[^a-z0-9؀-ۿ]+/g, " ")
         .trim()
-        .split(/s+/)
+        .split(/\s+/)
         .filter((w) => w.length >= 2 && !/^(the|and|for|of|in|to|on|with|movie|film|season|episode|1080p|720p|web|dl)$/.test(w));
     const wantWords = normWords(params.titleHint);
     const isStrongMatch = (candTitle: string): boolean => {
