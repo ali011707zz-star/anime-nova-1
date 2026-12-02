@@ -1,7 +1,7 @@
 /**
  * Pure-JS AES-128-CBC + PKCS#7 decryptor + UTF-8/Base64 helpers.
- * Zero external dependencies — works identically on React Native (Hermes),
- * Web, and Node.js without needing crypto-js or Node's built-in crypto.
+ * Zero external dependencies and zero reliance on RN TextDecoder polyfills —
+ * works identically on React Native (Hermes), Web, and Node.js.
  */
 
 const SBOX = new Uint8Array([
@@ -58,33 +58,41 @@ export function base64ToBytes(b64) {
   return out;
 }
 
+/**
+ * Pure-JS UTF-8 decoder (never calls RN's TextDecoder, which can break on
+ * Uint8Array subarrays or unsupported encodings in Hermes).
+ */
 export function utf8BytesToString(bytes) {
-  if (typeof TextDecoder !== "undefined") {
-    return new TextDecoder("utf-8").decode(bytes);
-  }
-  let out = "";
+  const chunks = [];
+  let chunk = "";
   let i = 0;
-  while (i < bytes.length) {
+  const len = bytes.length;
+  while (i < len) {
     const b0 = bytes[i++];
     if (b0 < 0x80) {
-      out += String.fromCharCode(b0);
-    } else if ((b0 & 0xe0) === 0xc0 && i < bytes.length) {
+      chunk += String.fromCharCode(b0);
+    } else if ((b0 & 0xe0) === 0xc0 && i < len) {
       const b1 = bytes[i++];
-      out += String.fromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f));
-    } else if ((b0 & 0xf0) === 0xe0 && i + 1 < bytes.length) {
+      chunk += String.fromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f));
+    } else if ((b0 & 0xf0) === 0xe0 && i + 1 < len) {
       const b1 = bytes[i++];
       const b2 = bytes[i++];
-      out += String.fromCharCode(((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f));
-    } else if ((b0 & 0xf8) === 0xf0 && i + 2 < bytes.length) {
+      chunk += String.fromCharCode(((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f));
+    } else if ((b0 & 0xf8) === 0xf0 && i + 2 < len) {
       const b1 = bytes[i++];
       const b2 = bytes[i++];
       const b3 = bytes[i++];
       let cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
       cp -= 0x10000;
-      out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+      chunk += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+    }
+    if (chunk.length >= 4096) {
+      chunks.push(chunk);
+      chunk = "";
     }
   }
-  return out;
+  if (chunk) chunks.push(chunk);
+  return chunks.join("");
 }
 
 function gfMul(a, b) {
@@ -129,21 +137,17 @@ function expandKey128(key) {
 
 function decryptBlock128(block, rk) {
   const s = new Uint8Array(block);
-  // AddRoundKey(10)
   for (let i = 0; i < 16; i++) s[i] ^= rk[160 + i];
 
   for (let round = 9; round >= 1; round--) {
-    // InvShiftRows
     let t = s[13]; s[13] = s[9]; s[9] = s[5]; s[5] = s[1]; s[1] = t;
     t = s[2]; s[2] = s[10]; s[10] = t;
     t = s[6]; s[6] = s[14]; s[14] = t;
     t = s[3]; s[3] = s[7]; s[7] = s[11]; s[11] = s[15]; s[15] = t;
 
-    // InvSubBytes + AddRoundKey(round)
     const offset = round * 16;
     for (let i = 0; i < 16; i++) s[i] = INV_SBOX[s[i]] ^ rk[offset + i];
 
-    // InvMixColumns
     for (let c = 0; c < 4; c++) {
       const idx = c * 4;
       const a0 = s[idx], a1 = s[idx + 1], a2 = s[idx + 2], a3 = s[idx + 3];
@@ -154,7 +158,6 @@ function decryptBlock128(block, rk) {
     }
   }
 
-  // Final round: InvShiftRows + InvSubBytes + AddRoundKey(0)
   let t = s[13]; s[13] = s[9]; s[9] = s[5]; s[5] = s[1]; s[1] = t;
   t = s[2]; s[2] = s[10]; s[10] = t;
   t = s[6]; s[6] = s[14]; s[14] = t;
@@ -186,7 +189,8 @@ export function decryptAes128CbcPkcs7(cipherBytes, keyBytes, ivBytes) {
   for (let i = out.length - pad; i < out.length; i++) {
     if (out[i] !== pad) throw new Error("Corrupted PKCS#7 padding");
   }
-  return out.subarray(0, out.length - pad);
+  // Use .slice() so the returned Uint8Array has its own exact-length ArrayBuffer
+  return out.slice(0, out.length - pad);
 }
 
 const CASTLE_SUFFIX = "T!BgJB";

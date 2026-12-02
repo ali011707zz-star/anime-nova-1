@@ -84,6 +84,52 @@ export function pathKey(p) {
   return safeDecodeUri(p).toLowerCase().replace(/\/+$/, "");
 }
 
+export function extractHostname(url) {
+  const m = /^https?:\/\/(?:www\.)?([^/?#:]+)/i.exec(String(url || "").trim());
+  return m ? m[1].toLowerCase() : "";
+}
+
+export function expandSearchQueries(titles) {
+  const out = [];
+  const seen = new Set();
+  const push = (q) => {
+    const clean = String(q || "").replace(/\s+/g, " ").trim();
+    const k = titleKey(clean);
+    if (clean.length >= 2 && k && !seen.has(k)) {
+      seen.add(k);
+      out.push(clean);
+    }
+  };
+  for (const raw of titles || []) {
+    const t = String(raw || "").trim();
+    if (!t) continue;
+    push(t);
+    // Akwam/Aflaam search engines choke on colons/subtitles (e.g. "Venom: The Last Dance" -> "Venom")
+    if (/[:\-–—]/.test(t)) {
+      const base = t.split(/[:\-–—]/)[0].trim();
+      if (base.length >= 3) push(base);
+    }
+    // Roman numeral sequel fallback (e.g. "Gladiator II" -> "Gladiator")
+    const noRoman = t.replace(/\s+(?:II|III|IV|V|VI)$/i, "").trim();
+    if (noRoman !== t && noRoman.length >= 3) push(noRoman);
+  }
+  return out;
+}
+
+export function pickVidlinkPlaybackHeaders(url, isHls, apiHeaders) {
+  const u = String(url || "").toLowerCase();
+  if (!isHls || u.includes("hakunaymatata.com")) {
+    // hakunaymatata CDN returns 429 for ANY Referer and 428 for Mozilla/* UA,
+    // while okhttp/ExoPlayer UA without Referer returns HTTP 206 video/mp4 cleanly.
+    return { "User-Agent": "okhttp/4.9.3" };
+  }
+  return apiHeaders || {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+    Referer: "https://vidlink.pro/",
+    Origin: "https://vidlink.pro",
+  };
+}
+
 // ---------- Tiny Pure-JS HTML Tree Parser (for Akwam) ----------
 const VOID_TAGS = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -392,11 +438,24 @@ function stripHtmlTags(html) {
   return unescapeHtml(String(html || "").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
 }
 
+function cleanAflaamLabel(raw) {
+  return stripHtmlTags(raw)
+    .replace(/\b\d\.\d\b/g, " ")
+    .replace(/\b(?:web[- ]?dl|blu[- ]?ray|brrip|webrip|hdcam|hdtv|hdrip|dvdrip|1080p|720p|480p|4k)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanAflaamSlug(href) {
+  const path = safeDecodeUri(pathOfUrl(href));
+  const stripped = path
+    .replace(/^\/(?:movie|series|shows?|episode)\/\d+\//i, "")
+    .replace(/-\d+$/, "");
+  return stripped.replace(/[-_/]+/g, " ").trim();
+}
+
 export function pickAflaamSearchResult(html, pageUrl, wantedTitles, mediaType = "movie") {
-  let host = "";
-  try {
-    host = new URL(pageUrl).hostname.replace(/^www\./, "");
-  } catch {}
+  const host = extractHostname(pageUrl);
   const re = /<a\b[^>]*?href=["'](https?:\/\/[^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m;
   let bestUrl = null;
@@ -404,7 +463,7 @@ export function pickAflaamSearchResult(html, pageUrl, wantedTitles, mediaType = 
   const wantMovie = mediaType === "movie";
   while ((m = re.exec(String(html || ""))) !== null) {
     const href = m[1];
-    if (host && !href.includes(host)) continue;
+    if (host && !href.toLowerCase().includes(host)) continue;
     if (/\/(?:category|tag|genre|page|search|login|register|contact|wp-content|wp-admin|feed|author|year|section)\b/i.test(href)) {
       continue;
     }
@@ -414,8 +473,8 @@ export function pickAflaamSearchResult(html, pageUrl, wantedTitles, mediaType = 
     if (wantMovie && isSeriesHref) continue;
     if (!wantMovie && isMovieHref) continue;
 
-    const label = stripHtmlTags(m[2]);
-    const slugText = safeDecodeUri(pathOfUrl(href)).replace(/[-_/]+/g, " ");
+    const label = cleanAflaamLabel(m[2]);
+    const slugText = cleanAflaamSlug(href);
     const score = Math.max(
       scoreTitleMatch(label, wantedTitles),
       scoreTitleMatch(slugText, wantedTitles),
@@ -427,7 +486,7 @@ export function pickAflaamSearchResult(html, pageUrl, wantedTitles, mediaType = 
       bestUrl = href;
     }
   }
-  return bestScore >= 60 ? bestUrl : null;
+  return bestScore >= 65 ? bestUrl : null;
 }
 
 export function findAflaamEpisodeUrl(html, baseUrl, season, episode) {
@@ -437,10 +496,7 @@ export function findAflaamEpisodeUrl(html, baseUrl, season, episode) {
   const epRe = /(?:الحلقة|حلقة|episode|ep|e)[\s\-_.:/]*0*(\d{1,4})(?!\d)/i;
   const seasonRe = /(?:الموسم|موسم|season)[\s\-_.:/]*0*(\d{1,2})(?!\d)/i;
   const sxeRe = /(?:^|[^a-z])s0*(\d{1,2})[\s._-]*e0*(\d{1,4})(?!\d)/i;
-  let host = "";
-  try {
-    host = new URL(baseUrl).hostname.replace(/^www\./, "");
-  } catch {}
+  const host = extractHostname(baseUrl);
   let best = null;
   const re = /<a\b[^>]*?href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m;

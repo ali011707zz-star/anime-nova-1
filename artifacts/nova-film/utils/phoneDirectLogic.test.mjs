@@ -8,6 +8,8 @@ import {
   pickArabicSubtitleUrl,
   pickCastleMovieId,
   processVidlinkPayload,
+  expandSearchQueries,
+  pickVidlinkPlaybackHeaders,
   scoreTitleMatch,
 } from "./phoneDirectLogic.mjs";
 
@@ -97,4 +99,21 @@ test("Title scoring rejects unrelated series (prevents Run Away matching Breakin
     pickCastleMovieId({ data: { rows: [{ id: 99, title: "Deadpool & Wolverine", year: 2024 }] } }, "Deadpool & Wolverine", 2024),
     "99",
   );
+});
+
+test("expandSearchQueries generates base queries for colon subtitles and Roman numerals", () => {
+  assert.deepEqual(expandSearchQueries(["Venom: The Last Dance"]), ["Venom: The Last Dance", "Venom"]);
+  assert.deepEqual(expandSearchQueries(["Gladiator II"]), ["Gladiator II", "Gladiator"]);
+});
+
+test("pickAflaamSearchResult matches cards with rating/quality prefixes (e.g. 6.7 Blu-Ray Venom)", () => {
+  const html = `<a href="https://aflaam.com/movie/275/venom">6.7\nBlu-Ray\nVenom</a>`;
+  assert.equal(pickAflaamSearchResult(html, "https://aflaam.com/search?q=Venom", ["Venom"], "movie"), "https://aflaam.com/movie/275/venom");
+});
+
+test("pickVidlinkPlaybackHeaders strips Referer/Mozilla UA for hakunaymatata direct MP4 CDN", () => {
+  const h = pickVidlinkPlaybackHeaders("https://bcdn.hakunaymatata.com/test.mp4?sign=1", false);
+  assert.equal(h["User-Agent"], "okhttp/4.9.3");
+  assert.equal(h.Referer, undefined);
+  assert.equal(h.Origin, undefined);
 });

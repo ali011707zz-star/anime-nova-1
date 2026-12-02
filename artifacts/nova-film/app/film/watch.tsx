@@ -21,7 +21,7 @@ import type { ThemePalette } from "@/constants/colors";
 import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/baseUrl";
 import { resolveVixSrcClient } from "@/utils/vixsrcClient";
-import { resolveGlobalDirectProvidersOnPhone } from "@/utils/phoneDirectProviders";
+import { resolveArabicDirectProvidersOnPhone, resolveGlobalDirectProvidersOnPhone } from "@/utils/phoneDirectProviders";
 import { resolveEgyWatchOnPhone } from "@/utils/egyWatchClient";
 import {
   getActiveDownloadsSnapshot,
@@ -395,6 +395,26 @@ export default function FilmWatchScreen() {
       titleEn: detail?.titleEn || params.english || "",
       year: detail?.year,
       isRegionalSkip: isRegional,
+      forceRefresh: refreshNonce > 0,
+      signal: controller.signal,
+      onSource: (srv) => {
+        if (controller.signal.aborted || srv.isEmbed) return;
+        setSources((prev) => {
+          const playUrl = resolveFilmPlayableUrl(srv);
+          if (!playUrl || prev.some((x) => resolveFilmPlayableUrl(x) === playUrl)) return prev;
+          return [...prev, srv];
+        });
+      },
+    }).catch(() => {});
+    void resolveArabicDirectProvidersOnPhone({
+      tmdbId: rid,
+      type: tmdbType,
+      season: currentSeason,
+      episode: currentEpNum,
+      title: detail?.titleEn || params.english || detail?.titleAr || params.title || "",
+      titleAr: detail?.titleAr || params.title || "",
+      titleEn: detail?.titleEn || params.english || "",
+      year: detail?.year,
       forceRefresh: refreshNonce > 0,
       signal: controller.signal,
       onSource: (srv) => {

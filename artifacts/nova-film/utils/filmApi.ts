@@ -463,24 +463,36 @@ export async function streamFilmSources(params: {
       .catch(() => {});
   };
 
+  const arabicDirectPromises: Promise<void>[] = [];
+  let arabicDirectTmdbStarted = false;
+  const triggerArabicDirect = (realId?: number | null) => {
+    const validId =
+      realId && Number.isFinite(Number(realId)) && Number(realId) > 0 ? Number(realId) : null;
+    if (validId && arabicDirectTmdbStarted) return;
+    if (validId) arabicDirectTmdbStarted = true;
+    arabicDirectPromises.push(
+      resolveArabicDirectProvidersOnPhone({
+        tmdbId: validId,
+        type: mediaType,
+        season: params.season,
+        episode: params.episode,
+        title: params.title,
+        titleAr: params.titleAr || params.title,
+        titleEn: params.titleEn || params.title,
+        year: params.year,
+        forceRefresh: params.forceRefresh,
+        signal: params.signal,
+        onSource: (srv) => {
+          if (!params.signal?.aborted) emitUnique(srv);
+        },
+      })
+        .then(() => {})
+        .catch(() => {}),
+    );
+  };
+
   // Start direct-from-phone Arabic providers (Akwam + Aflaam) immediately on mount
-  const arabicDirectPromise: Promise<void> = resolveArabicDirectProvidersOnPhone({
-    tmdbId: params.realTmdbId || null,
-    type: mediaType,
-    season: params.season,
-    episode: params.episode,
-    title: params.title,
-    titleAr: params.titleAr || params.title,
-    titleEn: params.titleEn || params.title,
-    year: params.year,
-    forceRefresh: params.forceRefresh,
-    signal: params.signal,
-    onSource: (srv) => {
-      if (!params.signal?.aborted) emitUnique(srv);
-    },
-  })
-    .then(() => {})
-    .catch(() => {});
+  triggerArabicDirect(params.realTmdbId);
 
   // Start client-side Cobalt (VixSrc) + Castle + VidLink immediately if realTmdbId is already known
   triggerVixSrc(params.realTmdbId);
@@ -539,9 +551,10 @@ export async function streamFilmSources(params: {
         if (parsed?.items?.length > 0 && Date.now() - parsed.ts < SOURCES_CACHE_TTL) {
           triggerVixSrc(parsed.realTmdbId);
           triggerGlobalDirect(parsed.realTmdbId);
+          triggerArabicDirect(parsed.realTmdbId);
           parsed.items.forEach((item) => emitUnique(item));
           if (egyWatchPromises.length > 0) await Promise.allSettled(egyWatchPromises);
-          await arabicDirectPromise;
+          if (arabicDirectPromises.length > 0) await Promise.allSettled(arabicDirectPromises);
           if (vixPromise) await vixPromise;
           if (globalDirectPromise) await globalDirectPromise;
           params.onDone?.();
@@ -595,6 +608,7 @@ export async function streamFilmSources(params: {
               discoveredRealTmdbId = rid;
               triggerVixSrc(rid);
               triggerGlobalDirect(rid);
+              triggerArabicDirect(rid);
             }
           }
           if (data.egyWatchId && Number(data.egyWatchId) > 0) {
@@ -677,7 +691,9 @@ export async function streamFilmSources(params: {
   if (egyWatchPromises.length > 0) {
     await Promise.allSettled(egyWatchPromises);
   }
-  await arabicDirectPromise;
+  if (arabicDirectPromises.length > 0) {
+    await Promise.allSettled(arabicDirectPromises);
+  }
   if (vixPromise) {
     await vixPromise;
   }

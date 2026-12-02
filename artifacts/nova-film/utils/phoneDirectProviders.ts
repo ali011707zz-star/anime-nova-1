@@ -4,6 +4,7 @@ import {
   absUrl,
   collectAkwamSeasons,
   encodeNonAsciiUrl,
+  expandSearchQueries,
   extractAflaamMediaFromHtml,
   extractAkwamVideoSources,
   extractAkwamWatchPaths,
@@ -21,6 +22,7 @@ import {
   pickAflaamSearchResult,
   pickAkwamEpisode,
   pickCastleMovieId,
+  pickVidlinkPlaybackHeaders,
   processVidlinkPayload,
   scoreTitleMatch,
   titleKey,
@@ -29,6 +31,7 @@ import {
 const DESKTOP_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
 
+const TMDB_READ_KEY = "439c478a771f35c05022f9feabcca01c";
 const AKWAM_BASES = ["https://akwam.ss", "https://ak.sv", "https://akwam.cx"];
 const AKWAM_PAGE_OK = /entry-title|widget-body|link-show|series-episodes|col-lg-auto|navbar|<source\b|<video\b/i;
 
@@ -43,32 +46,27 @@ const CASTLE_API_HEADERS: Record<string, string> = {
   "User-Agent": "okhttp/4.9.3",
   Accept: "application/json",
   "Accept-Language": "en-US,en;q=0.9",
-  Connection: "Keep-Alive",
   Referer: CASTLE_BASE,
 };
 const CASTLE_PLAYBACK_HEADERS: Record<string, string> = {
-  "User-Agent": DESKTOP_UA,
-  Accept: "video/webm,video/ogg,video/*;q=0.9,application/ogg;q=0.7,audio/*;q=0.6,*/*;q=0.5",
-  "Accept-Language": "en-US,en;q=0.9",
-  "Accept-Encoding": "identity",
-  Connection: "keep-alive",
-  "Sec-Fetch-Dest": "video",
-  "Sec-Fetch-Mode": "no-cors",
-  "Sec-Fetch-Site": "cross-site",
-  DNT: "1",
+  "User-Agent": "ExoPlayerLib/2.19.1",
 };
 
 const VIDLINK_ENC_API = "https://enc-dec.app/api/enc-vidlink";
 const VIDLINK_API = "https://vidlink.pro/api/b";
-const VIDLINK_HEADERS: Record<string, string> = {
+const VIDLINK_API_HEADERS: Record<string, string> = {
   "User-Agent": DESKTOP_UA,
-  Connection: "keep-alive",
   Referer: "https://vidlink.pro/",
   Origin: "https://vidlink.pro",
 };
 
 const CACHE_TTL_MS = 15 * 60_000;
 const PROVIDER_CACHE = new Map<string, { ts: number; items: FilmServerLink[] }>();
+const INFLIGHT_CACHE = new Map<string, Promise<FilmServerLink[]>>();
+const TMDB_META_CACHE = new Map<
+  string,
+  { ts: number; titles: string[]; englishTitle: string; year: number | null }
+>();
 let akwamActiveBase: string | null = null;
 let castleSecKeyCache: { key: string; ts: number } | null = null;
 
@@ -113,19 +111,27 @@ function setCached(key: string, items: FilmServerLink[]): void {
   PROVIDER_CACHE.set(key, { ts: Date.now(), items });
 }
 
-function buildSearchTitles(params: PhoneDirectParams): string[] {
-  const raw = [params.titleEn, params.title, params.titleAr];
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const item of raw) {
-    const v = String(item || "").trim();
-    const k = titleKey(v);
-    if (v && k && !seen.has(k)) {
-      seen.add(k);
-      out.push(v);
-    }
+function dedupeProviderRun(
+  cacheKey: string,
+  forceRefresh: boolean | undefined,
+  runner: () => Promise<FilmServerLink[]>,
+): Promise<FilmServerLink[]> {
+  if (!forceRefresh) {
+    const cached = getCached(cacheKey);
+    if (cached) return Promise.resolve(cached);
+    const inflight = INFLIGHT_CACHE.get(cacheKey);
+    if (inflight) return inflight;
   }
-  return out;
+  const job = runner()
+    .then((items) => {
+      if (items.length > 0) setCached(cacheKey, items);
+      return items;
+    })
+    .finally(() => {
+      if (INFLIGHT_CACHE.get(cacheKey) === job) INFLIGHT_CACHE.delete(cacheKey);
+    });
+  INFLIGHT_CACHE.set(cacheKey, job);
+  return job;
 }
 
 async function timedFetch(
@@ -144,6 +150,75 @@ async function timedFetch(
     clearTimeout(timer);
     outerSignal?.removeEventListener("abort", onAbort);
   }
+}
+
+async function fetchTmdbMetaOnPhone(
+  tmdbId: number | null | undefined,
+  type: TmdbMediaType,
+  signal?: AbortSignal,
+): Promise<{ titles: string[]; englishTitle: string; year: number | null } | null> {
+  const id = Number(tmdbId || 0);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const key = `${type}:${id}`;
+  const hit = TMDB_META_CACHE.get(key);
+  if (hit && Date.now() - hit.ts < 30 * 60_000) return hit;
+
+  try {
+    const endpoint = type === "tv" ? "tv" : "movie";
+    const res = await timedFetch(
+      `https://api.themoviedb.org/3/${endpoint}/${id}?api_key=${TMDB_READ_KEY}&language=en-US`,
+      { method: "GET", headers: { Accept: "application/json" } },
+      4500,
+      signal,
+    );
+    if (!res.ok) return null;
+    const d = await res.json();
+    const en = String(d?.title || d?.name || "").trim();
+    const orig = String(d?.original_title || d?.original_name || "").trim();
+    const dateStr = String(d?.release_date || d?.first_air_date || "");
+    const year = /^\d{4}/.test(dateStr) ? parseInt(dateStr.slice(0, 4), 10) : null;
+    const titles: string[] = [];
+    for (const t of [en, orig]) {
+      if (t && !titles.some((x) => titleKey(x) === titleKey(t))) titles.push(t);
+    }
+    const entry = { ts: Date.now(), titles, englishTitle: en || orig, year };
+    TMDB_META_CACHE.set(key, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveTitlesAndYear(
+  params: PhoneDirectParams,
+): Promise<{ titles: string[]; englishTitle: string; year: number | null }> {
+  const raw = [params.titleEn, params.title, params.titleAr];
+  const titles: string[] = [];
+  const seen = new Set<string>();
+  const add = (val: string | null | undefined) => {
+    const v = String(val || "").trim();
+    const k = titleKey(v);
+    if (v && k && !seen.has(k)) {
+      seen.add(k);
+      titles.push(v);
+    }
+  };
+  for (const item of raw) add(item);
+
+  let englishTitle = titles.find((t) => /[A-Za-z]/.test(t)) || "";
+  let year = params.year ? parseInt(String(params.year), 10) || null : null;
+
+  // If English title or year is missing and we have a real TMDB ID, resolve directly from TMDB
+  if ((!englishTitle || !year) && params.tmdbId && Number(params.tmdbId) > 0) {
+    const tmdb = await fetchTmdbMetaOnPhone(params.tmdbId, params.type, params.signal);
+    if (tmdb) {
+      if (tmdb.englishTitle && !englishTitle) englishTitle = tmdb.englishTitle;
+      for (const t of tmdb.titles) add(t);
+      if (tmdb.year && !year) year = tmdb.year;
+    }
+  }
+
+  return { titles, englishTitle, year };
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -174,7 +249,7 @@ async function akwamGetHtml(
           },
           redirect: "follow",
         },
-        6000,
+        8000,
         signal,
       );
       const body = await res.text();
@@ -194,152 +269,141 @@ async function akwamGetHtml(
 }
 
 export async function resolveAkwamOnPhone(params: PhoneDirectParams): Promise<FilmServerLink[]> {
-  const titles = buildSearchTitles(params);
+  if (params.signal?.aborted) return [];
+  const { titles, englishTitle, year: targetYear } = await resolveTitlesAndYear(params);
   if (titles.length === 0 || params.signal?.aborted) return [];
 
   const season = Math.max(1, Number(params.season || 1));
   const episode = Math.max(1, Number(params.episode || 1));
-  const cacheKey = `akwam:${params.type}:${params.tmdbId || titleKey(titles[0])}:s${season}:e${episode}`;
-  if (!params.forceRefresh) {
-    const cached = getCached(cacheKey);
-    if (cached) return cached;
-  }
+  const idPart = params.tmdbId && Number(params.tmdbId) > 0 ? String(params.tmdbId) : titleKey(englishTitle || titles[0]);
+  const cacheKey = `akwam:${params.type}:${idPart}:s${season}:e${episode}`;
 
-  const isMovie = params.type === "movie";
-  const wantType = isMovie ? "movie" : "series";
-  const targetYear = params.year ? parseInt(String(params.year), 10) || null : null;
+  return dedupeProviderRun(cacheKey, params.forceRefresh, async () => {
+    const isMovie = params.type === "movie";
+    const wantType = isMovie ? "movie" : "series";
+    const searchQueries = expandSearchQueries(englishTitle ? [englishTitle, ...titles] : titles);
 
-  try {
-    const pool = new Map<string, { title: string; path: string; type: "movie" | "series" }>();
-    let ranked: Array<{ title: string; path: string; type: "movie" | "series"; score: number }> = [];
+    try {
+      const pool = new Map<string, { title: string; path: string; type: "movie" | "series" }>();
+      let ranked: Array<{ title: string; path: string; type: "movie" | "series"; score: number }> = [];
 
-    for (const q of titles.slice(0, 3)) {
-      if (params.signal?.aborted) return [];
-      const res = await akwamGetHtml(`/search?q=${encodeURIComponent(q)}`, null, params.signal);
-      if (!res) continue;
-      for (const card of parseAkwamCards(res.body)) {
-        if (card.type === wantType && !pool.has(pathKey(card.path))) {
-          pool.set(pathKey(card.path), card);
-        }
-      }
-      ranked = Array.from(pool.values())
-        .map((c) => ({ ...c, score: scoreTitleMatch(c.title, titles) }))
-        .filter((c) => c.score >= 55)
-        .sort((a, b) => b.score - a.score);
-      if (ranked.length > 0 && ranked[0].score === 100) break;
-    }
-
-    if (!ranked.length) return [];
-
-    const loadPage = async (path: string, referer: string | null) => {
-      const r = await akwamGetHtml(path, referer, params.signal);
-      if (!r) return null;
-      return { path, url: r.url, root: parseHtml(r.body) };
-    };
-
-    const resolveWatchPage = async (page: { path: string; url: string; root: any }): Promise<FilmServerLink[]> => {
-      const watchPaths = extractAkwamWatchPaths(page.root).slice(0, 3);
-      if (!watchPaths.length) return [];
-      const htmlResults = await Promise.all(
-        watchPaths.map((wp) => akwamGetHtml(wp, page.url, params.signal).catch(() => null)),
-      );
-      const combined: Array<{ url: string; quality: string; qn: number }> = [];
-      for (let i = 0; i < htmlResults.length; i++) {
-        const hr = htmlResults[i];
-        if (!hr) continue;
-        // Akwam video CDNs (*.downet.net / *.dl365s.com) have expired TLS certs, so http:// is required
-        combined.push(...extractAkwamVideoSources(hr.body, hr.url, true));
-      }
-      const seenBucket = new Set<string>();
-      const out: FilmServerLink[] = [];
-      const referer = encodeNonAsciiUrl(page.url);
-      for (const item of combined.sort((a, b) => b.qn - a.qn)) {
-        if (seenBucket.has(item.quality)) continue;
-        seenBucket.add(item.quality);
-        const tier = qualityToTier(item.quality);
-        const isHls = item.url.toLowerCase().includes(".m3u8");
-        out.push({
-          id: `akwam-${cacheKey}-${item.quality}`,
-          name: "السيرفر AK",
-          label: "السيرفر AK",
-          url: item.url,
-          directUrl: item.url,
-          site: "akwam",
-          quality: `${item.quality} ${tier}`,
-          qualityTier: tier,
-          tier: item.quality,
-          kind: isHls ? "hls" : "direct",
-          type: isHls ? "hls" : "direct",
-          isEmbed: false,
-          isArabic: true,
-          hardsubbed: true,
-          clientSideOnly: true,
-          headers: {
-            "User-Agent": DESKTOP_UA,
-            Referer: referer,
-          },
-          note: "مباشر من الهاتف • مترجم عربي",
-        });
-      }
-      return out;
-    };
-
-    let result: FilmServerLink[] = [];
-
-    if (isMovie) {
-      for (const cand of ranked.slice(0, 3)) {
-        if (params.signal?.aborted) break;
-        const page = await loadPage(cand.path, null);
-        if (!page) continue;
-        const py = parseAkwamPageYear(page.root);
-        if (py && targetYear && Math.abs(py - targetYear) > (cand.score === 100 ? 2 : 1)) {
-          continue;
-        }
-        const links = await resolveWatchPage(page);
-        if (links.length > 0) {
-          result = links;
-          break;
-        }
-      }
-    } else {
-      for (const cand of ranked.slice(0, 3)) {
-        if (params.signal?.aborted) break;
-        const anchor = await loadPage(cand.path, null);
-        if (!anchor) continue;
-        const seasons = collectAkwamSeasons(anchor.root, anchor.path);
-        const options = matchAkwamSeasons(seasons, season);
-        let pickedPage = anchor;
-        let eps = parseAkwamEpisodes(anchor.root);
-
-        if (options.length > 0) {
-          for (const opt of options.slice(0, 2)) {
-            const p = pathKey(opt.path) === pathKey(anchor.path) ? anchor : await loadPage(opt.path, anchor.url);
-            if (!p) continue;
-            const pEps = parseAkwamEpisodes(p.root);
-            if (pEps.length > 0) {
-              pickedPage = p;
-              eps = pEps;
-              break;
-            }
+      for (const q of searchQueries.slice(0, 4)) {
+        if (params.signal?.aborted) return [];
+        const res = await akwamGetHtml(`/search?q=${encodeURIComponent(q)}`, null, params.signal);
+        if (!res) continue;
+        for (const card of parseAkwamCards(res.body)) {
+          if (card.type === wantType && !pool.has(pathKey(card.path))) {
+            pool.set(pathKey(card.path), card);
           }
         }
-        const ep = pickAkwamEpisode(eps, episode, 0);
-        if (!ep) continue;
-        const epPage = await loadPage(ep.path, pickedPage.url);
-        if (!epPage) continue;
-        const links = await resolveWatchPage(epPage);
-        if (links.length > 0) {
-          result = links;
-          break;
+        ranked = Array.from(pool.values())
+          .map((c) => ({ ...c, score: scoreTitleMatch(c.title, titles) }))
+          .filter((c) => c.score >= 55)
+          .sort((a, b) => b.score - a.score);
+        if (ranked.length > 0 && ranked[0].score === 100) break;
+      }
+
+      if (!ranked.length) return [];
+
+      const loadPage = async (path: string, referer: string | null) => {
+        const r = await akwamGetHtml(path, referer, params.signal);
+        if (!r) return null;
+        return { path, url: r.url, root: parseHtml(r.body) };
+      };
+
+      const resolveWatchPage = async (page: { path: string; url: string; root: any }): Promise<FilmServerLink[]> => {
+        const watchPaths = extractAkwamWatchPaths(page.root).slice(0, 3);
+        if (!watchPaths.length) return [];
+        const htmlResults = await Promise.all(
+          watchPaths.map((wp) => akwamGetHtml(wp, page.url, params.signal).catch(() => null)),
+        );
+        const combined: Array<{ url: string; quality: string; qn: number }> = [];
+        for (const hr of htmlResults) {
+          if (!hr) continue;
+          // Akwam video CDNs (*.downet.net / *.dl365s.com) have expired TLS certs, so http:// is required
+          combined.push(...extractAkwamVideoSources(hr.body, hr.url, true));
+        }
+        const seenBucket = new Set<string>();
+        const out: FilmServerLink[] = [];
+        const referer = encodeNonAsciiUrl(page.url);
+        for (const item of combined.sort((a, b) => b.qn - a.qn)) {
+          if (seenBucket.has(item.quality)) continue;
+          seenBucket.add(item.quality);
+          const tier = qualityToTier(item.quality);
+          const isHls = item.url.toLowerCase().includes(".m3u8");
+          out.push({
+            id: `akwam-${cacheKey}-${item.quality}`,
+            name: "السيرفر AK",
+            label: "السيرفر AK",
+            url: item.url,
+            directUrl: item.url,
+            site: "akwam",
+            quality: `${item.quality} ${tier}`,
+            qualityTier: tier,
+            tier: item.quality,
+            kind: isHls ? "hls" : "direct",
+            type: isHls ? "hls" : "direct",
+            isEmbed: false,
+            isArabic: true,
+            hardsubbed: true,
+            clientSideOnly: true,
+            headers: {
+              "User-Agent": DESKTOP_UA,
+              Referer: referer,
+            },
+            note: "مباشر من الهاتف • مترجم عربي",
+          });
+        }
+        return out;
+      };
+
+      if (isMovie) {
+        for (const cand of ranked.slice(0, 3)) {
+          if (params.signal?.aborted) break;
+          const page = await loadPage(cand.path, null);
+          if (!page) continue;
+          const py = parseAkwamPageYear(page.root);
+          if (py && targetYear && Math.abs(py - targetYear) > (cand.score === 100 ? 2 : 1)) {
+            continue;
+          }
+          const links = await resolveWatchPage(page);
+          if (links.length > 0) return links;
+        }
+      } else {
+        for (const cand of ranked.slice(0, 3)) {
+          if (params.signal?.aborted) break;
+          const anchor = await loadPage(cand.path, null);
+          if (!anchor) continue;
+          const seasons = collectAkwamSeasons(anchor.root, anchor.path);
+          const options = matchAkwamSeasons(seasons, season);
+          let pickedPage = anchor;
+          let eps = parseAkwamEpisodes(anchor.root);
+
+          if (options.length > 0) {
+            for (const opt of options.slice(0, 2)) {
+              const p = pathKey(opt.path) === pathKey(anchor.path) ? anchor : await loadPage(opt.path, anchor.url);
+              if (!p) continue;
+              const pEps = parseAkwamEpisodes(p.root);
+              if (pEps.length > 0) {
+                pickedPage = p;
+                eps = pEps;
+                break;
+              }
+            }
+          }
+          const ep = pickAkwamEpisode(eps, episode, 0);
+          if (!ep) continue;
+          const epPage = await loadPage(ep.path, pickedPage.url);
+          if (!epPage) continue;
+          const links = await resolveWatchPage(epPage);
+          if (links.length > 0) return links;
         }
       }
+      return [];
+    } catch {
+      return [];
     }
-
-    if (result.length > 0) setCached(cacheKey, result);
-    return result;
-  } catch {
-    return [];
-  }
+  });
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -363,7 +427,7 @@ async function aflaamFetchHtml(
         },
         redirect: "follow",
       },
-      6500,
+      8000,
       signal,
     );
     if (!res.ok) return null;
@@ -375,103 +439,104 @@ async function aflaamFetchHtml(
 }
 
 export async function resolveAflaamOnPhone(params: PhoneDirectParams): Promise<FilmServerLink[]> {
-  const titles = buildSearchTitles(params);
+  if (params.signal?.aborted) return [];
+  const { titles, englishTitle } = await resolveTitlesAndYear(params);
   if (titles.length === 0 || params.signal?.aborted) return [];
 
   const season = Math.max(1, Number(params.season || 1));
   const episode = Math.max(1, Number(params.episode || 1));
-  const cacheKey = `aflaam:${params.type}:${params.tmdbId || titleKey(titles[0])}:s${season}:e${episode}`;
-  if (!params.forceRefresh) {
-    const cached = getCached(cacheKey);
-    if (cached) return cached;
-  }
+  const idPart = params.tmdbId && Number(params.tmdbId) > 0 ? String(params.tmdbId) : titleKey(englishTitle || titles[0]);
+  const cacheKey = `aflaam:${params.type}:${idPart}:s${season}:e${episode}`;
 
-  try {
-    const searchHits = await Promise.all(
-      titles.slice(0, 2).map(async (q) => {
+  return dedupeProviderRun(cacheKey, params.forceRefresh, async () => {
+    try {
+      const searchQueries = expandSearchQueries(englishTitle ? [englishTitle, ...titles] : titles);
+      let targetUrl: string | null = null;
+      for (const q of searchQueries.slice(0, 3)) {
+        if (params.signal?.aborted) return [];
         const sUrl = `${AFLAAM_BASE}/search?q=${encodeURIComponent(q)}`;
         const res = await aflaamFetchHtml(sUrl, `${AFLAAM_BASE}/`, params.signal);
-        if (!res) return null;
-        return pickAflaamSearchResult(res.text, res.url, titles, params.type);
-      }),
-    );
-    const targetUrl = searchHits.find(Boolean) || null;
-    if (!targetUrl || params.signal?.aborted) return [];
-
-    const pageRes = await aflaamFetchHtml(targetUrl, `${AFLAAM_BASE}/`, params.signal);
-    if (!pageRes) return [];
-
-    let html = pageRes.text;
-    let finalUrl = pageRes.url;
-
-    if (params.type === "tv") {
-      const epUrl = findAflaamEpisodeUrl(html, finalUrl, season, episode);
-      if (!epUrl) return [];
-      const epRes = await aflaamFetchHtml(epUrl, finalUrl, params.signal);
-      if (!epRes) return [];
-      html = epRes.text;
-      finalUrl = epRes.url;
-    }
-
-    const watchUrls: string[] = [];
-    const watchRe =
-      /<a[^>]*href=["']([^"']+)["'][^>]*class=["'][^"']*(?:watch_player|xtgo|link-show)[^"']*["']|<a[^>]*class=["'][^"']*(?:watch_player|xtgo|link-show)[^"']*["'][^>]*href=["']([^"']+)["']/gi;
-    let wm: RegExpExecArray | null;
-    while ((wm = watchRe.exec(html)) !== null && watchUrls.length < 2) {
-      const href = wm[1] || wm[2];
-      if (!href) continue;
-      const abs = absUrl(href, AFLAAM_BASE);
-      if (abs && !watchUrls.includes(abs)) watchUrls.push(abs);
-    }
-    const watchPathRe = /href=["']([^"']*\/watch\/\d+\/[^"']+)["']/gi;
-    while ((wm = watchPathRe.exec(html)) !== null && watchUrls.length < 3) {
-      const abs = absUrl(wm[1], AFLAAM_BASE);
-      if (abs && !watchUrls.includes(abs)) watchUrls.push(abs);
-    }
-    if (watchUrls.length > 0) {
-      const watchPages = await Promise.all(
-        watchUrls.map((wUrl) => aflaamFetchHtml(wUrl, finalUrl, params.signal).catch(() => null)),
-      );
-      for (const wRes of watchPages) {
-        if (wRes) {
-          html = `${wRes.text}\n${html}`;
-          finalUrl = wRes.url;
+        if (!res) continue;
+        const hit = pickAflaamSearchResult(res.text, res.url, titles, params.type);
+        if (hit) {
+          targetUrl = hit;
+          break;
         }
       }
+      if (!targetUrl || params.signal?.aborted) return [];
+
+      const pageRes = await aflaamFetchHtml(targetUrl, `${AFLAAM_BASE}/`, params.signal);
+      if (!pageRes) return [];
+
+      let html = pageRes.text;
+      let finalUrl = pageRes.url;
+
+      if (params.type === "tv") {
+        const epUrl = findAflaamEpisodeUrl(html, finalUrl, season, episode);
+        if (!epUrl) return [];
+        const epRes = await aflaamFetchHtml(epUrl, finalUrl, params.signal);
+        if (!epRes) return [];
+        html = epRes.text;
+        finalUrl = epRes.url;
+      }
+
+      const watchUrls: string[] = [];
+      const watchRe =
+        /<a[^>]*href=["']([^"']+)["'][^>]*class=["'][^"']*(?:watch_player|xtgo|link-show)[^"']*["']|<a[^>]*class=["'][^"']*(?:watch_player|xtgo|link-show)[^"']*["'][^>]*href=["']([^"']+)["']/gi;
+      let wm: RegExpExecArray | null;
+      while ((wm = watchRe.exec(html)) !== null && watchUrls.length < 2) {
+        const href = wm[1] || wm[2];
+        if (!href) continue;
+        const abs = absUrl(href, AFLAAM_BASE);
+        if (abs && !watchUrls.includes(abs)) watchUrls.push(abs);
+      }
+      const watchPathRe = /href=["']([^"']*\/watch\/\d+\/[^"']+)["']/gi;
+      while ((wm = watchPathRe.exec(html)) !== null && watchUrls.length < 3) {
+        const abs = absUrl(wm[1], AFLAAM_BASE);
+        if (abs && !watchUrls.includes(abs)) watchUrls.push(abs);
+      }
+      if (watchUrls.length > 0) {
+        const watchPages = await Promise.all(
+          watchUrls.map((wUrl) => aflaamFetchHtml(wUrl, finalUrl, params.signal).catch(() => null)),
+        );
+        for (const wRes of watchPages) {
+          if (wRes) {
+            html = `${wRes.text}\n${html}`;
+            finalUrl = wRes.url;
+          }
+        }
+      }
+
+      const media = extractAflaamMediaFromHtml(html, finalUrl, AFLAAM_BASE);
+      return media.map((m) => {
+        const tier = qualityToTier(m.quality);
+        return {
+          id: `aflaam-${cacheKey}-${m.quality}`,
+          name: "السيرفر AF",
+          label: "السيرفر AF",
+          url: m.url,
+          directUrl: m.url,
+          site: "aflaam",
+          quality: `${m.quality} ${tier}`,
+          qualityTier: tier,
+          tier: m.quality,
+          kind: m.isHls ? "hls" : "direct",
+          type: m.isHls ? "hls" : "direct",
+          isEmbed: false,
+          isArabic: true,
+          hardsubbed: true,
+          clientSideOnly: true,
+          headers: {
+            "User-Agent": DESKTOP_UA,
+            Referer: m.referer || finalUrl,
+          },
+          note: "مباشر من الهاتف • مترجم عربي",
+        };
+      });
+    } catch {
+      return [];
     }
-
-    const media = extractAflaamMediaFromHtml(html, finalUrl, AFLAAM_BASE);
-    const out: FilmServerLink[] = media.map((m) => {
-      const tier = qualityToTier(m.quality);
-      return {
-        id: `aflaam-${cacheKey}-${m.quality}`,
-        name: "السيرفر AF",
-        label: "السيرفر AF",
-        url: m.url,
-        directUrl: m.url,
-        site: "aflaam",
-        quality: `${m.quality} ${tier}`,
-        qualityTier: tier,
-        tier: m.quality,
-        kind: m.isHls ? "hls" : "direct",
-        type: m.isHls ? "hls" : "direct",
-        isEmbed: false,
-        isArabic: true,
-        hardsubbed: true,
-        clientSideOnly: true,
-        headers: {
-          "User-Agent": DESKTOP_UA,
-          Referer: m.referer || finalUrl,
-        },
-        note: "مباشر من الهاتف • مترجم عربي",
-      };
-    });
-
-    if (out.length > 0) setCached(cacheKey, out);
-    return out;
-  } catch {
-    return [];
-  }
+  });
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -482,7 +547,7 @@ async function getCastleSecurityKey(signal?: AbortSignal): Promise<string> {
     return castleSecKeyCache.key;
   }
   const url = `${CASTLE_BASE}/v0.1/system/getSecurityKey/1?channel=${CASTLE_CHANNEL}&clientType=${CASTLE_CLIENT}&lang=${CASTLE_LANG}`;
-  const res = await timedFetch(url, { method: "GET", headers: CASTLE_API_HEADERS }, 5500, signal);
+  const res = await timedFetch(url, { method: "GET", headers: CASTLE_API_HEADERS }, 6500, signal);
   if (!res.ok) throw new Error(`Castle key HTTP ${res.status}`);
   const json = await res.json();
   if (json?.code !== 200 || typeof json?.data !== "string" || !json.data) {
@@ -504,7 +569,7 @@ async function castleEncryptedRequest(
       ...init,
       headers: { ...CASTLE_API_HEADERS, ...(init.headers as Record<string, string> | undefined) },
     },
-    6500,
+    7500,
     signal,
   );
   if (!res.ok) throw new Error(`Castle HTTP ${res.status}`);
@@ -515,131 +580,151 @@ async function castleEncryptedRequest(
 
 export async function resolveCastleOnPhone(params: PhoneDirectParams): Promise<FilmServerLink[]> {
   if (params.isRegionalSkip || params.signal?.aborted) return [];
-  const searchTitle = String(params.titleEn || params.title || "").trim();
-  if (!searchTitle || !/[A-Za-z]/.test(searchTitle)) return [];
+  const { englishTitle, year } = await resolveTitlesAndYear(params);
+  if (!englishTitle || params.signal?.aborted) return [];
 
   const season = Math.max(1, Number(params.season || 1));
   const episode = Math.max(1, Number(params.episode || 1));
-  const cacheKey = `castle:${params.type}:${params.tmdbId || titleKey(searchTitle)}:s${season}:e${episode}`;
-  if (!params.forceRefresh) {
-    const cached = getCached(cacheKey);
-    if (cached) return cached;
-  }
+  const idPart = params.tmdbId && Number(params.tmdbId) > 0 ? String(params.tmdbId) : titleKey(englishTitle);
+  const cacheKey = `castle:${params.type}:${idPart}:s${season}:e${episode}`;
 
-  try {
-    const secKey = await getCastleSecurityKey(params.signal);
-    const keyword = params.year ? `${searchTitle} ${params.year}` : searchTitle;
-    const qs = new URLSearchParams({
-      channel: CASTLE_CHANNEL,
-      clientType: CASTLE_CLIENT,
-      keyword,
-      lang: CASTLE_LANG,
-      mode: "1",
-      packageName: CASTLE_PKG,
-      page: "1",
-      size: "20",
-    });
-    const searchJson = await castleEncryptedRequest(
-      `${CASTLE_BASE}/film-api/v1.1.0/movie/searchByKeyword?${qs.toString()}`,
-      secKey,
-      { method: "GET" },
-      params.signal,
-    );
+  return dedupeProviderRun(cacheKey, params.forceRefresh, async () => {
+    try {
+      const secKey = await getCastleSecurityKey(params.signal);
+      const searchUrl = (kw: string) =>
+        `${CASTLE_BASE}/film-api/v1.1.0/movie/searchByKeyword?channel=${CASTLE_CHANNEL}&clientType=${CASTLE_CLIENT}&keyword=${encodeURIComponent(kw)}&lang=${CASTLE_LANG}&mode=1&packageName=${CASTLE_PKG}&page=1&size=20`;
 
-    const movieId = pickCastleMovieId(searchJson, searchTitle, params.year);
-    if (!movieId || params.signal?.aborted) return [];
-
-    let currentMovieId = movieId;
-    let details = await castleEncryptedRequest(
-      `${CASTLE_BASE}/film-api/v1.9.9/movie?channel=${CASTLE_CHANNEL}&clientType=${CASTLE_CLIENT}&lang=${CASTLE_LANG}&movieId=${movieId}&packageName=${CASTLE_PKG}`,
-      secKey,
-      { method: "GET" },
-      params.signal,
-    );
-
-    if (params.type === "tv") {
-      const data = extractCastleDataBlock(details);
-      const seasons = Array.isArray(data.seasons) ? data.seasons : [];
-      const matchedSeason = seasons.find((s: any) => Number(s?.number) === season);
-      if (matchedSeason?.movieId && String(matchedSeason.movieId) !== currentMovieId) {
-        currentMovieId = String(matchedSeason.movieId);
-        details = await castleEncryptedRequest(
-          `${CASTLE_BASE}/film-api/v1.9.9/movie?channel=${CASTLE_CHANNEL}&clientType=${CASTLE_CLIENT}&lang=${CASTLE_LANG}&movieId=${currentMovieId}&packageName=${CASTLE_PKG}`,
+      // Search clean title first (avoids year mismatch), fallback to title + year
+      let searchJson = await castleEncryptedRequest(searchUrl(englishTitle), secKey, { method: "GET" }, params.signal);
+      let movieId = pickCastleMovieId(searchJson, englishTitle, year);
+      if (!movieId && year) {
+        searchJson = await castleEncryptedRequest(
+          searchUrl(`${englishTitle} ${year}`),
           secKey,
           { method: "GET" },
           params.signal,
         );
+        movieId = pickCastleMovieId(searchJson, englishTitle, year);
       }
-    }
+      if (!movieId || params.signal?.aborted) return [];
 
-    const detailsData = extractCastleDataBlock(details);
-    const episodes = Array.isArray(detailsData.episodes) ? detailsData.episodes : [];
-    const matchedEp =
-      params.type === "tv"
-        ? episodes.find((e: any) => Number(e?.number) === episode)
-        : episodes[0];
-    const episodeId = matchedEp?.id != null ? String(matchedEp.id) : null;
-    if (!episodeId || params.signal?.aborted) return [];
+      let currentMovieId = movieId;
+      let details = await castleEncryptedRequest(
+        `${CASTLE_BASE}/film-api/v1.9.9/movie?channel=${CASTLE_CHANNEL}&clientType=${CASTLE_CLIENT}&lang=${CASTLE_LANG}&movieId=${movieId}&packageName=${CASTLE_PKG}`,
+        secKey,
+        { method: "GET" },
+        params.signal,
+      );
 
-    const videoUrlEndpoint = `${CASTLE_BASE}/film-api/v2.0.1/movie/getVideo2?clientType=${CASTLE_CLIENT}&packageName=${CASTLE_PKG}&channel=${CASTLE_CHANNEL}&lang=${CASTLE_LANG}`;
-    const body = {
-      mode: "1",
-      appMarket: "GuanWang",
-      clientType: CASTLE_CLIENT,
-      woolUser: "false",
-      apkSignKey: "ED0955EB04E67A1D9F3305B95454FED485261475",
-      androidVersion: "13",
-      movieId: currentMovieId,
-      episodeId,
-      isNewUser: "true",
-      resolution: "2",
-      packageName: CASTLE_PKG,
-    };
+      if (params.type === "tv") {
+        const data = extractCastleDataBlock(details);
+        const seasons = Array.isArray(data.seasons) ? data.seasons : [];
+        const matchedSeason = seasons.find((s: any) => Number(s?.number) === season);
+        if (matchedSeason?.movieId && String(matchedSeason.movieId) !== currentMovieId) {
+          currentMovieId = String(matchedSeason.movieId);
+          details = await castleEncryptedRequest(
+            `${CASTLE_BASE}/film-api/v1.9.9/movie?channel=${CASTLE_CHANNEL}&clientType=${CASTLE_CLIENT}&lang=${CASTLE_LANG}&movieId=${currentMovieId}&packageName=${CASTLE_PKG}`,
+            secKey,
+            { method: "GET" },
+            params.signal,
+          );
+        }
+      }
 
-    const videoJson = await castleEncryptedRequest(
-      videoUrlEndpoint,
-      secKey,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      },
-      params.signal,
-    );
+      const detailsData = extractCastleDataBlock(details);
+      const episodes = Array.isArray(detailsData.episodes) ? detailsData.episodes : [];
+      const matchedEp =
+        params.type === "tv"
+          ? episodes.find((e: any) => Number(e?.number) === episode)
+          : episodes[0];
+      const episodeId = matchedEp?.id != null ? String(matchedEp.id) : null;
+      if (!episodeId || params.signal?.aborted) return [];
 
-    const parsed = parseCastleVideoStreams(videoJson);
-    const out: FilmServerLink[] = parsed.map((item) => {
-      const tier = qualityToTier(item.quality);
-      return {
-        id: `castle-${cacheKey}-${item.quality}`,
-        name: "السيرفر CS",
-        label: "السيرفر CS",
-        url: item.url,
-        directUrl: item.url,
-        site: "castle",
-        quality: `${item.quality} ${tier}`,
-        qualityTier: tier,
-        tier: item.quality,
-        kind: item.isHls ? "hls" : "direct",
-        type: item.isHls ? "hls" : "direct",
-        isEmbed: false,
-        hardsubbed: false,
-        clientSideOnly: true,
-        subtitleUrl: item.arSubtitleUrl,
-        headers: CASTLE_PLAYBACK_HEADERS,
-        note: "بث مباشر HLS من الهاتف",
+      const videoEndpoint = `${CASTLE_BASE}/film-api/v2.0.1/movie/getVideo2?clientType=${CASTLE_CLIENT}&packageName=${CASTLE_PKG}&channel=${CASTLE_CHANNEL}&lang=${CASTLE_LANG}`;
+      const baseBody: Record<string, string> = {
+        mode: "1",
+        appMarket: "GuanWang",
+        clientType: CASTLE_CLIENT,
+        woolUser: "false",
+        apkSignKey: "ED0955EB04E67A1D9F3305B95454FED485261475",
+        androidVersion: "13",
+        movieId: currentMovieId,
+        episodeId,
+        isNewUser: "true",
+        resolution: "2",
+        packageName: CASTLE_PKG,
       };
-    });
 
-    if (out.length > 0) setCached(cacheKey, out);
-    return out;
-  } catch {
-    return [];
-  }
+      let parsed: ReturnType<typeof parseCastleVideoStreams> = [];
+      const tracks = Array.isArray(matchedEp?.tracks) ? matchedEp.tracks : [];
+      const preferredTrack =
+        tracks.find(
+          (t: any) =>
+            t?.existIndividualVideo &&
+            t?.languageId &&
+            /en|english|orig/i.test(`${t.languageName || ""} ${t.abbreviate || ""}`),
+        ) || tracks.find((t: any) => t?.existIndividualVideo && t?.languageId);
+
+      if (preferredTrack?.languageId) {
+        try {
+          const v1Json = await castleEncryptedRequest(
+            videoEndpoint,
+            secKey,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ ...baseBody, languageId: String(preferredTrack.languageId) }),
+            },
+            params.signal,
+          );
+          parsed = parseCastleVideoStreams(v1Json);
+        } catch {}
+      }
+
+      if (parsed.length === 0) {
+        const videoJson = await castleEncryptedRequest(
+          videoEndpoint,
+          secKey,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(baseBody),
+          },
+          params.signal,
+        );
+        parsed = parseCastleVideoStreams(videoJson);
+      }
+
+      return parsed.map((item) => {
+        const tier = qualityToTier(item.quality);
+        return {
+          id: `castle-${cacheKey}-${item.quality}`,
+          name: "السيرفر CS",
+          label: "السيرفر CS",
+          url: item.url,
+          directUrl: item.url,
+          site: "castle",
+          quality: `${item.quality} ${tier}`,
+          qualityTier: tier,
+          tier: item.quality,
+          kind: item.isHls ? "hls" : "direct",
+          type: item.isHls ? "hls" : "direct",
+          isEmbed: false,
+          hardsubbed: false,
+          clientSideOnly: true,
+          subtitleUrl: item.arSubtitleUrl,
+          headers: CASTLE_PLAYBACK_HEADERS,
+          note: "بث مباشر HLS من الهاتف",
+        };
+      });
+    } catch {
+      return [];
+    }
+  });
 }
 
 // ═══════════════════════════════════════════════════════════════
-// 4. VIDLINK — Direct Phone Fast 4K/1080p/480p + Arabic Subtitles
+// 4. VIDLINK — Direct Phone Fast 1080p/720p/480p + Arabic Subtitles
 // ═══════════════════════════════════════════════════════════════
 export async function resolveVidLinkOnPhone(params: PhoneDirectParams): Promise<FilmServerLink[]> {
   const tmdbId = Number(params.tmdbId || 0);
@@ -650,100 +735,95 @@ export async function resolveVidLinkOnPhone(params: PhoneDirectParams): Promise<
   const season = Math.max(1, Number(params.season || 1));
   const episode = Math.max(1, Number(params.episode || 1));
   const cacheKey = `vidlink:${params.type}:${tmdbId}:s${season}:e${episode}`;
-  if (!params.forceRefresh) {
-    const cached = getCached(cacheKey);
-    if (cached) return cached;
-  }
 
-  try {
-    const encRes = await timedFetch(
-      `${VIDLINK_ENC_API}?text=${encodeURIComponent(String(tmdbId))}`,
-      { method: "GET", headers: { "User-Agent": DESKTOP_UA, Accept: "application/json,*/*" } },
-      5000,
-      params.signal,
-    );
-    if (!encRes.ok) return [];
-    const encJson = await encRes.json();
-    const encryptedId = typeof encJson?.result === "string" ? encJson.result.trim() : "";
-    if (!encryptedId || params.signal?.aborted) return [];
+  return dedupeProviderRun(cacheKey, params.forceRefresh, async () => {
+    try {
+      const encRes = await timedFetch(
+        `${VIDLINK_ENC_API}?text=${encodeURIComponent(String(tmdbId))}`,
+        { method: "GET", headers: { "User-Agent": DESKTOP_UA, Accept: "application/json,*/*" } },
+        5500,
+        params.signal,
+      );
+      if (!encRes.ok) return [];
+      const encJson = await encRes.json();
+      const encryptedId = typeof encJson?.result === "string" ? encJson.result.trim() : "";
+      if (!encryptedId || params.signal?.aborted) return [];
 
-    const endpoint =
-      params.type === "tv"
-        ? `${VIDLINK_API}/tv/${encryptedId}/${season}/${episode}`
-        : `${VIDLINK_API}/movie/${encryptedId}`;
+      const endpoint =
+        params.type === "tv"
+          ? `${VIDLINK_API}/tv/${encryptedId}/${season}/${episode}`
+          : `${VIDLINK_API}/movie/${encryptedId}`;
 
-    const apiRes = await timedFetch(
-      endpoint,
-      { method: "GET", headers: { ...VIDLINK_HEADERS, Accept: "application/json,*/*" } },
-      6500,
-      params.signal,
-    );
-    if (!apiRes.ok) return [];
-    const data = await apiRes.json();
-    const processed = processVidlinkPayload(data);
+      const apiRes = await timedFetch(
+        endpoint,
+        { method: "GET", headers: { ...VIDLINK_API_HEADERS, Accept: "application/json,*/*" } },
+        7000,
+        params.signal,
+      );
+      if (!apiRes.ok) return [];
+      const data = await apiRes.json();
+      const processed = processVidlinkPayload(data);
 
-    let allItems = [...processed.streams];
-    if (allItems.length === 0 && processed.playlists.length > 0) {
-      const playlistUrl = processed.playlists[0];
-      try {
-        const m3uRes = await timedFetch(
-          playlistUrl,
-          { method: "GET", headers: VIDLINK_HEADERS },
-          5500,
-          params.signal,
-        );
-        if (m3uRes.ok) {
-          const text = await m3uRes.text();
-          const variants = parseVidlinkM3U8(text, playlistUrl, processed.arSubtitleUrl);
-          if (variants.length > 0) {
-            allItems = variants;
-          } else if (text.includes("#EXTM3U")) {
-            allItems = [
-              {
-                url: playlistUrl,
-                quality: "1080p",
-                qn: 1080,
-                isHls: true,
-                arSubtitleUrl: processed.arSubtitleUrl,
-              },
-            ];
+      let allItems = [...processed.streams];
+      if (allItems.length === 0 && processed.playlists.length > 0) {
+        const playlistUrl = processed.playlists[0];
+        try {
+          const m3uRes = await timedFetch(
+            playlistUrl,
+            { method: "GET", headers: VIDLINK_API_HEADERS },
+            6000,
+            params.signal,
+          );
+          if (m3uRes.ok) {
+            const text = await m3uRes.text();
+            const variants = parseVidlinkM3U8(text, playlistUrl, processed.arSubtitleUrl);
+            if (variants.length > 0) {
+              allItems = variants;
+            } else if (text.includes("#EXTM3U")) {
+              allItems = [
+                {
+                  url: playlistUrl,
+                  quality: "1080p",
+                  qn: 1080,
+                  isHls: true,
+                  arSubtitleUrl: processed.arSubtitleUrl,
+                },
+              ];
+            }
           }
-        }
-      } catch {}
+        } catch {}
+      }
+
+      return allItems.map((item) => {
+        const tier = qualityToTier(item.quality);
+        return {
+          id: `vidlink-${cacheKey}-${item.quality}`,
+          name: "السيرفر VL",
+          label: "السيرفر VL",
+          url: item.url,
+          directUrl: item.url,
+          site: "vidlink",
+          quality: `${item.quality} ${tier}`,
+          qualityTier: tier,
+          tier: item.quality,
+          kind: item.isHls ? "hls" : "direct",
+          type: item.isHls ? "hls" : "direct",
+          isEmbed: false,
+          hardsubbed: false,
+          clientSideOnly: true,
+          subtitleUrl: item.arSubtitleUrl,
+          headers: pickVidlinkPlaybackHeaders(item.url, item.isHls, VIDLINK_API_HEADERS),
+          note: "بث مباشر سريع من الهاتف",
+        };
+      });
+    } catch {
+      return [];
     }
-
-    const out: FilmServerLink[] = allItems.map((item) => {
-      const tier = qualityToTier(item.quality);
-      return {
-        id: `vidlink-${cacheKey}-${item.quality}`,
-        name: "السيرفر VL",
-        label: "السيرفر VL",
-        url: item.url,
-        directUrl: item.url,
-        site: "vidlink",
-        quality: `${item.quality} ${tier}`,
-        qualityTier: tier,
-        tier: item.quality,
-        kind: item.isHls ? "hls" : "direct",
-        type: item.isHls ? "hls" : "direct",
-        isEmbed: false,
-        hardsubbed: false,
-        clientSideOnly: true,
-        subtitleUrl: item.arSubtitleUrl,
-        headers: VIDLINK_HEADERS,
-        note: "بث مباشر سريع من الهاتف",
-      };
-    });
-
-    if (out.length > 0) setCached(cacheKey, out);
-    return out;
-  } catch {
-    return [];
-  }
+  });
 }
 
 // ═══════════════════════════════════════════════════════════════
-// Unified Parallel Phone-Direct Runner (0% VPS bandwidth)
+// Unified Parallel Phone-Direct Runners (0% VPS bandwidth)
 // ═══════════════════════════════════════════════════════════════
 export async function resolveArabicDirectProvidersOnPhone(
   params: PhoneDirectParams,

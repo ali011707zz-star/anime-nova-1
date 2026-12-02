@@ -71,3 +71,11 @@ export function parseVidlinkM3U8(
   baseUrl: string,
   arSubtitleUrl?: string,
 ): Array<{ url: string; quality: string; qn: number; isHls: boolean; arSubtitleUrl?: string }>;
+
+export function extractHostname(url: string): string;
+export function expandSearchQueries(titles: string[]): string[];
+export function pickVidlinkPlaybackHeaders(
+  url: string,
+  isHls: boolean,
+  apiHeaders?: Record<string, string>,
+): Record<string, string>;
