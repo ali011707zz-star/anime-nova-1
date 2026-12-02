@@ -9,6 +9,7 @@ export default function DubbedLayout() {
       animationDuration: 140,
     }}>
       <Stack.Screen name="[id]" />
+      <Stack.Screen name="episodes" />
       <Stack.Screen name="watch" />
     </Stack>
   );

@@ -22,6 +22,8 @@ import { catalogBadge } from "@/hooks/useDubbedCatalogFeed";
 import { getStardimaProgressKey } from "@/utils/stardimaProgress";
 import { getWatchContentId, useApp } from "@/context/AppContext";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
+import { DubbedRichDetailsView } from "@/components/DubbedRichDetailsView";
+import { setDubbedEpisodesSession, type UnifiedDubbedEpisode } from "@/utils/dubbedEpisodesStore";
 import { EpisodeAlertBell } from "@/components/EpisodeAlertBell";
 import { getWatchlistStatusMeta, WatchlistStatus } from "@/utils/watchlistStatus";
 
@@ -583,152 +585,127 @@ export default function StardimaTitleScreen() {
     }, status);
   }, [providerTitleId, numericFavId, title, episodes.length, setFavoriteStatus]);
 
+  const openStardimaEpisode = useCallback((item: CatalogEpisode) => {
+    const episodeNumber = Number(item.episode_number) || 1;
+    const isMovieItem = title?.media_type === "movie";
+    const globalIndex = orderedEpisodes.findIndex((episode) => String(episode.id) === String(item.id));
+    const previous = globalIndex > 0 ? orderedEpisodes[globalIndex - 1] : undefined;
+    const next = globalIndex >= 0 ? orderedEpisodes[globalIndex + 1] : undefined;
+    const epKey = String(item.id || episodeNumber);
+    markWatchedEpisode(epKey);
+    router.push({
+      pathname: "/stardima-servers" as any,
+      params: {
+        providerTitleId,
+        episodeId: String(item.id || ""),
+        episodeNumber: String(episodeNumber),
+        seasonNumber: String(Number(item.season_number) || 1),
+        episodeTitle: isMovieItem ? "الفيلم" : item.title || "",
+        title: titleText(title),
+        mediaType: isMovieItem ? "movie" : "series",
+        poster: title?.poster_url || "",
+        episodeIndex: String(Math.max(0, globalIndex)),
+        totalEpisodes: String(orderedEpisodes.length),
+        ...(previous ? {
+          prevEpisodeId: String(previous.id),
+          prevEpisodeNumber: String(Number(previous.episode_number) || 1),
+          prevSeasonNumber: String(Number(previous.season_number) || 1),
+          prevEpisodeTitle: previous.title || `الحلقة ${previous.episode_number}`,
+          prevEpisodeIndex: String(globalIndex - 1),
+        } : {}),
+        ...(next ? {
+          nextEpisodeId: String(next.id),
+          nextEpisodeNumber: String(Number(next.episode_number) || 1),
+          nextSeasonNumber: String(Number(next.season_number) || 1),
+          nextEpisodeTitle: next.title || `الحلقة ${next.episode_number}`,
+          nextEpisodeIndex: String(globalIndex + 1),
+        } : {}),
+      },
+    });
+  }, [title, orderedEpisodes, markWatchedEpisode, router, providerTitleId]);
+
+  const toStardimaUnifiedEps = useCallback((seasonNum: number): UnifiedDubbedEpisode[] => {
+    const filtered = orderedEpisodes.filter((ep) => (Number(ep.season_number) || 1) === seasonNum);
+    return filtered.map((ep) => {
+      const prog = episodeProgress[String(ep.id)];
+      const pct = prog?.duration ? Math.min(100, Math.max(0, (prog.position / prog.duration) * 100)) : 0;
+      return {
+        id: String(ep.id || ep.episode_number),
+        number: Number(ep.episode_number) || 1,
+        title: ep.title || `الحلقة ${ep.episode_number || 1}`,
+        thumbnail: (ep as any).thumbnail_url || title?.poster_url || null,
+        progressPercent: pct,
+        raw: ep,
+      };
+    });
+  }, [orderedEpisodes, episodeProgress, title?.poster_url]);
+
+  const isStardimaMovie = title?.media_type === "movie";
+  const stardimaSectionLabel = (title as any)?.category === "animation" || (title as any)?.section === "animation"
+    ? "أنيميشن مدبلج"
+    : isStardimaMovie
+      ? "فيلم مدبلج"
+      : "كرتون مدبلج";
+  const stardimaAccent = ((title as any)?.category === "animation" || (title as any)?.section === "animation") ? "#10B981" : "#7C3AED";
+
+  const handleOpenStardimaEpisodes = useCallback(() => {
+    const seasonList = seasons.length > 0 ? seasons : [1];
+    const initIdx = Math.max(0, seasonList.indexOf(selectedSeason || seasonList[0]));
+    const sid = setDubbedEpisodesSession({
+      id: `stardima:${providerTitleId}:${Date.now()}`,
+      title: titleText(title),
+      poster: title?.poster_url || null,
+      sectionBadge: stardimaSectionLabel,
+      accentColor: stardimaAccent,
+      isMovie: isStardimaMovie,
+      seasons: seasonList.map((sNum, idx) => ({ label: `الموسم ${sNum}`, index: idx })),
+      initialSeasonIndex: initIdx,
+      initialEpisodes: toStardimaUnifiedEps(seasonList[initIdx] || 1),
+      getWatchedStorageKey: (sIdx) => `watched-sd2:${providerTitleId}:s${seasonList[sIdx] || 1}`,
+      loadSeasonEpisodes: seasonList.length > 1
+        ? async (sIdx) => toStardimaUnifiedEps(seasonList[sIdx] || 1)
+        : undefined,
+      onOpenEpisode: (uEp) => {
+        if (uEp.raw) openStardimaEpisode(uEp.raw);
+      },
+    });
+    router.push({ pathname: "/dubbed/episodes", params: { sid } } as any);
+  }, [seasons, selectedSeason, providerTitleId, title, stardimaSectionLabel, stardimaAccent, isStardimaMovie, toStardimaUnifiedEps, openStardimaEpisode, router]);
+
+  const handleWatchNowStardima = useCallback(() => {
+    if (orderedEpisodes.length > 0) {
+      openStardimaEpisode(orderedEpisodes[0]);
+    } else {
+      handleOpenStardimaEpisodes();
+    }
+  }, [orderedEpisodes, openStardimaEpisode, handleOpenStardimaEpisodes]);
+
   return (
-    <View style={[styles.screen, { paddingTop: topPad }]}>
+    <View style={[styles.screen]}>
       <RewardedAdPrompt />
-      <View style={[styles.header, { minHeight: tvMode ? 68 : 54 }]}>
-        <View style={{ flexDirection: ROW_LTR, alignItems: "center", gap: 6 }}>
-          <Pressable
-            onPress={() => setShowWatchlist(true)}
-            focusable={tvMode}
-            accessibilityRole="button"
-            accessibilityLabel={watchStatusMeta ? watchStatusMeta.label : "إضافة إلى قائمتي"}
-            style={({ focused }) => [
-              styles.back,
-              watchStatusMeta && { backgroundColor: watchStatusMeta.bg, borderColor: watchStatusMeta.border },
-              tvMode && focused && tvFocusStyle(true),
-            ]}
-          >
-            <Ionicons name={(watchStatusMeta ? watchStatusMeta.activeIcon : "bookmark-outline") as any} size={18} color={watchStatusMeta ? watchStatusMeta.color : colors.textPrimary} />
-          </Pressable>
-          {!tvMode && providerTitleId ? (
-            <EpisodeAlertBell
-              contentKind="stardima"
-              contentKey={providerTitleId}
-              title={title?.title_en || title?.title || titleText(title)}
-              titleAr={title?.title_ar || titleText(title)}
-              posterUrl={title?.poster_url || null}
-            />
-          ) : null}
-        </View>
-        <Text numberOfLines={1} style={[styles.heading, tvMode && { fontSize: 22 }]}>
-          {titleText(title)}
-        </Text>
-        <Pressable
-          onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/browse" as any)}
-          focusable={tvMode}
-          accessibilityRole="button"
-          accessibilityLabel="رجوع"
-          style={({ focused }) => [styles.back, tvMode && focused && tvFocusStyle(true)]}
-        >
-          <Ionicons name="chevron-forward" size={20} color={colors.textPrimary} />
-        </Pressable>
-      </View>
-
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color="#10B981" />
-          <Text style={styles.stateText}>جارٍ تحميل العنوان والحلقات...</Text>
-        </View>
-      ) : error ? (
-        <View style={styles.center}>
-          <Ionicons name="cloud-offline-outline" size={32} color={colors.textMuted} />
-          <Text style={styles.stateText}>{error}</Text>
-          <Pressable onPress={() => void loadTitle()} accessibilityRole="button">
-            <Text style={styles.retry}>إعادة المحاولة</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <TvFocusGuideView autoFocus={tvMode} style={{ flex: 1 }}>
-          <FlatList
-            style={styles.list}
-            data={visibleEpisodes}
-            keyExtractor={(episode) => String(episode.id || episode.provider_episode_id)}
-            renderItem={renderEpisode}
-            contentContainerStyle={styles.listContent}
-            initialNumToRender={tvMode ? 12 : 8}
-            maxToRenderPerBatch={tvMode ? 10 : 6}
-            windowSize={tvMode ? 7 : 5}
-            removeClippedSubviews={false}
-            ListHeaderComponent={(
-              <View>
-                <View style={styles.hero}>
-                  {title?.poster_url ? (
-                    <Image source={{ uri: title.poster_url }} style={styles.poster} resizeMode="cover" />
-                  ) : (
-                    <View style={[styles.poster, { alignItems: "center", justifyContent: "center" }]}>
-                      <Ionicons name={title?.media_type === "movie" ? "film-outline" : "tv-outline"} size={34} color={colors.textMuted} />
-                    </View>
-                  )}
-                  <View style={styles.heroInfo}>
-                    <Text style={[styles.title, tvMode && { fontSize: 24, lineHeight: 34 }]}>
-                      {titleText(title)}
-                    </Text>
-                    <Text style={[styles.meta, tvMode && { fontSize: 15 }]}>
-                      {title?.media_type === "movie" ? "فيلم" : "مسلسل"}
-                      {title?.release_year ? ` · ${title.release_year}` : ""}
-                      {episodes.length ? ` · ${episodes.length} ${title?.media_type === "movie" ? "رابط محتوى" : "حلقة"}` : ""}
-                    </Text>
-                    <View style={styles.badgeRail}>
-                      {title && catalogBadge(title, "cartoon") ? (
-                        <View style={styles.badge}>
-                          <Text style={[styles.badgeText, tvMode && { fontSize: 13 }]}>
-                            {catalogBadge(title, "cartoon")}
-                          </Text>
-                        </View>
-                      ) : null}
-                      <View style={styles.badge}>
-                        <Text style={[styles.badgeText, tvMode && { fontSize: 13 }]}>
-                          {classificationText(title?.classification?.status)}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-                </View>
-                {seasons.length > 1 ? (
-                  <ScrollView focusable={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.seasonRail}>
-                    {seasons.map((season) => {
-                      const selected = season === selectedSeason;
-                      return (
-                        <Pressable
-                          key={season}
-                          onPress={() => setSelectedSeason(season)}
-                          focusable={tvMode}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected }}
-                          style={({ focused }) => [
-                            styles.seasonButton,
-                            selected && styles.seasonActive,
-                            tvMode && focused && tvFocusStyle(true),
-                          ]}
-                        >
-                          <Text style={[
-                            styles.seasonText,
-                            selected && styles.seasonTextActive,
-                            tvMode && { fontSize: 14 },
-                          ]}>
-                            الموسم {season}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-                ) : null}
-                <Text style={[styles.sectionTitle, tvMode && { fontSize: 16 }]}>
-                  {title?.media_type === "movie" ? "الفيلم" : `الحلقات (${visibleEpisodes.length})`}
-                </Text>
-              </View>
-            )}
-            ListEmptyComponent={(
-              <View style={styles.center}>
-                <Ionicons name="videocam-off-outline" size={28} color={colors.textMuted} />
-                <Text style={styles.stateText}>لا توجد حلقات أو روابط مفهرسة لهذا العنوان حاليًا.</Text>
-              </View>
-            )}
-          />
-        </TvFocusGuideView>
-      )}
-
+      <DubbedRichDetailsView
+        title={titleText(title)}
+        titleEn={title?.title_en || null}
+        poster={title?.poster_url || null}
+        backdrop={(title as any)?.backdrop_url || title?.poster_url || null}
+        sectionLabel={stardimaSectionLabel}
+        accentColor={stardimaAccent}
+        mediaType={isStardimaMovie ? "movie" : "tv"}
+        localOverviewAr={(title as any)?.description || (title as any)?.synopsis || null}
+        localYear={title?.release_year || null}
+        localGenresAr={Array.isArray(title?.genres) ? title.genres : undefined}
+        seasonsCount={Math.max(1, seasons.length)}
+        episodesCount={orderedEpisodes.length || title?.episode_count || 0}
+        episodesLoading={loading}
+        episodesError={error}
+        isFavorite={isFav}
+        favoriteLabel={watchStatusMeta?.label}
+        onToggleFavorite={() => setShowWatchlist(true)}
+        onWatchNow={handleWatchNowStardima}
+        onOpenEpisodes={handleOpenStardimaEpisodes}
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)" as any))}
+        onRetryEpisodes={() => void loadTitle()}
+      />
       <WatchlistStatusModal
         visible={showWatchlist}
         title={titleText(title)}

@@ -22,6 +22,8 @@ import { useColors } from "@/hooks/useColors";
 import { EpisodeDivider } from "@/components/EpisodeDivider";
 import { getWatchContentId, useApp } from "@/context/AppContext";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
+import { DubbedRichDetailsView } from "@/components/DubbedRichDetailsView";
+import { setDubbedEpisodesSession, type UnifiedDubbedEpisode } from "@/utils/dubbedEpisodesStore";
 import { EpisodeAlertBell } from "@/components/EpisodeAlertBell";
 import { getWatchlistStatusMeta, WatchlistStatus } from "@/utils/watchlistStatus";
 const Pressable = TvPressable;
@@ -488,215 +490,132 @@ export default function DubbedDetailScreen() {
     episodes.length,
   ]);
 
+  const openWatchForSeason = useCallback((ep: Episode, targetSeasonIdx: number, seasonEpisodesCount?: number) => {
+    const targetSeason = seasons[targetSeasonIdx] || curSeason;
+    const at = seasons.map(s => s.arabicToonsId).join(",");
+    router.push({
+      pathname: "/dubbed/watch",
+      params: {
+        epUrl: ep.url,
+        series: isSd2Entry
+          ? `sd2:${sd2Slug}`
+          : isCarateenEntry
+            ? `${carateenProvider}:${showId}`
+            : targetSeason?.arabicToonsId || "",
+        title,
+        ep: String(ep.number),
+        totalEps: String(seasonEpisodesCount || episodes.length || ep.number),
+        season: targetSeason?.label || "الموسم 1",
+        poster: imgSrc || "",
+        at: isSd2Entry ? `sd2:${sd2Slug}` : isCarateenEntry ? `${carateenProvider}:${showId}` : at,
+        provider: isExternalProvider ? carateenProvider || "" : "",
+        showId: isSd2Entry ? sd2Slug : isCarateenEntry ? String(showId) : "",
+        slug: isSd2Entry ? sd2Slug : "",
+        episodeId: isExternalProvider ? ep.epId : "",
+        videoId: isCarateenEntry ? (ep.videoId || "") : "",
+        watchUrl: isSd2Entry ? (ep.watchUrl || "") : "",
+        isMovie: isMovie ? "1" : "0",
+      },
+    });
+  }, [seasons, curSeason, router, isSd2Entry, sd2Slug, isCarateenEntry, carateenProvider, showId, title, episodes.length, imgSrc, isExternalProvider, isMovie]);
+
+  const toUnifiedEps = useCallback((list: Episode[]): UnifiedDubbedEpisode[] => {
+    return list.map((ep) => ({
+      id: ep.epId || String(ep.number),
+      number: ep.number,
+      title: (ep as any).title || `الحلقة ${ep.number}`,
+      thumbnail: thumbSrc(ep.thumbnail, tvMode) || posterSrc,
+      raw: ep,
+    }));
+  }, [tvMode, posterSrc]);
+
+  const loadSeasonForEpisodesPage = useCallback(async (targetIdx: number): Promise<UnifiedDubbedEpisode[]> => {
+    if (isSd2Entry) {
+      const seasonObj = sd2Seasons[targetIdx];
+      return toUnifiedEps(seasonObj?.episodes || []);
+    }
+    const targetSeason = seasons[targetIdx];
+    if (!targetSeason?.arabicToonsId) return [];
+    const url = isCarateenEntry
+      ? `${apiBase()}/api/dubbed/carateen/episodes?provider=${carateenProvider}&showId=${showId}`
+      : `${apiBase()}/api/dubbed/episodes?series=${encodeURIComponent(targetSeason.arabicToonsId)}`;
+    const r = await fetch(url);
+    const d = await r.json();
+    const rawList: Episode[] = (d.episodes || []).map((raw: any, i: number) => ({
+      epId: String(raw.epId || raw.id || i + 1),
+      number: Number(raw.number || raw.episodeNumber || i + 1),
+      title: String(raw.title || `الحلقة ${raw.number || i + 1}`),
+      url: raw.url || (isCarateenEntry && raw.epId ? `carateen://${carateenProvider}/${showId}/${raw.epId}` : ""),
+      thumbnail: raw.thumbnail || null,
+      videoId: raw.videoId || undefined,
+      watchUrl: raw.watchUrl || undefined,
+    }));
+    return toUnifiedEps(rawList);
+  }, [isSd2Entry, sd2Seasons, seasons, isCarateenEntry, carateenProvider, showId, toUnifiedEps]);
+
+  const sectionLabelText = langLabelStr || (
+    isCarateenEntry && carateenProvider === "sp"
+      ? "سبيستون مدبلج"
+      : isSd2Entry
+        ? "كرتون مدبلج 2"
+        : "كرتون مدبلج"
+  );
+  const sectionAccent = isCarateenEntry && carateenProvider === "sp"
+    ? "#EC4899"
+    : isSd2Entry
+      ? "#F59E0B"
+      : "#8B5CF6";
+
+  const handleOpenEpisodesPage = useCallback(() => {
+    const sid = setDubbedEpisodesSession({
+      id: `dubbed:${favKey || title}:${Date.now()}`,
+      title,
+      poster: posterSrc,
+      sectionBadge: sectionLabelText,
+      accentColor: sectionAccent,
+      isMovie,
+      seasons: seasons.map((s, idx) => ({ label: s.label || `الموسم ${idx + 1}`, index: idx })),
+      initialSeasonIndex: selSeason,
+      initialEpisodes: toUnifiedEps(episodes),
+      getWatchedStorageKey: (sIdx) =>
+        `watched-dubbed:${isSd2Entry ? `sd2:${sd2Slug}` : isCarateenEntry ? `${carateenProvider}:${showId}` : String(id || title)}:s${sIdx}`,
+      loadSeasonEpisodes: seasons.length > 1 ? loadSeasonForEpisodesPage : undefined,
+      onOpenEpisode: (uEp, sIdx) => {
+        const rawEp: Episode = uEp.raw || { epId: uEp.id, number: uEp.number, title: uEp.title || "", url: "" };
+        openWatchForSeason(rawEp, sIdx);
+      },
+    });
+    router.push({ pathname: "/dubbed/episodes", params: { sid } } as any);
+  }, [favKey, title, posterSrc, sectionLabelText, sectionAccent, isMovie, seasons, selSeason, toUnifiedEps, episodes, isSd2Entry, sd2Slug, isCarateenEntry, carateenProvider, showId, id, loadSeasonForEpisodesPage, openWatchForSeason, router]);
+
+  const handleWatchNow = useCallback(() => {
+    if (episodes.length > 0) {
+      openWatchForSeason(episodes[0], selSeason, episodes.length);
+    } else {
+      handleOpenEpisodesPage();
+    }
+  }, [episodes, openWatchForSeason, selSeason, handleOpenEpisodesPage]);
+
   return (
-    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: topPad }]}>
-      {/* Header */}
-      <View style={[styles.header, { borderBottomColor: colors.border }]}>
-        <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)" as any)} focusable={tvMode}
-          style={({ focused }) => [styles.backBtn, { backgroundColor: colors.input, borderColor: colors.border }, tvMode && tvFocusStyle(focused)]}>
-          <Ionicons name="chevron-forward" size={20} color={colors.textSecondary} />
-        </Pressable>
-        <Text numberOfLines={1} style={[styles.headerTitle, { color: colors.textPrimary }]}>{title}</Text>
-        <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 6 }}>
-          {!tvMode && favKey ? (
-            <EpisodeAlertBell
-              contentKind="dubbed"
-              contentKey={favKey}
-              title={title}
-              titleAr={title}
-              posterUrl={posterSrc}
-            />
-          ) : null}
-          <Pressable
-            onPress={() => setShowWatchlist(true)}
-            focusable={tvMode}
-            accessibilityRole="button"
-            accessibilityLabel={watchStatusMeta ? watchStatusMeta.label : "إضافة إلى قائمتي"}
-            style={({ focused }) => [
-              styles.backBtn,
-              { backgroundColor: colors.input, borderColor: colors.border },
-              watchStatusMeta && { backgroundColor: watchStatusMeta.bg, borderColor: watchStatusMeta.border },
-              tvMode && tvFocusStyle(focused),
-            ]}
-          >
-            <Ionicons name={(watchStatusMeta ? watchStatusMeta.activeIcon : "bookmark-outline") as any} size={18} color={watchStatusMeta ? watchStatusMeta.color : colors.textPrimary} />
-          </Pressable>
-        </View>
-      </View>
-
-      <TvFocusGuideView autoFocus={tvMode} style={styles.tvFocusGuide}>
-        <FlatList
-          ref={episodeListRef}
-          data={displayedEpisodes}
-          keyExtractor={ep => ep.epId || String(ep.number)}
-          renderItem={renderEp}
-          onViewableItemsChanged={episodeFocusScroll.onViewableItemsChanged}
-          viewabilityConfig={episodeFocusScroll.viewabilityConfig}
-          removeClippedSubviews={false}
-          initialNumToRender={tvMode ? 12 : 8}
-          maxToRenderPerBatch={tvMode ? 10 : 6}
-          windowSize={tvMode ? 7 : Platform.OS === "android" ? 4 : 5}
-          onScrollToIndexFailed={({ index }) => episodeListRef.current?.scrollToOffset({
-            offset: Math.max(0, index * (tvMode ? 130 : 80)),
-            animated: false,
-          })}
-          ListHeaderComponent={() => (
-          <View>
-            {/* Poster & Hero */}
-            <View style={styles.heroRow}>
-              <View style={[styles.poster, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                {posterSrc ? (
-                  <Image
-                    source={{ uri: posterSrc }}
-                    style={StyleSheet.absoluteFill}
-                    resizeMode="cover"
-                    resizeMethod={getPosterResizeMethod(tvMode, "hero")}
-                    fadeDuration={0}
-                  />
-                ) : (
-                  <View style={styles.posterPlaceholder}>
-                    <Text style={{ fontSize: 36 }}>📺</Text>
-                  </View>
-                )}
-              </View>
-              <View style={styles.heroInfo}>
-                <Text style={[styles.heroTitle, { color: colors.textPrimary }]}>{title}</Text>
-                <View style={[
-                  styles.badge,
-                  langLabelStr === "مترجم" && { backgroundColor: "rgba(239,68,68,0.16)", borderColor: "rgba(239,68,68,0.35)" },
-                ]}>
-                  <Ionicons name="volume-high-outline" size={11} color={langLabelStr === "مترجم" ? "#EF4444" : "#10B981"} />
-                  <Text style={[styles.badgeText, langLabelStr === "مترجم" && { color: "#EF4444" }]}>
-                    {langLabelStr || (isCarateenEntry && carateenProvider === "sp" ? "سبيستون مدبلج" : "مدبلج عربي")}
-                  </Text>
-                </View>
-                {episodes.length > 0 && (
-                  <Text style={[styles.epCount, { color: colors.textSecondary }]}>
-                    {isMovie && episodes.length === 1 ? "فيلم كامل" : `${episodes.length} حلقة`}
-                  </Text>
-                )}
-              </View>
-            </View>
-
-            {/* Season pills */}
-            {seasons.length > 1 && (
-              <ScrollView
-        focusable={false}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.seasonTabsRow}
-              >
-                {seasons.map((s, i) => {
-                  const active = i === selSeason;
-                  return (
-                    <Pressable
-                      key={s.arabicToonsId}
-                      onPress={() => setSelSeason(i)}
-                      focusable={tvMode}
-                      style={({ focused }) => [
-                        styles.seasonPill,
-                        { backgroundColor: colors.surface, borderColor: colors.border },
-                        active && styles.seasonPillActive,
-                        tvMode && tvFocusStyle(focused),
-                      ]}
-                    >
-                      <Text style={[styles.seasonPillText, { color: active ? "#fff" : colors.textSecondary }]}>
-                        {s.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            )}
-
-            <View style={[styles.epSectionHeader, { justifyContent: "space-between" }]}>
-              <Text style={[styles.epSectionTitle, { color: colors.textPrimary }]}>
-                {isMovie && episodes.length <= 1 ? "المشاهدة" : `الحلقات ${episodes.length > 0 ? `(${episodes.length})` : ""}`}
-              </Text>
-              {episodes.length > 1 && (
-                <Pressable
-                  onPress={() => setEpDescOrder(v => !v)}
-                  focusable={tvMode}
-                  style={({ focused }) => [
-                    {
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      paddingHorizontal: 10,
-                      paddingVertical: 4,
-                      borderRadius: 10,
-                      backgroundColor: colors.surface,
-                      borderWidth: 1,
-                      borderColor: colors.border,
-                    },
-                    tvMode && tvFocusStyle(focused),
-                  ]}
-                >
-                  <Ionicons name="swap-vertical" size={13} color="#10B981" />
-                  <Text style={{ color: colors.textSecondary, fontSize: 11, fontFamily: "Cairo_700Bold" }}>
-                    {epDescOrder ? "الأحدث أولاً" : "من الحلقة 1"}
-                  </Text>
-                </Pressable>
-              )}
-            </View>
-            {epLoading && (
-              <View style={styles.epLoadingCenter}>
-                <ActivityIndicator color="#10B981" />
-              </View>
-            )}
-          </View>
-        )}
-          contentContainerStyle={[{ paddingBottom: 100 }, tvMode && styles.tvListContent]}
-          ListEmptyComponent={!epLoading ? (
-            <View style={{ alignItems: "center", paddingHorizontal: 24, paddingVertical: 32, gap: 10 }}>
-              <Ionicons
-                name={epUpcoming ? "time-outline" : epError ? "cloud-offline-outline" : "film-outline"}
-                size={34}
-                color={epUpcoming ? "#F59E0B" : colors.textMuted}
-              />
-              <Text style={[styles.emptyText, { color: colors.textPrimary, paddingTop: 0, fontSize: 15 }]}>
-                {epUpcoming
-                  ? "غير متوفر للمشاهدة بعد"
-                  : epError
-                    ? "تعذّر تحميل الحلقات"
-                    : isMovie
-                      ? "المشغّل غير متوفر حالياً"
-                      : "لا توجد حلقات متاحة حالياً"}
-              </Text>
-              <Text style={{ color: colors.textMuted, fontSize: 12.5, textAlign: "center", fontFamily: "Cairo_500Medium", lineHeight: 20 }}>
-                {epUpcoming
-                  ? "لم يتم رفع مشغّل أو حلقات هذا العمل من المصدر بعد، وسيظهر تلقائياً فور توفره."
-                  : epError || "لم تُضف حلقات قابلة للتشغيل من المصدر بعد."}
-              </Text>
-              <Pressable
-                onPress={() => setEpRetryTick((v) => v + 1)}
-                focusable={tvMode}
-                style={({ focused }) => [
-                  {
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 6,
-                    marginTop: 6,
-                    paddingHorizontal: 16,
-                    paddingVertical: 9,
-                    borderRadius: 12,
-                    backgroundColor: "rgba(16,185,129,0.14)",
-                    borderWidth: 1,
-                    borderColor: "rgba(16,185,129,0.35)",
-                  },
-                  tvMode && tvFocusStyle(focused),
-                ]}
-              >
-                <Ionicons name="refresh" size={15} color="#10B981" />
-                <Text style={{ color: "#10B981", fontSize: 13, fontFamily: "Cairo_700Bold" }}>
-                  إعادة المحاولة
-                </Text>
-              </Pressable>
-            </View>
-          ) : null}
-        />
-      </TvFocusGuideView>
-
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <DubbedRichDetailsView
+        title={title}
+        poster={posterSrc}
+        sectionLabel={sectionLabelText}
+        accentColor={sectionAccent}
+        mediaType={isMovie ? "movie" : "tv"}
+        seasonsCount={seasons.length}
+        episodesCount={episodes.length}
+        episodesLoading={epLoading}
+        episodesError={epError}
+        isFavorite={isFav}
+        favoriteLabel={watchStatusMeta?.label}
+        onToggleFavorite={() => setShowWatchlist(true)}
+        onWatchNow={handleWatchNow}
+        onOpenEpisodes={handleOpenEpisodesPage}
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)" as any))}
+        onRetryEpisodes={() => setEpRetryTick((t) => t + 1)}
+      />
       <WatchlistStatusModal
         visible={showWatchlist}
         title={title}
