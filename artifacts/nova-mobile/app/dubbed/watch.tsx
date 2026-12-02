@@ -1849,9 +1849,11 @@ export default function DubbedWatchScreen() {
       effectiveEpUrl ||
       effectiveWatchUrl ||
       (isAzSource && showId ? `carateen://az/${showId}/${effectiveEpisodeId || episodeNumber}` : "");
+    const parsedSeasonNum = Math.max(1, Number(String(season || "").match(/(d+)/)?.[1] || 1) || 1);
     await addToHistory({
       animeId: numericAnimeId,
       ep: episodeNumber,
+      season: parsedSeasonNum,
       totalEps: totalEpsCount || undefined,
       contentKind: "dubbed",
       contentKey,

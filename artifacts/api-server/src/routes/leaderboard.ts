@@ -1,20 +1,27 @@
 import { Router, type Request, type Response } from "express";
-import { sbSelect, sbSelectAll } from "../lib/supabaseClient.js";
+import { sbSelect, sbSelectAll, sbUpsert } from "../lib/supabaseClient.js";
 import { checkRateLimit, getClientIp, getMobileUserId } from "../lib/security.js";
 import {
   LEADERBOARD_RANKS,
+  MANGA_LEADERBOARD_RANKS,
   computeLeaderboard,
+  computeMangaLeaderboard,
   buildSelfRankPayload,
 } from "../lib/leaderboardLogic.mjs";
 
 const router = Router();
-
 const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes — zero Supabase egress pressure
+const MAX_STORED_CHAPTERS_PER_USER = 5000;
+
+interface RankedPair {
+  allTime: { entries: any[]; fullRanked: any[] };
+  weekly: { entries: any[]; fullRanked: any[] };
+}
 
 interface CachedSnapshot {
   computedAt: number;
-  allTime: { entries: any[]; fullRanked: any[] };
-  weekly: { entries: any[]; fullRanked: any[] };
+  watch: RankedPair;
+  manga: RankedPair;
   userMap: Map<string, any>;
 }
 
@@ -28,13 +35,13 @@ function getAuthUserId(req: Request): string | null {
 }
 
 async function computeFreshSnapshot(): Promise<CachedSnapshot> {
-  const [historyRows, users, prefsRows] = await Promise.all([
+  const [historyRows, users, prefsRows, mangaConfigRows] = await Promise.all([
     sbSelectAll(
       "watch_history",
       { order: "watched_at.desc" },
       {
-        select: "user_id,anime_id,season_number,episode_number,anime_cover,watched_at",
-        maxRows: 30000,
+        select: "user_id,anime_id,anime_type,season_number,episode_number,anime_cover,watched_at",
+        maxRows: 35000,
         pageSize: 1000,
       },
     ).catch((err) => {
@@ -62,6 +69,15 @@ async function computeFreshSnapshot(): Promise<CachedSnapshot> {
         pageSize: 1000,
       },
     ).catch(() => [] as any[]),
+    sbSelectAll(
+      "app_config",
+      { key: "like.user_manga_reads:%" },
+      {
+        select: "key,value",
+        maxRows: 5000,
+        pageSize: 1000,
+      },
+    ).catch(() => [] as any[]),
   ]);
 
   const hiddenUserIds = new Set<string>();
@@ -77,11 +93,19 @@ async function computeFreshSnapshot(): Promise<CachedSnapshot> {
     } catch {}
   }
 
-  const computed = computeLeaderboard({
+  const nowMs = Date.now();
+  const computedWatch = computeLeaderboard({
     historyRows,
     users,
     hiddenUserIds,
-    nowMs: Date.now(),
+    nowMs,
+    limit: 50,
+  });
+  const computedManga = computeMangaLeaderboard({
+    mangaConfigRows,
+    users,
+    hiddenUserIds,
+    nowMs,
     limit: 50,
   });
 
@@ -91,17 +115,17 @@ async function computeFreshSnapshot(): Promise<CachedSnapshot> {
   }
 
   const snapshot: CachedSnapshot = {
-    computedAt: Date.now(),
-    allTime: computed.allTime,
-    weekly: computed.weekly,
+    computedAt: nowMs,
+    watch: computedWatch,
+    manga: computedManga,
     userMap,
   };
   cachedSnapshot = snapshot;
   return snapshot;
 }
 
-async function getLeaderboardSnapshot(): Promise<CachedSnapshot> {
-  if (cachedSnapshot && Date.now() - cachedSnapshot.computedAt < CACHE_TTL_MS) {
+async function getLeaderboardSnapshot(forceRefresh = false): Promise<CachedSnapshot> {
+  if (!forceRefresh && cachedSnapshot && Date.now() - cachedSnapshot.computedAt < CACHE_TTL_MS) {
     return cachedSnapshot;
   }
   if (!inflightRefresh) {
@@ -109,28 +133,139 @@ async function getLeaderboardSnapshot(): Promise<CachedSnapshot> {
       inflightRefresh = null;
     });
   }
-  try {
-    return await inflightRefresh;
-  } catch (err) {
-    if (cachedSnapshot) return cachedSnapshot;
-    throw err;
-  }
+  return inflightRefresh;
 }
 
-router.get("/leaderboard", async (req: Request, res: Response) => {
+function sanitizeChapterCompositeKey(mangaId: unknown, chapterKey: unknown): string | null {
+  const m = String(mangaId || "").trim().slice(0, 120);
+  const c = String(chapterKey || "").trim().slice(0, 120);
+  if (!m || !c) return null;
+  return `${m}:${c}`;
+}
+
+/**
+ * POST /api/leaderboard/manga-read
+ * Records one or more uniquely read Manga/Manhwa chapters for the authenticated user
+ * into app_config (`user_manga_reads:<userId>`) so they compete on the Manga Leaderboard
+ * without polluting video watch_history.
+ */
+router.post("/leaderboard/manga-read", async (req: Request, res: Response) => {
+  const authUid = getAuthUserId(req);
+  if (!authUid) {
+    return res.status(401).json({ ok: false, error: "يجب تسجيل الدخول لتسجيل فصول القراءة" });
+  }
+  const allowed = checkRateLimit(`leaderboard:manga-read:${authUid}`, 120, 60_000);
+  if (!allowed) {
+    return res.status(429).json({ ok: false, error: "طلبات كثيرة جداً، حاول بعد قليل" });
+  }
+
   try {
-    const ip = getClientIp(req);
-    if (!checkRateLimit(`leaderboard:${ip}`, 40, 60_000)) {
-      res.status(429).json({ ok: false, error: "طلبات كثيرة جداً، انتظر قليلاً" });
-      return;
+    const now = Date.now();
+    const incoming: Array<{ key: string; ts: number }> = [];
+
+    if (Array.isArray(req.body?.chapters)) {
+      for (const item of req.body.chapters.slice(0, 500)) {
+        const comp = sanitizeChapterCompositeKey(item?.mangaId, item?.chapterKey);
+        if (!comp) continue;
+        const rawTs = Number(item?.readAt);
+        const ts = Number.isFinite(rawTs) && rawTs > 1_577_836_800_000 && rawTs <= now + 60_000 ? rawTs : now;
+        incoming.push({ key: comp, ts });
+      }
+    } else {
+      const comp = sanitizeChapterCompositeKey(req.body?.mangaId, req.body?.chapterKey);
+      if (comp) {
+        incoming.push({ key: comp, ts: now });
+      }
     }
 
+    if (incoming.length === 0) {
+      return res.status(400).json({ ok: false, error: "بيانات الفصل غير صالحة" });
+    }
+
+    const cfgKey = `user_manga_reads:${authUid}`;
+    const existingRows = await sbSelect(
+      "app_config",
+      { key: `eq.${cfgKey}` },
+      { select: "key,value", limit: 1 },
+    ).catch(() => []);
+
+    let chaptersMap: Record<string, number> = {};
+    if (existingRows?.[0]?.value) {
+      try {
+        const parsed =
+          typeof existingRows[0].value === "string"
+            ? JSON.parse(existingRows[0].value)
+            : existingRows[0].value;
+        if (parsed?.chapters && typeof parsed.chapters === "object") {
+          chaptersMap = { ...parsed.chapters };
+        }
+      } catch {}
+    }
+
+    let addedCount = 0;
+    for (const item of incoming) {
+      if (!(item.key in chaptersMap)) {
+        chaptersMap[item.key] = item.ts;
+        addedCount++;
+      }
+    }
+
+    if (addedCount > 0) {
+      // Cap total stored keys to keep JSON row compact
+      const entries = Object.entries(chaptersMap);
+      if (entries.length > MAX_STORED_CHAPTERS_PER_USER) {
+        entries.sort((a, b) => Number(b[1]) - Number(a[1]));
+        chaptersMap = Object.fromEntries(entries.slice(0, MAX_STORED_CHAPTERS_PER_USER));
+      }
+      await sbUpsert(
+        "app_config",
+        {
+          key: cfgKey,
+          value: JSON.stringify({
+            chapters: chaptersMap,
+            count: Object.keys(chaptersMap).length,
+            updatedAt: now,
+          }),
+        },
+        "key",
+      );
+      // Force snapshot refresh on next GET only if cache is older than 60s
+      if (cachedSnapshot && Date.now() - cachedSnapshot.computedAt > 60_000) {
+        cachedSnapshot = null;
+      }
+    }
+
+    return res.json({
+      ok: true,
+      added: addedCount,
+      totalChapters: Object.keys(chaptersMap).length,
+    });
+  } catch (err: any) {
+    console.error("[leaderboard] manga-read POST error:", err?.message || err);
+    return res.status(500).json({ ok: false, error: "تعذر حفظ تقدم القراءة" });
+  }
+});
+
+/**
+ * GET /api/leaderboard?category=watch|manga&period=all|weekly&limit=50
+ */
+router.get("/leaderboard", async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  const allowed = checkRateLimit(`leaderboard:${ip}`, 180, 60_000);
+  if (!allowed) {
+    return res.status(429).json({ ok: false, error: "طلبات كثيرة جداً، حاول بعد لحظات" });
+  }
+
+  try {
+    const category = String(req.query.category || "watch").toLowerCase() === "manga" ? "manga" : "watch";
     const period = String(req.query.period || "all").toLowerCase() === "weekly" ? "weekly" : "all";
     const rawLimit = Number(req.query.limit || 50);
     const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.floor(rawLimit), 5), 50) : 50;
 
     const snapshot = await getLeaderboardSnapshot();
-    const activeBundle = period === "weekly" ? snapshot.weekly : snapshot.allTime;
+    const categoryData = category === "manga" ? snapshot.manga : snapshot.watch;
+    const ranksList = category === "manga" ? MANGA_LEADERBOARD_RANKS : LEADERBOARD_RANKS;
+    const activeBundle = period === "weekly" ? categoryData.weekly : categoryData.allTime;
     const entries = activeBundle.entries.slice(0, limit);
 
     const authUid = getAuthUserId(req);
@@ -149,16 +284,23 @@ router.get("/leaderboard", async (req: Request, res: Response) => {
         userId: authUid,
         userRecord,
         rankedBundle: activeBundle,
-        allTimeBundle: snapshot.allTime,
+        allTimeBundle: categoryData.allTime,
+        ranksList,
       });
     }
 
     res.json({
       ok: true,
+      category,
       period,
+      unitLabel: category === "manga" ? "فصل" : "حلقة",
       updatedAt: snapshot.computedAt,
       totalRankedUsers: activeBundle.fullRanked.length,
-      ranks: LEADERBOARD_RANKS,
+      counts: {
+        watchUsers: snapshot.watch.allTime.fullRanked.length,
+        mangaUsers: snapshot.manga.allTime.fullRanked.length,
+      },
+      ranks: ranksList,
       entries,
       myRank,
     });

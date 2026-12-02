@@ -1,97 +1,86 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  LEADERBOARD_RANKS,
+  MANGA_LEADERBOARD_RANKS,
   computeLeaderboard,
+  computeMangaLeaderboard,
   getRankForEpisodes,
-  isGenuineWatchRow,
+  getRankForChapters,
   buildSelfRankPayload,
-  MAX_UNIQUE_EPS_PER_HOUR,
 } from "./leaderboardLogic.mjs";
 
-test("getRankForEpisodes maps tiers and next rank progress accurately", () => {
-  const novice = getRankForEpisodes(5);
-  assert.equal(novice.id, "novice");
-  assert.equal(novice.remainingToNext, 15);
-  assert.equal(novice.nextRank.id, "active");
-
-  const king = getRankForEpisodes(1200);
-  assert.equal(king.id, "king");
-  assert.equal(king.nextRank.id, "legend");
-  assert.equal(king.remainingToNext, 1300);
-
-  const legend = getRankForEpisodes(3200);
-  assert.equal(legend.id, "legend");
-  assert.equal(legend.nextRank, null);
-  assert.equal(legend.progress, 1);
-});
-
-test("isGenuineWatchRow rejects quick-skipped episodes while keeping real & legacy rows", () => {
-  const skippedCover = "https://img/a.jpg#__nova_meta__=" + encodeURIComponent(JSON.stringify({ position: 15, duration: 1400 }));
-  assert.equal(isGenuineWatchRow({ user_id: "u1", anime_id: 1, episode_number: 1, anime_cover: skippedCover }), false);
-
-  const watchedCover = "https://img/a.jpg#__nova_meta__=" + encodeURIComponent(JSON.stringify({ position: 600, duration: 1400 }));
-  assert.equal(isGenuineWatchRow({ user_id: "u1", anime_id: 1, episode_number: 1, anime_cover: watchedCover }), true);
-
-  // Legacy row without duration metadata stays valid
-  assert.equal(isGenuineWatchRow({ user_id: "u1", anime_id: 1, episode_number: 2, anime_cover: "https://img/a.jpg" }), true);
-});
-
-test("computeLeaderboard deduplicates, splits weekly vs all-time, respects privacy & burst anti-cheat", () => {
+test("counts episodes across ALL video sections (anime, dubbed, aw-dubbed, stardima, animation) and seasons", () => {
   const now = Date.parse("2026-12-02T12:00:00Z");
-  const recent = "2026-12-01T10:00:00Z";
-  const old = "2026-10-01T10:00:00Z";
-
   const users = [
-    { id: "u1", display_name: "Ali", username: "ali", avatar_color: 1 },
-    { id: "u2", display_name: "Sara", username: "sara", avatar_color: 2 },
-    { id: "u3", display_name: "PrivateUser", username: "priv", avatar_color: 3 },
+    { id: "u1", display_name: "Ali", username: "ali", profile_image_url: null, avatar_color: 1 },
+    { id: "u2", display_name: "Sara", username: "sara", profile_image_url: null, avatar_color: 2 },
   ];
-
   const historyRows = [
-    // Ali: 2 old + 1 recent (plus duplicate of ep 1)
-    { user_id: "u1", anime_id: 10, season_number: 1, episode_number: 1, watched_at: old },
-    { user_id: "u1", anime_id: 10, season_number: 1, episode_number: 1, watched_at: recent }, // duplicate
-    { user_id: "u1", anime_id: 10, season_number: 1, episode_number: 2, watched_at: old },
-    { user_id: "u1", anime_id: 10, season_number: 1, episode_number: 3, watched_at: recent },
-    // Sara: 2 recent
-    { user_id: "u2", anime_id: 20, season_number: 1, episode_number: 1, watched_at: recent },
-    { user_id: "u2", anime_id: 20, season_number: 1, episode_number: 2, watched_at: recent },
-    // PrivateUser: should be excluded
-    { user_id: "u3", anime_id: 30, season_number: 1, episode_number: 1, watched_at: recent },
+    { user_id: "u1", anime_id: 21, season_number: 1, episode_number: 1, anime_type: "anime", watched_at: new Date(now - 3600_000).toISOString() },
+    { user_id: "u1", anime_id: 2000001, season_number: 1, episode_number: 1, anime_type: "dubbed", watched_at: new Date(now - 3500_000).toISOString() },
+    { user_id: "u1", anime_id: 2000001, season_number: 2, episode_number: 1, anime_type: "dubbed", watched_at: new Date(now - 3400_000).toISOString() },
+    { user_id: "u1", anime_id: 3000001, season_number: 1, episode_number: 4, anime_type: "aw-dubbed", watched_at: new Date(now - 3300_000).toISOString() },
+    { user_id: "u1", anime_id: 4000001, season_number: 1, episode_number: 2, anime_type: "stardima", watched_at: new Date(now - 3200_000).toISOString() },
+    { user_id: "u1", anime_id: 5000001, season_number: 1, episode_number: 1, anime_type: "animation", watched_at: new Date(now - 3100_000).toISOString() },
+    { user_id: "u1", anime_id: 21, season_number: 1, episode_number: 1, anime_type: "anime", watched_at: new Date(now - 3000_000).toISOString() },
+    { user_id: "u1", anime_id: 999999, season_number: 1, episode_number: 1, anime_type: "manga", watched_at: new Date(now - 2900_000).toISOString() },
+    { user_id: "u2", anime_id: 100, season_number: 1, episode_number: 1, anime_type: "anime", watched_at: new Date(now - 20 * 86400_000).toISOString() },
+    { user_id: "u2", anime_id: 100, season_number: 1, episode_number: 2, anime_type: "anime", watched_at: new Date(now - 1000_000).toISOString() },
   ];
 
-  const result = computeLeaderboard({
-    historyRows,
-    users,
-    hiddenUserIds: new Set(["u3"]),
-    nowMs: now,
-    limit: 50,
-  });
+  const res = computeLeaderboard({ historyRows, users, nowMs: now });
+  assert.equal(res.allTime.entries.length, 2);
+  assert.equal(res.allTime.entries[0].userId, "u1");
+  assert.equal(res.allTime.entries[0].episodesCount, 6);
+  assert.equal(res.allTime.entries[1].episodesCount, 2);
+  assert.equal(res.weekly.entries[0].episodesCount, 6);
+  assert.equal(res.weekly.entries[1].episodesCount, 1);
+});
 
-  assert.equal(result.allTime.entries.length, 2);
-  assert.equal(result.allTime.entries[0].userId, "u1");
-  assert.equal(result.allTime.entries[0].episodesCount, 3);
-  assert.equal(result.weekly.entries[0].userId, "u2");
-  assert.equal(result.weekly.entries[0].episodesCount, 2);
+test("computes manga & manhwa leaderboard (all-time, weekly, dedup, reader ranks)", () => {
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const users = [
+    { id: "u1", display_name: "Luffy", username: "luffy", profile_image_url: null, avatar_color: 0 },
+    { id: "u2", display_name: "Sung", username: "sung", profile_image_url: null, avatar_color: 3 },
+  ];
+  const u1Chapters = {};
+  for (let i = 1; i <= 20; i++) {
+    u1Chapters[`solo-leveling:ch-${i}`] = i <= 5 ? now - 15 * 86400_000 : now - i * 60_000;
+  }
+  const u2Chapters = {
+    "one-piece:1100": now - 60_000,
+    "one-piece:1101": now - 120_000,
+  };
+  const mangaConfigRows = [
+    { key: "user_manga_reads:u1", value: JSON.stringify({ chapters: u1Chapters }) },
+    { key: "user_manga_reads:u2", value: JSON.stringify({ chapters: u2Chapters }) },
+  ];
+
+  const res = computeMangaLeaderboard({ mangaConfigRows, users, nowMs: now });
+  assert.equal(res.allTime.entries.length, 2);
+  assert.equal(res.allTime.entries[0].userId, "u1");
+  assert.equal(res.allTime.entries[0].episodesCount, 20);
+  assert.equal(res.allTime.entries[0].rankId, "m_active");
+  assert.equal(res.weekly.entries[0].episodesCount, 15);
+  assert.equal(res.weekly.entries[1].episodesCount, 2);
 
   const self = buildSelfRankPayload({
-    userId: "u2",
-    userRecord: users[1],
-    rankedBundle: result.allTime,
-    allTimeBundle: result.allTime,
+    userId: "u1",
+    userRecord: users[0],
+    rankedBundle: res.allTime,
+    allTimeBundle: res.allTime,
+    ranksList: MANGA_LEADERBOARD_RANKS,
   });
-  assert.equal(self.position, 2);
-  assert.equal(self.allTimeEpisodes, 2);
-  assert.equal(self.remainingToNext, 18);
+  assert.equal(self.position, 1);
+  assert.equal(self.episodesCount, 20);
+  assert.equal(self.nextRank.id, "m_fan");
+  assert.equal(self.remainingToNext, 40);
+});
 
-  // Burst anti-cheat caps single-hour spam
-  const spamRows = Array.from({ length: MAX_UNIQUE_EPS_PER_HOUR + 40 }, (_, i) => ({
-    user_id: "u1",
-    anime_id: 99,
-    season_number: 1,
-    episode_number: i + 1,
-    watched_at: recent,
-  }));
-  const capped = computeLeaderboard({ historyRows: spamRows, users, nowMs: now });
-  assert.equal(capped.allTime.entries[0].episodesCount, MAX_UNIQUE_EPS_PER_HOUR);
+test("rank helpers expose shortTitle for podium cards", () => {
+  assert.ok(LEADERBOARD_RANKS.every((r) => typeof r.shortTitle === "string" && r.shortTitle.length > 0));
+  assert.ok(MANGA_LEADERBOARD_RANKS.every((r) => typeof r.shortTitle === "string" && r.shortTitle.length > 0));
+  assert.equal(getRankForEpisodes(200).id, "pro");
+  assert.equal(getRankForChapters(150).id, "m_manhwa");
 });

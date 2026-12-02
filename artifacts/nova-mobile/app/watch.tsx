@@ -2435,6 +2435,7 @@ export default function WatchScreen() {
       await addToHistory({
         animeId: getWatchContentId("aw-dubbed", awSeries),
         ep: epNum,
+        season: Math.max(1, awSeasonIndex + 1),
         totalEps: currentAwEpisodeNumbers[currentAwEpisodeNumbers.length - 1],
         contentKind: "aw-dubbed",
         contentKey: awSeries,

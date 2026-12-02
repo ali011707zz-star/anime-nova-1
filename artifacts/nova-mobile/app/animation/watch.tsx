@@ -12,6 +12,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl } from "@/utils/api";
+import { getWatchContentId, useApp } from "@/context/AppContext";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { secureFetch, secureStreamFetch } from "@/utils/secureApi";
 import { startMobileWatchAnalytics } from "@/utils/analytics";
@@ -407,7 +408,9 @@ export default function AnimationWatchScreen() {
   const subPrefLoadedRef = useRef(false);
 
   const abortRef         = useRef<AbortController | null>(null);
+  const { addToHistory } = useApp();
   const lastSaveTs       = useRef(0);
+  const lastCloudSaveTs  = useRef(0);
   const lastTimeRef      = useRef(0);
   const seenKeys         = useRef(new Set<string>());
   const autoPlayFiredRef  = useRef(false);
@@ -490,6 +493,24 @@ export default function AnimationWatchScreen() {
     if (now - lastSaveTs.current < 5000) return;
     lastSaveTs.current = now;
     if (t > 3) AsyncStorage.setItem(progressKey, String(Math.floor(t))).catch(() => {});
+    if (t > 3 && tmdbId && now - lastCloudSaveTs.current >= 15000) {
+      lastCloudSaveTs.current = now;
+      const animKey = `${type === "movie" ? "movie" : "tv"}:${tmdbId}`;
+      void addToHistory({
+        animeId: getWatchContentId("animation", animKey),
+        ep: Math.max(1, Number(ep) || 1),
+        season: Math.max(1, Number(season) || 1),
+        totalEps: totalEps > 0 ? totalEps : undefined,
+        contentKind: "animation",
+        contentKey: animKey,
+        seasonLabel: type === "movie" ? "الفيلم" : `الموسم ${season}`,
+        title: titleStr || "أنيميشن مدبلج",
+        english: titleStr || "Animation",
+        thumbnail: posterUrl || "",
+        position: Math.floor(t),
+        updatedAt: now,
+      }).catch(() => {});
+    }
     /* Save to anim-watch-history */
     if (t > 30) {
       AsyncStorage.getItem("anim-watch-history").then(raw => {
@@ -502,7 +523,7 @@ export default function AnimationWatchScreen() {
         AsyncStorage.setItem("anim-watch-history", JSON.stringify([item, ...filtered].slice(0, 50))).catch(() => {});
       }).catch(() => {});
     }
-  }, [progressKey, tmdbId, type, ep, season, titleStr, posterUrl]);
+  }, [progressKey, tmdbId, type, ep, season, totalEps, titleStr, posterUrl, addToHistory]);
 
   /* ── SSE fetch ── */
   const fetchSources = useCallback(async () => {

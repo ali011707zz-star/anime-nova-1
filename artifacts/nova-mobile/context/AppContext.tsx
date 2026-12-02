@@ -10,7 +10,7 @@ import { normalizeWatchlistStatus, resolveWatchlistStatus, WatchlistStatus } fro
 
 export type Theme = "white" | "black" | "amoled";
 
-export type WatchContentKind = "anime" | "dubbed" | "aw-dubbed" | "stardima";
+export type WatchContentKind = "anime" | "dubbed" | "aw-dubbed" | "stardima" | "animation";
 
 export type WatchProgress = {
   animeId: number;
@@ -168,6 +168,10 @@ function serverAnimeType(item: WatchProgress): string {
   if (kind === "anime") return "anime";
   const key = encodeURIComponent(item.contentKey || String(item.animeId));
   const season = encodeURIComponent(item.seasonLabel || "");
+  if (kind === "animation") {
+    const [mediaType, tmdbId] = String(item.contentKey || "").split(":");
+    return `/animation/watch?id=${encodeURIComponent(tmdbId || "")}&type=${encodeURIComponent(mediaType === "movie" ? "movie" : "tv")}&ep=${item.ep}&season=${item.season || 1}&title=${encodeURIComponent(item.title || "")}&poster=${encodeURIComponent(item.thumbnail || "")}`;
+  }
   if (kind === "stardima") {
     return `stardima:${key}:${encodeURIComponent(item.catalogEpisodeId || "")}:` +
       `${encodeURIComponent(item.catalogMediaType || "series")}:${season}:` +
@@ -193,7 +197,7 @@ function decodeServerAnimeType(value: unknown): {
   seasonLabel: string;
 } {
   const raw = String(value ?? "anime");
-  const match = /^(dubbed|aw-dubbed|stardima):(.*)$/.exec(raw);
+  const match = /^(dubbed|aw-dubbed|stardima|animation):(.*)$/.exec(raw);
   if (!match) {
     return { kind: "anime", key: "", episodeUrl: "", catalogEpisodeId: "", catalogMediaType: "series", episodeTitle: "", seasonLabel: "" };
   }
