@@ -49,12 +49,6 @@ const DEAD_HOST_PATTERNS = [
   "miravd",
   "vidaraa",
   "morencius",
-  // Verified dead/broken hosts in live audit (0% playable or 403):
-  "film77.",
-  "okhd.",
-  "uqload.net",
-  "anafast.org",
-  "vidspeed.org",
 ];
 
 /**
@@ -286,6 +280,7 @@ export function classifyEgyWatchServer(video) {
   if (
     host.includes("egybestvid") ||
     host.includes("1vid.") ||
+    host.includes("film77.") ||
     host.includes("mp4plus.")
   ) {
     const isUaBound = host.includes("egybestvid");
@@ -327,6 +322,7 @@ export function classifyEgyWatchServer(video) {
     host.includes("vidoba.") ||
     host.includes("anafast.") ||
     host.includes("arabveturk.") ||
+    host.includes("okhd.") ||
     host.includes("hanerix.") ||
     host.includes("pluss24.")
   ) {

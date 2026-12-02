@@ -20,7 +20,7 @@ import { SafePosterImage } from "@/components/SafePosterImage";
 import type { ThemePalette } from "@/constants/colors";
 import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/baseUrl";
-import { resolveArabicDirectProvidersOnPhone, resolveGlobalDirectProvidersOnPhone } from "@/utils/phoneDirectProviders";
+import { resolveVixSrcClient } from "@/utils/vixsrcClient";
 import { resolveEgyWatchOnPhone } from "@/utils/egyWatchClient";
 import {
   getActiveDownloadsSnapshot,
@@ -102,10 +102,6 @@ function serverShortTag(src: FilmStreamSource, idx: number): string {
   if (s === "egywatch_eb" || s === "eb") return "EB";
   if (s === "egywatch_vs" || s === "vs") return "VS";
   if (s === "cb" || s.includes("cobalt") || s.includes("vixsrc")) return "CB";
-  if (s === "akwam") return "AK";
-  if (s === "aflaam") return "AF";
-  if (s === "castle") return "CS";
-  if (s === "vidlink") return "VL";
   if (s === "vidhls") return "VH";
   if (s === "vidhls-alt") return "CD";
   if (s.includes("dahmer")) return "DH";
@@ -357,7 +353,7 @@ export default function FilmWatchScreen() {
     return () => controller.abort();
   }, [detail?.egyWatchId, detail?.egyWatchType, paramEwId, tmdbType, currentSeason, currentEpNum, refreshNonce]);
 
-    // Trigger client-side direct providers (CS, VL, AK, AF) when detail.realTmdbId arrives
+    // Trigger client-side Cobalt (CB / VixSrc) immediately when detail.realTmdbId arrives (Western/Animation only!)
   useEffect(() => {
     const rid = detail?.realTmdbId;
     const oLang = String(paramOrigLang || detail?.originalLanguage || "").trim().toLowerCase();
@@ -369,47 +365,21 @@ export default function FilmWatchScreen() {
       ["ar", "tr", "hi", "ta", "te", "ml"].includes(oLang);
     if (isRegional || !rid || !Number.isFinite(rid) || rid <= 0) return;
     const controller = new AbortController();
-    void resolveGlobalDirectProvidersOnPhone({
+    void resolveVixSrcClient({
       tmdbId: rid,
       type: tmdbType,
       season: currentSeason,
       episode: currentEpNum,
-      title: detail?.titleEn || params.english || detail?.titleAr || params.title || "",
-      titleAr: detail?.titleAr || params.title || "",
-      titleEn: detail?.titleEn || params.english || "",
-      year: detail?.year,
-      isRegionalSkip: isRegional,
       forceRefresh: refreshNonce > 0,
       signal: controller.signal,
-      onSource: (srv) => {
-        if (controller.signal.aborted || srv.isEmbed) return;
-        setSources((prev) => {
-          const playUrl = resolveFilmPlayableUrl(srv);
-          if (!playUrl || prev.some((x) => resolveFilmPlayableUrl(x) === playUrl)) return prev;
-          return [...prev, srv];
-        });
-      },
-    }).catch(() => {});
-    void resolveArabicDirectProvidersOnPhone({
-      tmdbId: rid,
-      type: tmdbType,
-      season: currentSeason,
-      episode: currentEpNum,
-      title: detail?.titleEn || params.english || detail?.titleAr || params.title || "",
-      titleAr: detail?.titleAr || params.title || "",
-      titleEn: detail?.titleEn || params.english || "",
-      year: detail?.year,
-      forceRefresh: refreshNonce > 0,
-      signal: controller.signal,
-      onSource: (srv) => {
-        if (controller.signal.aborted || srv.isEmbed) return;
-        setSources((prev) => {
-          const playUrl = resolveFilmPlayableUrl(srv);
-          if (!playUrl || prev.some((x) => resolveFilmPlayableUrl(x) === playUrl)) return prev;
-          return [...prev, srv];
-        });
-      },
-    }).catch(() => {});
+    }).then((cbLink) => {
+      if (!cbLink || controller.signal.aborted) return;
+      setSources((prev) => {
+        const playUrl = resolveFilmPlayableUrl(cbLink);
+        if (!playUrl || prev.some((x) => x.site === "cb" || resolveFilmPlayableUrl(x) === playUrl)) return prev;
+        return [cbLink, ...prev];
+      });
+    });
     return () => controller.abort();
   }, [detail?.realTmdbId, tmdbType, currentSeason, currentEpNum, refreshNonce]);
 
@@ -591,9 +561,7 @@ export default function FilmWatchScreen() {
         Boolean(src.hardsubbed) ||
         siteLower.startsWith("egywatch_") ||
         siteLower === "vidhls" ||
-        siteLower === "vidhls-alt" ||
-        siteLower === "akwam" ||
-        siteLower === "aflaam";
+        siteLower === "vidhls-alt";
       const tag = serverShortTag(src, idx);
       return {
         url: playUrl,
@@ -699,7 +667,7 @@ export default function FilmWatchScreen() {
           playUrl.includes(".m3u8") ||
           playUrl.includes("master.txt");
         const siteLower = String(src.site || "").toLowerCase();
-        const isHardsub = Boolean(src.hardsubbed) || siteLower.startsWith("egywatch_") || siteLower === "vidhls" || siteLower === "vidhls-alt" || siteLower === "akwam" || siteLower === "aflaam";
+        const isHardsub = Boolean(src.hardsubbed) || siteLower.startsWith("egywatch_") || siteLower === "vidhls" || siteLower === "vidhls-alt";
         // Direct client-side download straight from CDN on the user's phone (0% VPS bandwidth!)
         const downloadUrl = playUrl;
         await startGlobalDownload({

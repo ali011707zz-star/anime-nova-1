@@ -28,54 +28,6 @@ export interface MediaFireDirectResult {
   headers: Record<string, string>;
 }
 
-
-let _cachedDirectFetch: typeof fetch | null = null;
-async function getDirectFetch(): Promise<typeof fetch> {
-  if (_cachedDirectFetch) return _cachedDirectFetch;
-  try {
-    const mod = await import("expo/fetch");
-    if (typeof mod?.fetch === "function") {
-      _cachedDirectFetch = mod.fetch as unknown as typeof fetch;
-      return _cachedDirectFetch;
-    }
-  } catch {}
-  return fetch;
-}
-
-async function verifyExtractedStream(
-  url: string,
-  type: "hls" | "mp4",
-  headers: Record<string, string>,
-  signal?: AbortSignal,
-): Promise<boolean> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 3500);
-  const onAbort = () => ctrl.abort();
-  signal?.addEventListener("abort", onAbort, { once: true });
-  try {
-    const fn = await getDirectFetch();
-    const res = await (fn(url, {
-      method: "GET",
-      headers: type === "hls" ? headers : { ...headers, Range: "bytes=0-511" },
-      redirect: "follow",
-      signal: ctrl.signal,
-    } as any) as unknown as Promise<Response>);
-    if (res.status !== 200 && res.status !== 206) return false;
-    const ct = String(res.headers.get("content-type") || "").toLowerCase();
-    if (type === "hls") {
-      const txt = await res.text();
-      return txt.includes("#EXTM3U");
-    }
-    if (/text\/html|application\/json/i.test(ct)) return false;
-    return /video|octet|mp4|mpeg|stream/i.test(ct) || res.status === 206;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onAbort);
-  }
-}
-
 const VOE_MIRROR_FALLBACKS = ["https://caseyseemavoid.com"];
 
 function buildEmbedCandidates(embedUrl: string, referer: string): string[] {
@@ -181,8 +133,7 @@ export async function extractDirectStreamOnPhone(
       const referer = baseReferer || (origin ? `${origin}/` : "");
 
       try {
-        const dfn = await getDirectFetch();
-        const res = await (dfn(candidateUrl, {
+        const res = await fetch(candidateUrl, {
           method: "GET",
           headers: {
             "User-Agent": MOBILE_DIRECT_UA,
@@ -191,7 +142,7 @@ export async function extractDirectStreamOnPhone(
           },
           redirect: "follow",
           signal: ctrl.signal,
-        } as any) as unknown as Promise<Response>);
+        });
         if (!res.ok) continue;
 
         let finalUrl = res.url || candidateUrl;
@@ -222,17 +173,14 @@ export async function extractDirectStreamOnPhone(
         let finalOrigin = origin;
         try { finalOrigin = new URL(finalUrl).origin; } catch {}
         const playbackReferer = finalUrl || referer;
-        const playHeaders: Record<string, string> = {
-          "User-Agent": MOBILE_DIRECT_UA,
-          ...(playbackReferer ? { Referer: playbackReferer } : {}),
-          ...(finalOrigin ? { Origin: finalOrigin } : {}),
-        };
-        const liveOk = await verifyExtractedStream(found.url, found.type, playHeaders, ctrl.signal);
-        if (!liveOk) continue;
         return {
           url: found.url,
           type: found.type,
-          headers: playHeaders,
+          headers: {
+            "User-Agent": MOBILE_DIRECT_UA,
+            ...(playbackReferer ? { Referer: playbackReferer } : {}),
+            ...(finalOrigin ? { Origin: finalOrigin } : {}),
+          },
         };
       } catch {
         if (ctrl.signal.aborted) break;

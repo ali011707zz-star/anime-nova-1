@@ -65,7 +65,7 @@ export function classifyDeliveryBadge(url, deliveryModeHint) {
 export function unpackPackerBlocks(html) {
   if (typeof html !== "string" || !html.includes("eval(function(p,a,c,k,e,")) return [];
   const results = [];
-  const re = /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\(\s*'((?:[^'\\]|\\.)*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:[^'\\]|\\.)*)'\.split\('\|'\)/g;
+  const re = /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\('([\s\S]*?)',\s*(\d+),\s*(\d+),\s*'([\s\S]*?)'\.split\('\|'\)/g;
   let m;
   while ((m = re.exec(html)) !== null && results.length < 6) {
     try {
@@ -440,7 +440,7 @@ export function extractMediaUrlFromHtml(html, baseUrl = "", hostKind = "standard
       const m = text.match(pattern);
       if (m?.[1]) {
         const url = normalizeExtractedUrl(m[1], baseUrl);
-        if (url && !/\/(?:embed)\//i.test(url)) {
+        if (url && !/\/(?:e|v|d|embed)\//i.test(url)) {
           return { url, type: "mp4" };
         }
       }
