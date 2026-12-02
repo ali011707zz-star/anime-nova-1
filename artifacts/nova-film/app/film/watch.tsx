@@ -21,6 +21,7 @@ import type { ThemePalette } from "@/constants/colors";
 import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/baseUrl";
 import { resolveVixSrcClient } from "@/utils/vixsrcClient";
+import { resolveGlobalDirectProvidersOnPhone } from "@/utils/phoneDirectProviders";
 import { resolveEgyWatchOnPhone } from "@/utils/egyWatchClient";
 import {
   getActiveDownloadsSnapshot,
@@ -102,6 +103,10 @@ function serverShortTag(src: FilmStreamSource, idx: number): string {
   if (s === "egywatch_eb" || s === "eb") return "EB";
   if (s === "egywatch_vs" || s === "vs") return "VS";
   if (s === "cb" || s.includes("cobalt") || s.includes("vixsrc")) return "CB";
+  if (s === "akwam") return "AK";
+  if (s === "aflaam") return "AF";
+  if (s === "castle") return "CS";
+  if (s === "vidlink") return "VL";
   if (s === "vidhls") return "VH";
   if (s === "vidhls-alt") return "CD";
   if (s.includes("dahmer")) return "DH";
@@ -380,6 +385,27 @@ export default function FilmWatchScreen() {
         return [cbLink, ...prev];
       });
     });
+    void resolveGlobalDirectProvidersOnPhone({
+      tmdbId: rid,
+      type: tmdbType,
+      season: currentSeason,
+      episode: currentEpNum,
+      title: detail?.titleEn || params.english || detail?.titleAr || params.title || "",
+      titleAr: detail?.titleAr || params.title || "",
+      titleEn: detail?.titleEn || params.english || "",
+      year: detail?.year,
+      isRegionalSkip: isRegional,
+      forceRefresh: refreshNonce > 0,
+      signal: controller.signal,
+      onSource: (srv) => {
+        if (controller.signal.aborted || srv.isEmbed) return;
+        setSources((prev) => {
+          const playUrl = resolveFilmPlayableUrl(srv);
+          if (!playUrl || prev.some((x) => resolveFilmPlayableUrl(x) === playUrl)) return prev;
+          return [...prev, srv];
+        });
+      },
+    }).catch(() => {});
     return () => controller.abort();
   }, [detail?.realTmdbId, tmdbType, currentSeason, currentEpNum, refreshNonce]);
 
@@ -561,7 +587,9 @@ export default function FilmWatchScreen() {
         Boolean(src.hardsubbed) ||
         siteLower.startsWith("egywatch_") ||
         siteLower === "vidhls" ||
-        siteLower === "vidhls-alt";
+        siteLower === "vidhls-alt" ||
+        siteLower === "akwam" ||
+        siteLower === "aflaam";
       const tag = serverShortTag(src, idx);
       return {
         url: playUrl,
@@ -667,7 +695,7 @@ export default function FilmWatchScreen() {
           playUrl.includes(".m3u8") ||
           playUrl.includes("master.txt");
         const siteLower = String(src.site || "").toLowerCase();
-        const isHardsub = Boolean(src.hardsubbed) || siteLower.startsWith("egywatch_") || siteLower === "vidhls" || siteLower === "vidhls-alt";
+        const isHardsub = Boolean(src.hardsubbed) || siteLower.startsWith("egywatch_") || siteLower === "vidhls" || siteLower === "vidhls-alt" || siteLower === "akwam" || siteLower === "aflaam";
         // Direct client-side download straight from CDN on the user's phone (0% VPS bandwidth!)
         const downloadUrl = playUrl;
         await startGlobalDownload({

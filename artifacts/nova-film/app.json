@@ -34,9 +34,9 @@
         "backgroundColor": "#090A0C"
       },
       "package": "com.nova.film",
-      "versionCode": 11,
+      "versionCode": 12,
       "backgroundColor": "#090A0C",
-      "usesCleartextTraffic": false,
+      "usesCleartextTraffic": true,
       "permissions": [
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.POST_NOTIFICATIONS",
