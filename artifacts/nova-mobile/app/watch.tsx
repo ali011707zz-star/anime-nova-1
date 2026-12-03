@@ -1132,7 +1132,7 @@ export default function WatchScreen() {
     fromLatest, latestSource: latestSourceParam,
     mode, awSeries: awSeriesParam, awSeasonLabel: awSeasonLabelParam,
     awSeasonIndex: awSeasonIndexParam, awSeasons: awSeasonsParam, awKey: awKeyParam,
-    autoPlayNext: autoPlayNextParam, autoSite: autoSiteParam, autoQuality: autoQualityParam,
+    autoPlayNext: autoPlayNextParam, autoSite: autoSiteParam, autoQuality: autoQualityParam, isDonghua: isDonghuaParam,
   } = useLocalSearchParams<{
     anime: string; ep: string; title: string; english: string;
     format?: string; etitle?: string; totalEps?: string;
@@ -1143,7 +1143,7 @@ export default function WatchScreen() {
     fromLatest?: string; latestSource?: string;
     mode?: string; awSeries?: string; awSeasonLabel?: string;
     awSeasonIndex?: string; awSeasons?: string; awKey?: string;
-    autoPlayNext?: string; autoSite?: string; autoQuality?: string;
+    autoPlayNext?: string; autoSite?: string; autoQuality?: string; isDonghua?: string;
   }>();
   const insets   = useSafeAreaInsets();
   const router   = useRouter();
@@ -1210,7 +1210,7 @@ export default function WatchScreen() {
     (item) => item.animeId === Number(anime) && item.ep === epNum,
   )?.totalEps;
   const [catalogTotalEps, setCatalogTotalEps] = useState<number | undefined>();
-  const [isDonghuaOrigin, setIsDonghuaOrigin] = useState(false);
+  const [isDonghuaOrigin, setIsDonghuaOrigin] = useState(() => isDonghuaParam === "1" || isDonghuaParam === "true");
   const isDonghuaOriginRef = useRef(false);
   isDonghuaOriginRef.current = isDonghuaOrigin;
   const [donghuaSynonyms, setDonghuaSynonyms] = useState<string[]>([]);

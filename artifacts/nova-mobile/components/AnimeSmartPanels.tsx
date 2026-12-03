@@ -262,7 +262,7 @@ export function AnimeQuickSmartBars({ animeId }: { animeId: number }) {
           animationType="slide"
           onRequestClose={() => setRecapSheetOpen(false)}
         >
-          <View style={s.modalBackdrop}>
+          <View testID="nova-tv-modal-root" nativeID="nova-tv-modal-root" style={s.modalBackdrop}>
             <Pressable focusable={false} style={StyleSheet.absoluteFill} onPress={() => setRecapSheetOpen(false)} />
             <View style={[s.sheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               <View style={s.sheetHeader}>

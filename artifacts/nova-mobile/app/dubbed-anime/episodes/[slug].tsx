@@ -58,6 +58,7 @@ export default function DubbedAnimeEpisodesScreen() {
     slug: string;
     title?: string;
     poster?: string;
+    autoPlayEp?: string;
   }>();
   const slug = readParam(params.slug);
   const initialTitle = readParam(params.title);
@@ -270,6 +271,21 @@ export default function DubbedAnimeEpisodesScreen() {
       episodes.length,
     ],
   );
+  const autoPlayAzRef = useRef<string | null>(null);
+  useEffect(() => {
+    const rawEp = readParam(params.autoPlayEp);
+    if (!rawEp || !episodes.length) return;
+    const key = `${slug}:${rawEp}`;
+    if (autoPlayAzRef.current === key) return;
+    const epNum = Number(rawEp);
+    const match =
+      (Number.isFinite(epNum) && epNum > 0 ? episodes.find((e) => Number(e.number) === epNum) : undefined) ||
+      episodes[episodes.length - 1];
+    if (match) {
+      autoPlayAzRef.current = key;
+      openEpisode(match);
+    }
+  }, [params.autoPlayEp, episodes, slug, openEpisode]);
 
   const scrollToTop = useCallback(() => {
     episodeListRef.current?.scrollToOffset({ offset: 0, animated: true });

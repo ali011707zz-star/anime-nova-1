@@ -967,7 +967,7 @@ export function DubbedRichDetailsView({
       {/* ── Rating Modal (Matches app/dubbed-anime/[slug].tsx & app/anime/[id].tsx) ── */}
       {showRating ? (
         <Modal transparent animationType="slide" onRequestClose={() => setShowRating(false)}>
-          <View style={d.ratingOverlay}>
+          <View testID="nova-tv-modal-root" nativeID="nova-tv-modal-root" style={d.ratingOverlay}>
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowRating(false)} focusable={false} />
             <View style={[d.ratingSheet, { paddingBottom: Math.max(insets.bottom, 16) + 12 }]}>
               <Text style={d.ratingTitle}>قيّم هذا العمل</Text>

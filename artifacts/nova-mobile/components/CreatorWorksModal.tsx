@@ -101,7 +101,7 @@ export function CreatorWorksModal({ visible, onClose, mode, creatorName, studioI
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={[st.container, { backgroundColor: colors.background, paddingTop: Math.max(insets.top, 12) }]}>
+      <View testID="nova-tv-modal-root" nativeID="nova-tv-modal-root" style={[st.container, { backgroundColor: colors.background, paddingTop: Math.max(insets.top, 12) }]}>
         {/* Header */}
         <View style={[st.header, { borderBottomColor: colors.border }]}>
           <Pressable onPress={onClose} focusable={tvMode} hasTVPreferredFocus={tvMode} style={({ focused }) => [st.backBtn, { backgroundColor: colors.surface, borderColor: colors.border }, tvMode && tvFocusStyle(focused)]}>

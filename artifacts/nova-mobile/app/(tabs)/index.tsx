@@ -2070,12 +2070,15 @@ export default function HomeScreen() {
   const headerTvFocusable = true;
   const heroTvFocusable = true;
 
+  const { width: homeWinW } = useWindowDimensions();
+  const isNarrowPhone = !isTvLayout && homeWinW > 0 && homeWinW < 420;
+
   const listHeaderElement = useMemo(
     () => (
       <View>
         {/* Header */}
-        <View style={[styles.header, { paddingTop: topPad + 6, paddingHorizontal: scaleSize(14, 40), flexDirection: I18nManager.isRTL ? "row-reverse" : "row" }]}>
-          <View style={{ flexDirection: I18nManager.isRTL ? "row-reverse" : "row", alignItems: "center", gap: scaleSize(12, 16) }}>
+        <View style={[styles.header, { paddingTop: topPad + 6, paddingHorizontal: scaleSize(isNarrowPhone ? 10 : 14, 40), flexDirection: I18nManager.isRTL ? "row-reverse" : "row" }]}>
+          <View style={{ flexDirection: I18nManager.isRTL ? "row-reverse" : "row", alignItems: "center", gap: scaleSize(isNarrowPhone ? 6 : 10, 16), flexShrink: 0 }}>
             <Pressable
               accessibilityLabel="فتح القائمة"
               testID="nova-tv-header-action"
@@ -2086,16 +2089,16 @@ export default function HomeScreen() {
               style={({ focused }) => [
                 styles.iconBtn,
                 {
-                  width: scaleSize(38, 54),
-                  height: scaleSize(38, 54),
-                  borderRadius: scaleSize(12, 16),
+                  width: scaleSize(isNarrowPhone ? 34 : 38, 54),
+                  height: scaleSize(isNarrowPhone ? 34 : 38, 54),
+                  borderRadius: scaleSize(isNarrowPhone ? 11 : 12, 16),
                   backgroundColor: colors.surface,
                   borderColor: colors.border,
                 },
                 isTvLayout && tvFocusStyle(focused),
               ]}
             >
-              <Ionicons name="menu" size={scaleSize(20, 28)} color={colors.text} />
+              <Ionicons name="menu" size={scaleSize(isNarrowPhone ? 19 : 20, 28)} color={colors.text} />
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -2119,9 +2122,9 @@ export default function HomeScreen() {
                   : [
                       styles.iconBtn,
                       {
-                        width: 38,
-                        height: 38,
-                        borderRadius: 12,
+                        width: isNarrowPhone ? 34 : 38,
+                        height: isNarrowPhone ? 34 : 38,
+                        borderRadius: isNarrowPhone ? 11 : 12,
                         backgroundColor: colors.surface,
                         borderColor: colors.border,
                       },
@@ -2129,7 +2132,7 @@ export default function HomeScreen() {
                 isTvLayout && tvFocusStyle(focused),
               ]}
             >
-              <Ionicons name="search" size={scaleSize(18, 20)} color={colors.text} />
+              <Ionicons name="search" size={scaleSize(isNarrowPhone ? 17 : 18, 20)} color={colors.text} />
               {isTvLayout && (
                 <Text style={[styles.headerSearchInput, { fontSize: scaleSize(12, 16), color: colors.textMuted }]} numberOfLines={1}>
                   ...بحث
@@ -2138,7 +2141,7 @@ export default function HomeScreen() {
             </Pressable>
           </View>
           <View style={styles.headerSpacer} />
-          <View style={{ flexDirection: I18nManager.isRTL ? "row-reverse" : "row", alignItems: "center", gap: scaleSize(8, 14), flexShrink: 0 }}>
+          <View style={{ flexDirection: I18nManager.isRTL ? "row-reverse" : "row", alignItems: "center", gap: scaleSize(isNarrowPhone ? 6 : 8, 14), flexShrink: 0 }}>
             {!isTvLayout ? (
               <Pressable
                 accessibilityRole="button"
@@ -2146,20 +2149,24 @@ export default function HomeScreen() {
                 onPress={() => openJoinPartyModal()}
                 style={{
                   height: 34,
-                  paddingHorizontal: 9,
+                  minWidth: isNarrowPhone ? 34 : undefined,
+                  paddingHorizontal: isNarrowPhone ? 8 : 9,
                   borderRadius: 11,
                   backgroundColor: activeParty ? "rgba(34,197,94,0.16)" : colors.surface,
                   borderWidth: 1,
                   borderColor: activeParty ? "rgba(34,197,94,0.5)" : colors.border,
                   flexDirection: "row",
                   alignItems: "center",
+                  justifyContent: "center",
                   gap: 4,
                 }}
               >
                 <Ionicons name="people-outline" size={15} color={activeParty ? "#22C55E" : colors.text} />
-                <Text style={{ fontFamily: "Cairo_700Bold", fontSize: 11, color: activeParty ? "#22C55E" : colors.text }} numberOfLines={1}>
-                  {activeParty ? "غرفتي" : "غرفة"}
-                </Text>
+                {!isNarrowPhone && (
+                  <Text style={{ fontFamily: "Cairo_700Bold", fontSize: 11, color: activeParty ? "#22C55E" : colors.text }} numberOfLines={1}>
+                    {activeParty ? "غرفتي" : "غرفة"}
+                  </Text>
+                )}
                 {activeParty ? (
                   <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: "#22C55E" }} />
                 ) : null}
@@ -2174,26 +2181,26 @@ export default function HomeScreen() {
               style={({ focused }) => [
                 {
                   height: scaleSize(34, 46),
-                  paddingHorizontal: scaleSize(9, 14),
+                  paddingHorizontal: scaleSize(isNarrowPhone ? 7 : 9, 14),
                   borderRadius: scaleSize(11, 15),
                   backgroundColor: colors.accentSurface,
                   borderWidth: 1,
                   borderColor: colors.accentBorder,
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 4,
+                  gap: isNarrowPhone ? 3 : 4,
                 },
                 isTvLayout && tvFocusStyle(focused),
               ]}
             >
-              <Ionicons name="sparkles-outline" size={scaleSize(14, 19)} color={colors.accent} />
-              <Text style={{ fontFamily: "Cairo_700Bold", fontSize: scaleSize(11, 14.5), color: colors.accent }} numberOfLines={1}>
+              <Ionicons name="sparkles-outline" size={scaleSize(isNarrowPhone ? 13 : 14, 19)} color={colors.accent} />
+              <Text style={{ fontFamily: "Cairo_700Bold", fontSize: scaleSize(isNarrowPhone ? 10.5 : 11, 14.5), color: colors.accent }} numberOfLines={1}>
                 اقتراحات
               </Text>
             </Pressable>
-            <View style={[styles.logoRow, { flexShrink: 0 }]}>
-              <View style={[styles.logoAccent, { height: scaleSize(18, 28), backgroundColor: "#06b6d4" }]} />
-              <Text style={[styles.logoText, { fontSize: scaleSize(13.5, 21), color: colors.text }]} numberOfLines={1}>
+            <View style={[styles.logoRow, { flexShrink: 0, gap: isNarrowPhone ? 5 : 7 }]}>
+              <View style={[styles.logoAccent, { height: scaleSize(isNarrowPhone ? 16 : 18, 28), backgroundColor: "#06b6d4" }]} />
+              <Text style={[styles.logoText, { fontSize: scaleSize(isNarrowPhone ? 13 : 13.5, 21), color: colors.text }]} numberOfLines={1}>
                 ANIME <Text style={{ color: "#06b6d4" }}>NOVA</Text>
               </Text>
             </View>
@@ -2220,7 +2227,7 @@ export default function HomeScreen() {
         )}
       </View>
     ),
-    [colors.accent, colors.accentBorder, colors.accentSurface, colors.card, colors.border, colors.input, colors.surface, colors.text, colors.textMuted, headerTvFocusable, heroItems, heroTvFocusable, isLoading, isTvLayout, ready, router, scaleSize, topPad],
+    [colors.accent, colors.accentBorder, colors.accentSurface, colors.card, colors.border, colors.input, colors.surface, colors.text, colors.textMuted, activeParty, headerTvFocusable, heroItems, heroTvFocusable, isLoading, isNarrowPhone, isTvLayout, ready, router, scaleSize, topPad],
   );
 
   return (

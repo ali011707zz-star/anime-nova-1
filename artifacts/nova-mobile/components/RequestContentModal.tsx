@@ -103,8 +103,7 @@ export function RequestContentModalHost() {
 
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={handleClose}>
-      <KeyboardAvoidingView
-        style={styles.overlay}
+      <KeyboardAvoidingView testID="nova-tv-modal-root" nativeID="nova-tv-modal-root" style={styles.overlay}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} focusable={false} />

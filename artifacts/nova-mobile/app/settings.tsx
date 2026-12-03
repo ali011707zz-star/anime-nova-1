@@ -33,8 +33,12 @@ import { CrashEntry, getCrashLog } from "@/utils/crashLogger";
 import {
   getPushNotificationsStatus,
   setPushNotificationsEnabled,
+  getMutedPushCategories,
   registerPushNotifications,
   sendDelayedTestPush,
+  setPushCategoryMuted,
+  syncMutedPushCategoriesFromServer,
+  type PushMuteCategory,
 } from "@/utils/pushNotifications";
 
 const THEMES: { label: string; value: string; dot: string; desc: string }[] = [
@@ -1908,6 +1912,8 @@ export default function SettingsScreen() {
   const [pushRegistered, setPushRegistered] = useState(false);
   const [notifsReady, setNotifsReady] = useState(false);
   const [notifsBusy, setNotifsBusy] = useState(false);
+  const [mutedPushCats, setMutedPushCats] = useState<PushMuteCategory[]>([]);
+  const [mutedPushBusy, setMutedPushBusy] = useState<PushMuteCategory | null>(null);
   const [testPushBusy, setTestPushBusy] = useState(false);
   const [testPushNotice, setTestPushNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [showReport, setShowReport] = useState(false);
@@ -1994,6 +2000,8 @@ export default function SettingsScreen() {
       const status = await getPushNotificationsStatus();
       setNotifs(status.enabled);
       setPushRegistered(status.registered);
+      void getMutedPushCategories().then(setMutedPushCats).catch(() => {});
+      void syncMutedPushCategoriesFromServer().then(setMutedPushCats).catch(() => {});
     } catch {
       setPushRegistered(false);
     } finally {
@@ -2102,6 +2110,20 @@ export default function SettingsScreen() {
       Alert.alert("تعذر تحديث الإشعارات", "تحقق من الاتصال بالإنترنت ثم أعد المحاولة.");
     } finally {
       setNotifsBusy(false);
+    }
+  };
+
+  const handleTogglePushCategory = async (category: PushMuteCategory, enabled: boolean) => {
+    if (mutedPushBusy) return;
+    setMutedPushBusy(category);
+    try {
+      const res = await setPushCategoryMuted(category, !enabled);
+      setMutedPushCats(res.mutedCategories);
+      if (!res.ok) {
+        showToast("حُفظ الإعداد محلياً وسيتزامن عند عودة الاتصال");
+      }
+    } finally {
+      setMutedPushBusy(null);
     }
   };
 
@@ -2512,6 +2534,53 @@ export default function SettingsScreen() {
                 ios_backgroundColor={colors.border}
               />
             </View>
+            {!tvMode && Platform.OS !== "web" && notifs && (
+              <View style={{ paddingHorizontal: 14, paddingTop: 6, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+                <Text style={{ color: colors.textMuted, fontSize: 11.5, fontFamily: "Cairo_600SemiBold", textAlign: "right", marginBottom: 6 }}>
+                  أقسام الإشعارات المفعّلة
+                </Text>
+                {(
+                  [
+                    { key: "anime" as PushMuteCategory, label: "الأنمي المترجم", sub: "حلقات الأنمي الياباني الجديدة", icon: "sparkles-outline" as const, color: "#A855F7" },
+                    { key: "donghua" as PushMuteCategory, label: "الدونغهوا الصيني", sub: "حلقات الدونغهوا الصينية الجديدة", icon: "flame-outline" as const, color: "#F97316" },
+                    { key: "dubbed" as PushMuteCategory, label: "المدبلج والكرتون", sub: "الأنمي المدبلج والكرتون والأفلام", icon: "tv-outline" as const, color: "#06B6D4" },
+                    { key: "manga" as PushMuteCategory, label: "المانجا والمانهوا", sub: "فصول المانجا والمانهوا والمانها", icon: "book-outline" as const, color: "#EC4899" },
+                  ]
+                ).map((cat) => {
+                  const enabled = !mutedPushCats.includes(cat.key);
+                  return (
+                    <View
+                      key={cat.key}
+                      style={{
+                        flexDirection: I18nManager.isRTL ? "row" : "row-reverse",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        paddingVertical: 7,
+                        gap: 10,
+                      }}
+                    >
+                      <View style={{ flexDirection: I18nManager.isRTL ? "row" : "row-reverse", alignItems: "center", gap: 10, flex: 1 }}>
+                        <View style={[ts.navIcon, { backgroundColor: `${cat.color}18`, borderColor: `${cat.color}38` }]}>
+                          <Ionicons name={cat.icon} size={15} color={cat.color} />
+                        </View>
+                        <View style={{ flex: 1, alignItems: "flex-end" }}>
+                          <Text style={[ts.navLabel, { color: colors.textPrimary, fontSize: 13.5 }]}>{cat.label}</Text>
+                          <Text style={[ts.navSub, { color: colors.textSecondary, fontSize: 11 }]}>{cat.sub}</Text>
+                        </View>
+                      </View>
+                      <Switch
+                        value={enabled}
+                        disabled={mutedPushBusy === cat.key}
+                        onValueChange={(val) => void handleTogglePushCategory(cat.key, val)}
+                        trackColor={{ false: colors.border, true: cat.color }}
+                        thumbColor={enabled ? cat.color : colors.surfaceElevated}
+                        ios_backgroundColor={colors.border}
+                      />
+                    </View>
+                  );
+                })}
+              </View>
+            )}
             {!tvMode && Platform.OS !== "web" && (
               <>
                 <NavRow

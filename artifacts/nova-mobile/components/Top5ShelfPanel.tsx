@@ -400,7 +400,7 @@ export function Top5ShelfPanel() {
         animationType="slide"
         onRequestClose={() => setPickerMode(null)}
       >
-        <View style={st.modalOverlay}>
+        <View testID="nova-tv-modal-root" nativeID="nova-tv-modal-root" style={st.modalOverlay}>
           <View style={[st.modalSheet, { backgroundColor: colors.background, borderColor: colors.border }]}>
             <View style={st.modalHeader}>
               <Text style={[st.modalTitle, { color: colors.textPrimary }]}>

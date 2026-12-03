@@ -4,6 +4,7 @@
 import { Router, type Request, type Response } from "express";
 import pg from "pg";
 import { sendMobilePushDetailed } from "./push.js";
+import { resolvePublicNotificationPosterUrl } from "../lib/pushAlertsLogic.mjs";
 import { isWebAdmin } from "./webAdmin.js";
 import { checkAppSecret, isTrustedInternalRequest } from "../lib/security.js";
 
@@ -271,7 +272,9 @@ async function checkNewAnimation(): Promise<void> {
 
       const titleAr = item.title || item.name || "";
       const titleEn = item.original_title || item.original_name || titleAr;
-      const poster = item.poster_path ? `https://image.tmdb.org/t/p/w342${item.poster_path}` : undefined;
+      const poster = item.poster_path
+        ? resolvePublicNotificationPosterUrl(`https://image.tmdb.org/t/p/w342${item.poster_path}`)
+        : undefined;
 
       await saveNotification({
         type: "animation_new",
@@ -279,19 +282,23 @@ async function checkNewAnimation(): Promise<void> {
         title_ar: titleAr !== titleEn ? titleAr : undefined,
         body: item.release_date ? `${item.release_date.slice(0, 4)} · أنيميشن جديد` : "أنيميشن جديد",
         image_url: poster,
-        link_path: `/animation/${id}`,
+        link_path: `/animation/movie/${id}`,
         tmdb_id: id,
       });
       _notifiedAnimation.add(id);
       const result = await sendMobilePushDetailed({
-        title: `أنيميشن جديد · ${titleAr}`,
+        title: `🎬 أنيميشن جديد · ${titleAr}`,
         body: item.release_date
           ? `${item.release_date.slice(0, 4)} · متاح الآن على Anime NOVA`
           : "متاح الآن على Anime NOVA",
         posterUrl: poster,
+        category: "dubbed",
         data: {
           type: "animation-new",
+          contentKind: "animation",
+          mediaType: "movie",
           tmdbId: id,
+          autoPlay: "1",
           title: titleAr,
           poster: poster || "",
         },

@@ -1,9 +1,23 @@
 import { Router, type Request, type Response } from "express";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { sbDelete, sbInsertIgnore, sbPatch, sbSelect, sbUpsert } from "../lib/supabaseClient.js";
 import { getMobileUserId, checkRateLimit, getClientIp } from "../lib/security.js";
 import { sendFcmMessage } from "../lib/fcm.js";
-import { resolveDeviceChannelId, sanitizeChannelId } from "../lib/pushAlertsLogic.mjs";
+import {
+  PUSH_CATEGORIES,
+  buildAnimeOrDonghuaPushPayload,
+  buildDubbedPushPayload,
+  buildMangaPushPayload,
+  isTokenMutedForCategory,
+  normalizePushCategory,
+  resolveDeviceChannelId,
+  resolvePublicNotificationPosterUrl,
+  sanitizeChannelId,
+  sanitizeMutedCategories,
+} from "../lib/pushAlertsLogic.mjs";
 
 const router = Router();
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
@@ -11,7 +25,8 @@ const EXPO_RECEIPTS_URL = "https://exp.host/--/api/v2/push/getReceipts";
 const EXPO_TOKEN_RE = /^(?:Expo|Exponent)PushToken\[[A-Za-z0-9_-]+\]$/;
 const PUSH_DELIVERIES_TABLE = "mobile_push_deliveries";
 const EPISODE_ALERTS_TABLE = "mobile_episode_alerts";
-const ALLOWED_ALERT_KINDS = new Set(["anime", "dubbed-anime", "dubbed", "aw-dubbed", "stardima"]);
+const PUSH_PREFS_PREFIX = "push_prefs:";
+const ALLOWED_ALERT_KINDS = new Set(["anime", "donghua", "dubbed-anime", "dubbed", "aw-dubbed", "stardima", "animation", "manga"]);
 
 type EpisodeAlertRow = {
   id: number;
@@ -35,12 +50,237 @@ function normalizeAlertKind(raw: unknown): string {
 function normalizeAlertContentKey(kind: string, raw: unknown): string {
   const val = String(raw || "").trim();
   if (!val) return "";
-  if (kind === "anime") {
+  if (kind === "anime" || kind === "donghua") {
     const digits = val.replace(/[^0-9]/g, "");
     return digits || val.toLowerCase();
   }
   return val.toLowerCase();
 }
+
+function tokenPrefKey(token: string): string {
+  return `${PUSH_PREFS_PREFIX}${createHash("sha1").update(token).digest("hex")}`;
+}
+
+async function getMutedCategoriesForToken(token: string): Promise<string[]> {
+  try {
+    const rows = await sbSelect<{ key: string; value: string }>(
+      "app_config",
+      { key: `eq.${tokenPrefKey(token)}` },
+      { limit: 1 },
+    );
+    if (!rows[0]?.value) return [];
+    const parsed = JSON.parse(rows[0].value);
+    return sanitizeMutedCategories(Array.isArray(parsed) ? parsed : parsed?.mutedCategories);
+  } catch {
+    return [];
+  }
+}
+
+async function setMutedCategoriesForToken(token: string, rawCategories: unknown): Promise<string[]> {
+  const clean = sanitizeMutedCategories(rawCategories);
+  await sbUpsert(
+    "app_config",
+    { key: tokenPrefKey(token), value: JSON.stringify({ mutedCategories: clean, updatedAt: new Date().toISOString() }) },
+    "key",
+  );
+  return clean;
+}
+
+async function loadMutedCategoriesMap(tokens: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (!tokens.length) return out;
+  const keyToToken = new Map<string, string>();
+  const keys: string[] = [];
+  for (const token of tokens) {
+    const k = tokenPrefKey(token);
+    if (!keyToToken.has(k)) {
+      keyToToken.set(k, token);
+      keys.push(k);
+    }
+  }
+  try {
+    for (let offset = 0; offset < keys.length; offset += 80) {
+      const slice = keys.slice(offset, offset + 80);
+      const rows = await sbSelect<{ key: string; value: string }>(
+        "app_config",
+        { key: `in.(${slice.join(",")})` },
+        { limit: slice.length },
+      );
+      for (const row of rows) {
+        const tok = keyToToken.get(row.key);
+        if (!tok || !row.value) continue;
+        try {
+          const parsed = JSON.parse(row.value);
+          out.set(tok, sanitizeMutedCategories(Array.isArray(parsed) ? parsed : parsed?.mutedCategories));
+        } catch {
+          out.set(tok, []);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[push] loadMutedCategoriesMap failed:", err instanceof Error ? err.message : String(err));
+  }
+  return out;
+}
+
+// ── Poster proxy cache & WebP->JPEG transcoder for guaranteed Android FCM BigPicture rendering ──
+type CachedPoster = { buf: Buffer; contentType: string; expiresAt: number };
+const POSTER_PROXY_CACHE = new Map<string, CachedPoster>();
+const POSTER_PROXY_TTL_MS = 30 * 60_000;
+const POSTER_PROXY_MAX_ENTRIES = 250;
+
+function isPrivateIpAddress(ip: string): boolean {
+  if (!ip) return true;
+  if (ip === "::1" || ip.startsWith("fe80:") || ip.startsWith("fc") || ip.startsWith("fd")) return true;
+  const v4 = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  const parts = v4.split(".").map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  if (parts[0] === 10 || parts[0] === 127 || parts[0] === 0) return true;
+  if (parts[0] === 169 && parts[1] === 254) return true;
+  if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+  if (parts[0] === 192 && parts[1] === 168) return true;
+  if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
+  return false;
+}
+
+function transcodePosterToJpeg(inputBuf: Buffer): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const pyCode = [
+      "import sys, io",
+      "from PIL import Image",
+      "raw = sys.stdin.buffer.read()",
+      "im = Image.open(io.BytesIO(raw))",
+      "if im.mode not in ('RGB', 'L'): im = im.convert('RGB')",
+      "im.thumbnail((720, 1080))",
+      "out = io.BytesIO()",
+      "im.save(out, format='JPEG', quality=84, optimize=True)",
+      "sys.stdout.buffer.write(out.getvalue())",
+    ].join("\n");
+    const child = execFile("python3", ["-c", pyCode], { encoding: "buffer", maxBuffer: 4 * 1024 * 1024, timeout: 5000 }, (err, stdout) => {
+      if (err || !stdout || stdout.length < 100) return resolve(null);
+      resolve(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout));
+    });
+    try {
+      child.stdin?.end(inputBuf);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+router.get(["/push/poster", "/poster"], async (req: Request, res: Response) => {
+  const rawUrl = typeof req.query.url === "string" ? req.query.url.trim() : "";
+  if (!rawUrl || rawUrl.length > 1500) {
+    return res.status(400).end();
+  }
+  const cached = POSTER_PROXY_CACHE.get(rawUrl);
+  if (cached && cached.expiresAt > Date.now()) {
+    res.setHeader("Content-Type", cached.contentType);
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    return res.status(200).send(cached.buf);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return res.status(400).end();
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return res.status(400).end();
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isSelfPublic = host === "animenovaa.duckdns.org";
+  let fetchUrl = rawUrl;
+  if (isSelfPublic) {
+    if (parsed.pathname === "/api/push/poster" || parsed.pathname === "/push/poster") {
+      return res.status(400).end();
+    }
+    const localPort = Number(process.env.PORT || 5000) || 5000;
+    fetchUrl = `http://127.0.0.1:${localPort}${parsed.pathname}${parsed.search}`;
+  } else {
+    if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal")) {
+      return res.status(403).end();
+    }
+    if (isIP(host)) {
+      if (isPrivateIpAddress(host)) return res.status(403).end();
+    } else {
+      try {
+        const resolved = await dnsLookup(host, { all: true });
+        if (!resolved.length || resolved.some((r) => isPrivateIpAddress(r.address))) {
+          return res.status(403).end();
+        }
+      } catch {
+        return res.status(502).end();
+      }
+    }
+  }
+  try {
+    const upstream = await fetch(fetchUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36",
+        Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
+        ...(isSelfPublic ? {} : { Referer: `${parsed.origin}/` }),
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!upstream.ok) return res.status(502).end();
+    const rawCt = (upstream.headers.get("content-type") || "image/jpeg").split(";")[0].trim().toLowerCase();
+    if (!rawCt.startsWith("image/") && rawCt !== "application/octet-stream") {
+      return res.status(502).end();
+    }
+    const arr = await upstream.arrayBuffer();
+    let buf: Buffer = Buffer.from(arr);
+    if (!buf.length || buf.length > 8 * 1024 * 1024) return res.status(502).end();
+    let finalCt = rawCt === "application/octet-stream" ? "image/jpeg" : rawCt;
+    const needsTranscode =
+      finalCt === "image/webp" ||
+      finalCt === "image/avif" ||
+      /\.webp(?:[?#]|$)/i.test(rawUrl) ||
+      buf.length > 820 * 1024 ||
+      (buf.length >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP");
+    if (needsTranscode) {
+      const converted = await transcodePosterToJpeg(buf);
+      if (converted) {
+        buf = converted;
+        finalCt = "image/jpeg";
+      }
+    }
+    if (POSTER_PROXY_CACHE.size >= POSTER_PROXY_MAX_ENTRIES) {
+      const oldestKey = POSTER_PROXY_CACHE.keys().next().value;
+      if (oldestKey) POSTER_PROXY_CACHE.delete(oldestKey);
+    }
+    POSTER_PROXY_CACHE.set(rawUrl, { buf, contentType: finalCt, expiresAt: Date.now() + POSTER_PROXY_TTL_MS });
+    res.setHeader("Content-Type", finalCt);
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    return res.status(200).send(buf);
+  } catch {
+    return res.status(502).end();
+  }
+});
+
+router.get(["/push/preferences", "/preferences"], async (req: Request, res: Response) => {
+  const token = typeof req.query.token === "string" ? req.query.token.trim() : "";
+  if (!validToken(token)) {
+    return res.status(400).json({ error: "Invalid push token" });
+  }
+  const mutedCategories = await getMutedCategoriesForToken(token);
+  return res.json({ ok: true, mutedCategories, categories: PUSH_CATEGORIES });
+});
+
+router.post(["/push/preferences", "/preferences"], async (req: Request, res: Response) => {
+  const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+  if (!validToken(token)) {
+    return res.status(400).json({ error: "Invalid push token" });
+  }
+  try {
+    const mutedCategories = await setMutedCategoriesForToken(token, req.body?.mutedCategories);
+    return res.json({ ok: true, mutedCategories, categories: PUSH_CATEGORIES });
+  } catch (err) {
+    console.warn("[push] preferences update failed:", err instanceof Error ? err.message : String(err));
+    return res.status(500).json({ error: "Failed to save preferences" });
+  }
+});
 
 function normalizeAlertTitle(raw: unknown): string {
   if (typeof raw !== "string") return "";
@@ -793,6 +1033,7 @@ export async function sendMobilePushDetailed(input: {
   title: string;
   body: string;
   posterUrl?: string;
+  category?: string;
   userId?: string;
   targetTokens?: string[];
   excludeTokens?: Set<string>;
@@ -822,11 +1063,16 @@ export async function sendMobilePushDetailed(input: {
 
   const targetSet = Array.isArray(input.targetTokens) ? new Set(input.targetTokens) : null;
   const excludeSet = input.excludeTokens;
-  const filteredRows = rows.filter((row) => {
+  let filteredRows = rows.filter((row) => {
     if (targetSet && !targetSet.has(row.token)) return false;
     if (excludeSet && excludeSet.has(row.token)) return false;
     return true;
   });
+  const pushCategory = normalizePushCategory(input.category);
+  if (pushCategory && filteredRows.length > 0) {
+    const mutedMap = await loadMutedCategoriesMap(filteredRows.map((r) => r.token));
+    filteredRows = filteredRows.filter((row) => !isTokenMutedForCategory(mutedMap.get(row.token), pushCategory));
+  }
   const validRows = filteredRows.filter((row) => validToken(row.token));
   const invalidRows = rows.filter((row) => !validToken(row.token));
   for (const row of invalidRows) {
@@ -834,17 +1080,23 @@ export async function sendMobilePushDetailed(input: {
     console.warn(`[push] invalid stored token ${disabled ? "disabled" : "could not be disabled"} suffix=${String(row.token).slice(-6)}`);
   }
   if (!validRows.length) {
-    console.info(`[push] no active target devices event=${eventKey}`);
+    console.info(`[push] no active target devices event=${eventKey}${pushCategory ? ` category=${pushCategory}` : ""}`);
     return { eventKey, targets: 0, delivered: 0, pending: 0, failed: 0, queueReady: true, complete: true };
   }
 
+  const resolvedPosterUrl = resolvePublicNotificationPosterUrl(input.posterUrl);
+  const mergedData: Record<string, unknown> = {
+    ...(input.data || {}),
+    ...(resolvedPosterUrl ? { poster: resolvedPosterUrl } : {}),
+    ...(pushCategory ? { pushCategory } : {}),
+  };
   const basePayload = {
     sound: "default",
     title: input.title,
     body: input.body,
     tag: eventKey.slice(0, 80),
-    ...(input.posterUrl ? { richContent: { image: input.posterUrl } } : {}),
-    data: input.data || {},
+    ...(resolvedPosterUrl ? { richContent: { image: resolvedPosterUrl } } : {}),
+    data: mergedData,
   };
   try {
     for (let offset = 0; offset < validRows.length; offset += 100) {
@@ -954,17 +1206,24 @@ export async function sendSubscribedAlertPush(input: {
   }
 
   const matchedTokens = new Set<string>();
-  const isEventAnime = kind === "anime";
+  const isEventAnimeFamily = kind === "anime" || kind === "donghua";
+  const isEventMangaFamily = kind === "manga";
   for (const alert of allAlerts) {
     if (!validToken(alert.token)) continue;
     const alertKind = normalizeAlertKind(alert.content_kind);
     const alertKey = normalizeAlertContentKey(alertKind, alert.content_key);
+    const alertIsAnimeFamily = alertKind === "anime" || alertKind === "donghua";
+    const alertIsMangaFamily = alertKind === "manga";
 
-    if (isEventAnime && alertKind === "anime" && input.animeId && Number(alert.anime_id) === Number(input.animeId)) {
+    if (isEventAnimeFamily && alertIsAnimeFamily && input.animeId && Number(alert.anime_id) === Number(input.animeId)) {
       matchedTokens.add(alert.token);
       continue;
     }
     if (alertKind === kind && alertKey && eventKeyNorm && alertKey === eventKeyNorm) {
+      matchedTokens.add(alert.token);
+      continue;
+    }
+    if (isEventAnimeFamily && alertIsAnimeFamily && alertKey && eventKeyNorm && alertKey === eventKeyNorm) {
       matchedTokens.add(alert.token);
       continue;
     }
@@ -977,7 +1236,11 @@ export async function sendSubscribedAlertPush(input: {
       matchedTokens.add(alert.token);
       continue;
     }
-    if ((alertKind === "anime") === isEventAnime && eventTitles.size > 0) {
+    if (
+      alertIsAnimeFamily === isEventAnimeFamily &&
+      alertIsMangaFamily === isEventMangaFamily &&
+      eventTitles.size > 0
+    ) {
       const alertTitles = [
         alert.normalized_title,
         normalizeAlertTitle(alert.title_ar),
@@ -995,24 +1258,32 @@ export async function sendSubscribedAlertPush(input: {
   }
 
   const displayTitle = String(input.titleAr || input.title || "عملك المفضّل").trim();
-  const body = input.isMovie
-    ? `🎬 ${input.sectionLabel ? `${input.sectionLabel} · ` : ""}الفيلم متاح الآن للمشاهدة`
-    : `🎬 ${input.sectionLabel ? `${input.sectionLabel} · ` : ""}الحلقة ${input.episode} متاحة الآن — اضغط للمشاهدة`;
+  const isManga = kind === "manga";
+  const resolvedPoster = resolvePublicNotificationPosterUrl(input.posterUrl);
+  const category = normalizePushCategory(kind) || "anime";
+  const body = isManga
+    ? `📖 ${input.sectionLabel ? `${input.sectionLabel} · ` : ""}الفصل ${input.episode} متاح الآن — اضغط للقراءة`
+    : input.isMovie
+      ? `🎬 ${input.sectionLabel ? `${input.sectionLabel} · ` : ""}الفيلم متاح الآن للمشاهدة`
+      : `🎬 ${input.sectionLabel ? `${input.sectionLabel} · ` : ""}الحلقة ${input.episode} متاحة الآن — اضغط للمشاهدة`;
 
   const summary = await sendMobilePushDetailed({
-    title: `🔔 حلقة جديدة · ${displayTitle}`,
+    title: isManga ? `🔔 فصل جديد · ${displayTitle}` : `🔔 حلقة جديدة · ${displayTitle}`,
     body,
-    posterUrl: input.posterUrl,
+    posterUrl: resolvedPoster,
+    category,
     targetTokens: tokens,
     eventKey: `bell:${input.eventKey}`,
     data: {
       type: "episode-alert",
       contentKind: kind,
       contentKey: eventKeyNorm,
+      ...(kind === "donghua" ? { isDonghua: true } : {}),
       ...(input.animeId ? { animeId: input.animeId } : {}),
+      ...(isManga ? { chapter: input.episode } : {}),
       episode: input.episode,
       title: displayTitle,
-      poster: input.posterUrl || "",
+      poster: resolvedPoster || "",
       ...(input.routeData || {}),
     },
   });
@@ -1023,24 +1294,23 @@ export async function sendSubscribedAlertPush(input: {
 export async function sendNewEpisodePushDetailed(input: {
   animeId: number;
   title: string;
+  romaji?: string;
+  english?: string;
   episode: number;
   posterUrl?: string;
+  isDonghua?: boolean;
+  eventKey?: string;
   excludeTokens?: Set<string>;
 }): Promise<PushDeliverySummary> {
-  // Episode alerts are broadcasts: leave userId unset so every active device gets them.
+  const payload = buildAnimeOrDonghuaPushPayload(input);
   return sendMobilePushDetailed({
-    title: "🌸 حلقة جديدة وصلت!",
-    body: `✨ ${input.title}\n🎬 الحلقة ${input.episode}`,
-    posterUrl: input.posterUrl,
+    title: payload.title,
+    body: payload.body,
+    posterUrl: payload.posterUrl,
+    category: payload.category,
     excludeTokens: input.excludeTokens,
-    eventKey: `episode:${input.animeId}:${input.episode}`,
-    data: {
-      type: "new-episode",
-      animeId: input.animeId,
-      episode: input.episode,
-      title: input.title,
-      poster: input.posterUrl || "",
-    },
+    eventKey: payload.eventKey,
+    data: payload.data,
   });
 }
 
@@ -1049,9 +1319,70 @@ export async function sendNewEpisodePush(input: {
   title: string;
   episode: number;
   posterUrl?: string;
+  isDonghua?: boolean;
 }): Promise<number> {
   const result = await sendNewEpisodePushDetailed(input);
   return result.delivered;
+}
+
+export async function sendNewMangaChapterPushDetailed(input: {
+  mangaId: string;
+  title: string;
+  titleAr?: string;
+  typeLabel?: string;
+  source?: string;
+  chapter?: number;
+  chapterSlug?: string;
+  chapterLabel?: string;
+  posterUrl?: string;
+  eventKey?: string;
+  excludeTokens?: Set<string>;
+}): Promise<PushDeliverySummary> {
+  const payload = buildMangaPushPayload(input);
+  return sendMobilePushDetailed({
+    title: payload.title,
+    body: payload.body,
+    posterUrl: payload.posterUrl,
+    category: payload.category,
+    excludeTokens: input.excludeTokens,
+    eventKey: payload.eventKey,
+    data: payload.data,
+  });
+}
+
+export async function sendNewDubbedEpisodePushDetailed(input: {
+  contentKind?: string;
+  dubbedKind?: string;
+  source?: string;
+  contentKey?: string;
+  title: string;
+  titleAr?: string;
+  episode?: number;
+  isMovie?: boolean;
+  sectionLabel?: string;
+  posterUrl?: string;
+  slug?: string;
+  dubbedSlug?: string;
+  awKey?: string;
+  awSeries?: string;
+  sd2Slug?: string;
+  provider?: string;
+  showId?: string;
+  epId?: string;
+  providerTitleId?: string;
+  eventKey?: string;
+  excludeTokens?: Set<string>;
+}): Promise<PushDeliverySummary> {
+  const payload = buildDubbedPushPayload(input);
+  return sendMobilePushDetailed({
+    title: payload.title,
+    body: payload.body,
+    posterUrl: payload.posterUrl,
+    category: payload.category,
+    excludeTokens: input.excludeTokens,
+    eventKey: payload.eventKey,
+    data: payload.data,
+  });
 }
 
 export default router;

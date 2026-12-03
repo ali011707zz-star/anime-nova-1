@@ -639,8 +639,7 @@ export function PartyOverlayModal({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      <KeyboardAvoidingView testID="nova-tv-modal-root" nativeID="nova-tv-modal-root" behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={[
           s.backdrop,
           isCompactLandscape && {

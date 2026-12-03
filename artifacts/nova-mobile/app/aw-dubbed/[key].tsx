@@ -51,6 +51,7 @@ export default function AwDubbedDetailScreen() {
   const params   = useLocalSearchParams<{
     key: string; title: string; titleAr: string;
     seasons: string; poster: string;
+    awSeries?: string; autoPlayEp?: string;
   }>();
 
   const keyParam  = safeDecode(params.key);
@@ -61,7 +62,10 @@ export default function AwDubbedDetailScreen() {
     try {
       const decoded = safeDecode(params.seasons);
       const parsed = JSON.parse(decoded);
-      if (!Array.isArray(parsed)) return [];
+      const fallbackSeries = safeDecode(params.awSeries).trim();
+      if (!Array.isArray(parsed) || !parsed.length) {
+        return fallbackSeries ? [{ label: "الحلقات", animeId: fallbackSeries }] : [];
+      }
       return parsed
         .filter((s: any) => s && typeof s === "object" && String(s.animeId ?? "").trim())
         .map((s: any) => ({
@@ -191,6 +195,22 @@ export default function AwDubbedDetailScreen() {
       },
     });
   }, [curSeason, selSeason, title, titleAr, poster, seasons, keyParam, router, watchedStorageKey]);
+
+  const autoPlayAwRef = useRef<string | null>(null);
+  useEffect(() => {
+    const rawEp = safeDecode(params.autoPlayEp).trim();
+    if (!rawEp || !episodes.length) return;
+    const key = `${keyParam}:${rawEp}`;
+    if (autoPlayAwRef.current === key) return;
+    const epNum = Number(rawEp);
+    const match =
+      (Number.isFinite(epNum) && epNum > 0 ? episodes.find((e) => Number(e.number) === epNum) : undefined) ||
+      episodes[episodes.length - 1];
+    if (match) {
+      autoPlayAwRef.current = key;
+      openWatch(match);
+    }
+  }, [params.autoPlayEp, episodes, keyParam, openWatch]);
 
   const renderEp = useCallback(({ item: ep, index }: { item: Episode; index: number }) => {
     const isWatched = watchedSet.has(ep.number);

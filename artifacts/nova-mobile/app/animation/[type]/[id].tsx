@@ -49,7 +49,7 @@ function hasArabicText(text: string | null | undefined): boolean {
 
 export default function AnimationDetailScreen() {
   const colors = useColors();
-  const { type, id } = useLocalSearchParams<{ type: string; id: string }>();
+  const { type, id, autoPlay } = useLocalSearchParams<{ type: string; id: string; autoPlay?: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { tv: tvMode } = useTvMetrics();
@@ -160,6 +160,15 @@ export default function AnimationDetailScreen() {
     const poster = encodeURIComponent(detail?.poster_path ? `${IMG_W}${detail.poster_path}` : "");
     return `/animation/watch?id=${id}&type=${type}&ep=1&season=1&title=${title}&poster=${poster}`;
   }, [detail, id, type]);
+
+  const autoPlayAnimRef = React.useRef<string | null>(null);
+  useEffect(() => {
+    if (autoPlay !== "1" || !detail) return;
+    const key = `${type}:${id}`;
+    if (autoPlayAnimRef.current === key) return;
+    autoPlayAnimRef.current = key;
+    router.replace(getWatchUrl() as any);
+  }, [autoPlay, detail, type, id, router, getWatchUrl]);
 
   const getEpisodesUrl = useCallback(
     () => `/animation/episodes?id=${id}&type=${type}&season=1`,

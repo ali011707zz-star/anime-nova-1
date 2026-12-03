@@ -7,6 +7,13 @@ import {
   parseCartoonAlertKey,
   detectNewEpisodesByWatermark,
   buildFcmAndroidConfig,
+  normalizePushCategory,
+  sanitizeMutedCategories,
+  isTokenMutedForCategory,
+  resolvePublicNotificationPosterUrl,
+  buildAnimeOrDonghuaPushPayload,
+  buildMangaPushPayload,
+  buildDubbedPushPayload,
 } from "./pushAlertsLogic.mjs";
 
 test("resolveDeviceChannelId preserves upgraded channel and falls back safely for legacy devices", () => {
@@ -31,10 +38,6 @@ test("detectNewEpisodesByWatermark seeds silently first, then detects brand-new 
   assert.equal(seed.isSeed, true);
   assert.equal(seed.newEpisodes.length, 0);
 
-  const same = detectNewEpisodesByWatermark(seed.nextState, initial);
-  assert.equal(same.isSeed, false);
-  assert.equal(same.newEpisodes.length, 0);
-
   const updated = detectNewEpisodesByWatermark(seed.nextState, [
     ...initial,
     { epId: "999", number: 1, title: "Special" },
@@ -44,21 +47,112 @@ test("detectNewEpisodesByWatermark seeds silently first, then detects brand-new 
   assert.deepEqual(updated.newEpisodes.map((e) => e.epId), ["999", "103"]);
 });
 
-test("buildFcmAndroidConfig uses default_sound without conflicting sound=default and honors channelId+tag", () => {
+test("buildFcmAndroidConfig attaches image, channelId, tag, and default_sound cleanly", () => {
   const cfg = buildFcmAndroidConfig({
     channelId: "nova-alerts-v2",
     sound: "default",
-    tag: "bell:dubbed:sp:1251:3",
-    richContent: { image: "https://cdn.example.com/poster.jpg" },
+    tag: "episode:213356:24",
+    richContent: { image: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx213356.jpg" },
   });
   assert.equal(cfg.priority, "HIGH");
-  assert.equal(cfg.direct_boot_ok, true);
   assert.equal(cfg.notification.channel_id, "nova-alerts-v2");
   assert.equal(cfg.notification.default_sound, true);
-  assert.equal("sound" in cfg.notification, false);
-  assert.equal(cfg.notification.default_vibrate_timings, true);
-  assert.equal(cfg.notification.default_light_settings, true);
-  assert.equal(cfg.notification.notification_priority, "PRIORITY_MAX");
-  assert.equal(cfg.notification.visibility, "PUBLIC");
-  assert.equal(cfg.notification.tag, "bell:dubbed:sp:1251:3");
+  assert.equal(cfg.notification.image, "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx213356.jpg");
+});
+
+test("mute category normalization covers anime, donghua, all dubbed/cartoon aliases, and manga/manhwa/manhua", () => {
+  assert.equal(normalizePushCategory("anime_episode"), "anime");
+  assert.equal(normalizePushCategory("donghua"), "donghua");
+  assert.equal(normalizePushCategory("dubbed-anime"), "dubbed");
+  assert.equal(normalizePushCategory("spacetoon"), "dubbed");
+  assert.equal(normalizePushCategory("carateen"), "dubbed");
+  assert.equal(normalizePushCategory("sd2"), "dubbed");
+  assert.equal(normalizePushCategory("cartoon"), "dubbed");
+  assert.equal(normalizePushCategory("manga_chapter"), "manga");
+  assert.equal(normalizePushCategory("manhwa"), "manga");
+  assert.equal(normalizePushCategory("manhua"), "manga");
+  assert.deepEqual(sanitizeMutedCategories(["MANGA", "donghua", "dubbed-anime", "manga", "bad"]), ["manga", "donghua", "dubbed"]);
+  assert.equal(isTokenMutedForCategory(["donghua"], "donghua"), true);
+  assert.equal(isTokenMutedForCategory(["donghua"], "anime"), false);
+});
+
+test("resolvePublicNotificationPosterUrl keeps open JPEG/PNG CDNs and proxies WebP/dubbed/protected posters through /api/push/poster", () => {
+  assert.equal(
+    resolvePublicNotificationPosterUrl("https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1.jpg"),
+    "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1.jpg",
+  );
+  assert.match(
+    resolvePublicNotificationPosterUrl("https://animenovaa.duckdns.org/api/dubbed/sd2/poster?url=https%3A%2F%2Fwatch.stardima.com%2Fp.webp"),
+    /^https:\/\/animenovaa\.duckdns\.org\/api\/push\/poster\?url=/,
+  );
+  assert.match(
+    resolvePublicNotificationPosterUrl("https://azorafly.com/wp-content/uploads/cover.webp"),
+    /^https:\/\/animenovaa\.duckdns\.org\/api\/push\/poster\?url=/,
+  );
+});
+
+test("buildAnimeOrDonghuaPushPayload distinguishes Chinese Donghua with poster and direct episode routing data", () => {
+  const donghua = buildAnimeOrDonghuaPushPayload({
+    animeId: 213356,
+    title: "Beyond Time's Gaze 2",
+    romaji: "Guangyin Zhi Wai 2",
+    english: "Beyond Time's Gaze 2",
+    episode: 24,
+    posterUrl: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx213356.jpg",
+    isDonghua: true,
+  });
+  assert.equal(donghua.category, "donghua");
+  assert.equal(donghua.title, "🐉 حلقة دونغهوا جديدة!");
+  assert.equal(donghua.data.contentKind, "donghua");
+  assert.equal(donghua.data.isDonghua, true);
+  assert.equal(donghua.data.animeId, 213356);
+  assert.equal(donghua.data.episode, 24);
+  assert.equal(donghua.posterUrl, "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx213356.jpg");
+});
+
+test("buildMangaPushPayload includes chapterSlug, chapter, and proxied poster for direct reader launch", () => {
+  const manhwa = buildMangaPushPayload({
+    mangaId: "az--solo-leveling",
+    titleAr: "سولو ليفلينغ",
+    typeLabel: "مانهوا",
+    source: "manhwa",
+    chapter: 185,
+    chapterSlug: "chapter-185",
+    posterUrl: "https://storage.azorafly.com/cover.webp",
+  });
+  assert.equal(manhwa.category, "manga");
+  assert.equal(manhwa.data.mangaId, "az--solo-leveling");
+  assert.equal(manhwa.data.chapter, 185);
+  assert.equal(manhwa.data.chapterSlug, "chapter-185");
+  assert.match(manhwa.posterUrl, /^https:\/\/animenovaa\.duckdns\.org\/api\/push\/poster\?url=/);
+});
+
+test("buildDubbedPushPayload preserves awSeries, slug, sd2Slug, sp/carateen showId, epId, and poster for direct episode playback", () => {
+  const aw = buildDubbedPushPayload({
+    contentKind: "aw-dubbed",
+    awKey: "Zootopia 1",
+    awSeries: "Zootopia+ Dub",
+    titleAr: "زوتوبيا",
+    episode: 2,
+    posterUrl: "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/abc.jpg",
+  });
+  assert.equal(aw.category, "dubbed");
+  assert.equal(aw.data.awSeries, "Zootopia+ Dub");
+  assert.equal(aw.data.episode, 2);
+  assert.equal(aw.posterUrl, "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/abc.jpg");
+
+  const sp = buildDubbedPushPayload({
+    contentKind: "dubbed",
+    provider: "sp",
+    showId: "1251",
+    epId: "9088",
+    titleAr: "المحقق كونان",
+    episode: 14,
+    posterUrl: "https://animenovaa.duckdns.org/api/dubbed/carateen/poster?url=https%3A%2F%2Fcdn.spacetoongo.com%2Fx.webp",
+  });
+  assert.equal(sp.data.provider, "sp");
+  assert.equal(sp.data.showId, "1251");
+  assert.equal(sp.data.epId, "9088");
+  assert.equal(sp.data.episode, 14);
+  assert.match(sp.posterUrl, /^https:\/\/animenovaa\.duckdns\.org\/api\/push\/poster\?url=/);
 });

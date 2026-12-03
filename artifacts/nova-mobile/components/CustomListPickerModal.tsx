@@ -116,7 +116,7 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={s.backdrop}>
+      <View testID="nova-tv-modal-root" nativeID="nova-tv-modal-root" style={s.backdrop}>
         <Pressable focusable={false} style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[s.sheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={s.header}>

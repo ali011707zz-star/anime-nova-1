@@ -139,7 +139,7 @@ export function PublicProfileModal({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={[st.container, { backgroundColor: colors.background }]}>
+      <View testID="nova-tv-modal-root" nativeID="nova-tv-modal-root" style={[st.container, { backgroundColor: colors.background }]}>
         {loading ? (
           <View style={[st.center, { paddingTop: insets.top }]}>
             <Pressable

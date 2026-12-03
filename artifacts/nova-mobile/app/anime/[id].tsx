@@ -447,7 +447,7 @@ export default function AnimeDetailScreen() {
     ).then((resolved) => {
       if (!isActive()) return;
       let a = resolved;
-      if (!a && (source === "anslayer" || !normalized.isNumericId) && sourceTitle) {
+      if (!a && sourceTitle) {
         a = {
           id: parseInt(cacheId, 10) || 0,
           idMal: null,

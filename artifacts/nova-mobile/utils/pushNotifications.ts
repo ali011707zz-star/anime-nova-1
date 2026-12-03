@@ -12,6 +12,30 @@ import {
 } from "./pushTokenPolicy.mjs";
 
 export const PUSH_REGISTERED_KEY = "nova-push-token-registered-v1";
+const PUSH_MUTED_CATEGORIES_KEY = "nova-push-muted-categories-v1";
+
+export type PushMuteCategory = "anime" | "donghua" | "dubbed" | "manga";
+const VALID_MUTE_CATEGORIES: PushMuteCategory[] = ["anime", "donghua", "dubbed", "manga"];
+
+function sanitizeMutedCategories(input: unknown): PushMuteCategory[] {
+  if (!Array.isArray(input)) return [];
+  const out: PushMuteCategory[] = [];
+  for (const item of input) {
+    const norm = String(item || "").trim().toLowerCase() as PushMuteCategory;
+    if (VALID_MUTE_CATEGORIES.includes(norm) && !out.includes(norm)) out.push(norm);
+  }
+  return out;
+}
+
+export async function getMutedPushCategories(): Promise<PushMuteCategory[]> {
+  try {
+    const raw = await AsyncStorage.getItem(PUSH_MUTED_CATEGORIES_KEY);
+    if (!raw) return [];
+    return sanitizeMutedCategories(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
 export const PUSH_ENABLED_KEY = "nova-push-notifications-enabled-v1";
 const PUSH_TOKEN_KEY = "nova-expo-push-token-v1";
 const FCM_TOKEN_CHECKED_AT_KEY = "nova-fcm-token-checked-at-v1";
@@ -206,6 +230,7 @@ async function registerPushNotificationsOnce(forceTokenRefresh = false): Promise
             platform: Platform.OS,
             channelId: CHANNEL_ID,
             appVersion: Constants.expoConfig?.version || "1.0.0",
+            mutedCategories: await getMutedPushCategories(),
           }),
         });
         if (response.ok || (response.status < 500 && response.status !== 429)) break;
@@ -423,5 +448,48 @@ export async function sendDelayedTestPush(delaySeconds = 10): Promise<{
     return { ok: true, scheduledInSeconds: data.scheduledInSeconds ?? delaySeconds };
   } catch {
     return { ok: false, error: "تعذر الاتصال بالخادم — تحقق من الإنترنت" };
+  }
+}
+
+export async function syncMutedPushCategoriesFromServer(): Promise<PushMuteCategory[]> {
+  const localMuted = await getMutedPushCategories();
+  if (Platform.OS === "web") return localMuted;
+  try {
+    const token = (await AsyncStorage.getItem(PUSH_TOKEN_KEY))?.trim() || lastKnownToken || "";
+    if (!token) return localMuted;
+    const res = await secureFetch(`${getBaseUrl()}/api/push/preferences?token=${encodeURIComponent(token)}`);
+    if (!res.ok) return localMuted;
+    const data = await res.json().catch(() => null) as { mutedCategories?: unknown } | null;
+    if (!data || !Array.isArray(data.mutedCategories)) return localMuted;
+    const clean = sanitizeMutedCategories(data.mutedCategories);
+    await AsyncStorage.setItem(PUSH_MUTED_CATEGORIES_KEY, JSON.stringify(clean)).catch(() => {});
+    return clean;
+  } catch {
+    return localMuted;
+  }
+}
+
+export async function setPushCategoryMuted(
+  category: PushMuteCategory,
+  muted: boolean,
+): Promise<{ ok: boolean; mutedCategories: PushMuteCategory[] }> {
+  const current = await getMutedPushCategories();
+  const next = muted
+    ? Array.from(new Set([...current, category]))
+    : current.filter((c) => c !== category);
+  await AsyncStorage.setItem(PUSH_MUTED_CATEGORIES_KEY, JSON.stringify(next)).catch(() => {});
+  if (Platform.OS === "web") return { ok: true, mutedCategories: next };
+  try {
+    const token = (await AsyncStorage.getItem(PUSH_TOKEN_KEY))?.trim() || lastKnownToken || "";
+    if (!token) return { ok: true, mutedCategories: next };
+    const res = await secureFetch(`${getBaseUrl()}/api/push/preferences`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, mutedCategories: next }),
+    });
+    if (!res.ok) return { ok: false, mutedCategories: next };
+    return { ok: true, mutedCategories: next };
+  } catch {
+    return { ok: false, mutedCategories: next };
   }
 }

@@ -1,4 +1,4 @@
-import { computeTvRailScrollPlan } from "./tvNavigationLogic.mjs";
+import { computeTvFocusRingMetrics, computeTvRailScrollPlan, shouldRenderJsTvFocusRing } from "./tvNavigationLogic.mjs";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React from "react";
 import {
@@ -26,6 +26,9 @@ let hydratedTvOverride = false;
 let hardwareDpadDetected = false;
 let nativeTvKeyBridgeDetected = false;
 let lastNativeFocusTag: number | null = null;
+let lastNativeRingAppliedTag: number | null = null;
+let lastNativeRingAppliedState: boolean | null = null;
+const tvFocusRecoveryListeners = new Set<() => void>();
 let cachedHardwareTv: boolean | null = null;
 const tvListeners = new Set<() => void>();
 let activeClearFocusFn: (() => void) | null = null;
@@ -109,6 +112,10 @@ if (Platform.OS === "android") {
     DeviceEventEmitter.addListener("novaTvFocusChanged", (evt: any) => {
       const nextTag = typeof evt?.viewTag === "number" && evt.viewTag > 0 ? evt.viewTag : null;
       lastNativeFocusTag = nextTag;
+      if (typeof evt?.ringApplied === "boolean") {
+        lastNativeRingAppliedTag = nextTag;
+        lastNativeRingAppliedState = evt.ringApplied;
+      }
       if (activeClearFocusFn && (nextTag === null || activeFocusNodeTag === null || nextTag !== activeFocusNodeTag)) {
         const fn = activeClearFocusFn;
         activeClearFocusFn = null;
@@ -279,16 +286,32 @@ try {
  * Clean, sleek TV focus ring that preserves the element's own borderRadius
  * and background color without triggering Android elevation shadow artifacts.
  */
-export function tvFocusStyle(focused: boolean, isWhite?: boolean): ViewStyle {
-  if (!focused || isNativeTvRingActive()) return {};
+export function requestTvFocusRecovery(delayMs = 95) {
+  if (Platform.OS !== "android" || !isTvDevice()) return;
+  setTimeout(() => {
+    for (const fn of tvFocusRecoveryListeners) {
+      try {
+        fn();
+      } catch {}
+    }
+  }, Math.max(20, delayMs));
+}
+
+export function tvFocusStyle(focused: boolean, isWhite?: boolean, forceJsRing = false): ViewStyle {
+  if (!focused) return {};
+  if (!forceJsRing && isNativeTvRingActive()) return {};
   const white = typeof isWhite === "boolean" ? isWhite : activeThemeIsWhite;
-  if (white) {
-    return {
-      borderColor: "#EA580C",
-    };
-  }
+  const metrics = computeTvFocusRingMetrics({ isWhite: white });
   return {
-    borderColor: "#FACC15",
+    borderColor: metrics.borderColor,
+    borderWidth: metrics.borderWidth,
+    transform: [{ scale: metrics.scale }],
+    shadowColor: metrics.borderColor,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.55,
+    shadowRadius: metrics.shadowRadius,
+    elevation: metrics.elevation,
+    zIndex: 12,
   };
 }
 
@@ -452,16 +475,25 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
 
   React.useEffect(() => {
     if (!tv || !hasTVPreferredFocus || isDisabled) return;
-    const t1 = setTimeout(() => {
+    const tryFocus = (force = false) => {
       if (focusedRef.current) return;
-      // Do not hijack focus if user already navigated elsewhere after this component mounted.
-      if (lastAnyTvFocusAt > mountedAtRef.current) return;
+      if (!force && lastAnyTvFocusAt > mountedAtRef.current) return;
       try {
         (innerRef.current as any)?.focus?.();
       } catch {}
-    }, 45);
+    };
+    const t1 = setTimeout(() => tryFocus(false), 35);
+    const t2 = setTimeout(() => tryFocus(false), 150);
+    const recover = () => {
+      if (!activeFocusNodeTag && !focusedRef.current) {
+        tryFocus(true);
+      }
+    };
+    tvFocusRecoveryListeners.add(recover);
     return () => {
       clearTimeout(t1);
+      clearTimeout(t2);
+      tvFocusRecoveryListeners.delete(recover);
     };
   }, [tv, hasTVPreferredFocus, isDisabled]);
 
@@ -533,13 +565,25 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
         // Strictly use tracked focus state (never stale RN state.focused) to prevent duplicate rings
         const isFocused = needsJsFocusState ? focused : false;
         const baseStyle = typeof style === "function" ? style({ ...state, focused: isFocused }) : style;
-        if (nativeRing) {
+        const nativeAppliedForSelf =
+          lastNativeRingAppliedTag === null ||
+          nodeTagRef.current === null ||
+          lastNativeRingAppliedTag !== nodeTagRef.current
+            ? true
+            : lastNativeRingAppliedState !== false;
+        const renderJsRing = shouldRenderJsTvFocusRing({
+          tvMode: tv,
+          nativeRing,
+          focused: isFocused,
+          nativeRingAppliedForView: nativeAppliedForSelf,
+        });
+        if (nativeRing && !renderJsRing) {
           return state.pressed ? [baseStyle, { opacity: 0.85 }] : baseStyle;
         }
         return [
           { borderWidth: 1.5, borderColor: "transparent" },
           baseStyle,
-          isFocused && tvFocusStyle(true),
+          renderJsRing && tvFocusStyle(true, undefined, true),
           state.pressed && { opacity: 0.85 },
         ];
       }}

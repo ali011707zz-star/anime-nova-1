@@ -118,7 +118,16 @@ export function RandomPickerModal({ visible, onClose }: Props) {
     if (!pick) return;
     onClose();
     if (pick.mediaType === "anime") {
-      router.push({ pathname: "/anime/[id]" as any, params: { id: pick.id } });
+      router.push({
+        pathname: "/anime/[id]" as any,
+        params: {
+          id: pick.id,
+          title: pick.romaji || pick.title,
+          english: pick.title,
+          ...(pick.cover ? { cover: pick.cover } : {}),
+          ...(pick.episodes ? { episodes: String(pick.episodes) } : {}),
+        },
+      });
     } else {
       router.push({
         pathname: "/manga/[id]" as any,
@@ -141,7 +150,7 @@ export function RandomPickerModal({ visible, onClose }: Props) {
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={s.backdrop}>
+      <View testID="nova-tv-modal-root" nativeID="nova-tv-modal-root" style={s.backdrop}>
         <Pressable focusable={false} style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[s.sheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {/* Header */}

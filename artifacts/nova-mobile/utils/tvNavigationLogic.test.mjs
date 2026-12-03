@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import {
   computeTvRailScrollPlan,
   dedupeLatestEpisodeItems,
+  computeTvFocusRingMetrics,
+  shouldRenderJsTvFocusRing,
+  resolveTvFirstKeyAction,
+  selectBestTvFocusTarget,
 } from "./tvNavigationLogic.mjs";
 
 test("computeTvRailScrollPlan proactively scrolls when stepping onto the leading edge (far-left in RTL)", () => {
@@ -58,4 +62,40 @@ test("dedupeLatestEpisodeItems removes duplicate posters for dubbed and subbed s
   assert.equal(out[0].episode, 8);
   assert.equal(out[1].episode, 63);
   assert.equal(out[2].episode, 21);
+});
+
+test("computeTvFocusRingMetrics produces glowing golden dark-theme ring and warm light-theme ring", () => {
+  const darkBtn = computeTvFocusRingMetrics({ height: 44, isWhite: false });
+  assert.equal(darkBtn.borderColor, "#FACC15");
+  assert.equal(darkBtn.scale, 1.035);
+  assert.ok(darkBtn.elevation >= 8);
+
+  const darkCard = computeTvFocusRingMetrics({ height: 220, isWhite: false });
+  assert.equal(darkCard.scale, 1.02);
+
+  const lightBtn = computeTvFocusRingMetrics({ height: 44, isWhite: true });
+  assert.equal(lightBtn.borderColor, "#EA580C");
+});
+
+test("shouldRenderJsTvFocusRing falls back to JS golden ring when native ring did not apply", () => {
+  assert.equal(shouldRenderJsTvFocusRing({ tvMode: true, nativeRing: true, focused: true, nativeRingAppliedForView: true }), false);
+  assert.equal(shouldRenderJsTvFocusRing({ tvMode: true, nativeRing: true, focused: true, nativeRingAppliedForView: false }), true);
+  assert.equal(shouldRenderJsTvFocusRing({ tvMode: true, nativeRing: false, focused: true }), true);
+  assert.equal(shouldRenderJsTvFocusRing({ tvMode: false, nativeRing: false, focused: true }), false);
+});
+
+test("resolveTvFirstKeyAction recovers focus immediately on first D-pad/OK press when unfocused", () => {
+  assert.equal(resolveTvFirstKeyAction({ hasFocusedTarget: false, isDirectionalKey: true }), "recover_and_consume");
+  assert.equal(resolveTvFirstKeyAction({ hasFocusedTarget: false, isConfirmKey: true }), "recover_and_consume");
+  assert.equal(resolveTvFirstKeyAction({ hasFocusedTarget: true, isDirectionalKey: true }), "dispatch_normal");
+});
+
+test("selectBestTvFocusTarget prioritizes active modal and preferred primary targets", () => {
+  const pick = selectBestTvFocusTarget([
+    { id: "header", headerAction: true },
+    { id: "hero", preferred: true },
+    { id: "modal-ok", inActiveModal: true, primaryAction: true },
+    { id: "disabled", inActiveModal: true, preferred: true, disabled: true },
+  ]);
+  assert.equal(pick?.id, "modal-ok");
 });

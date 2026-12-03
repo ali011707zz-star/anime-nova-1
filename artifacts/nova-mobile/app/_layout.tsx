@@ -24,9 +24,10 @@ import { useColors } from "@/hooks/useColors";
 import { loadRuntimeApiUrl } from "@/utils/baseUrl";
 import { installGlobalCrashHandlers } from "@/utils/crashLogger";
 import { getRuntimeIntegrity, runtimeIntegrityMessage } from "@/utils/runtimeIntegrity";
-import { isTvDevice, useTvMetrics } from "@/utils/tv";
+import { isTvDevice, requestTvFocusRecovery, useTvMetrics } from "@/utils/tv";
 import { pingMobileAppPresence } from "@/utils/analytics";
 import { resolveTvRootBackExit } from "@/utils/playerUxLogic.mjs";
+import { resolveNotificationRouteTarget } from "@/utils/notificationRoutingLogic.mjs";
 import { prewarmAnimeRiftDeviceOnPhone } from "@/utils/animeRiftClient";
 
 // Lazy-load TelegramAnnouncementModal so expo-video is NEVER parsed/initialized
@@ -135,6 +136,11 @@ function RootLayoutNav() {
     }, 1800);
     return () => clearTimeout(t);
   }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== "android" || !tvMode) return;
+    requestTvFocusRecovery(120);
+  }, [pathname, tvMode]);
 
   useEffect(() => {
     if (Platform.OS !== "android" || !tvMode) return;
@@ -497,85 +503,16 @@ function PushRegistrationBridge({ disabled }: { disabled: boolean }) {
   const handledNotifIdsRef = useRef<Set<string>>(new Set());
 
   const openNotificationPayload = useCallback((rawData: Record<string, any> | undefined) => {
-    if (!rawData || typeof rawData !== "object") return;
-    const contentKind = String(rawData.contentKind || "").trim().toLowerCase();
-    const title = String(rawData.title || "").trim();
-    const poster = String(rawData.poster || "").trim();
-
-    if (contentKind === "dubbed-anime" && rawData.slug) {
-      router.push({
-        pathname: "/dubbed-anime/[slug]",
-        params: { slug: String(rawData.slug), ...(title ? { title } : {}), ...(poster ? { poster } : {}) },
-      } as any);
+    const target = resolveNotificationRouteTarget(rawData);
+    if (!target) return;
+    if (target.kind === "string") {
+      router.push(target.href as any);
       return;
     }
-    if (contentKind === "aw-dubbed" && (rawData.awKey || rawData.contentKey)) {
-      router.push({
-        pathname: "/aw-dubbed/[key]",
-        params: {
-          key: String(rawData.awKey || rawData.contentKey),
-          ...(title ? { title } : {}),
-          ...(poster ? { poster } : {}),
-        },
-      } as any);
-      return;
-    }
-    if (contentKind === "dubbed" && (rawData.showId || rawData.sd2Slug || rawData.contentKey)) {
-      const rawKey = String(rawData.contentKey || "").trim();
-      const spOrCrMatch = rawKey.match(/^(sp|carateen):([0-9]+)$/i);
-      const explicitProvider = String(rawData.provider || "").trim().toLowerCase();
-      if (explicitProvider === "sp" || explicitProvider === "carateen" || spOrCrMatch) {
-        const provider = (explicitProvider === "sp" || explicitProvider === "carateen"
-          ? explicitProvider
-          : spOrCrMatch![1].toLowerCase()) as "sp" | "carateen";
-        const showId = String(rawData.showId || spOrCrMatch?.[2] || rawKey).trim();
-        router.push({
-          pathname: "/dubbed/[id]",
-          params: {
-            id: showId,
-            provider,
-            showId,
-            ...(title ? { title } : {}),
-            ...(poster ? { img: poster } : {}),
-          },
-        } as any);
-        return;
-      }
-      const sd2Slug = String(rawData.sd2Slug || rawData.contentKey).replace(/^sd2:/i, "");
-      router.push({
-        pathname: "/dubbed/[id]",
-        params: {
-          id: sd2Slug,
-          ...(title ? { title } : {}),
-          ...(poster ? { img: poster } : {}),
-          provider: "sd2",
-          slug: sd2Slug,
-          ...(rawData.isMovie ? { isMovie: String(rawData.isMovie) } : {}),
-        },
-      } as any);
-      return;
-    }
-    if (contentKind === "stardima" && (rawData.providerTitleId || rawData.contentKey)) {
-      router.push({
-        pathname: "/stardima-title",
-        params: { providerTitleId: String(rawData.providerTitleId || rawData.contentKey) },
-      } as any);
-      return;
-    }
-
-    const animeId = Number(rawData.animeId || 0);
-    const episode = Number(rawData.episode || 0);
-    if (animeId > 0) {
-      if (episode > 0) {
-        const romaji = String(rawData.romaji || title || "");
-        const english = String(rawData.english || title || "");
-        router.push(
-          `/watch?anime=${animeId}&anilistId=${animeId}&ep=${episode}&totalEps=${episode}&title=${encodeURIComponent(romaji)}&english=${encodeURIComponent(english)}&fromLatest=1${poster ? `&cover=${encodeURIComponent(poster)}` : ""}` as any,
-        );
-      } else {
-        router.push({ pathname: "/episodes/[id]", params: { id: String(animeId), ...(title ? { title } : {}) } } as any);
-      }
-    }
+    router.push({
+      pathname: target.pathname,
+      params: target.params,
+    } as any);
   }, [router]);
 
   useEffect(() => {

@@ -3,12 +3,12 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
-  Pressable,
   StyleSheet,
   ToastAndroid,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { TvPressable as Pressable } from "@/utils/tv";
 import { Ionicons } from "@expo/vector-icons";
 import { useColors } from "@/hooks/useColors";
 import { useTvMetrics } from "@/utils/tv";

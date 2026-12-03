@@ -182,31 +182,40 @@ const KOTLIN_METHODS = `
         novaFocusedForegroundView = newFocus
         novaPrevForeground = newFocus.foreground
         val radius = novaResolveCornerRadius(newFocus, d)
-        val isCompactControl = newFocus.height in 1..(54f * d).toInt()
+        val isCompactControl = newFocus.height in 1..(64f * d).toInt()
+        val glowStroke = (4.5f * d).toInt().coerceAtLeast(5)
         val outerStroke = (2.8f * d).toInt().coerceAtLeast(3)
-        val innerStroke = (1.8f * d).toInt().coerceAtLeast(2)
-        val insetPx = (1.2f * d).toInt().coerceAtLeast(1)
-        val outerRing = android.graphics.drawable.GradientDrawable().apply {
+        val innerStroke = (2.2f * d).toInt().coerceAtLeast(3)
+        val inset1 = (1.0f * d).toInt().coerceAtLeast(1)
+        val inset2 = (2.0f * d).toInt().coerceAtLeast(2)
+        val glowRing = android.graphics.drawable.GradientDrawable().apply {
           shape = android.graphics.drawable.GradientDrawable.RECTANGLE
           cornerRadius = radius
+          setStroke(glowStroke, android.graphics.Color.argb(115, 250, 204, 21))
+          setColor(android.graphics.Color.TRANSPARENT)
+        }
+        val outerRing = android.graphics.drawable.GradientDrawable().apply {
+          shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+          cornerRadius = (radius - inset1).coerceAtLeast(2f)
           setStroke(outerStroke, android.graphics.Color.parseColor("#0F172A"))
           setColor(android.graphics.Color.TRANSPARENT)
         }
         val innerRing = android.graphics.drawable.GradientDrawable().apply {
           shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-          cornerRadius = (radius - insetPx).coerceAtLeast(2f)
+          cornerRadius = (radius - inset2).coerceAtLeast(2f)
           setStroke(innerStroke, android.graphics.Color.parseColor("#FACC15"))
           setColor(
-            if (isCompactControl) android.graphics.Color.argb(26, 250, 204, 21)
-            else android.graphics.Color.TRANSPARENT
+            if (isCompactControl) android.graphics.Color.argb(38, 250, 204, 21)
+            else android.graphics.Color.argb(14, 250, 204, 21)
           )
         }
-        val ring = android.graphics.drawable.LayerDrawable(arrayOf(outerRing, innerRing)).apply {
-          setLayerInset(1, insetPx, insetPx, insetPx, insetPx)
+        val ring = android.graphics.drawable.LayerDrawable(arrayOf(glowRing, outerRing, innerRing)).apply {
+          setLayerInset(1, inset1, inset1, inset1, inset1)
+          setLayerInset(2, inset2, inset2, inset2, inset2)
         }
         newFocus.foreground = ring
         try {
-          android.animation.ObjectAnimator.ofInt(ring, "alpha", 95, 255).apply {
+          android.animation.ObjectAnimator.ofInt(ring, "alpha", 110, 255).apply {
             duration = 115L
             interpolator = android.view.animation.DecelerateInterpolator()
             start()
@@ -214,7 +223,15 @@ const KOTLIN_METHODS = `
         } catch (_: Throwable) {}
       }
       try {
-        newFocus.translationZ = 6f
+        val targetScale = if (newFocus.height in 1..(64f * d).toInt()) 1.035f else 1.02f
+        newFocus.translationZ = 10f
+        newFocus.animate().cancel()
+        newFocus.animate()
+          .scaleX(targetScale)
+          .scaleY(targetScale)
+          .setDuration(115L)
+          .setInterpolator(android.view.animation.DecelerateInterpolator())
+          .start()
       } catch (_: Throwable) {}
     } catch (_: Throwable) {}
   }

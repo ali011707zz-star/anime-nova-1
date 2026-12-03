@@ -13,7 +13,7 @@ import { isWebAdmin } from "./webAdmin.js";
 import { sbDelete, sbInsert, sbSelect, sbUpsert } from "../lib/supabaseClient.js";
 import { getEnvOrDb } from "../lib/dbConfig.js";
 import { hasAnyAnimeEpisodeNotificationRecord, hasEpisodeNotificationRecord, saveNotification } from "./notifications.js";
-import { sendNewEpisodePushDetailed, sendSubscribedAlertPush } from "./push.js";
+import { sendNewDubbedEpisodePushDetailed, sendNewEpisodePushDetailed, sendNewMangaChapterPushDetailed, sendSubscribedAlertPush } from "./push.js";
 import { detectNewEpisodesByWatermark, parseCartoonAlertKey } from "../lib/pushAlertsLogic.mjs";
 import { verifyAnimeRiftEpisodeArabicSubPlayable } from "../lib/animeRiftLatest.js";
 import {
@@ -111,6 +111,7 @@ type EpisodeWatchMeta = {
   site?: string;
   cover?: string;
   hasRealAniListId?: boolean;
+  isDonghua?: boolean;
   secondaryId?: number | string;
   titles?: string[];
 };
@@ -462,6 +463,19 @@ async function sendChannelPhoto(photoUrl: string, caption: string, hint?: Telegr
 
 async function fetchAnimePoster(anilistId: number): Promise<string | null> {
   try {
+    const meta = await fetchAnimeNotifyMeta(anilistId);
+    return meta.poster;
+  } catch { return null; }
+}
+
+const _animeNotifyMetaCache = new Map<number, { poster: string | null; isDonghua: boolean; ts: number }>();
+async function fetchAnimeNotifyMeta(anilistId: number): Promise<{ poster: string | null; isDonghua: boolean }> {
+  if (!anilistId || anilistId <= 0) return { poster: null, isDonghua: false };
+  const cached = _animeNotifyMetaCache.get(anilistId);
+  if (cached && Date.now() - cached.ts < 6 * 3600_000) {
+    return { poster: cached.poster, isDonghua: cached.isDonghua };
+  }
+  try {
     const res = await fetch("https://graphql.anilist.co", {
       method: "POST",
       headers: {
@@ -472,15 +486,20 @@ async function fetchAnimePoster(anilistId: number): Promise<string | null> {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
       },
       body: JSON.stringify({
-        query: `query ($id: Int) { Media(id: $id) { coverImage { extraLarge large } } }`,
+        query: `query ($id: Int) { Media(id: $id) { countryOfOrigin coverImage { extraLarge large } } }`,
         variables: { id: anilistId },
       }),
       signal: AbortSignal.timeout(8_000),
     });
     const data = await res.json() as any;
-    const img = data?.data?.Media?.coverImage;
-    return img?.extraLarge ?? img?.large ?? null;
-  } catch { return null; }
+    const media = data?.data?.Media;
+    const poster = media?.coverImage?.extraLarge ?? media?.coverImage?.large ?? null;
+    const isDonghua = String(media?.countryOfOrigin || "").toUpperCase() === "CN";
+    _animeNotifyMetaCache.set(anilistId, { poster, isDonghua, ts: Date.now() });
+    return { poster, isDonghua };
+  } catch {
+    return { poster: null, isDonghua: false };
+  }
 }
 
 /* ── تتبّع التنبيهات المُرسَلة (لمنع التكرار) ──────────────────────── */
@@ -534,7 +553,9 @@ async function deliverNewEpisodeNotification(
   // Resolve the poster once and reuse it for the in-app record, remote push,
   // and Telegram. The remote push must receive the same image; otherwise the
   // OS can only display the small app icon while the app is closed.
-  const poster = posterUrl ?? (realAniListId > 0 ? await fetchAnimePoster(realAniListId) : null);
+  const aniMeta = realAniListId > 0 ? await fetchAnimeNotifyMeta(realAniListId) : { poster: null, isDonghua: false };
+  const poster = posterUrl || aniMeta.poster || null;
+  const isDonghua = meta?.isDonghua === true || aniMeta.isDonghua;
   const watchPath = buildEpisodeWatchUrl(anilistId, ep, {
     ...meta,
     romaji: meta?.romaji || title,
@@ -545,15 +566,15 @@ async function deliverNewEpisodeNotification(
   await saveNotification({
     type: "anime_episode",
     title,
-    body: `الحلقة ${ep} متاحة الآن`,
+    body: isDonghua ? `دونغهوا · الحلقة ${ep} متاحة الآن` : `الحلقة ${ep} متاحة الآن`,
     image_url: poster ?? undefined,
-    link_path: watchPath.startsWith("/") ? watchPath : `/watch?anime=${realAniListId}&anilistId=${realAniListId}&ep=${ep}&totalEps=${ep}&fromLatest=1`,
+    link_path: watchPath.startsWith("/") ? watchPath : `/watch?anime=${realAniListId}&anilistId=${realAniListId}&ep=${ep}&totalEps=${ep}&fromLatest=1${isDonghua ? "&isDonghua=1" : ""}`,
     anime_id: anilistId,
     episode_num: ep,
   }).catch(() => {});
 
   const bellResult = await sendSubscribedAlertPush({
-    contentKind: "anime",
+    contentKind: isDonghua ? "donghua" : "anime",
     contentKey: String(anilistId),
     animeId: anilistId,
     title,
@@ -562,9 +583,11 @@ async function deliverNewEpisodeNotification(
     episode: ep,
     posterUrl: poster ?? undefined,
     eventKey: `anime:${anilistId}:${ep}`,
+    sectionLabel: isDonghua ? "دونغهوا" : undefined,
     routeData: {
       animeId: anilistId,
       episode: ep,
+      ...(isDonghua ? { isDonghua: true } : {}),
       romaji: meta?.romaji || title,
       english: meta?.english || title,
     },
@@ -576,8 +599,11 @@ async function deliverNewEpisodeNotification(
   const pushResult = await sendNewEpisodePushDetailed({
     animeId: anilistId,
     title,
+    romaji: meta?.romaji || title,
+    english: meta?.english || title,
     episode: ep,
     posterUrl: poster ?? undefined,
+    isDonghua,
     excludeTokens: bellResult.matchedTokens.length ? new Set(bellResult.matchedTokens) : undefined,
   }).catch((error) => {
     console.warn(`[push] episode delivery failed title=${title} episode=${ep}:`, error instanceof Error ? error.message : String(error));
@@ -1092,6 +1118,8 @@ async function pollAnimeSlayerDirect(): Promise<void> {
 /* ── إشعارات الأقسام المدبلجة + المانجا والمانهوا (بلا تكرار نهائياً) ──── */
 
 let dubbedSchedulerFirstRun = true;
+let cartoonCatalogFirstRun = true;
+let donghuaSchedulerFirstRun = true;
 let mangaSchedulerFirstRun = true;
 let newsSchedulerFirstRun = true;
 
@@ -1309,20 +1337,23 @@ async function pollDubbedLatest(): Promise<void> {
               ? `sd2:${String(item.sd2Slug).trim()}`
               : String(item?.id || item?.titleAr || item?.name || "").trim();
       const epNum = Math.max(1, Number(item?.episode || 1) || 1);
+      const dubbedTitle = String(item?.titleAr || item?.name || "عمل مدبلج").trim();
+      const dubbedEventKey = `dubbed:${alertContentKind}:${alertContentKey || "item"}:${item?.isMovie ? "movie" : epNum}`;
       const bellPush = await sendSubscribedAlertPush({
         contentKind: alertContentKind,
         contentKey: alertContentKey,
-        title: String(item?.titleAr || item?.name || "عمل مدبلج"),
-        titleAr: String(item?.titleAr || item?.name || ""),
+        title: dubbedTitle,
+        titleAr: dubbedTitle,
         english: String(item?.english || item?.name || ""),
         episode: epNum,
         isMovie: Boolean(item?.isMovie),
         posterUrl: poster || undefined,
-        eventKey: `dubbed:${alertContentKind}:${alertContentKey || "item"}:${epNum}`,
+        eventKey: dubbedEventKey,
         sectionLabel: String(item?.sectionLabel || "مدبلج"),
         routeData: {
           ...(item?.dubbedSlug ? { slug: String(item.dubbedSlug) } : {}),
           ...(item?.awKey ? { awKey: String(item.awKey) } : {}),
+          ...(item?.awSeries ? { awSeries: String(item.awSeries) } : {}),
           ...(item?.sd2Slug ? { sd2Slug: String(item.sd2Slug) } : {}),
           ...(item?.isMovie ? { isMovie: "1" } : {}),
         },
@@ -1330,18 +1361,47 @@ async function pollDubbedLatest(): Promise<void> {
         console.warn("[push] dubbed bell push failed:", err instanceof Error ? err.message : String(err));
         return { matchedTokens: [] as string[], summary: null };
       });
-      if (delivered || bellPush.matchedTokens.length > 0) {
+      const broadcastPush = await sendNewDubbedEpisodePushDetailed({
+        contentKind: alertContentKind,
+        dubbedKind: dubbedKindRaw,
+        contentKey: alertContentKey,
+        title: dubbedTitle,
+        titleAr: dubbedTitle,
+        episode: epNum,
+        isMovie: Boolean(item?.isMovie),
+        sectionLabel: String(item?.sectionLabel || "مدبلج"),
+        posterUrl: poster || undefined,
+        slug: item?.dubbedSlug ? String(item.dubbedSlug) : undefined,
+        awKey: item?.awKey ? String(item.awKey) : undefined,
+        awSeries: item?.awSeries ? String(item.awSeries) : undefined,
+        sd2Slug: item?.sd2Slug ? String(item.sd2Slug) : undefined,
+        eventKey: dubbedEventKey,
+        excludeTokens: bellPush.matchedTokens.length ? new Set(bellPush.matchedTokens) : undefined,
+      }).catch((err) => {
+        console.warn("[push] dubbed broadcast push failed:", err instanceof Error ? err.message : String(err));
+        return null;
+      });
+      const dubbedLinkPath =
+        alertContentKind === "dubbed-anime" && item?.dubbedSlug
+          ? `/dubbed-anime/${encodeURIComponent(String(item.dubbedSlug))}`
+          : alertContentKind === "aw-dubbed" && item?.awKey
+            ? `/aw-dubbed/${encodeURIComponent(String(item.awKey))}`
+            : item?.sd2Slug
+              ? `/dubbed/${encodeURIComponent(String(item.sd2Slug))}?provider=sd2&slug=${encodeURIComponent(String(item.sd2Slug))}`
+              : "/aw-dubbed";
+      if (delivered || bellPush.matchedTokens.length > 0 || broadcastPush?.queueReady) {
         await markNotifKeys(keys);
         sent++;
         schedulerSentToday++;
         await saveNotification({
           type: "dubbed_episode",
-          title: String(item?.titleAr || item?.name || "عمل مدبلج"),
+          title: dubbedTitle,
           body: item?.isMovie ? `${item?.sectionLabel || "مدبلج"} · فيلم متاح الآن` : `${item?.sectionLabel || "مدبلج"} · الحلقة ${epNum}`,
           image_url: poster || undefined,
+          link_path: dubbedLinkPath,
           episode_num: epNum,
         }).catch(() => {});
-        console.log(`[scheduler] 🎙️ أُرسل إشعار مدبلج → ${item?.sectionLabel} · ${item?.titleAr || item?.name} ح${epNum} (bell=${bellPush.matchedTokens.length})`);
+        console.log(`[scheduler] 🎙️ أُرسل إشعار مدبلج → ${item?.sectionLabel} · ${dubbedTitle} ح${epNum} (push=${broadcastPush?.targets ?? 0}, bell=${bellPush.matchedTokens.length})`);
         await new Promise((r) => setTimeout(r, 1_500));
       }
       if (sent >= 5) break;
@@ -1419,7 +1479,9 @@ async function pollSubscribedCartoonAlerts(): Promise<void> {
 
         // Send alert for the latest newly added episode (max 2 per show per cycle to avoid spam)
         for (const ep of diff.newEpisodes.slice(-2)) {
-          const poster = ep.thumbnail || show.posterUrl || undefined;
+          const poster = show.posterUrl || ep.thumbnail || undefined;
+          const sectionLabel = show.provider === "sp" ? "سبيستون / كرتون" : "كرتون";
+          const epEventKey = `cartoon:${show.contentKey}:${ep.epId || ep.number}`;
           const bellPush = await sendSubscribedAlertPush({
             contentKind: "dubbed",
             contentKey: show.contentKey,
@@ -1427,14 +1489,40 @@ async function pollSubscribedCartoonAlerts(): Promise<void> {
             titleAr: show.titleAr || show.title,
             episode: ep.number,
             posterUrl: poster,
-            eventKey: `cartoon:${show.contentKey}:${ep.epId || ep.number}`,
-            sectionLabel: show.provider === "sp" ? "سبيستون / كرتون" : "كرتون",
+            eventKey: epEventKey,
+            sectionLabel,
             routeData: {
               provider: show.provider,
               showId: show.showId,
+              ...(ep.epId ? { epId: String(ep.epId) } : {}),
             },
           });
-          console.log(`[scheduler] 🔔 cartoon bell push ${show.contentKey} ep=${ep.number} subscribers=${bellPush.matchedTokens.length} delivered=${bellPush.summary?.delivered ?? 0}`);
+          const broadcastPush = await sendNewDubbedEpisodePushDetailed({
+            contentKind: "dubbed",
+            contentKey: show.contentKey,
+            provider: show.provider,
+            showId: show.showId,
+            epId: ep.epId ? String(ep.epId) : undefined,
+            title: show.title,
+            titleAr: show.titleAr || show.title,
+            episode: ep.number,
+            sectionLabel,
+            posterUrl: poster,
+            eventKey: epEventKey,
+            excludeTokens: bellPush.matchedTokens.length ? new Set(bellPush.matchedTokens) : undefined,
+          }).catch((err) => {
+            console.warn(`[push] cartoon broadcast failed ${show.contentKey}:`, err instanceof Error ? err.message : String(err));
+            return null;
+          });
+          await saveNotification({
+            type: "dubbed_episode",
+            title: show.titleAr || show.title,
+            body: `${sectionLabel} · الحلقة ${ep.number}`,
+            image_url: poster,
+            link_path: `/dubbed/${encodeURIComponent(show.showId)}?provider=${encodeURIComponent(show.provider)}&showId=${encodeURIComponent(show.showId)}`,
+            episode_num: ep.number,
+          }).catch(() => {});
+          console.log(`[scheduler] 📺 cartoon push ${show.contentKey} ep=${ep.number} push=${broadcastPush?.targets ?? 0} bell=${bellPush.matchedTokens.length}`);
         }
       } catch (showErr: any) {
         console.warn(`[scheduler] cartoon bell check failed for ${show.contentKey}:`, showErr?.message || String(showErr));
@@ -1442,6 +1530,256 @@ async function pollSubscribedCartoonAlerts(): Promise<void> {
     }
   } catch (err: any) {
     console.warn("[scheduler] pollSubscribedCartoonAlerts error:", err?.message || String(err));
+  }
+}
+
+async function pollCartoonCatalogLatest(): Promise<void> {
+  try {
+    const providers: Array<{ id: "sp" | "carateen"; label: string }> = [
+      { id: "sp", label: "سبيستون / كرتون" },
+      { id: "carateen", label: "كرتون" },
+    ];
+    const allItems: Array<{ provider: "sp" | "carateen"; label: string; item: any }> = [];
+    for (const p of providers) {
+      try {
+        const resp = await fetch(
+          `${internalApiBaseUrl()}/api/dubbed/carateen/catalog?page=1&limit=12&provider=${p.id}`,
+          { headers: { "User-Agent": "NovaBot/1.0", Accept: "application/json" }, signal: AbortSignal.timeout(15_000) },
+        );
+        if (!resp.ok) continue;
+        const json = (await resp.json().catch(() => null)) as { results?: any[] } | null;
+        const rows = Array.isArray(json?.results) ? json.results : [];
+        for (const item of rows) {
+          const numericId = Number(item?.id || 0);
+          if (!Number.isFinite(numericId) || numericId <= 0 || numericId >= 9_000_000_000) continue;
+          allItems.push({ provider: p.id, label: p.label, item });
+        }
+      } catch (e: any) {
+        console.warn(`[scheduler] cartoon catalog fetch failed provider=${p.id}:`, e?.message || String(e));
+      }
+    }
+    if (!allItems.length) return;
+
+    if (cartoonCatalogFirstRun) {
+      cartoonCatalogFirstRun = false;
+      for (const entry of allItems) {
+        await markNotifKeys([`tg_cartoon_cat:${entry.provider}:${entry.item.id}`]);
+      }
+      console.log(`[scheduler] 🌱 cartoon catalog (sp/carateen) startup: seeded=${allItems.length}`);
+      return;
+    }
+
+    let sent = 0;
+    for (const entry of allItems) {
+      const showId = String(entry.item.id);
+      const notifKey = `tg_cartoon_cat:${entry.provider}:${showId}`;
+      if (await hasAnyNotifKeys([notifKey])) continue;
+
+      const title = String(entry.item.title || "عمل كرتون جديد").trim();
+      const poster = typeof entry.item.image === "string" && entry.item.image.trim() ? entry.item.image.trim() : undefined;
+      const categoryText = String(entry.item.category || "");
+      const isMovie = /فيلم|movie/i.test(categoryText) || /فيلم/.test(title);
+
+      const broadcastPush = await sendNewDubbedEpisodePushDetailed({
+        contentKind: "dubbed",
+        contentKey: `${entry.provider}:${showId}`,
+        provider: entry.provider,
+        showId,
+        title,
+        titleAr: title,
+        episode: 1,
+        isMovie,
+        sectionLabel: entry.label,
+        posterUrl: poster,
+        eventKey: `cartoon-new:${entry.provider}:${showId}`,
+      }).catch((err) => {
+        console.warn(`[push] cartoon catalog push failed ${entry.provider}:${showId}:`, err instanceof Error ? err.message : String(err));
+        return null;
+      });
+
+      await markNotifKeys([notifKey]);
+      await saveNotification({
+        type: "dubbed_episode",
+        title,
+        body: isMovie ? `${entry.label} · فيلم جديد متاح الآن` : `${entry.label} · عمل جديد متاح الآن`,
+        image_url: poster,
+        link_path: `/dubbed/${encodeURIComponent(showId)}?provider=${encodeURIComponent(entry.provider)}&showId=${encodeURIComponent(showId)}`,
+      }).catch(() => {});
+
+      sent++;
+      console.log(`[scheduler] 📺 إشعار كرتون جديد (${entry.provider}) → ${title} (push=${broadcastPush?.targets ?? 0})`);
+      if (sent >= 3) break;
+    }
+  } catch (err: any) {
+    console.warn("[scheduler] pollCartoonCatalogLatest error:", err?.message || String(err));
+  }
+}
+
+async function pollDonghuaLatest(): Promise<void> {
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const fromSec = nowSec - 48 * 3600;
+    const query = `query ($greater: Int, $lesser: Int) {
+      schedules: Page(page: 1, perPage: 35) {
+        airingSchedules(airingAt_greater: $greater, airingAt_lesser: $lesser, sort: [TIME_DESC]) {
+          episode
+          airingAt
+          media {
+            id
+            countryOfOrigin
+            isAdult
+            title { romaji english native }
+            coverImage { extraLarge large }
+          }
+        }
+      }
+      releasing: Page(page: 1, perPage: 20) {
+        media(type: ANIME, countryOfOrigin: CN, status: RELEASING, isAdult: false, sort: [UPDATED_AT_DESC, POPULARITY_DESC]) {
+          id
+          countryOfOrigin
+          isAdult
+          title { romaji english native }
+          coverImage { extraLarge large }
+          nextAiringEpisode { episode airingAt }
+        }
+      }
+    }`;
+    const res = await fetch("https://graphql.anilist.co", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Origin: "https://anilist.co",
+        Referer: "https://anilist.co/",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+      },
+      body: JSON.stringify({ query, variables: { greater: fromSec, lesser: nowSec } }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return;
+    const json = (await res.json().catch(() => null)) as any;
+
+    const candidates: Array<{
+      animeId: number;
+      episode: number;
+      title: string;
+      romaji: string;
+      english: string;
+      poster: string;
+      titles: string[];
+    }> = [];
+    const seen = new Set<string>();
+
+    const pushCandidate = (media: any, episode: number) => {
+      if (!media || media.isAdult || String(media.countryOfOrigin || "").toUpperCase() !== "CN") return;
+      const animeId = Number(media.id || 0);
+      const ep = Math.trunc(Number(episode || 0));
+      if (!animeId || ep <= 0) return;
+      const dedup = `${animeId}:${ep}`;
+      if (seen.has(dedup)) return;
+      seen.add(dedup);
+      const romaji = String(media.title?.romaji || "").trim();
+      const english = String(media.title?.english || "").trim();
+      const native = String(media.title?.native || "").trim();
+      const title = english || romaji || native || "دونغهوا";
+      const poster = String(media.coverImage?.extraLarge || media.coverImage?.large || "").trim();
+      candidates.push({
+        animeId,
+        episode: ep,
+        title,
+        romaji: romaji || title,
+        english: english || romaji || title,
+        poster,
+        titles: [english, romaji, native].filter(Boolean),
+      });
+    };
+
+    const schedules: any[] = Array.isArray(json?.data?.schedules?.airingSchedules) ? json.data.schedules.airingSchedules : [];
+    for (const s of schedules) {
+      pushCandidate(s?.media, Number(s?.episode || 0));
+    }
+    const releasing: any[] = Array.isArray(json?.data?.releasing?.media) ? json.data.releasing.media : [];
+    for (const m of releasing) {
+      const nextEp = Number(m?.nextAiringEpisode?.episode || 0);
+      if (nextEp > 1) {
+        pushCandidate(m, nextEp - 1);
+      }
+    }
+    if (!candidates.length) return;
+
+    if (donghuaSchedulerFirstRun) {
+      donghuaSchedulerFirstRun = false;
+      for (const c of candidates) {
+        await markNotifKeys([`tg_donghua:${c.animeId}:${c.episode}`]);
+      }
+      console.log(`[scheduler] 🌱 donghua (CN) startup: seeded=${candidates.length}`);
+      return;
+    }
+
+    let sent = 0;
+    for (const c of candidates) {
+      const dhKey = `tg_donghua:${c.animeId}:${c.episode}`;
+      if (await hasAnyNotifKeys([dhKey])) continue;
+      if (await wasNotified(c.animeId, c.episode, undefined, c.titles)) {
+        await markNotifKeys([dhKey]);
+        continue;
+      }
+
+      const bellPush = await sendSubscribedAlertPush({
+        contentKind: "donghua",
+        contentKey: String(c.animeId),
+        animeId: c.animeId,
+        title: c.title,
+        titleAr: c.title,
+        english: c.english,
+        episode: c.episode,
+        posterUrl: c.poster || undefined,
+        eventKey: `donghua:${c.animeId}:${c.episode}`,
+        sectionLabel: "دونغهوا",
+        routeData: {
+          animeId: c.animeId,
+          episode: c.episode,
+          isDonghua: true,
+          romaji: c.romaji,
+          english: c.english,
+        },
+      }).catch((err) => {
+        console.warn("[push] donghua bell push failed:", err instanceof Error ? err.message : String(err));
+        return { matchedTokens: [] as string[], summary: null };
+      });
+
+      const broadcastPush = await sendNewEpisodePushDetailed({
+        animeId: c.animeId,
+        title: c.title,
+        romaji: c.romaji,
+        english: c.english,
+        episode: c.episode,
+        posterUrl: c.poster || undefined,
+        isDonghua: true,
+        excludeTokens: bellPush.matchedTokens.length ? new Set(bellPush.matchedTokens) : undefined,
+      }).catch((err) => {
+        console.warn("[push] donghua broadcast push failed:", err instanceof Error ? err.message : String(err));
+        return null;
+      });
+
+      await markNotifKeys([dhKey]);
+      await markNotified(c.animeId, c.episode, undefined, c.titles);
+      await saveNotification({
+        type: "anime_episode",
+        title: c.title,
+        body: `دونغهوا · الحلقة ${c.episode} متاحة الآن`,
+        image_url: c.poster || undefined,
+        link_path: `/watch?anime=${c.animeId}&anilistId=${c.animeId}&ep=${c.episode}&totalEps=${c.episode}&title=${encodeURIComponent(c.romaji)}&english=${encodeURIComponent(c.english)}&fromLatest=1&isDonghua=1`,
+        anime_id: c.animeId,
+        episode_num: c.episode,
+      }).catch(() => {});
+
+      sent++;
+      console.log(`[scheduler] 🐉 أُرسل إشعار دونغهوا → ${c.title} ح${c.episode} (push=${broadcastPush?.targets ?? 0}, bell=${bellPush.matchedTokens.length})`);
+      if (sent >= 5) break;
+    }
+  } catch (err: any) {
+    console.warn("[scheduler] pollDonghuaLatest error:", err?.message || String(err));
   }
 }
 
@@ -1485,11 +1823,8 @@ async function pollMangaLatest(): Promise<void> {
       return;
     }
 
-    const channelId = process.env.TELEGRAM_CHANNEL_ID;
-    const tok = await getToken();
-    if (!channelId || !tok) return;
-
-    let sent = 0;
+    // إرسال أحدث فصول المانجا والمانهوا إلى قناة تليجرام موقوف — يتم إرسال إشعارات الهاتف + حفظ الإشعار داخل التطبيق فقط
+    let saved = 0;
     for (let idx = 0; idx < list.length; idx++) {
       const item = list[idx];
       const keys = collectMangaKeys(item);
@@ -1501,28 +1836,80 @@ async function pollMangaLatest(): Promise<void> {
         continue;
       }
 
-      const story = await resolveMangaStory(item);
-      const caption = buildMangaCaption(item, story);
-      const poster = typeof item?.poster === "string" && /^https?:\/\//i.test(item.poster) ? item.poster : "";
-      const photoSent = await sendChannelPhoto(poster, caption, { title: String(item?.title || ""), englishTitle: String(item?.arabicTitle || ""), type: "MANGA" });
-      const delivered = photoSent || await sendMessage(channelId, caption);
-      if (delivered) {
-        await markNotifKeys(keys);
-        sent++;
-        schedulerSentToday++;
-        const chNum = Number(item?.latestChapter || 0);
-        await saveNotification({
-          type: "manga_chapter",
-          title: String(item?.arabicTitle || item?.title || "مانجا"),
-          body: chNum > 0 ? `${item?.typeLabel || "مانجا"} · الفصل ${chNum} متاح الآن` : `${item?.typeLabel || "مانجا"} · عمل جديد متاح الآن`,
-          image_url: poster || undefined,
-          link_path: `/manga/${encodeURIComponent(String(item?.id || ""))}`,
-          episode_num: chNum > 0 ? chNum : undefined,
-        }).catch(() => {});
-        console.log(`[scheduler] 📖 أُرسل إشعار مانجا/مانهوا → ${item?.arabicTitle || item?.title} (${item?.latestChapterLabel})`);
-        await new Promise((r) => setTimeout(r, 1_500));
+      const mangaId = String(item?.id || item?.slug || "").trim();
+      const mangaTitle = String(item?.arabicTitle || item?.title || "مانجا").trim();
+      const mangaTypeLabel = String(item?.typeLabel || (item?.source === "manhwa" ? "مانهوا" : "مانجا")).trim();
+      const mangaSource = String(item?.source || "manga").trim().toLowerCase();
+      let poster = typeof item?.poster === "string" && /^https?:\/\//i.test(item.poster) ? item.poster : "";
+      if (!poster && mangaId) {
+        try {
+          const detRes = await fetch(
+            `${internalApiBaseUrl()}/api/manga/detail?id=${encodeURIComponent(mangaId)}&source=${encodeURIComponent(mangaSource || "manga")}`,
+            { headers: { "User-Agent": "NovaBot/1.0", Accept: "application/json" }, signal: AbortSignal.timeout(8_000) },
+          );
+          if (detRes.ok) {
+            const det = (await detRes.json()) as any;
+            const detPoster = String(det?.cover || det?.poster || det?.image || "").trim();
+            if (/^https?:\/\//i.test(detPoster)) poster = detPoster;
+          }
+        } catch {}
       }
-      if (sent >= 5) break;
+      const chNum = Number(item?.latestChapter || 0);
+      const safeChNum = Number.isFinite(chNum) && chNum > 0 ? chNum : 0;
+      const chSlug = String(item?.latestChapterSlug || "").trim();
+      const chLabel = String(item?.latestChapterLabel || "").trim();
+      const mangaEventKey = `manga:${mangaId || "item"}:${safeChNum > 0 ? safeChNum : (chSlug || chLabel || "new")}`;
+
+      const bellPush = await sendSubscribedAlertPush({
+        contentKind: "manga",
+        contentKey: mangaId,
+        title: mangaTitle,
+        titleAr: mangaTitle,
+        english: String(item?.englishTitle || item?.title || ""),
+        episode: safeChNum > 0 ? safeChNum : 1,
+        posterUrl: poster || undefined,
+        eventKey: mangaEventKey,
+        sectionLabel: mangaTypeLabel,
+        routeData: {
+          mangaId,
+          source: mangaSource === "manhwa" ? "manhwa" : "manga",
+          ...(safeChNum > 0 ? { chapter: safeChNum } : {}),
+          ...(chSlug ? { chapterSlug: chSlug } : {}),
+        },
+      }).catch((err) => {
+        console.warn("[push] manga bell push failed:", err instanceof Error ? err.message : String(err));
+        return { matchedTokens: [] as string[], summary: null };
+      });
+
+      const broadcastPush = await sendNewMangaChapterPushDetailed({
+        mangaId,
+        title: mangaTitle,
+        titleAr: mangaTitle,
+        typeLabel: mangaTypeLabel,
+        source: mangaSource,
+        chapter: safeChNum,
+        chapterSlug: chSlug || undefined,
+        chapterLabel: chLabel,
+        posterUrl: poster || undefined,
+        eventKey: mangaEventKey,
+        excludeTokens: bellPush.matchedTokens.length ? new Set(bellPush.matchedTokens) : undefined,
+      }).catch((err) => {
+        console.warn("[push] manga broadcast push failed:", err instanceof Error ? err.message : String(err));
+        return null;
+      });
+
+      await markNotifKeys(keys);
+      saved++;
+      await saveNotification({
+        type: "manga_chapter",
+        title: mangaTitle,
+        body: safeChNum > 0 ? `${mangaTypeLabel} · الفصل ${safeChNum} متاح الآن` : `${mangaTypeLabel} · عمل جديد متاح الآن`,
+        image_url: poster || undefined,
+        link_path: `/manga/${encodeURIComponent(mangaId)}`,
+        episode_num: safeChNum > 0 ? safeChNum : undefined,
+      }).catch(() => {});
+      console.log(`[scheduler] 📖 أُرسل إشعار مانجا/مانهوا للهاتف (تليجرام موقوف) → ${mangaTitle} (${chLabel || "جديد"}) push=${broadcastPush?.targets ?? 0} bell=${bellPush.matchedTokens.length}`);
+      if (saved >= 5) break;
     }
   } catch (e: any) {
     console.warn("[scheduler] manga latest poll error:", e?.message || String(e));
@@ -1697,8 +2084,10 @@ async function runSchedulerCycleInner(): Promise<void> {
   // فحص أحدث الحلقات (الأنمي المترجم + الأقسام المدبلجة) وأحدث فصول المانجا والمانهوا
   // مع بذر أول دورة ومنع التكرار نهائياً عبر app_config.
   await pollAnimeSlayerDirect();
+  await pollDonghuaLatest();
   await pollDubbedLatest();
   await pollSubscribedCartoonAlerts();
+  await pollCartoonCatalogLatest();
   await pollMangaLatest();
   await pollNewsLatest();
 }
@@ -1972,21 +2361,169 @@ async function dispatchIngestResultToAdmin(
     await setPendingAdminPromptMsgId(result.pendingId, sent.messageId);
   }
 
-  // Only trigger subscriber bell push once episode is COMPLETE and published
+  // Trigger bell + broadcast mobile push once episode or manga chapter is COMPLETE and published
   if (!isEdit && result.kind === "episode" && result.series && result.episode) {
     const s = result.series;
     const e = result.episode;
-    const isDubbed = s.section === "cartoon" || s.section === "dubbed";
-    if (!isDubbed && s.anilist_id) {
-      void sendSubscribedAlertPush({
-        mediaType: "anime",
-        mediaId: String(s.anilist_id),
-        title: s.title,
-        episode: e.episode_number,
-        poster: s.poster_url || undefined,
-        anilistId: s.anilist_id,
-      }).catch(() => {});
+    const sec = String(s.section || "").toLowerCase();
+    const displayTitle = String(s.title_ar || s.title || "عمل جديد").trim();
+    const posterUrl = s.poster_file_id
+      ? `https://animenovaa.duckdns.org/api/tg-media/poster/${s.id}`
+      : (s.poster_url || undefined);
+    const isDubbedOrCartoon =
+      sec === "cartoon" ||
+      sec === "cartoon2" ||
+      sec === "spacetoon" ||
+      sec === "dubbed" ||
+      sec === "aw_animation";
+
+    if (isDubbedOrCartoon) {
+      const eventKey = `tgbot:${sec}:${s.id}:s${e.season_number || 1}:e${e.episode_number}`;
+      const contentKind =
+        sec === "dubbed"
+          ? "dubbed-anime"
+          : sec === "aw_animation"
+            ? "aw-dubbed"
+            : "dubbed";
+      const spShowId = sec === "spacetoon" ? String(9_000_000_000 + s.id) : undefined;
+      const sd2Slug = sec === "cartoon2" ? `tg-sd2-${s.id}` : undefined;
+      const azSlug = sec === "dubbed" ? `tg-az-${s.id}` : undefined;
+      const awKey = sec === "aw_animation" ? `tg-aw-${s.id}` : undefined;
+      const contentKey =
+        azSlug ||
+        awKey ||
+        (spShowId ? `sp:${spShowId}` : undefined) ||
+        (sd2Slug ? `sd2:${sd2Slug}` : `tg-${s.id}-${s.slug}`);
+      const sectionLabel =
+        sec === "spacetoon"
+          ? "سبيستون / كرتون"
+          : sec === "cartoon" || sec === "cartoon2"
+            ? "كرتون مدبلج"
+            : sec === "aw_animation"
+              ? "أنيميشن مدبلج"
+              : "أنمي مدبلج";
+      void (async () => {
+        const bellPush = await sendSubscribedAlertPush({
+          contentKind,
+          contentKey,
+          title: displayTitle,
+          titleAr: displayTitle,
+          english: s.title_en || s.title,
+          episode: e.episode_number,
+          posterUrl,
+          eventKey,
+          sectionLabel,
+          routeData: {
+            ...(azSlug ? { slug: azSlug } : {}),
+            ...(awKey ? { awKey } : {}),
+            ...(sd2Slug ? { sd2Slug } : {}),
+            ...(spShowId ? { provider: "sp", showId: spShowId } : {}),
+          },
+        }).catch(() => ({ matchedTokens: [] as string[], summary: null }));
+        await sendNewDubbedEpisodePushDetailed({
+          contentKind,
+          dubbedKind: sec,
+          contentKey,
+          title: displayTitle,
+          titleAr: displayTitle,
+          episode: e.episode_number,
+          sectionLabel,
+          posterUrl,
+          slug: azSlug,
+          awKey,
+          sd2Slug,
+          provider: spShowId ? "sp" : undefined,
+          showId: spShowId,
+          eventKey,
+          excludeTokens: bellPush.matchedTokens.length ? new Set(bellPush.matchedTokens) : undefined,
+        }).catch(() => {});
+        await saveNotification({
+          type: "dubbed_episode",
+          title: displayTitle,
+          body: `${sectionLabel} · الحلقة ${e.episode_number}`,
+          image_url: posterUrl,
+          episode_num: e.episode_number,
+        }).catch(() => {});
+      })();
+    } else if (s.anilist_id) {
+      const isDonghua = sec === "donghua";
+      void (async () => {
+        const resolvedPoster = posterUrl || (await fetchAnimePoster(s.anilist_id!)) || undefined;
+        const bellPush = await sendSubscribedAlertPush({
+          contentKind: isDonghua ? "donghua" : "anime",
+          contentKey: String(s.anilist_id),
+          animeId: s.anilist_id!,
+          title: displayTitle,
+          titleAr: displayTitle,
+          english: s.title_en || s.title,
+          episode: e.episode_number,
+          posterUrl: resolvedPoster,
+          eventKey: `tgbot:anime:${s.anilist_id}:${e.episode_number}`,
+          routeData: {
+            animeId: s.anilist_id!,
+            episode: e.episode_number,
+            ...(isDonghua ? { isDonghua: true } : {}),
+            romaji: s.title_en || s.title,
+            english: s.title_en || s.title,
+          },
+        }).catch(() => ({ matchedTokens: [] as string[], summary: null }));
+        await sendNewEpisodePushDetailed({
+          animeId: s.anilist_id!,
+          title: displayTitle,
+          romaji: s.title_en || s.title,
+          english: s.title_en || s.title,
+          episode: e.episode_number,
+          posterUrl: resolvedPoster,
+          isDonghua,
+          excludeTokens: bellPush.matchedTokens.length ? new Set(bellPush.matchedTokens) : undefined,
+        }).catch(() => {});
+      })();
     }
+  } else if (!isEdit && result.kind === "chapter" && result.series && result.chapter) {
+    const s = result.series;
+    const ch = result.chapter;
+    const isManhwa = String(s.section || "").toLowerCase() === "manhwa";
+    const mangaId = `tg-${isManhwa ? "mw" : "mg"}-${s.id}`;
+    const displayTitle = String(s.title_ar || s.title || "مانجا").trim();
+    const posterUrl = s.poster_file_id
+      ? `https://animenovaa.duckdns.org/api/tg-media/poster/${s.id}`
+      : (s.poster_url || undefined);
+    const chNum = Number(ch.chapter_number || 0);
+    const eventKey = `tgbot:manga:${mangaId}:${chNum > 0 ? chNum : ch.id}`;
+    void (async () => {
+      const bellPush = await sendSubscribedAlertPush({
+        contentKind: "manga",
+        contentKey: mangaId,
+        title: displayTitle,
+        titleAr: displayTitle,
+        english: s.title_en || s.title,
+        episode: chNum > 0 ? chNum : 1,
+        posterUrl,
+        eventKey,
+        sectionLabel: isManhwa ? "مانهوا" : "مانجا",
+        routeData: { mangaId, source: isManhwa ? "manhwa" : "manga", ...(chNum > 0 ? { chapter: chNum } : {}) },
+      }).catch(() => ({ matchedTokens: [] as string[], summary: null }));
+      await sendNewMangaChapterPushDetailed({
+        mangaId,
+        title: displayTitle,
+        titleAr: displayTitle,
+        typeLabel: isManhwa ? "مانهوا" : "مانجا",
+        source: isManhwa ? "manhwa" : "manga",
+        chapter: chNum,
+        chapterLabel: ch.chapter_label,
+        posterUrl,
+        eventKey,
+        excludeTokens: bellPush.matchedTokens.length ? new Set(bellPush.matchedTokens) : undefined,
+      }).catch(() => {});
+      await saveNotification({
+        type: "manga_chapter",
+        title: displayTitle,
+        body: chNum > 0 ? `${isManhwa ? "مانهوا" : "مانجا"} · الفصل ${chNum} متاح الآن` : `${isManhwa ? "مانهوا" : "مانجا"} · فصل جديد متاح الآن`,
+        image_url: posterUrl,
+        link_path: `/manga/${encodeURIComponent(mangaId)}`,
+        episode_num: chNum > 0 ? chNum : undefined,
+      }).catch(() => {});
+    })();
   }
 }
 

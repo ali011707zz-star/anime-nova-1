@@ -122,9 +122,12 @@ export default function DubbedDetailScreen() {
     slug: slugParam,
     isMovie: isMovieParam,
     languageLabel: languageLabelParam,
+    autoPlayEp: autoPlayEpParam,
+    autoPlayEpId: autoPlayEpIdParam,
   } = useLocalSearchParams<{
     id: string; title: string; seasons: string; img: string;
     provider?: string; showId?: string; slug?: string; isMovie?: string; languageLabel?: string;
+    autoPlayEp?: string; autoPlayEpId?: string;
   }>();
 
   const title = titleParam || decodeURIComponent(id || "");
@@ -489,6 +492,24 @@ export default function DubbedDetailScreen() {
     posterSrc,
     episodes.length,
   ]);
+
+  const autoPlayHandledRef = useRef<string | null>(null);
+  useEffect(() => {
+    const rawEp = String(Array.isArray(autoPlayEpParam) ? autoPlayEpParam[0] : autoPlayEpParam || "").trim();
+    const rawEpId = String(Array.isArray(autoPlayEpIdParam) ? autoPlayEpIdParam[0] : autoPlayEpIdParam || "").trim();
+    if ((!rawEp && !rawEpId) || !episodes.length) return;
+    const key = `${id}:${rawEpId || rawEp}`;
+    if (autoPlayHandledRef.current === key) return;
+    const epNum = Number(rawEp);
+    const match =
+      (rawEpId ? episodes.find((e) => String(e.epId || "").trim() === rawEpId) : undefined) ||
+      (Number.isFinite(epNum) && epNum > 0 ? episodes.find((e) => Number(e.number) === epNum) : undefined) ||
+      episodes[episodes.length - 1];
+    if (match) {
+      autoPlayHandledRef.current = key;
+      openWatch(match);
+    }
+  }, [autoPlayEpParam, autoPlayEpIdParam, episodes, id]);
 
   const openWatchForSeason = useCallback((ep: Episode, targetSeasonIdx: number, seasonEpisodesCount?: number) => {
     const targetSeason = seasons[targetSeasonIdx] || curSeason;

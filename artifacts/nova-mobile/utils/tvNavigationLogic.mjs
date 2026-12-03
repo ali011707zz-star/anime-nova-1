@@ -157,3 +157,67 @@ export function dedupeLatestEpisodeItems(items) {
     .sort((a, b) => (orderBySeries.get(a[0]) ?? 0) - (orderBySeries.get(b[0]) ?? 0))
     .map(([, item]) => item);
 }
+
+/**
+ * Compute glowing golden TV focus ring metrics (border, glow, subtle scale, shadow).
+ */
+export function computeTvFocusRingMetrics({ width = 120, height = 44, isWhite = false } = {}) {
+  const safeH = Number.isFinite(Number(height)) && Number(height) > 0 ? Number(height) : 44;
+  const isCompact = safeH <= 64;
+  return {
+    borderColor: isWhite ? "#EA580C" : "#FACC15",
+    glowColor: isWhite ? "rgba(234, 88, 12, 0.34)" : "rgba(250, 204, 21, 0.42)",
+    haloColor: isWhite ? "rgba(234, 88, 12, 0.16)" : "rgba(250, 204, 21, 0.18)",
+    borderWidth: isCompact ? 2.5 : 3,
+    scale: isCompact ? 1.035 : 1.02,
+    elevation: 9,
+    shadowRadius: isCompact ? 10 : 14,
+  };
+}
+
+/**
+ * Decide whether the JS golden focus ring should render on a TvPressable.
+ * Renders whenever native ring is absent OR failed to attach to the current focused node
+ * (e.g., inside secondary Modal windows on Android TV 7-9).
+ */
+export function shouldRenderJsTvFocusRing({
+  tvMode = false,
+  nativeRing = false,
+  focused = false,
+  nativeRingAppliedForView = true,
+} = {}) {
+  if (!tvMode || !focused) return false;
+  if (!nativeRing) return true;
+  return nativeRingAppliedForView === false;
+}
+
+/**
+ * Decide how to handle the very first D-pad key event when focus may not yet be placed.
+ */
+export function resolveTvFirstKeyAction({
+  hasFocusedTarget = false,
+  isDirectionalKey = false,
+  isConfirmKey = false,
+} = {}) {
+  if (hasFocusedTarget) return "dispatch_normal";
+  if (isDirectionalKey || isConfirmKey) return "recover_and_consume";
+  return "ignore";
+}
+
+/**
+ * Pick the highest-priority focusable candidate on a screen or modal.
+ */
+export function selectBestTvFocusTarget(candidates) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+  const eligible = candidates.filter((c) => c && c.focusable !== false && c.disabled !== true && c.visible !== false);
+  if (!eligible.length) return null;
+  const score = (c) => {
+    let s = 0;
+    if (c.inActiveModal) s += 1000;
+    if (c.preferred) s += 500;
+    if (c.primaryAction) s += 200;
+    if (c.headerAction) s += 50;
+    return s;
+  };
+  return eligible.reduce((best, cur) => (score(cur) > score(best) ? cur : best), eligible[0]);
+}
