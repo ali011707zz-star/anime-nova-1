@@ -3,6 +3,7 @@ import { animeHref } from "@/lib/animeLink";
 import { useState, useEffect, useRef } from 'react';
 import { Search as SearchIcon, X, Loader2, SlidersHorizontal, ChevronDown, Camera, Upload, ExternalLink } from 'lucide-react';
 import { Link, useLocation } from 'wouter';
+import SEO from "@/components/SEO";
 import { motion, AnimatePresence } from 'framer-motion';
 import { Star } from 'lucide-react';
 
@@ -470,6 +471,11 @@ export default function Search() {
 
   return (
     <main className="bg-[#0A0A0F] min-h-screen text-white pb-24" dir="rtl">
+      <SEO
+        title="البحث في مكتبة الأنمي والمانجا والمدبلج | انمي نوفا"
+        description="ابحث بالعربية أو الإنجليزية عن أي أنمي مترجم أو مدبلج أو فيلم أو مانجا في مكتبة انمي نوفا، مع دعم البحث المتقدم والبحث بالصورة."
+        path="/search"
+      />
 
       {/* ── Sticky header ── */}
       <div className="sticky top-0 z-20 bg-[#0A0A0F]/95 backdrop-blur-xl border-b border-white/5">

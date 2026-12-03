@@ -1,6 +1,7 @@
 import { API_BASE } from "@/lib/apiBase";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useLocation, useSearch } from "wouter";
+import SEO from "@/components/SEO";
 import { Search, X, ChevronRight, BookOpen, Star, Loader2, Tv, Download } from "lucide-react";
 import { motion } from "framer-motion";
 
@@ -105,6 +106,11 @@ export default function Manga() {
       }}
       dir="rtl"
     >
+      <SEO
+        title="مكتبة المانجا والمانهوا المترجمة | انمي نوفا Anime Nova"
+        description="اقرأ وحمّل أشهر أعمال المانجا اليابانية والمانهوا الكورية الملونة والمانها الصينية مترجمة للعربية مجاناً بجودة فائقة عبر انمي نوفا."
+        path="/manga"
+      />
       {/* Unified CatalogPageHeader matching mobile app/manga.tsx */}
       <div
         className="sticky top-0 z-20 backdrop-blur-xl border-b px-4 pt-3.5 pb-3"

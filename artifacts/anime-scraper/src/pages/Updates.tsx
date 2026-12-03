@@ -1,6 +1,7 @@
 import { API_BASE } from "@/lib/apiBase";
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
+import SEO from "@/components/SEO";
 import { ChevronRight, Zap, Wrench, Rocket, Sparkles, TrendingUp, Star, Loader2 } from "lucide-react";
 import { motion } from "framer-motion";
 
@@ -21,6 +22,33 @@ const TYPE_CONFIG: Record<string, { label: string; icon: any; color: string; bg:
   announcement: { label: "إعلان",        icon: Star,        color: "text-pink-400",    bg: "rgba(236,72,153,0.12)",  border: "rgba(236,72,153,0.28)" },
 };
 
+const FALLBACK_PLATFORM_UPDATES: Update[] = [
+  {
+    id: "v1-0-11-leaderboard-cartoon-ui",
+    type: "feature",
+    version: "v1.0.11",
+    title: "لوحة متصدري المانجا والمانهوا وتوحيد واجهة الكرتون وسبيستون",
+    body: "إضافة تبويب المانجا والمانهوا في لوحة المتصدرين، وتوحيد واجهة التفاصيل والحلقات والسيرفرات لقسم الكرتون والأنيميشن وسبيستون لتطابق تجربة أنمي نوفا الأصلية مع إصلاح استعادة سطوع الشاشة عند الخروج من المشغل.",
+    date: "2026-12-02",
+  },
+  {
+    id: "v1-0-10-official-release",
+    type: "launch",
+    version: "v1.0.10",
+    title: "إطلاق الإصدار الرسمي v1.0.10 للهاتف وشاشات Android TV",
+    body: "تحديث شامل للأداء وسرعة تحميل السيرفرات مع دعم كامل لقسم الدونغهوا وقارئ المانجا والمانهوا أوفلاين وتحسينات التحكم بالريموت على Android TV و Google TV عبر كود Downloader 2576388.",
+    date: "2026-11-20",
+  },
+  {
+    id: "v1-0-10-dubbed-library",
+    type: "improvement",
+    version: "v1.0.10",
+    title: "توسعة مكتبة الأنمي والكرتون المدبلج وسبيستون",
+    body: "إضافة مئات الأعمال المدبلجة للعربية وتنظيم المواسم والأفلام بدقة مع دعم البحث السريع والفصل الواضح بين أقسام سبيستون والكرتون والأنيميشن.",
+    date: "2026-11-10",
+  },
+];
+
 function formatDate(d: string) {
   try {
     const date = new Date(d);
@@ -37,8 +65,8 @@ export default function Updates() {
   useEffect(() => {
     fetch(API_BASE + "/api/updates")
       .then(r => r.json())
-      .then(d => { setUpdates(d.updates || []); setLoading(false); })
-      .catch(() => { setError(true); setLoading(false); });
+      .then(d => { const list = Array.isArray(d.updates) && d.updates.length > 0 ? d.updates : FALLBACK_PLATFORM_UPDATES; setUpdates(list); setLoading(false); })
+      .catch(() => { setUpdates(FALLBACK_PLATFORM_UPDATES); setError(false); setLoading(false); });
 
     localStorage.setItem("updates-last-seen", new Date().toISOString());
   }, []);
@@ -46,6 +74,11 @@ export default function Updates() {
   return (
     <main className="min-h-screen pb-28 font-['Cairo']"
       style={{ background: "var(--bg-base, #09090B)", color: "white" }} dir="rtl">
+      <SEO
+        title="تحديثات وإصدارات تطبيق وموقع انمي نوفا | Anime Nova"
+        description="تعرّف على أحدث إصدارات وتحديثات تطبيق وموقع انمي نوفا (Anime Nova APK)، المميزات الجديدة، إصلاحات السيرفرات، وسجل التطويرات الرسمية."
+        path="/updates"
+      />
 
       {/* Header */}
       <div className="sticky top-0 z-20 backdrop-blur-xl px-4 py-3.5 flex items-center gap-3"

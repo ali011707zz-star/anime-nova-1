@@ -5,6 +5,9 @@ import {
   OFFICIAL_FAQ_ITEMS,
   OFFICIAL_TELEGRAM_URL,
   INDEXNOW_KEY,
+  CATEGORY_SEO_PAGES,
+  buildRobotsTxt,
+  getCategorySeoPage,
   normalizeSeoPath,
   needsTrailingSlashRedirect,
   buildCanonicalUrl,
@@ -51,16 +54,18 @@ test("buildIndexNowPayload includes primary brand pages and valid keyLocation", 
   assert.equal(payload.keyLocation, `https://animenovaa.duckdns.org/${INDEXNOW_KEY}.txt`);
   assert.ok(payload.urlList.includes("https://animenovaa.duckdns.org/"));
   assert.ok(payload.urlList.includes("https://animenovaa.duckdns.org/app"));
+  assert.ok(payload.urlList.includes("https://animenovaa.duckdns.org/updates"));
+  assert.ok(payload.urlList.includes("https://animenovaa.duckdns.org/search"));
 });
 
-test("classifySpaRoute returns 200 indexable for valid routes, 200 noindex for search/private, and 404 noindex for unknown routes", () => {
-  for (const p of ["/", "/app", "/browse", "/manga", "/dubbed", "/spacetoon", "/cartoon", "/animation", "/anime/21", "/dubbed/conan"]) {
+test("classifySpaRoute returns 200 indexable for valid routes including /search, 200 noindex for private/player routes, and 404 noindex for unknown routes", () => {
+  for (const p of ["/", "/app", "/browse", "/manga", "/dubbed", "/spacetoon", "/cartoon", "/animation", "/latest", "/updates", "/schedule", "/seasons", "/upcoming", "/search", "/anime/21", "/dubbed/conan"]) {
     const r = classifySpaRoute(p);
     assert.equal(r.status, 200, p);
     assert.equal(r.kind, "indexable", p);
     assert.match(r.robots, /^index, follow/);
   }
-  for (const p of ["/search", "/watch", "/watch/21", "/auth", "/profile", "/settings", "/library"]) {
+  for (const p of ["/watch", "/watch/21", "/dubbed/watch", "/aw-dubbed/watch", "/stardima/watch", "/auth", "/profile", "/settings", "/library", "/stats", "/download"]) {
     const r = classifySpaRoute(p);
     assert.equal(r.status, 200, p);
     assert.equal(r.kind, "noindex_ok", p);
@@ -72,6 +77,43 @@ test("classifySpaRoute returns 200 indexable for valid routes, 200 noindex for s
     assert.equal(r.kind, "not_found", p);
     assert.equal(r.robots, "noindex, nofollow");
   }
+});
+
+test("buildRobotsTxt disallows all noindex private/player/search-query routes without blocking clean /search", () => {
+  const txt = buildRobotsTxt();
+  assert.ok(txt.includes("Disallow: /search?"));
+  assert.ok(!txt.includes("Disallow: /search\n"));
+  for (const mustBlock of ["/watch", "/dubbed/watch", "/aw-dubbed/watch", "/stardima/watch", "/stardima/servers", "/stats", "/download", "/library", "/auth", "/admin"]) {
+    assert.ok(txt.includes(`Disallow: ${mustBlock}`), `Missing Disallow for ${mustBlock}`);
+  }
+  assert.ok(txt.includes("Sitemap: https://animenovaa.duckdns.org/sitemap.xml"));
+});
+
+test("CATEGORY_SEO_PAGES gives every canonical category page a unique title, unique description, and substantive SSR copy", () => {
+  const canonicalPages = Object.entries(CATEGORY_SEO_PAGES).filter(([path, cfg]) => cfg.canonicalPath === path);
+  const titles = new Set();
+  const descs = new Set();
+
+  for (const [p, cfg] of canonicalPages) {
+    assert.ok(!titles.has(cfg.title), `Duplicate title on ${p}: ${cfg.title}`);
+    assert.ok(!descs.has(cfg.description), `Duplicate description on ${p}`);
+    titles.add(cfg.title);
+    descs.add(cfg.description);
+    assert.ok(cfg.title.length >= 30 && cfg.title.length <= 70, `${p} title length=${cfg.title.length}`);
+    assert.ok(cfg.description.length >= 110 && cfg.description.length <= 165, `${p} desc length=${cfg.description.length}`);
+    const totalWords = [cfg.heading, cfg.lead, cfg.subheading, ...cfg.bullets, cfg.extraParagraph]
+      .join(" ")
+      .trim()
+      .split(/\s+/).length;
+    assert.ok(totalWords >= 90, `${p} SSR word count too low (${totalWords})`);
+  }
+
+  // /updates must NOT duplicate /latest
+  assert.notEqual(CATEGORY_SEO_PAGES["/updates"].title, CATEGORY_SEO_PAGES["/latest"].title);
+  assert.notEqual(CATEGORY_SEO_PAGES["/updates"].description, CATEGORY_SEO_PAGES["/latest"].description);
+
+  // /aw-dubbed canonicalizes cleanly to /dubbed
+  assert.equal(getCategorySeoPage("/aw-dubbed").canonicalUrl, "https://animenovaa.duckdns.org/dubbed");
 });
 
 test("buildPageJsonLd includes brand entity sameAs, featureList, and scoped FAQPage only on / and /app", () => {
@@ -87,7 +129,19 @@ test("buildPageJsonLd includes brand entity sameAs, featureList, and scoped FAQP
   assert.ok(appLd["@graph"].some((n) => n["@type"] === "FAQPage"));
   assert.ok(appLd["@graph"].some((n) => n["@type"] === "Organization"));
 
-  const animeLd = buildPageJsonLd({ cleanPath: "/anime/21", title: "ون بيس", desc: "وصف", animeName: "ون بيس (ONE PIECE)" });
+  const animeLd = buildPageJsonLd({
+    cleanPath: "/anime/21",
+    title: "ون بيس",
+    desc: "وصف",
+    animeName: "ون بيس (ONE PIECE)",
+    animeGenres: ["Action", "Adventure"],
+    animeEpisodes: 1122,
+    animeYear: 1999,
+  });
   assert.equal(animeLd["@graph"].some((n) => n["@type"] === "FAQPage"), false);
-  assert.equal(animeLd["@graph"].some((n) => n["@type"] === "TVSeries"), true);
+  const series = animeLd["@graph"].find((n) => n["@type"] === "TVSeries");
+  assert.ok(series);
+  assert.deepEqual(series.genre, ["Action", "Adventure"]);
+  assert.equal(series.numberOfEpisodes, 1122);
+  assert.equal(series.datePublished, "1999");
 });

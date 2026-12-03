@@ -1,6 +1,7 @@
 import { API_BASE } from "@/lib/apiBase";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
+import SEO from "@/components/SEO";
 import { ChevronRight, RotateCw, Star, Tv, Calendar } from "lucide-react";
 
 const CACHE_KEY = "nova-latest-episodes-v4";
@@ -238,6 +239,11 @@ export default function Latest() {
 
   return (
     <main className="min-h-screen bg-[#020617] text-white pb-28 font-['Cairo']" dir="rtl">
+      <SEO
+        title="أحدث حلقات الأنمي المضافة اليوم | انمي نوفا Anime Nova"
+        description="تابع أحدث حلقات الأنمي المترجمة والمدبلجة فور صدورها يومياً بجودة FHD 1080p مع تحديث مستمر على مدار الساعة عبر انمي نوفا."
+        path="/latest"
+      />
       {/* Header matching mobile app/latest.tsx */}
       <div className="sticky top-0 z-20 bg-[#020617]/95 backdrop-blur-xl px-4 pt-4 pb-3 border-b border-white/[0.07]">
         <div className="flex items-start justify-between gap-3">

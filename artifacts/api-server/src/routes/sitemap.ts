@@ -1,9 +1,27 @@
 import { Router } from "express";
 import curatedTitlesRaw from "../data/anime-titles-ar.json";
-import { INDEXNOW_KEY, SITE_BASE, buildIndexNowPayload } from "../lib/seoLogic.mjs";
+import { INDEXNOW_KEY, SITE_BASE, buildIndexNowPayload, buildRobotsTxt } from "../lib/seoLogic.mjs";
 
 const router = Router();
 const BASE = SITE_BASE;
+
+export interface CachedTrendingAnimeMeta {
+  id: number;
+  titleEn: string;
+  titleNative: string;
+  description: string;
+  genres: string[];
+  episodes: number | null;
+  seasonYear: number | null;
+  averageScore: number | null;
+  updatedAt?: number;
+}
+
+const _trendingAnimeMetaCache = new Map<number, CachedTrendingAnimeMeta>();
+
+export function getCachedTrendingAnimeMeta(animeId: number): CachedTrendingAnimeMeta | null {
+  return _trendingAnimeMetaCache.get(animeId) || null;
+}
 
 let _cachedXml: string | null = null;
 let _lastRefreshedAt = 0;
@@ -52,6 +70,7 @@ function url(
 
 function buildSitemapXml(trendingAnime: Array<{ id: number; updatedAt?: number }> = []): string {
   const today = new Date().toISOString().split("T")[0];
+
   const staticUrls = [
     url(`${BASE}/`,          "1.0", "daily",  today, [
       { loc: `${BASE}/opengraph.jpg`, title: "انمي نوفا Anime Nova — الموقع الرسمي" },
@@ -73,6 +92,7 @@ function buildSitemapXml(trendingAnime: Array<{ id: number; updatedAt?: number }
     url(`${BASE}/latest`,    "0.9", "hourly", today),
     url(`${BASE}/updates`,   "0.8", "daily",  today),
     url(`${BASE}/schedule`,  "0.8", "daily",  today),
+    url(`${BASE}/search`,    "0.7", "weekly", today),
   ];
 
   const seenAnimeIds = new Set<number>();
@@ -96,7 +116,6 @@ function buildSitemapXml(trendingAnime: Array<{ id: number; updatedAt?: number }
   }
 
   const allUrls = [...staticUrls, ...animeUrls];
-
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset
   xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -106,20 +125,44 @@ ${allUrls.join("\n")}
 }
 
 async function fetchAnilistTrending(page = 1): Promise<Array<{ id: number; updatedAt?: number }>> {
-  const query = `query($page:Int){Page(page:$page,perPage:50){media(type:ANIME,sort:TRENDING_DESC,isAdult:false){id updatedAt}}}`;
+  const query = `query($page:Int){Page(page:$page,perPage:50){media(type:ANIME,sort:TRENDING_DESC,isAdult:false){id updatedAt title{english romaji native} description(asHtml:false) genres episodes seasonYear averageScore}}}`;
   try {
     const r = await fetch("https://graphql.anilist.co", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ query, variables: { page } }),
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(5000),
     });
     if (!r.ok) return [];
     const d = (await r.json()) as any;
-    return (d?.data?.Page?.media || []).map((m: any) => ({
-      id: Number(m.id),
-      updatedAt: m.updatedAt,
-    }));
+    const mediaList = d?.data?.Page?.media || [];
+    return mediaList.map((m: any) => {
+      const id = Number(m.id);
+      if (Number.isSafeInteger(id) && id > 0) {
+        const titleEn = String(m.title?.english || m.title?.romaji || "").trim();
+        const titleNative = String(m.title?.native || "").trim();
+        const description = String(m.description || "").replace(/\s+/g, " ").trim().slice(0, 360);
+        const genres = Array.isArray(m.genres) ? m.genres.filter((g: unknown) => typeof g === "string") : [];
+        const episodes = Number.isInteger(m.episodes) ? m.episodes : null;
+        const seasonYear = Number.isInteger(m.seasonYear) ? m.seasonYear : null;
+        const averageScore = Number.isInteger(m.averageScore) ? m.averageScore : null;
+        _trendingAnimeMetaCache.set(id, {
+          id,
+          titleEn,
+          titleNative,
+          description,
+          genres,
+          episodes,
+          seasonYear,
+          averageScore,
+          updatedAt: m.updatedAt,
+        });
+      }
+      return {
+        id,
+        updatedAt: m.updatedAt,
+      };
+    });
   } catch {
     return [];
   }
@@ -187,23 +230,7 @@ setTimeout(() => { void submitIndexNowOnce(); }, 25_000).unref?.();
 router.get("/robots.txt", (_req, res) => {
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
   res.setHeader("Cache-Control", "public, max-age=3600");
-  res.send(`User-agent: *
-Allow: /
-Disallow: /api/admin/
-Disallow: /api/auth/
-Disallow: /auth
-Disallow: /admin
-Disallow: /profile
-Disallow: /settings
-Disallow: /library
-Disallow: /history
-Disallow: /tv
-Disallow: /watch
-Disallow: /comments
-Disallow: /subscription
-
-Sitemap: ${BASE}/sitemap.xml
-`);
+  res.send(buildRobotsTxt(BASE));
 });
 
 export default router;

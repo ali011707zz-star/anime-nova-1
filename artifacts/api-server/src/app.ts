@@ -23,7 +23,7 @@ import notificationsRouter from "./routes/notifications.js";
 import { logger } from "./lib/logger";
 import { sbSelect } from "./lib/supabaseClient.js";
 import { setupSession, registerEmailAuthRoutes, registerGoogleAuthRoutes, registerGithubAuthRoutes } from "./auth/index.js";
-import sitemapRouter from "./routes/sitemap.js";
+import sitemapRouter, { getCachedTrendingAnimeMeta } from "./routes/sitemap.js";
 import {
   APP_VERSION,
   OFFICIAL_FAQ_ITEMS,
@@ -33,6 +33,7 @@ import {
   buildHreflangTags,
   buildPageJsonLd,
   classifySpaRoute,
+  getCategorySeoPage,
   needsTrailingSlashRedirect,
 } from "./lib/seoLogic.mjs";
 import { getAnimeSeoEntryById, getArabicAnimeTitleById } from "./lib/arabicAnimeTitles.js";
@@ -476,46 +477,117 @@ export async function createApp(): Promise<Express> {
   // Dynamic sitemap.xml & robots.txt (must precede static files so /app + 100 anime URLs are always served)
   app.use(sitemapRouter);
 
-  // Dynamic SSR SEO injection for /, /app, /browse, /manga, /spacetoon, /cartoon, /animation, /updates, /schedule, /search, /anime/:id
-  const _animeSeoExtraCache = new Map<number, { titleAr: string; titleEn: string; ts: number }>();
+  // Dynamic SSR SEO injection for /, /app, /browse, /manga, /spacetoon, /cartoon, /animation, /updates, /schedule, /seasons, /upcoming, /search, /anime/:id
+  interface ResolvedAnimeSeoMeta {
+    titleAr: string;
+    titleEn: string;
+    description: string;
+    genres: string[];
+    episodes: number | null;
+    seasonYear: number | null;
+    averageScore: number | null;
+    confirmedNotFound: boolean;
+  }
+  const _animeSeoExtraCache = new Map<number, ResolvedAnimeSeoMeta & { ts: number }>();
   const escHtmlAttr = (v: string): string =>
     String(v || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-  const resolveAnimeSeoMeta = async (animeId: number): Promise<{ titleAr: string; titleEn: string }> => {
+  const resolveAnimeSeoMeta = async (animeId: number): Promise<ResolvedAnimeSeoMeta> => {
     const local = await getAnimeSeoEntryById(animeId);
-    if (local && local.titleAr && local.titleEn) return local;
     const cached = _animeSeoExtraCache.get(animeId);
-    if (cached && Date.now() - cached.ts < 6 * 3_600_000) return { titleAr: cached.titleAr, titleEn: cached.titleEn };
-    let titleEn = local?.titleEn || "";
+    if (cached && Date.now() - cached.ts < 6 * 3_600_000) {
+      return {
+        titleAr: cached.titleAr,
+        titleEn: cached.titleEn,
+        description: cached.description,
+        genres: cached.genres,
+        episodes: cached.episodes,
+        seasonYear: cached.seasonYear,
+        averageScore: cached.averageScore,
+        confirmedNotFound: cached.confirmedNotFound,
+      };
+    }
+
+    const trendingCached = getCachedTrendingAnimeMeta(animeId);
+    let titleEn = local?.titleEn || trendingCached?.titleEn || "";
     let titleAr = local?.titleAr || "";
-    try {
-      const resp = await fetch("https://graphql.anilist.co", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          query: "query($id:Int){Media(id:$id,type:ANIME){id title{english romaji native} synonyms}}",
-          variables: { id: animeId },
-        }),
-        signal: AbortSignal.timeout(1800),
-      });
-      if (resp.ok) {
-        const json = await resp.json() as any;
-        const m = json?.data?.Media;
-        if (m) {
-          titleEn = m.title?.english || m.title?.romaji || titleEn;
-          if (!titleAr) {
-            titleAr = await getArabicAnimeTitleById(animeId, {
-              english: m.title?.english,
-              romaji: m.title?.romaji,
-              native: m.title?.native,
-              synonyms: m.synonyms,
-            });
+    let description = trendingCached?.description || "";
+    let genres: string[] = trendingCached?.genres || [];
+    let episodes: number | null = trendingCached?.episodes ?? null;
+    let seasonYear: number | null = trendingCached?.seasonYear ?? null;
+    let averageScore: number | null = trendingCached?.averageScore ?? null;
+    let confirmedNotFound = false;
+
+    if (!titleAr && trendingCached?.titleEn) {
+      try {
+        titleAr = await getArabicAnimeTitleById(animeId, {
+          english: trendingCached.titleEn,
+          romaji: trendingCached.titleEn,
+          native: trendingCached.titleNative,
+        });
+      } catch {}
+    }
+
+    // If we already have full trending metadata or local title+description, skip upstream fetch
+    if (!titleEn || !description) {
+      try {
+        const resp = await fetch("https://graphql.anilist.co", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({
+            query:
+              "query($id:Int){Media(id:$id,type:ANIME){id title{english romaji native} synonyms description(asHtml:false) genres episodes seasonYear averageScore}}",
+            variables: { id: animeId },
+          }),
+          signal: AbortSignal.timeout(4000),
+        });
+        if (resp.status === 404) {
+          confirmedNotFound = true;
+        } else if (resp.ok) {
+          const json = (await resp.json()) as any;
+          const m = json?.data?.Media;
+          if (m) {
+            titleEn = m.title?.english || m.title?.romaji || titleEn;
+            description = String(m.description || "").replace(/\s+/g, " ").trim().slice(0, 360) || description;
+            if (Array.isArray(m.genres) && m.genres.length > 0) {
+              genres = m.genres.filter((g: unknown) => typeof g === "string");
+            }
+            if (Number.isInteger(m.episodes)) episodes = m.episodes;
+            if (Number.isInteger(m.seasonYear)) seasonYear = m.seasonYear;
+            if (Number.isInteger(m.averageScore)) averageScore = m.averageScore;
+            if (!titleAr) {
+              titleAr = await getArabicAnimeTitleById(animeId, {
+                english: m.title?.english,
+                romaji: m.title?.romaji,
+                native: m.title?.native,
+                synonyms: m.synonyms,
+              });
+            }
+          } else if (Array.isArray(json?.errors) && json.errors.some((e: any) => e?.status === 404)) {
+            confirmedNotFound = true;
+          } else if (json?.data && json.data.Media === null) {
+            confirmedNotFound = true;
           }
         }
+      } catch {
+        // Network timeout or transient AniList error: NEVER mark confirmedNotFound
       }
-    } catch {}
-    _animeSeoExtraCache.set(animeId, { titleAr, titleEn, ts: Date.now() });
-    return { titleAr, titleEn };
+    }
+
+    const resolved: ResolvedAnimeSeoMeta = {
+      titleAr,
+      titleEn,
+      description,
+      genres,
+      episodes,
+      seasonYear,
+      averageScore,
+      confirmedNotFound,
+    };
+    if (titleAr || titleEn || confirmedNotFound) {
+      _animeSeoExtraCache.set(animeId, { ...resolved, ts: Date.now() });
+    }
+    return resolved;
   };
 
   interface RenderedSeoPage {
@@ -530,9 +602,11 @@ export async function createApp(): Promise<Express> {
       const rawHtml = fs.readFileSync(path.join(frontendDist, "index.html"), "utf8");
       const routeInfo = classifySpaRoute(reqPath);
       const cleanPath = routeInfo.cleanPath;
-      const canonicalUrl = buildCanonicalUrl(cleanPath, SITE_BASE);
+      let canonicalPathForHreflang = cleanPath;
+      let canonicalUrl = buildCanonicalUrl(cleanPath, SITE_BASE);
       let status = routeInfo.status;
       let robots = routeInfo.robots;
+      let upstreamFallback = false;
 
       let title = SEO_DEFAULTS.home.title;
       let desc = SEO_DEFAULTS.home.description;
@@ -540,18 +614,25 @@ export async function createApp(): Promise<Express> {
       let ogImageAlt = SEO_DEFAULTS.home.imageAlt;
       let rootSeoHtml = "";
       let animeName = "";
+      let animeGenres: string[] = [];
+      let animeEpisodes: number | null = null;
+      let animeYear: number | null = null;
       const faqHtmlBlock = `<section aria-label="الأسئلة الشائعة"><h2>الأسئلة الشائعة حول انمي نوفا (Anime Nova)</h2>${OFFICIAL_FAQ_ITEMS.map((item) => `<article><h3>${escHtmlAttr(item.question)}</h3><p>${escHtmlAttr(item.answer)}</p></article>`).join("")}</section>`;
 
-      const navFooter = `<nav aria-label="أقسام أنمي نوفا"><ul>
-        <li><a href="${SITE_BASE}/">الرئيسية - أنمي نوفا</a></li>
-        <li><a href="${SITE_BASE}/app">تحميل تطبيق أنمي نوفا للأندرويد والتلفاز (APK v${APP_VERSION})</a></li>
+      const navFooter = `<nav aria-label="أقسام انمي نوفا"><ul>
+        <li><a href="${SITE_BASE}/">الرئيسية - انمي نوفا</a></li>
+        <li><a href="${SITE_BASE}/app">تحميل تطبيق انمي نوفا للأندرويد والتلفاز (APK v${APP_VERSION})</a></li>
         <li><a href="${SITE_BASE}/browse">تصفح مكتبة الأنمي المترجم</a></li>
         <li><a href="${SITE_BASE}/manga">مكتبة المانجا والمانهوا المترجمة</a></li>
         <li><a href="${SITE_BASE}/dubbed">الأنمي والكرتون المدبلج وسبيستون</a></li>
+        <li><a href="${SITE_BASE}/spacetoon">مسلسلات وأفلام سبيستون المدبلجة</a></li>
         <li><a href="${SITE_BASE}/latest">أحدث حلقات الأنمي اليوم</a></li>
+        <li><a href="${SITE_BASE}/schedule">جدول مواعيد عرض الأنمي الأسبوعي</a></li>
+        <li><a href="${SITE_BASE}/updates">تحديثات وإصدارات انمي نوفا</a></li>
       </ul></nav>`;
 
       const animeMatch = cleanPath.match(/^\/anime\/(\d+)$/);
+      const categoryPage = getCategorySeoPage(cleanPath, SITE_BASE);
       if (status === 404) {
         title = "الصفحة غير موجودة (404) | أنمي نوفا Anime NOVA";
         desc = "عذراً، الصفحة التي تبحث عنها غير موجودة على موقع أنمي نوفا.";
@@ -582,7 +663,7 @@ export async function createApp(): Promise<Express> {
       } else if (animeMatch) {
         const animeId = Number(animeMatch[1]);
         const meta = await resolveAnimeSeoMeta(animeId);
-        if (!meta.titleAr && !meta.titleEn) {
+        if (!meta.titleAr && !meta.titleEn && meta.confirmedNotFound) {
           status = 404;
           robots = "noindex, nofollow";
           title = "الأنمي غير موجود (404) | أنمي نوفا Anime NOVA";
@@ -592,56 +673,66 @@ export async function createApp(): Promise<Express> {
             <p>لم نتمكن من العثور على العمل المطلوب في مكتبة أنمي نوفا.</p>
             ${navFooter}
           </main>`;
+        } else if (!meta.titleAr && !meta.titleEn) {
+          // Transient AniList timeout/rate-limit: stay 200 indexable with no-cache instead of poisoning with 404+noindex
+          upstreamFallback = true;
+          title = `مشاهدة وتحميل حلقات الأنمي مترجمة | انمي نوفا Anime Nova`;
+          desc = `شاهد وحمّل جميع حلقات الأنمي مترجمة بالعربية بجودة FHD 1080p مجاناً وبدون إعلانات على موقع وتطبيق انمي نوفا Anime Nova.`;
+          ogImage = `https://img.anili.st/media/${animeId}`;
+          rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
+            <h1>مشاهدة وتحميل الأنمي مترجم بالعربية على انمي نوفا</h1>
+            <p>${escHtmlAttr(desc)}</p>
+            <p>استمتع بمتابعة الحلقات بجودات متعددة وسيرفرات بث سريعة مع خيار التحميل المباشر والمشاهدة أوفلاين عبر تطبيق انمي نوفا للأندرويد والتلفاز الذكي.</p>
+            ${navFooter}
+          </main>`;
         } else {
           const mainTitle = meta.titleAr || meta.titleEn;
           const subTitle = meta.titleEn && meta.titleAr && meta.titleEn !== meta.titleAr ? ` (${meta.titleEn})` : "";
           animeName = `${mainTitle}${subTitle}`;
-          title = `مشاهدة أنمي ${mainTitle}${subTitle} مترجم | أنمي نوفا`;
-          desc = `شاهد وحمّل جميع حلقات أنمي ${mainTitle}${subTitle} مترجمة بالعربية بجودة FHD 1080p مجاناً وبدون إعلانات على موقع وتطبيق أنمي نوفا Anime NOVA.`;
+          animeGenres = meta.genres;
+          animeEpisodes = meta.episodes;
+          animeYear = meta.seasonYear;
+          title = `مشاهدة أنمي ${mainTitle}${subTitle} مترجم | انمي نوفا`;
+          desc = `شاهد وحمّل جميع حلقات أنمي ${mainTitle}${subTitle} مترجمة بالعربية بجودة FHD 1080p مجاناً وبدون إعلانات على موقع وتطبيق انمي نوفا Anime Nova.`;
           ogImage = `https://img.anili.st/media/${animeId}`;
+          const metaFacts: string[] = [];
+          if (meta.seasonYear) metaFacts.push(`<li>سنة الإصدار: ${meta.seasonYear}</li>`);
+          if (meta.episodes) metaFacts.push(`<li>عدد الحلقات: ${meta.episodes} حلقة</li>`);
+          if (meta.averageScore) metaFacts.push(`<li>التقييم العالمي: ${(meta.averageScore / 10).toFixed(1)} / 10</li>`);
+          if (meta.genres.length > 0) metaFacts.push(`<li>التصنيفات: ${escHtmlAttr(meta.genres.join("، "))}</li>`);
+          const synopsisHtml = meta.description
+            ? `<section><h2>قصة ونبذة عن أنمي ${escHtmlAttr(mainTitle)}</h2><p>${escHtmlAttr(meta.description)}</p></section>`
+            : "";
+          const factsHtml = metaFacts.length > 0 ? `<ul>${metaFacts.join("")}</ul>` : "";
           rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
             <h1>مشاهدة وتحميل أنمي ${escHtmlAttr(mainTitle)}${escHtmlAttr(subTitle)} مترجم</h1>
             <p>${escHtmlAttr(desc)}</p>
-            <p>استمتع بمتابعة جميع حلقات ${escHtmlAttr(mainTitle)} بجودات متعددة وسيرفرات سريعة مع خيار التحميل المباشر عبر تطبيق أنمي نوفا للأندرويد والتلفاز الذكي.</p>
+            ${factsHtml}
+            ${synopsisHtml}
+            <p>استمتع بمتابعة جميع حلقات ${escHtmlAttr(mainTitle)} بجودات متعددة وسيرفرات سريعة مع خيار التحميل المباشر عبر <a href="${SITE_BASE}/app">تطبيق انمي نوفا للأندرويد والتلفاز الذكي</a>.</p>
             ${navFooter}
           </main>`;
         }
-      } else if (cleanPath === "/browse") {
-        title = "تصفح مكتبة الأنمي المترجم | أنمي نوفا Anime NOVA";
-        desc = "تصفح آلاف مسلسلات وأفلام الأنمي المترجمة بالعربية على أنمي نوفا مع فلترة حسب التصنيف والسنة والتقييم العالمي مجاناً بجودة FHD.";
-        rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;"><h1>تصفح مكتبة الأنمي المترجم</h1><p>${escHtmlAttr(desc)}</p>${navFooter}</main>`;
-      } else if (cleanPath === "/manga") {
-        title = "مكتبة المانجا والمانهوا المترجمة | أنمي نوفا Anime NOVA";
-        desc = "اقرأ وحمّل أشهر أعمال المانجا اليابانية والمانهوا الكورية الملونة مترجمة للعربية مجاناً عبر موقع وتطبيق أنمي نوفا.";
-        rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;"><h1>مكتبة المانجا والمانهوا المترجمة</h1><p>${escHtmlAttr(desc)}</p>${navFooter}</main>`;
-      } else if (cleanPath === "/dubbed" || cleanPath === "/aw-dubbed") {
-        title = "مكتبة الأنمي والكرتون المدبلج | أنمي نوفا Anime NOVA";
-        desc = "شاهد وحمّل أشهر مسلسلات وأفلام الأنمي والكرتون المدبلجة للعربية وأعمال سبيستون الكلاسيكية والحديثة مجاناً على أنمي نوفا.";
-        rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;"><h1>مكتبة الأنمي والكرتون المدبلج</h1><p>${escHtmlAttr(desc)}</p>${navFooter}</main>`;
-      } else if (cleanPath === "/spacetoon") {
-        title = "مسلسلات وأفلام سبيستون المدبلجة | أنمي نوفا Anime NOVA";
-        desc = "شاهد وحمّل أجمل مسلسلات وأفلام سبيستون الكلاسيكية والحديثة المدبلجة للعربية بجودة عالية ومجاناً عبر أنمي نوفا.";
-        rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;"><h1>مسلسلات وأفلام سبيستون المدبلجة</h1><p>${escHtmlAttr(desc)}</p>${navFooter}</main>`;
-      } else if (cleanPath === "/cartoon") {
-        title = "كرتون مدبلج ومترجم بالعربية | أنمي نوفا Anime NOVA";
-        desc = "مشاهدة وتحميل مسلسلات وأفلام الكرتون المدبلجة والمترجمة للعربية بجودة عالية وبدون إعلانات عبر أنمي نوفا.";
-        rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;"><h1>كرتون مدبلج ومترجم بالعربية</h1><p>${escHtmlAttr(desc)}</p>${navFooter}</main>`;
-      } else if (cleanPath === "/animation") {
-        title = "أفلام ومسلسلات الأنيميشن | أنمي نوفا Anime NOVA";
-        desc = "شاهد وحمّل أحدث أفلام ومسلسلات الأنيميشن العالمية مدبلجة ومترجمة بجودة FHD 1080p مجاناً عبر أنمي نوفا.";
-        rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;"><h1>أفلام ومسلسلات الأنيميشن</h1><p>${escHtmlAttr(desc)}</p>${navFooter}</main>`;
-      } else if (cleanPath === "/latest" || cleanPath === "/updates") {
-        title = "أحدث حلقات الأنمي المضافة اليوم | أنمي نوفا Anime NOVA";
-        desc = "تابع أحدث حلقات الأنمي المترجمة والمدبلجة فور صدورها يومياً بجودة FHD وبدون إعلانات عبر أنمي نوفا.";
-        rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;"><h1>أحدث حلقات الأنمي المضافة اليوم</h1><p>${escHtmlAttr(desc)}</p>${navFooter}</main>`;
-      } else if (cleanPath === "/schedule") {
-        title = "جدول مواعيد عرض حلقات الأنمي الأسبوعي | أنمي نوفا";
-        desc = "تعرّف على جدول مواعيد عرض حلقات الأنمي الموسمية الجديدة طوال الأسبوع بتوقيتك المحلي على أنمي نوفا.";
-        rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;"><h1>جدول مواعيد عرض حلقات الأنمي الأسبوعي</h1><p>${escHtmlAttr(desc)}</p>${navFooter}</main>`;
-      } else if (cleanPath === "/search") {
-        title = "البحث في مكتبة الأنمي والمانجا | أنمي نوفا";
-        desc = "ابحث بالعربية أو الإنجليزية عن أي أنمي أو مانجا أو كرتون مدبلج في مكتبة أنمي نوفا.";
-        rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;"><h1>البحث في مكتبة أنمي نوفا</h1><p>${escHtmlAttr(desc)}</p>${navFooter}</main>`;
+      } else if (categoryPage) {
+        title = categoryPage.title;
+        desc = categoryPage.description;
+        canonicalPathForHreflang = categoryPage.canonicalPath;
+        canonicalUrl = categoryPage.canonicalUrl;
+        const bulletsHtml = categoryPage.bullets.map((b) => `<li>${escHtmlAttr(b)}</li>`).join("");
+        const featuredHtml = categoryPage.featuredLinks.length > 0
+          ? `<section aria-label="روابط مميزة"><h2>استكشف المزيد في انمي نوفا</h2><ul>${categoryPage.featuredLinks
+              .map((l) => `<li><a href="${SITE_BASE}${escHtmlAttr(l.href)}">${escHtmlAttr(l.label)}</a></li>`)
+              .join("")}</ul></section>`
+          : "";
+        rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
+          <h1>${escHtmlAttr(categoryPage.heading)}</h1>
+          <p>${escHtmlAttr(categoryPage.lead)}</p>
+          <h2>${escHtmlAttr(categoryPage.subheading)}</h2>
+          <ul>${bulletsHtml}</ul>
+          <p>${escHtmlAttr(categoryPage.extraParagraph)}</p>
+          ${featuredHtml}
+          ${navFooter}
+        </main>`;
       }
 
       const safeTitle = escHtmlAttr(title);
@@ -653,7 +744,7 @@ export async function createApp(): Promise<Express> {
       const hreflangHtml =
         status === 404
           ? ""
-          : buildHreflangTags(cleanPath, SITE_BASE)
+          : buildHreflangTags(canonicalPathForHreflang, SITE_BASE)
               .map((h) => `<link data-rh="true" rel="alternate" hreflang="${h.hrefLang}" href="${escHtmlAttr(h.href)}" />`)
               .join("\n    ");
 
@@ -685,6 +776,9 @@ export async function createApp(): Promise<Express> {
           desc,
           ogImage,
           animeName,
+          animeGenres,
+          animeEpisodes,
+          animeYear,
         });
         const safeJsonLd = JSON.stringify(jsonLd).replace(/</g, "\\u003c");
         const ldScript = `<script type="application/ld+json">\n${safeJsonLd}\n    </script>`;
@@ -698,7 +792,7 @@ export async function createApp(): Promise<Express> {
       }
 
       const cacheControl =
-        status === 200 && routeInfo.kind === "indexable"
+        status === 200 && routeInfo.kind === "indexable" && !upstreamFallback
           ? "public, max-age=300, stale-while-revalidate=600"
           : "no-cache, no-store, must-revalidate";
 

@@ -2,6 +2,7 @@ import { API_BASE } from "@/lib/apiBase";
 import { animeHref } from "@/lib/animeLink";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Link, useLocation } from "wouter";
+import SEO from "@/components/SEO";
 import { Search, X, ChevronRight, Loader2, Clock } from "lucide-react";
 
 type UpcomingTabId = "all" | "tv" | "movies" | "ova";
@@ -130,6 +131,11 @@ export default function Upcoming() {
       }}
       dir="rtl"
     >
+      <SEO
+        title="أنميات قادمة قريباً والأكثر ترقباً | انمي نوفا Anime Nova"
+        description="اكتشف قائمة مسلسلات وأفلام الأنمي القادمة قريباً والأكثر ترقباً للمواسم المقبلة مع مواعيد الإصدار والتصنيفات على انمي نوفا."
+        path="/upcoming"
+      />
       {/* Header matching mobile app/upcoming.tsx */}
       <div
         className="sticky top-0 z-20 backdrop-blur-xl border-b px-4 pt-3.5 pb-3"

@@ -853,7 +853,7 @@ export default function Home() {
         {/* ── 3. انميشن مدبلج ✨ ── */}
         {animationHomeItems.length > 0 && (
           <div>
-            <SectionHeader title="انميشن مدبلج ✨" href="/aw-dubbed?tab=animation" />
+            <SectionHeader title="انميشن مدبلج ✨" href="/animation" />
             <div
               className="flex gap-2.5 overflow-x-auto px-3.5 pb-1"
               style={{ scrollbarWidth: "none" }}
@@ -911,7 +911,7 @@ export default function Home() {
         {/* ── 4. كرتون مدبلج ومترجم 🎬 ── */}
         {cartoonHomeItems.length > 0 && (
           <div>
-            <SectionHeader title="كرتون مدبلج ومترجم 🎬" href="/aw-dubbed?tab=cartoon" />
+            <SectionHeader title="كرتون مدبلج ومترجم 🎬" href="/cartoon" />
             <div
               className="flex gap-2.5 overflow-x-auto px-3.5 pb-1"
               style={{ scrollbarWidth: "none" }}
@@ -969,7 +969,7 @@ export default function Home() {
         {/* ── 5. سبيستون مدبلج 🚀 ── */}
         {spacetoonCards.length > 0 && (
           <div>
-            <SectionHeader title="سبيستون مدبلج 🚀" href="/aw-dubbed?tab=spacetoon" />
+            <SectionHeader title="سبيستون مدبلج 🚀" href="/spacetoon" />
             <div
               className="flex gap-2.5 overflow-x-auto px-3.5 pb-1"
               style={{ scrollbarWidth: "none" }}

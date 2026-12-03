@@ -5,6 +5,7 @@
 import { API_BASE } from "@/lib/apiBase";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useLocation, useSearch } from "wouter";
+import SEO from "@/components/SEO";
 import { Search, X, ChevronDown, ChevronRight, Tv, Loader2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -623,27 +624,60 @@ const TABS: { id: Tab; label: string; color: string }[] = [
   { id: "cartoon",   label: "كرتون مدبلج ومترجم",   color: "violet"  },
 ];
 
+function resolveTabFromRoute(location: string, pageSearch: string): Tab {
+  const qTab = new URLSearchParams(pageSearch).get("tab");
+  if (qTab === "spacetoon" || qTab === "cartoon" || qTab === "animation") return qTab;
+  if (location.startsWith("/spacetoon")) return "spacetoon";
+  if (location.startsWith("/cartoon")) return "cartoon";
+  return "animation";
+}
+
+const DUBBED_ROUTE_SEO: Record<string, { title: string; description: string; path: string }> = {
+  "/spacetoon": {
+    title: "مسلسلات وأفلام سبيستون المدبلجة | انمي نوفا Anime Nova",
+    description:
+      "شاهد وحمّل أجمل مسلسلات وأفلام سبيستون الكلاسيكية والحديثة المدبلجة للعربية بجودة عالية وبدون إعلانات عبر موقع وتطبيق انمي نوفا.",
+    path: "/spacetoon",
+  },
+  "/cartoon": {
+    title: "كرتون مدبلج ومترجم بالعربية | انمي نوفا Anime Nova",
+    description:
+      "مشاهدة وتحميل مسلسلات وأفلام الكرتون المدبلجة والمترجمة للعربية لجميع الأعمار بجودة عالية وسيرفرات سريعة بدون إعلانات عبر انمي نوفا.",
+    path: "/cartoon",
+  },
+  "/animation": {
+    title: "أفلام ومسلسلات الأنيميشن المدبلجة | انمي نوفا Anime Nova",
+    description:
+      "شاهد وحمّل أحدث أفلام ومسلسلات الأنيميشن العالمية مدبلجة للعربية ومترجمة بجودة FHD 1080p مجاناً وبدون إعلانات عبر انمي نوفا.",
+    path: "/animation",
+  },
+  "/dubbed": {
+    title: "مكتبة الأنمي والكرتون المدبلج | انمي نوفا Anime Nova",
+    description:
+      "شاهد وحمّل أشهر مسلسلات وأفلام الأنمي والكرتون والأنيميشن المدبلجة للعربية وأعمال سبيستون الكلاسيكية والحديثة مجاناً عبر انمي نوفا.",
+    path: "/dubbed",
+  },
+};
+
 export default function DubbedCombinedLibrary() {
-  const [, navigate]   = useLocation();
+  const [location, navigate] = useLocation();
   const pageSearch = useSearch();
-  const requestedTab = new URLSearchParams(pageSearch).get("tab");
-  const [tab, setTab]  = useState<Tab>(
-    requestedTab === "spacetoon"
-      ? "spacetoon"
-      : requestedTab === "cartoon"
-        ? "cartoon"
-        : "animation",
-  );
+  const [tab, setTab] = useState<Tab>(() => resolveTabFromRoute(location, pageSearch));
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ,    setSearchQ]    = useState("");
   const [sortOrder,  setSortOrder]  = useState<"newest" | "oldest">("newest");
 
   useEffect(() => {
-    const nextTab = new URLSearchParams(pageSearch).get("tab");
-    if (nextTab === "spacetoon" || nextTab === "cartoon" || nextTab === "animation") {
-      setTab(nextTab);
-    }
-  }, [pageSearch]);
+    setTab(resolveTabFromRoute(location, pageSearch));
+  }, [location, pageSearch]);
+
+  const routeSeo =
+    DUBBED_ROUTE_SEO[location] ||
+    (tab === "spacetoon"
+      ? DUBBED_ROUTE_SEO["/spacetoon"]
+      : tab === "cartoon"
+        ? DUBBED_ROUTE_SEO["/cartoon"]
+        : DUBBED_ROUTE_SEO["/dubbed"]);
 
   // إعادة تعيين البحث عند تبديل التبويب
   const switchTab = (t: Tab) => { setTab(t); setSearchQ(""); setSearchOpen(false); };
@@ -693,6 +727,7 @@ export default function DubbedCombinedLibrary() {
 
   return (
     <main className="bg-[#09090B] min-h-screen text-white pb-28" dir="rtl">
+      <SEO title={routeSeo.title} description={routeSeo.description} path={routeSeo.path} />
 
       {/* ── Header matching mobile app/(tabs)/aw-dubbed.tsx ── */}
       <div className="sticky top-0 z-20 bg-[#09090B]/97 backdrop-blur-xl border-b border-white/5">

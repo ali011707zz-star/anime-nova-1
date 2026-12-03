@@ -2,11 +2,27 @@ export const SITE_BASE: string;
 export const APP_VERSION: string;
 export const OFFICIAL_TELEGRAM_URL: string;
 export const INDEXNOW_KEY: string;
+export const ROBOTS_DISALLOW_PATHS: string[];
 export const SEO_DEFAULTS: {
   home: { title: string; description: string; imageAlt: string };
   app: { title: string; description: string; imageAlt: string };
 };
 export const OFFICIAL_FAQ_ITEMS: Array<{ question: string; answer: string }>;
+export interface CategorySeoPage {
+  canonicalPath: string;
+  canonicalUrl: string;
+  title: string;
+  description: string;
+  heading: string;
+  lead: string;
+  subheading: string;
+  bullets: string[];
+  extraParagraph: string;
+  featuredLinks: Array<{ href: string; label: string }>;
+}
+export const CATEGORY_SEO_PAGES: Record<string, Omit<CategorySeoPage, "canonicalUrl">>;
+export function buildRobotsTxt(base?: string): string;
+export function getCategorySeoPage(cleanPath: string, base?: string): CategorySeoPage | null;
 export function normalizeSeoPath(rawPath: string): string;
 export function needsTrailingSlashRedirect(rawPath: string): boolean;
 export function buildCanonicalUrl(cleanPath: string, base?: string): string;
@@ -30,4 +46,7 @@ export function buildPageJsonLd(opts: {
   desc?: string;
   ogImage?: string;
   animeName?: string;
+  animeGenres?: string[];
+  animeEpisodes?: number | null;
+  animeYear?: number | null;
 }): Record<string, any>;

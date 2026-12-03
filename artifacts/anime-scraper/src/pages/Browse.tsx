@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "wouter";
+import SEO from "@/components/SEO";
 import { Search, Star, Loader2, ChevronDown } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { API_BASE } from "@/lib/apiBase";
@@ -288,6 +289,11 @@ export default function Browse() {
 
   return (
     <main className="bg-[#09090B] min-h-screen text-white pb-28" dir="rtl">
+      <SEO
+        title="تصفح مكتبة الأنمي المترجم | انمي نوفا Anime Nova"
+        description="تصفح آلاف مسلسلات وأفلام الأنمي المترجمة بالعربية على انمي نوفا مع فلترة حسب التصنيف والسنة والحالة والتقييم العالمي بجودة FHD مجاناً."
+        path="/browse"
+      />
 
       {/* Sticky header matching mobile app/(tabs)/browse.tsx */}
       <div

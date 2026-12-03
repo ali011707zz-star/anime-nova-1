@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Loader2, Clock, Tv2, CalendarDays, Zap, ChevronRight } from 'lucide-react';
 import { Link } from 'wouter';
+import SEO from "@/components/SEO";
 
 const SCHEDULE_QUERY = `
 query ($page: Int, $perPage: Int, $weekStart: Int, $weekEnd: Int) {
@@ -289,6 +290,11 @@ export default function Schedule() {
 
   return (
     <div className="bg-[#08080F] min-h-screen text-white font-['Cairo']" dir="rtl">
+      <SEO
+        title="جدول مواعيد عرض حلقات الأنمي الأسبوعي | انمي نوفا"
+        description="تعرّف على جدول مواعيد عرض حلقات الأنمي الموسمية الجديدة طوال أيام الأسبوع بتوقيتك المحلي مع عدّاد تنازلي دقيق عبر انمي نوفا."
+        path="/schedule"
+      />
 
       {/* ── Header ── */}
       <div className="px-4 pt-5 pb-3">

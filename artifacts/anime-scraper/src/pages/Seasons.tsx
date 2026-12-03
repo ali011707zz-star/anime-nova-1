@@ -2,6 +2,7 @@ import { API_BASE } from "@/lib/apiBase";
 import { animeHref } from "@/lib/animeLink";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Link, useLocation } from "wouter";
+import SEO from "@/components/SEO";
 import { Search, X, ChevronRight, Star, Loader2, Calendar } from "lucide-react";
 
 type SeasonName = "WINTER" | "SPRING" | "SUMMER" | "FALL";
@@ -166,6 +167,11 @@ export default function Seasons() {
       }}
       dir="rtl"
     >
+      <SEO
+        title="مواسم الأنمي — الشتاء والربيع والصيف والخريف | انمي نوفا"
+        description="استكشف أرشيف مواسم الأنمي الكامل على انمي نوفا: الموسم الحالي، الموسم القادم، والمواسم السابقة للشتاء والربيع والصيف والخريف."
+        path="/seasons"
+      />
       {/* Header matching mobile app/seasons.tsx */}
       <div
         className="sticky top-0 z-20 backdrop-blur-xl border-b px-4 pt-3.5 pb-3"
