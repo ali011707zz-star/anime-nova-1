@@ -30,7 +30,8 @@ import { useColors } from "@/hooks/useColors";
 import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
 import { createPlaybackTraceId, withPlaybackTrace } from "@/utils/playbackTrace";
 import { inferDubbedSourceFromKey, parseCarateenEpisodeUrl } from "@/utils/carateenEpisodeRef.mjs";
-import { resolveDubbedAdjacentEpisodes, sortDubbedEpisodesAscending } from "@/utils/nextEpisodeLogic.mjs";
+import { pickAutoNextDubbedSlot, resolveDubbedAdjacentEpisodes, sortDubbedEpisodesAscending } from "@/utils/nextEpisodeLogic.mjs";
+import { getAutoNextSameServer, subscribeAutoNextSameServer } from "@/utils/autoNextSetting";
 import { extractMediaUrlFromHtml } from "@/utils/directStreamModeLogic.mjs";
 import {
   buildDeterministicPlayerSource,
@@ -111,10 +112,12 @@ export default function DubbedWatchScreen() {
     epUrl, series, title, ep, season, poster, totalEps: totalEpsParam,
     provider: providerParam, showId: showIdParam, episodeId: episodeIdParam, videoId: videoIdParam,
     watchUrl: watchUrlParam, slug: slugParam, isMovie: isMovieParam,
+    autoPlayNext: autoPlayNextParam, autoSite: autoSiteParam, autoQuality: autoQualityParam, autoLabel: autoLabelParam,
   } = useLocalSearchParams<{
     epUrl: string; series: string; title: string; ep: string; season: string;
     poster: string; at: string; totalEps?: string; provider?: string; showId?: string; episodeId?: string; videoId?: string;
     watchUrl?: string; slug?: string; isMovie?: string;
+    autoPlayNext?: string; autoSite?: string; autoQuality?: string; autoLabel?: string;
   }>();
   const parsedEpisodeRef = parseCarateenEpisodeUrl(epUrl);
   const inferredSeriesRef = inferDubbedSourceFromKey(series, epUrl);
@@ -124,6 +127,10 @@ export default function DubbedWatchScreen() {
   const requestedEpisodeId = Array.isArray(episodeIdParam) ? episodeIdParam[0] : episodeIdParam;
   const requestedVideoId = Array.isArray(videoIdParam) ? videoIdParam[0] : videoIdParam;
   const requestedWatchUrl = Array.isArray(watchUrlParam) ? watchUrlParam[0] : watchUrlParam;
+  const requestedAutoPlayNext = (Array.isArray(autoPlayNextParam) ? autoPlayNextParam[0] : autoPlayNextParam) === "1";
+  const requestedAutoSite = (Array.isArray(autoSiteParam) ? autoSiteParam[0] : autoSiteParam) || "";
+  const requestedAutoQuality = (Array.isArray(autoQualityParam) ? autoQualityParam[0] : autoQualityParam) || "";
+  const requestedAutoLabel = (Array.isArray(autoLabelParam) ? autoLabelParam[0] : autoLabelParam) || "";
   const isMovieEntry = (Array.isArray(isMovieParam) ? isMovieParam[0] : isMovieParam) === "1" || season === "الفيلم" || /\/movie-/i.test(epUrl || "");
   const provider =
     requestedProvider === "sp" || requestedProvider === "carateen" || requestedProvider === "sd2" || requestedProvider === "az"
@@ -160,6 +167,19 @@ export default function DubbedWatchScreen() {
   const [copiedTitleToast, setCopiedTitleToast] = useState(false);
   const [pendingAdmSlot, setPendingAdmSlot] = useState<DubbedServerSlot | null>(null);
   const [dlProgress, setDlProgress] = useState<Record<string, number>>({});
+  const autoNextEnabledRef = useRef(true);
+  const lastPlayedSlotRef = useRef<{ site: string; quality: DubbedSlotQuality; label: string } | null>(null);
+  const autoNextTriggeredKeyRef = useRef<string>("");
+  const [autoNextState, setAutoNextState] = useState<"idle" | "attempting" | "cancelled">("idle");
+
+  useEffect(() => {
+    void getAutoNextSameServer().then((enabled) => {
+      autoNextEnabledRef.current = enabled;
+    });
+    return subscribeAutoNextSameServer((enabled) => {
+      autoNextEnabledRef.current = enabled;
+    });
+  }, []);
 
   const mountedRef = useRef(true);
   const ctrlRef = useRef<AbortController | null>(null);
@@ -410,7 +430,7 @@ export default function DubbedWatchScreen() {
   const effectiveWatchUrl = requestedWatchUrl || matchedEpRef?.watchUrl || "";
   const effectiveEpUrl = epUrl || matchedEpRef?.url || "";
 
-  const navigateToEpisode = useCallback((target: DubbedEpRef | null) => {
+  const navigateToEpisode = useCallback((target: DubbedEpRef | null, auto = false) => {
     if (!target) return;
     const parsedTarget = parseCarateenEpisodeUrl(target.url);
     if (!savedOnExitRef.current) {
@@ -424,6 +444,7 @@ export default function DubbedWatchScreen() {
     lastTimeRef.current = 0;
     lastDurationRef.current = 0;
     setResumeTime(0);
+    const autoSlot = auto && autoNextEnabledRef.current ? lastPlayedSlotRef.current : null;
     router.replace({
       pathname: "/dubbed/watch",
       params: {
@@ -434,6 +455,14 @@ export default function DubbedWatchScreen() {
         season: target.seasonLabel || season || "الموسم 1",
         poster: posterUrl,
         totalEps: String(totalEpsCount || episodeList.length || ""),
+        ...(auto && autoNextEnabledRef.current
+          ? {
+              autoPlayNext: "1",
+              ...(autoSlot?.site ? { autoSite: autoSlot.site } : {}),
+              ...(autoSlot?.quality ? { autoQuality: autoSlot.quality } : {}),
+              ...(autoSlot?.label ? { autoLabel: autoSlot.label } : {}),
+            }
+          : {}),
         ...(isAzSource
           ? {
               provider: "az",
@@ -1435,8 +1464,8 @@ export default function DubbedWatchScreen() {
     }
   }, [screen, epUrl, episodeId]);
 
-  const handlePickSlot = useCallback(async (slot: DubbedServerSlot) => {
-    if (tvMode && Date.now() - pickerOpenedAtRef.current < 750) return;
+  const handlePickSlot = useCallback(async (slot: DubbedServerSlot, bypassTvGuard = false) => {
+    if (!bypassTvGuard && tvMode && Date.now() - pickerOpenedAtRef.current < 750) return;
     if (slot.state === "fetching") return;
     const isReusingPreload = Boolean(
       preloadingPromiseRef.current &&
@@ -1451,6 +1480,7 @@ export default function DubbedWatchScreen() {
 
     failedSlotKeysRef.current.clear();
     autoRetryCountRef.current = 0;
+    lastPlayedSlotRef.current = { site: slot.site, quality: slot.quality, label: slot.label };
     setSelectedSlotKey(slot.key);
     selectedSlotKeyRef.current = slot.key;
     setResolvingClientExtract(null);
@@ -1491,6 +1521,7 @@ export default function DubbedWatchScreen() {
       setSlots((prev) =>
         prev.map((s) => (s.key === slot.key ? { ...s, state: "failed" } : s)),
       );
+      setAutoNextState("idle");
       setError("تعذّر استخراج رابط الحلقة من هذا السيرفر — جرب سيرفر آخر أو أعد المحاولة");
       return;
     }
@@ -1969,6 +2000,44 @@ export default function DubbedWatchScreen() {
     }
   }, [saveProgress]);
 
+  /* ── Auto-play next episode directly on the same server when navigating from RiftPlayer ── */
+  useEffect(() => {
+    setAutoNextState("idle");
+    autoNextTriggeredKeyRef.current = "";
+  }, [effectiveEpUrl, effectiveEpisodeId, episodeNumber, requestedAutoPlayNext]);
+
+  useEffect(() => {
+    if (!requestedAutoPlayNext || !autoNextEnabledRef.current) return;
+    if (screen !== "picker" || checkingAvailability || autoNextState === "cancelled") return;
+    const runKey = `${provider || "at"}:${showId || series || effectiveEpUrl}:${episodeNumber}:${effectiveEpisodeId}`;
+    if (autoNextTriggeredKeyRef.current === runKey) return;
+    const matched = pickAutoNextDubbedSlot(slots, {
+      autoSite: requestedAutoSite,
+      autoQuality: requestedAutoQuality,
+      autoLabel: requestedAutoLabel,
+    });
+    if (!matched) return;
+    autoNextTriggeredKeyRef.current = runKey;
+    setAutoNextState("attempting");
+    void handlePickSlot(matched, true);
+  }, [
+    requestedAutoPlayNext,
+    requestedAutoSite,
+    requestedAutoQuality,
+    requestedAutoLabel,
+    screen,
+    checkingAvailability,
+    autoNextState,
+    slots,
+    provider,
+    showId,
+    series,
+    effectiveEpUrl,
+    effectiveEpisodeId,
+    episodeNumber,
+    handlePickSlot,
+  ]);
+
   /* ── RiftPlayer Screen ── */
   if (screen === "player" && sources.length > 0) {
     const activeSlot = selectedSlotKey ? slots.find((s) => s.key === selectedSlotKey) : undefined;
@@ -1989,7 +2058,7 @@ export default function DubbedWatchScreen() {
           onProgress={onProgress}
           onBack={handleBack}
           onError={retryAfterPlaybackError}
-          onNextEpisode={nextEpRef ? () => navigateToEpisode(nextEpRef) : undefined}
+          onNextEpisode={nextEpRef ? () => navigateToEpisode(nextEpRef, true) : undefined}
           onPrevEpisode={prevEpRef ? () => navigateToEpisode(prevEpRef) : undefined}
           onDownloadCurrent={activeSlot ? () => { void handleDownloadSlot(activeSlot, "internal"); } : undefined}
           downloadState={mappedDlState}
@@ -2155,6 +2224,39 @@ export default function DubbedWatchScreen() {
             </View>
           </View>
         </View>
+
+        {autoNextState === "attempting" && screen === "picker" && (
+          <View
+            style={[
+              styles.dlActiveBanner,
+              {
+                backgroundColor: colors.accentSurface,
+                borderColor: colors.accentBorder,
+                flexDirection: ROW_RTL,
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 10,
+              },
+            ]}
+          >
+            <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 8, flex: 1 }}>
+              <ActivityIndicator size={15} color={colors.accent} />
+              <Text style={{ color: colors.textPrimary, fontSize: 12, fontFamily: "Cairo_700Bold", flex: 1 }} numberOfLines={1}>
+                جارٍ تشغيل الحلقة التالية على نفس السيرفر...
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => {
+                setAutoNextState("cancelled");
+                ctrlRef.current?.abort();
+                setSlots((prev) => prev.map((s) => (s.state === "fetching" ? { ...s, state: "available" } : s)));
+              }}
+              style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, backgroundColor: "rgba(255,255,255,0.08)" }}
+            >
+              <Text style={{ color: colors.textSecondary, fontSize: 11, fontFamily: "Cairo_700Bold" }}>إلغاء</Text>
+            </Pressable>
+          </View>
+        )}
 
         {activeEpisodeDownloads.length > 0 && (
           <Pressable

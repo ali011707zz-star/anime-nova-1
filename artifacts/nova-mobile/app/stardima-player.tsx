@@ -14,6 +14,7 @@ import { useColors } from "@/hooks/useColors";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { getBaseUrl } from "@/utils/api";
 import { RiftPlayer, type PlayerSource } from "@/components/RiftPlayer";
+import { getAutoNextSameServer, subscribeAutoNextSameServer } from "@/utils/autoNextSetting";
 import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
 import { getWatchContentId, useApp } from "@/context/AppContext";
 import { getStardimaProgressKey } from "@/utils/stardimaProgress";
@@ -80,6 +81,15 @@ export default function StardimaPlayerScreen() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  const autoNextEnabledRef = useRef(true);
+  useEffect(() => {
+    void getAutoNextSameServer().then((enabled) => {
+      autoNextEnabledRef.current = enabled;
+    });
+    return subscribeAutoNextSameServer((enabled) => {
+      autoNextEnabledRef.current = enabled;
+    });
+  }, []);
   const [directSource, setDirectSource] = useState<PlayerSource[] | null>(null);
   const [resumeTime, setResumeTime] = useState(0);
   const [resumeReady, setResumeReady] = useState(false);
@@ -317,6 +327,11 @@ export default function StardimaPlayerScreen() {
       targetParams.nextSeasonNumber = String(Number(next.season_number) || 1);
       targetParams.nextEpisodeTitle = next.title || `الحلقة ${next.episode_number}`;
       targetParams.nextEpisodeIndex = String(targetPosition + 1);
+    }
+    if (direction === "next" && autoNextEnabledRef.current) {
+      targetParams.autoPlayNext = "1";
+      if (serverName) targetParams.autoServerName = serverName;
+      if (selectedQuality) targetParams.autoQuality = selectedQuality;
     }
     router.replace({ pathname: "/stardima-servers" as any, params: targetParams });
   }, [

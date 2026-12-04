@@ -63,3 +63,53 @@ test("sortDubbedEpisodesAscending normalizes descending provider episode lists",
   const sorted = sortDubbedEpisodesAscending([{ number: 10 }, { number: 2 }, { number: 1 }]);
   assert.deepEqual(sorted.map((x) => x.number), [1, 2, 10]);
 });
+
+import {
+  pickAutoNextDubbedSlot,
+  pickAutoNextStardimaServer,
+} from "./nextEpisodeLogic.mjs";
+
+test("pickAutoNextDubbedSlot matches same server + quality first, then gracefully falls back", () => {
+  const slots = [
+    { key: "s1", site: "dubbed_az_1", shortName: "1", label: "السيرفر 1", quality: "1080p", state: "available" },
+    { key: "s2", site: "dubbed_az_2", shortName: "2", label: "السيرفر 2", quality: "720p", state: "available" },
+    { key: "s3", site: "dubbed_az_3", shortName: "3", label: "السيرفر 3", quality: "720p", state: "failed" },
+  ];
+  assert.equal(
+    pickAutoNextDubbedSlot(slots, { autoSite: "dubbed_az_2", autoQuality: "720p" })?.key,
+    "s2",
+  );
+  // Falls back to same quality if server 3 failed
+  assert.equal(
+    pickAutoNextDubbedSlot(slots, { autoSite: "dubbed_az_3", autoQuality: "720p" })?.key,
+    "s2",
+  );
+  // Ignores checking placeholders until real slots are available
+  assert.equal(
+    pickAutoNextDubbedSlot([{ key: "c", site: "dubbed_az_1", quality: "1080p", state: "checking" }], {
+      autoSite: "dubbed_az_1",
+      autoQuality: "1080p",
+    }),
+    null,
+  );
+});
+
+test("pickAutoNextStardimaServer matches same server_name + quality first, then falls back cleanly", () => {
+  const servers = [
+    { id: "10", server_name: "DoodStream", source_host: "dood.re", quality: "720P", page_url: "https://example.com/10" },
+    { id: "11", server_name: "Uqload", source_host: "uqload.cx", quality: "1080P", page_url: "https://example.com/11" },
+    { id: "12", server_name: "Uqload", source_host: "uqload.cx", quality: "720P", page_url: "https://example.com/12" },
+  ];
+  assert.equal(
+    pickAutoNextStardimaServer(servers, { autoServerName: "Uqload", autoQuality: "720P" })?.id,
+    "12",
+  );
+  assert.equal(
+    pickAutoNextStardimaServer(servers, { autoServerName: "Uqload", autoQuality: "480P" })?.id,
+    "11",
+  );
+  assert.equal(
+    pickAutoNextStardimaServer(servers, { autoServerName: "MissingHost", autoQuality: "1080P" })?.id,
+    "11",
+  );
+});

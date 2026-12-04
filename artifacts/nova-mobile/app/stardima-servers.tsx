@@ -20,6 +20,7 @@ import { getAuthToken, getDownloadToken } from "@/utils/secureApi";
 import { resolveMediaFireDirectOnPhone } from "@/utils/directClientExtractor";
 import { resolveDirectInternalMp4Download } from "@/utils/hybridStreamLogic.mjs";
 import { ensureWatchAccess } from "@/utils/adPolicy";
+import { pickAutoNextStardimaServer } from "@/utils/nextEpisodeLogic.mjs";
 import { getWatchContentId } from "@/context/AppContext";
 import {
   getActiveSiteDownload,
@@ -94,6 +95,9 @@ export default function StardimaServersScreen() {
     nextSeasonNumber?: string | string[];
     nextEpisodeTitle?: string | string[];
     nextEpisodeIndex?: string | string[];
+    autoPlayNext?: string | string[];
+    autoServerName?: string | string[];
+    autoQuality?: string | string[];
   }>();
   const providerTitleId = readParam(params.providerTitleId);
   const episodeId = readParam(params.episodeId);
@@ -105,6 +109,10 @@ export default function StardimaServersScreen() {
   const paramPrevEpisodeId = readParam(params.prevEpisodeId);
   const paramNextEpisodeId = readParam(params.nextEpisodeId);
   const isMovie = readParam(params.mediaType) === "movie";
+  const autoPlayNext = readParam(params.autoPlayNext) === "1";
+  const autoServerName = readParam(params.autoServerName);
+  const autoQuality = readParam(params.autoQuality);
+  const autoNextTriggeredRef = useRef<string>("");
   const [episodeSequence, setEpisodeSequence] = useState<Array<{
     id: number | string;
     episode_number?: number;
@@ -468,8 +476,8 @@ export default function StardimaServersScreen() {
     pickerOpenedAtRef.current = Date.now();
   }, [episodeId, providerTitleId]);
 
-  const chooseServer = useCallback(async (server: CatalogServer) => {
-    if (tvMode && Date.now() - pickerOpenedAtRef.current < 750) return;
+  const chooseServer = useCallback(async (server: CatalogServer, options?: { bypassTvGuard?: boolean; useReplace?: boolean }) => {
+    if (!options?.bypassTvGuard && tvMode && Date.now() - pickerOpenedAtRef.current < 750) return;
     const serverId = String(server.id || "");
     if (!serverId || !safePageUrl(server.page_url) || openingServerId) return;
     setOpeningServerId(serverId);
@@ -479,7 +487,8 @@ export default function StardimaServersScreen() {
         setActionError("لم يتم فتح المشاهدة. اختر الخادم والجودة ثم أعد المحاولة.");
         return;
       }
-      router.push({
+      const nav = options?.useReplace ? router.replace : router.push;
+      nav({
         pathname: "/stardima-player" as any,
         params: {
           serverId,
@@ -513,6 +522,16 @@ export default function StardimaServersScreen() {
       setOpeningServerId("");
     }
   }, [currentSeqIdx, episodeId, episodeSequence.length, episodeSubheading, nextEpisodeId, openingServerId, params, prevEpisodeId, providerTitleId, router, seqNext, seqPrev, title]);
+
+  useEffect(() => {
+    if (!autoPlayNext || loading || !servers.length) return;
+    const runKey = `${providerTitleId}:${episodeId}`;
+    if (autoNextTriggeredRef.current === runKey) return;
+    const matched = pickAutoNextStardimaServer(servers, { autoServerName, autoQuality });
+    if (!matched) return;
+    autoNextTriggeredRef.current = runKey;
+    void chooseServer(matched, { bypassTvGuard: true, useReplace: true });
+  }, [autoPlayNext, autoServerName, autoQuality, loading, servers, providerTitleId, episodeId, chooseServer]);
 
   const isLightTheme = !colors.background.startsWith("#0");
 

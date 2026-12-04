@@ -25,3 +25,17 @@ export function resolveDubbedAdjacentEpisodes<
   nextEpRef: T | null;
   playerTotalEps: number;
 };
+
+export declare function pickAutoNextDubbedSlot<
+  T extends { site?: string; quality?: string; label?: string; shortName?: string; state?: string },
+>(
+  slots: T[],
+  preferred?: { autoSite?: string; autoQuality?: string; autoLabel?: string },
+): T | null;
+
+export declare function pickAutoNextStardimaServer<
+  T extends { id?: string | number; page_url?: string | null; server_name?: string | null; source_host?: string | null; quality?: string | null },
+>(
+  servers: T[],
+  preferred?: { autoServerName?: string; autoQuality?: string },
+): T | null;
