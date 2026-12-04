@@ -5,10 +5,10 @@ export const INDEXNOW_KEY = "animenova2576388indexnowkey2026";
 
 export const SEO_DEFAULTS = {
   home: {
-    title: "انمي نوفا | Anime Nova — الموقع الرسمي للأنمي والمانجا",
+    title: "انمي نوفا Anime Nova : الأنمي والمانجا وسبيستون للأندرويد",
     description:
-      "الموقع الرسمي لمنصة انمي نوفا (Anime Nova) لمشاهدة الأنمي المترجم والمدبلج والمانجا وسبيستون وتحميل التطبيق الرسمي للأندرويد مجاناً.",
-    imageAlt: "انمي نوفا Anime Nova — الموقع والتطبيق الرسمي للأنمي والمانجا",
+      "شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا (Anime Nova) للأندرويد وTV.",
+    imageAlt: "شعار وبوستر انمي نوفا Anime Nova الرسمي للأنمي والمانجا",
   },
   app: {
     title: "تحميل تطبيق انمي نوفا الرسمي | Anime Nova APK للأندرويد",
@@ -552,11 +552,11 @@ export function buildPageJsonLd({
   const websiteNode = {
     "@type": "WebSite",
     "@id": `${base}/#website`,
-    name: "انمي نوفا | Anime Nova",
+    name: "انمي نوفا",
     alternateName: [
-      "انمي نوفا",
-      "أنمي نوفا",
       "Anime Nova",
+      "انمي نوفا | Anime Nova",
+      "أنمي نوفا",
       "Anime NOVA",
       "موقع انمي نوفا",
       "تطبيق انمي نوفا",
@@ -575,10 +575,11 @@ export function buildPageJsonLd({
   const orgNode = {
     "@type": "Organization",
     "@id": `${base}/#organization`,
-    name: "انمي نوفا | Anime Nova",
-    alternateName: ["انمي نوفا", "أنمي نوفا", "Anime Nova", "Anime NOVA"],
+    name: "انمي نوفا",
+    alternateName: ["Anime Nova", "انمي نوفا | Anime Nova", "أنمي نوفا", "Anime NOVA"],
     url: `${base}/`,
     sameAs: [OFFICIAL_TELEGRAM_URL],
+    image: [`${base}/og-square.jpg`, `${base}/opengraph.jpg`],
     logo: {
       "@type": "ImageObject",
       url: `${base}/icon-512.png`,
@@ -645,9 +646,30 @@ export function buildPageJsonLd({
   };
 
   if (cleanPath === "/") {
+    const homePageNode = {
+      "@type": "WebPage",
+      "@id": `${base}/#webpage`,
+      url: `${base}/`,
+      name: title,
+      description: desc,
+      inLanguage: "ar",
+      isPartOf: { "@id": `${base}/#website` },
+      about: { "@id": `${base}/#organization` },
+      thumbnailUrl: `${base}/og-square.jpg`,
+      image: [`${base}/og-square.jpg`, `${base}/opengraph.jpg`],
+      primaryImageOfPage: {
+        "@type": "ImageObject",
+        "@id": `${base}/#primaryimage`,
+        url: `${base}/og-square.jpg`,
+        contentUrl: `${base}/og-square.jpg`,
+        width: 1024,
+        height: 1024,
+        caption: SEO_DEFAULTS.home.imageAlt,
+      },
+    };
     return {
       "@context": "https://schema.org",
-      "@graph": [websiteNode, orgNode, appNode, faqNode],
+      "@graph": [websiteNode, orgNode, homePageNode, appNode, faqNode],
     };
   }
 

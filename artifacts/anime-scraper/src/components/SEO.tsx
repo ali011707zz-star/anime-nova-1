@@ -30,7 +30,7 @@ export default function SEO({
 
   const desc =
     description ||
-    "الموقع الرسمي لمنصة انمي نوفا (Anime Nova) لمشاهدة الأنمي المترجم والمدبلج والمانجا وسبيستون وتحميل التطبيق الرسمي للأندرويد مجاناً.";
+    "شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا (Anime Nova) للأندرويد وTV.";
 
   const cleanPath = !path || path === "/" ? "/" : path.replace(/\/+$/, "");
   const url = cleanPath === "/" ? `${SITE_URL}/` : `${SITE_URL}${cleanPath}`;
