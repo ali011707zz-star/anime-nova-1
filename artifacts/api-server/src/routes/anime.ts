@@ -73,6 +73,7 @@ import {
 import { stardimaPlayableType } from "../jobs/stardima-catalog-utils.mjs";
 import { ANIVEXA_SOURCES, getAnivexaSources, isAnivexaSite } from "../lib/anivexa.js";
 import { decodeReanimeImageSegment } from "../lib/reanimeSource.js";
+import { selectHlsVariantForQuality, normalizeTargetHlsQuality } from "../lib/hlsQualityFilter.js";
 import { selectHlsPreferredAudio } from "../lib/hlsAudioRewrite.mjs";
 import {
   CONSUMET_SOURCES,
@@ -10535,7 +10536,7 @@ async function getReanímeSources(
   if (!anilistId) return [];
   const isDubMode = audioMode === "dub";
   const targetSite = isDubMode ? "reflix_dub" : "reflix";
-  const ck = `reanime:${audioMode}:${anilistId}:${ep}`;
+  const ck = `reanime-q2:${audioMode}:${anilistId}:${ep}`;
   if (!availabilityOnly) {
     const cached = reanimeSrcCache.get(ck);
     if (cached && Date.now() - cached.ts < REANIME_TTL) return cached.sources;
@@ -10676,19 +10677,22 @@ async function getReanímeSources(
           if (!skipOutro && fallbackSkip?.outro) skipOutro = fallbackSkip.outro;
         }
 
-        const srvTag = embedUrl.includes("?v=2") ? "HD-2" : "HD-1";
+        const isHd2 = embedUrl.includes("?v=2");
+        const srvTag = isHd2 ? "HD-2" : "HD-1";
         const manifestKeyParam = manifestKey
           ? `&mk=${encodeURIComponent(encryptParam(manifestKey))}`
           : "";
         const audioParam = isDubMode ? "&audio=eng" : "";
-        const proxied = `/api/anime/hls-proxy?url=${encodeURIComponent(m3u8Url)}&ref=${encodeURIComponent(embedUrl)}${manifestKeyParam}${audioParam}`;
+        const baseProxied = `/api/anime/hls-proxy?url=${encodeURIComponent(m3u8Url)}&ref=${encodeURIComponent(embedUrl)}${manifestKeyParam}${audioParam}`;
         const tiers: Array<{ q: string; rank: number }> = [
-          { q: "1080p", rank: embedUrl.includes("?v=2") ? 17 : 15 },
-          { q: "720p",  rank: embedUrl.includes("?v=2") ? 12 : 11 },
-          { q: "480p",  rank: 8 },
-          { q: "360p",  rank: 5 },
+          { q: "1080p", rank: isHd2 ? 17 : 15 },
+          { q: "720p",  rank: isHd2 ? 12 : 11 },
+          { q: "480p",  rank: isHd2 ? 9  : 8 },
+          { q: "360p",  rank: isHd2 ? 6  : 5 },
         ];
-        return tiers.map(t => ({
+        return tiers.map(t => {
+          const proxied = `${baseProxied}&q=${encodeURIComponent(t.q)}`;
+          return ({
           name: isDubMode
             ? `Reanime · EN Dub ${srvTag} · ${t.q}`
             : `Reanime · FlixCloud ${srvTag} · ${t.q}${subtitleUrl ? " · ترجمة Kawaii" : ""}`,
@@ -10706,7 +10710,8 @@ async function getReanímeSources(
           ...(skipIntro ? { skipIntro, intro: skipIntro } : {}),
           ...(skipOutro ? { skipOutro, outro: skipOutro } : {}),
           ...(manifestKey ? { manifestKey } : {}),
-        } as UnifiedSource));
+        } as UnifiedSource);
+        });
       } catch (candidateError: any) {
         console.warn(`[reanime] server candidate failed: ${candidateError?.message ?? candidateError}`);
         return [];
@@ -14855,7 +14860,7 @@ router.get("/anime/sources-stream", scraperQueueMiddleware, async (req, res) => 
         : site === "anslayer" ? "anslayer-v2"
         : site === "anime4up2" ? "anime4up2-v2"
         : site === "anime4up2_hard" ? "anime4up2_hard-v2"
-        : site === "reflix" ? (checkOnly ? "reflix-avail-v3" : "reflix-v2")
+        : site === "reflix" ? (checkOnly ? "reflix-avail-v3" : "reflix-v3")
         : site === "megaplay" ? (checkOnly ? "megaplay-avail-v2" : "megaplay")
         : site;
       // AnimeWitcher latest cards carry the provider's own catalog id. Keep
@@ -18607,8 +18612,10 @@ function rewriteM3u8ForVPS(
   preferredAudio = "",
   directSegments = false,
   noRef = false,
+  preferredQuality = "",
 ): string {
-  const normalizedManifest = preferredAudio ? selectHlsPreferredAudio(manifest, preferredAudio) : manifest;
+  const qualityFiltered = preferredQuality ? selectHlsVariantForQuality(manifest, preferredQuality) : manifest;
+  const normalizedManifest = preferredAudio ? selectHlsPreferredAudio(qualityFiltered, preferredAudio) : qualityFiltered;
   const lines = normalizedManifest.split("\n");
   const out: string[] = [];
   let nextIsPlaylist = false;
@@ -18702,6 +18709,7 @@ async function serveHlsVPS(
   preferredAudio = "",
   directSegments = false,
   noRef = false,
+  preferredQuality = "",
 ): Promise<void> {
   const requestStartedAt = Date.now();
   mediaMetrics.activeManifests++;
@@ -18719,7 +18727,7 @@ async function serveHlsVPS(
   // مساعد: إرسال manifest مُعاد كتابته للعميل
   function sendManifest(body: string): void {
     if (res.headersSent) return;
-    const rewritten = rewriteM3u8ForVPS(body, url, effectiveRef, manifestKey, trace, preferredAudio, directSegments, noRef);
+    const rewritten = rewriteM3u8ForVPS(body, url, effectiveRef, manifestKey, trace, preferredAudio, directSegments, noRef, preferredQuality);
     res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Cache-Control", "public, max-age=2, stale-while-revalidate=2");
@@ -19265,9 +19273,10 @@ router.get("/anime/hls-proxy", async (req, res) => {
   res.setHeader("Access-Control-Expose-Headers", "Accept-Ranges, Content-Length, Content-Range, Content-Type");
 
   const preferredAudio = String(req.query.audio || "").trim().toLowerCase();
+  const preferredQuality = normalizeTargetHlsQuality(req.query.q);
   const directSegments = String(req.query.directSegs || "").trim() === "1";
   const noRef = String(req.query.noref || "").trim() === "1";
-  await serveHlsVPS(url, noRef ? "" : ref, manifestKey, trace, traceRoute, res, preferredAudio, directSegments, noRef);
+  await serveHlsVPS(url, noRef ? "" : ref, manifestKey, trace, traceRoute, res, preferredAudio, directSegments, noRef, preferredQuality);
 });
 
 // ── video-proxy: VPS يبث الفيديو مع Referer الصحيح ─────────────────────────
