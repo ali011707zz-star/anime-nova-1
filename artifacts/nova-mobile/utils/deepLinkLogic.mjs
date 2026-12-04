@@ -314,5 +314,22 @@ export function resolveIncomingAppUrl(rawUrl) {
     };
   }
 
+  // 9. /tv or /settings?openTvLink=1 (TV QR code / device linking)
+  if (pathname.toLowerCase() === "/tv" || (pathname.toLowerCase() === "/settings" && (sp.get("openTvLink") === "1" || sp.has("tvCode")))) {
+    const rawCode = String(sp.get("code") || sp.get("tvCode") || "")
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .replace(/\D/g, "")
+      .slice(0, 6);
+    return {
+      kind: "object",
+      pathname: "/settings",
+      params: {
+        openTvLink: "1",
+        ...(rawCode.length === 6 ? { tvCode: rawCode } : {}),
+      },
+    };
+  }
+
   return null;
 }

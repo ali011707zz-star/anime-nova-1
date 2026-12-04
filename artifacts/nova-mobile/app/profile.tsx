@@ -512,6 +512,53 @@ export default function ProfileScreen() {
           </Pressable>
         </View>
 
+        {/* ── Link New Device (TV / Phone) quick action ── */}
+        <Pressable
+          testID="profile-link-new-device"
+          onPress={() => router.push({ pathname: "/settings", params: { openTvLink: "1" } } as any)}
+          focusable={tvMode}
+          style={({ focused }) => [
+            {
+              flexDirection: ROW_RTL,
+              alignItems: "center",
+              justifyContent: "space-between",
+              backgroundColor: colors.accentSurface,
+              borderColor: colors.accentBorder,
+              borderWidth: 1,
+              borderRadius: 16,
+              paddingHorizontal: 14,
+              paddingVertical: 11,
+              marginBottom: 14,
+              gap: 10,
+            },
+            tvMode && tvFocusStyle(focused),
+          ]}
+        >
+          <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 10, flex: 1 }}>
+            <View
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 12,
+                backgroundColor: colors.accent + "22",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Ionicons name="tv-outline" size={18} color={colors.accent} />
+            </View>
+            <View style={{ flex: 1, alignItems: "flex-end" }}>
+              <Text style={{ color: "#f8fafc", fontSize: 13, fontFamily: "Cairo_800ExtraBold" }}>
+                ربط جهاز جديد (تلفاز أو هاتف)
+              </Text>
+              <Text style={{ color: "#94a3b8", fontSize: 11, fontFamily: "Cairo_600SemiBold" }}>
+                أدخل رمز التلفاز الظاهر على الشاشة أو أنشئ رمز ربط مؤقت
+              </Text>
+            </View>
+          </View>
+          <Ionicons name="chevron-back" size={16} color={colors.accent} />
+        </Pressable>
+
         {/* ── Navigation Tabs (Horizontally Scrollable, RTL-clean) ── */}
         <ScrollView
           horizontal

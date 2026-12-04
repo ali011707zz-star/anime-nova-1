@@ -124,7 +124,13 @@ export default function TvActivate() {
       navigate("/auth");
       return;
     }
-    const redirectUri = `${window.location.origin}/auth/callback`;
+    // Use registered OAuth callback host on primary domain so Google never rejects redirect_uri;
+    // animenovaa.duckdns.org/auth/callback forwards search+hash straight back to anime-nova.top/auth/callback.
+    const origin = window.location.origin;
+    const redirectUri =
+      origin === "https://anime-nova.top" || origin === "https://www.anime-nova.top"
+        ? "https://animenovaa.duckdns.org/auth/callback"
+        : `${origin}/auth/callback`;
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
@@ -259,6 +265,17 @@ export default function TvActivate() {
                 </button>
                 <p className="text-[11px] text-center text-white/40 font-['Cairo']">
                   بمجرد اختيار حسابك في Google، سيتم تسجيل دخول التلفاز تلقائياً.
+                </p>
+                {code.length === 6 && (
+                  <a
+                    href={`animenova://tv?code=${encodeURIComponent(code)}`}
+                    className="w-full py-3 rounded-2xl font-bold font-['Cairo'] text-xs bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-400/30 text-cyan-300 transition-all flex items-center justify-center gap-2"
+                  >
+                    <span>لديك تطبيق الهاتف مسجّلاً؟ افتحه للربط مباشرة</span>
+                  </a>
+                )}
+                <p className="text-[11px] text-center text-white/35 font-['Cairo'] leading-relaxed">
+                  أو افتح تطبيق الهاتف ← الإعدادات ← «ربط جهاز جديد» وأدخل الرمز المكوّن من 6 أرقام.
                 </p>
               </div>
             )}

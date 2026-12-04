@@ -1583,7 +1583,15 @@ function ProfileSheet({ open, onClose, user, onUpdate, onLogout, onLinkTv }: {
 }
 
 /* ══════════════════════ TV LINK SHEET ══════════════════════ */
-function TvLinkSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+function normalizeSixDigitCode(val: string): string {
+  return String(val || "")
+    .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/\D/g, "")
+    .slice(0, 6);
+}
+
+function TvLinkSheet({ open, onClose, initialTvCode }: { open: boolean; onClose: () => void; initialTvCode?: string }) {
   const colors = useColors();
   const base = getBaseUrl();
   const { tv: tvMode } = useTvMetrics();
@@ -1613,10 +1621,10 @@ function TvLinkSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
     setCode("");
     setExpiresAt("");
     setError("");
-    setTvInputCode("");
+    setTvInputCode(normalizeSixDigitCode(initialTvCode || ""));
     setApproveSuccess("");
     void loadDevices();
-  }, [open, loadDevices]);
+  }, [open, initialTvCode, loadDevices]);
 
   const approveTvCodeFromPhone = async () => {
     const cleaned = tvInputCode.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, "").slice(0, 6);
@@ -1731,7 +1739,7 @@ function TvLinkSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
                   <TextInput
                     value={tvInputCode}
                     onChangeText={val => {
-                      setTvInputCode(val.replace(/\D/g, "").slice(0, 6));
+                      setTvInputCode(normalizeSixDigitCode(val));
                       setError("");
                       setApproveSuccess("");
                     }}
@@ -1884,7 +1892,11 @@ function TvLinkSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { openPremium } = useLocalSearchParams<{ openPremium?: string }>();
+  const { openPremium, openTvLink, tvCode } = useLocalSearchParams<{
+    openPremium?: string;
+    openTvLink?: string;
+    tvCode?: string;
+  }>();
   const {
     theme,
     setTheme,
@@ -1920,6 +1932,7 @@ export default function SettingsScreen() {
   const [showAuth, setShowAuth] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showTvLink, setShowTvLink] = useState(false);
+  const [pendingTvCode, setPendingTvCode] = useState("");
   const [showPremium, setShowPremium] = useState(false);
   const [showDonation, setShowDonation] = useState(false);
   const [selectedDonationTier, setSelectedDonationTier] = useState<"1" | "3" | "5">("1");
@@ -2012,6 +2025,18 @@ export default function SettingsScreen() {
   useEffect(() => {
     if (openPremium === "1") setShowPremium(true);
   }, [openPremium]);
+
+  useEffect(() => {
+    const normalized = normalizeSixDigitCode(tvCode || "");
+    if (normalized) setPendingTvCode(normalized);
+    if (openTvLink === "1" || normalized.length === 6) {
+      if (currentUser) {
+        setShowTvLink(true);
+      } else if (!tvMode) {
+        setShowAuth(true);
+      }
+    }
+  }, [openTvLink, tvCode, currentUser, tvMode]);
 
   // Re-check when returning from Google OAuth or the profile screen. This
   // keeps the already-mounted settings page authoritative and avoids making
@@ -2201,6 +2226,7 @@ export default function SettingsScreen() {
         {/* ── Profile / Login card ── */}
         <View style={{ paddingHorizontal: 16, marginTop: 20 }}>
           {currentUser ? (
+            <View style={{ gap: 10 }}>
             <Pressable onPress={() => router.push("/profile" as any)} style={[ts.profileCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
               {/* Avatar */}
               <View style={[ts.profileAvatar, { backgroundColor: (AVATAR_COLORS[(currentUser.avatarColor ?? 0) % AVATAR_COLORS.length]) + "28", borderColor: (AVATAR_COLORS[(currentUser.avatarColor ?? 0) % AVATAR_COLORS.length]) + "80" }]}>
@@ -2242,6 +2268,15 @@ export default function SettingsScreen() {
                 <Text style={[ts.profileLoginBtnText, { color: colors.accent }]}>تعديل</Text>
               </View>
             </Pressable>
+            <Pressable
+              testID="open-device-link-signed-in"
+              onPress={() => setShowTvLink(true)}
+              style={[ts.deviceLinkGuestBtn, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}
+            >
+              <Ionicons name="tv-outline" size={17} color={colors.accent} />
+              <Text style={[ts.deviceLinkGuestText, { color: colors.accent }]}>ربط جهاز جديد (تلفاز أو هاتف)</Text>
+            </Pressable>
+            </View>
           ) : (
             <View style={{ gap: 10 }}>
               <Pressable onPress={() => tvMode ? router.push("/tv-link" as any) : setShowAuth(true)} style={[ts.profileCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -2888,6 +2923,9 @@ export default function SettingsScreen() {
           setGlobalUser(u);
           setShowAuth(false);
           showToast(`مرحباً ${u.displayName}! 🎉`);
+          if (pendingTvCode || openTvLink === "1") {
+            setShowTvLink(true);
+          }
         }}
       />
 
@@ -2902,7 +2940,14 @@ export default function SettingsScreen() {
         onLinkTv={() => { setShowProfile(false); setShowTvLink(true); }}
       />
 
-      <TvLinkSheet open={showTvLink} onClose={() => setShowTvLink(false)} />
+      <TvLinkSheet
+        open={showTvLink}
+        initialTvCode={pendingTvCode}
+        onClose={() => {
+          setShowTvLink(false);
+          setPendingTvCode("");
+        }}
+      />
 
       {/* Premium Sheet */}
       <PremiumSheet

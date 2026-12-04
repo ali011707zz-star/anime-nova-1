@@ -19,7 +19,11 @@ async function signInWithGoogle() {
     alert("تسجيل الدخول بـ Google غير مفعّل حالياً. يرجى استخدام البريد الإلكتروني.");
     return;
   }
-  const redirectUri = `${window.location.origin}/auth/callback`;
+  const origin = window.location.origin;
+  const redirectUri =
+    origin === "https://anime-nova.top" || origin === "https://www.anime-nova.top"
+      ? "https://animenovaa.duckdns.org/auth/callback"
+      : `${origin}/auth/callback`;
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,

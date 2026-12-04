@@ -75,6 +75,49 @@ test("resolves dubbed anime (AZ), AW dubbed, SD2, and manga Telegram links", () 
   });
 });
 
+test("resolves /tv QR links and settings openTvLink deep links", () => {
+  assert.deepEqual(
+    resolveIncomingAppUrl("https://anime-nova.top/tv?code=713163"),
+    {
+      kind: "object",
+      pathname: "/settings",
+      params: { openTvLink: "1", tvCode: "713163" },
+    },
+  );
+  assert.deepEqual(
+    resolveIncomingAppUrl("https://anime-nova.top/tv?code=٧١٣١٦٣"),
+    {
+      kind: "object",
+      pathname: "/settings",
+      params: { openTvLink: "1", tvCode: "713163" },
+    },
+  );
+  assert.deepEqual(
+    resolveIncomingAppUrl("animenova://tv?code=482910"),
+    {
+      kind: "object",
+      pathname: "/settings",
+      params: { openTvLink: "1", tvCode: "482910" },
+    },
+  );
+  assert.deepEqual(
+    resolveIncomingAppUrl("animenova://settings?openTvLink=1&tvCode=123456"),
+    {
+      kind: "object",
+      pathname: "/settings",
+      params: { openTvLink: "1", tvCode: "123456" },
+    },
+  );
+  assert.deepEqual(
+    resolveIncomingAppUrl("https://anime-nova.top/tv"),
+    {
+      kind: "object",
+      pathname: "/settings",
+      params: { openTvLink: "1" },
+    },
+  );
+});
+
 test("ignores unknown hosts, APK downloads, root URLs, and OAuth callbacks", () => {
   assert.equal(resolveIncomingAppUrl("https://evil.example.com/watch?anime=21&ep=1"), null);
   assert.equal(resolveIncomingAppUrl("https://anime-nova.top/"), null);
