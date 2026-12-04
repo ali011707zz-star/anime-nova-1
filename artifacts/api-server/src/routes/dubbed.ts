@@ -621,9 +621,9 @@ router.get("/dubbed/carateen/catalog", async (req, res) => {
         )
       : providerRows;
     const SPACETOON_POSTER_FIXES: Record<number, string> = {
-      1148159749: "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/1rqrypnOq4cuwzobGW9gQgarkSr.jpg",
-      969501286: "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/3qiBRbIsfpw6O32TfD1FZ81MiKw.jpg",
-      186: "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/wzUQbSs3X15xs6GRE0fnPeAFWPs.jpg",
+      1148159749: "https://anime-nova.top/api/source-catalog/tmdb-poster/w342/1rqrypnOq4cuwzobGW9gQgarkSr.jpg",
+      969501286: "https://anime-nova.top/api/source-catalog/tmdb-poster/w342/3qiBRbIsfpw6O32TfD1FZ81MiKw.jpg",
+      186: "https://anime-nova.top/api/source-catalog/tmdb-poster/w342/wzUQbSs3X15xs6GRE0fnPeAFWPs.jpg",
     };
     const tgSpItems = (page === 1 && provider !== "carateen")
       ? await getTelegramSpacetoonCatalogItems(String(req.query.q || ""))
@@ -638,7 +638,7 @@ router.get("/dubbed/carateen/catalog", async (req, res) => {
       if (/^https?:\/\/(?:(?:www\.)?carateen\.tv|cdn\.spacetoongo\.com)\//i.test(rawImg)) {
         return {
           ...entry,
-          image: `https://animenovaa.duckdns.org/api/dubbed/carateen/poster?url=${encodeURIComponent(rawImg)}`,
+          image: `https://anime-nova.top/api/dubbed/carateen/poster?url=${encodeURIComponent(rawImg)}`,
         };
       }
       return entry;
@@ -1056,7 +1056,7 @@ router.get("/dubbed/catalog", async (req, res) => {
   if (!data) { res.status(502).json({ error: "upstream failed" }); return; }
   // Older mobile builds accept only absolute poster URLs. StarCima returns
   // /api/dubbed/img paths, so expose the same proxy as an absolute URL.
-  const publicBase = (process.env.NOVA_PUBLIC_URL || "https://animenovaa.duckdns.org").replace(/\/$/, "");
+  const publicBase = (process.env.NOVA_PUBLIC_URL || "https://anime-nova.top").replace(/\/$/, "");
   const absoluteImageUrl = (value: any) =>
     typeof value === "string" && value.startsWith("/") ? `${publicBase}${value}` : value;
   const results = Array.isArray(data.results) ? data.results.map((item: any) => ({
@@ -1097,7 +1097,7 @@ router.get("/dubbed/search", async (req, res) => {
   if (!q) { res.json({ results: [] }); return; }
   const needle = normalizeDubbedSearchText(q);
   const needleTokens = needle.split(" ").filter(Boolean);
-  const publicBase = (process.env.NOVA_PUBLIC_URL || "https://animenovaa.duckdns.org").replace(/\/$/, "");
+  const publicBase = (process.env.NOVA_PUBLIC_URL || "https://anime-nova.top").replace(/\/$/, "");
   const absoluteImageUrl = (value: any) =>
     typeof value === "string" && value.startsWith("/") ? `${publicBase}${value}` : value;
 
@@ -1720,7 +1720,7 @@ const _tmdbPosterCache = new Map<string, string | null>();
 const _tvMazePosterCache = new Map<string, string | null>();
 const _anilistPosterCache = new Map<string, string | null>();
 const TMDB_KEY = "8265bd1679663a7ea12ac168da84d2e8";
-const TMDB_IMG = "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342";
+const TMDB_IMG = "https://anime-nova.top/api/source-catalog/tmdb-poster/w342";
 
 function normalizeAwPosterUrl(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -2532,7 +2532,7 @@ router.get("/aw-dubbed/watch-src", async (req, res) => {
     /** لفّ رابط مباشر عبر video-proxy حتى يلتقطه RiftPlayer isDirect branch */
     function wrapProxy(directUrl: string): string {
       if (directMode.directOnly) return directUrl;
-      return `/api/anime/video-proxy?url=${encodeURIComponent(directUrl)}&ref=${encodeURIComponent("https://animenovaa.duckdns.org")}`;
+      return `/api/anime/video-proxy?url=${encodeURIComponent(directUrl)}&ref=${encodeURIComponent("https://anime-nova.top")}`;
     }
 
     /** تحويل رابط أي خادم إلى رابط تشغيل؛ null = تخطي */
@@ -2688,7 +2688,7 @@ function proxyAnimeZidPosterUrl(raw: unknown): string {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!value) return "";
   if (/^https?:\/\/(?:[a-z0-9-]+\.)*animezid\.org\//i.test(value)) {
-    return `https://animenovaa.duckdns.org/api/dubbed/animezid/poster?url=${encodeURIComponent(value)}`;
+    return `https://anime-nova.top/api/dubbed/animezid/poster?url=${encodeURIComponent(value)}`;
   }
   return value;
 }

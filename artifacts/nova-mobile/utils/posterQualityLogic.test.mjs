@@ -36,8 +36,8 @@ test("card mode gently upgrades only blurry thumbnails while keeping standard ca
     "https://image.tmdb.org/t/p/w342/xyz.jpg",
   );
   assert.equal(
-    upgradePosterUrl("https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w500/xyz.jpg", { tvMode: false }),
-    "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/xyz.jpg",
+    upgradePosterUrl("https://anime-nova.top/api/source-catalog/tmdb-poster/w500/xyz.jpg", { tvMode: false }),
+    "https://anime-nova.top/api/source-catalog/tmdb-poster/w342/xyz.jpg",
   );
 });
 
@@ -55,8 +55,8 @@ test("hero/detail showcase mode upgrades to crisp HD on phones/tablets", () => {
     "https://uploads.mangadex.org/covers/abc/def.jpg.512.jpg",
   );
   assert.equal(
-    upgradePosterUrl("https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/xyz.jpg", { tvMode: false, surface: "hero" }),
-    "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w500/xyz.jpg",
+    upgradePosterUrl("https://anime-nova.top/api/source-catalog/tmdb-poster/w342/xyz.jpg", { tvMode: false, surface: "hero" }),
+    "https://anime-nova.top/api/source-catalog/tmdb-poster/w500/xyz.jpg",
   );
 });
 

@@ -33,7 +33,7 @@ test("manga notification routes to /manga/[id] with jumpChapter and jumpChapterS
     chapter: "63.5",
     chapterSlug: "ch-63-5",
     title: "Rebirth of the Divine Demon",
-    poster: "https://animenovaa.duckdns.org/api/push/poster?url=test",
+    poster: "https://anime-nova.top/api/push/poster?url=test",
   });
   assert.equal(target.kind, "object");
   assert.equal(target.pathname, "/manga/[id]");
@@ -49,7 +49,7 @@ test("aw-dubbed with awSeries+episode routes directly to /watch mode=aw-dubbed",
     awSeries: "conan-ar-s1",
     episode: "45",
     title: "المحقق كونان",
-    poster: "https://animenovaa.duckdns.org/api/push/poster?url=conan",
+    poster: "https://anime-nova.top/api/push/poster?url=conan",
   });
   assert.equal(target.kind, "object");
   assert.equal(target.pathname, "/watch");

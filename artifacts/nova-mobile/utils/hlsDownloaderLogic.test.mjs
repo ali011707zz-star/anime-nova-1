@@ -68,8 +68,8 @@ test("canPhoneFetchHlsDirectly blocks VPS-IP-bound and VPS-only hosts", () => {
 test("buildHlsManifestCandidates unwraps safe direct CDN first and falls back to VPS hls-proxy", () => {
   const candidates = buildHlsManifestCandidates({
     manifestUrl:
-      "https://animenovaa.duckdns.org/api/anime/hls-proxy?url=https%3A%2F%2Ffetch8.flixcloud.cc%2Fmaster.m3u8&ref=https%3A%2F%2Fflixcloud.cc%2F",
-    baseUrl: "https://animenovaa.duckdns.org",
+      "https://anime-nova.top/api/anime/hls-proxy?url=https%3A%2F%2Ffetch8.flixcloud.cc%2Fmaster.m3u8&ref=https%3A%2F%2Fflixcloud.cc%2F",
+    baseUrl: "https://anime-nova.top",
   });
   assert.equal(candidates.length, 2);
   assert.equal(candidates[0].mode, "direct-unwrapped");

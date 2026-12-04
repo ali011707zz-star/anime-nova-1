@@ -452,7 +452,7 @@ function RootContent({
           onPress={() => {
             try {
               const { Linking } = require("react-native");
-              Linking.openURL("https://animenovaa.duckdns.org/app").catch(() => {});
+              Linking.openURL("https://anime-nova.top/app").catch(() => {});
             } catch {}
           }}
           style={{
@@ -467,7 +467,7 @@ function RootContent({
             overflow: "hidden",
           }}
         >
-          تحميل النسخة الرسمية (animenovaa.duckdns.org/app)
+          تحميل النسخة الرسمية (anime-nova.top/app)
         </Text>
       </View>
     );

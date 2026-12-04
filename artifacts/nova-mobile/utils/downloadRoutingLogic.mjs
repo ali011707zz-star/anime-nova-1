@@ -72,7 +72,7 @@ export function shouldUseNativeDownloadManager({
     return false;
   }
   const host = parsed.hostname.toLowerCase();
-  if (host === "animenovaa.duckdns.org") {
+  if (host === "anime-nova.top" || host === "animenovaa.duckdns.org") {
     return false;
   }
 

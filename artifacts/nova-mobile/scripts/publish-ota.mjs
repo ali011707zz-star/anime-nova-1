@@ -34,7 +34,7 @@ execSync("npx expo export --platform android --output-dir ota-dist", {
   stdio: "inherit",
   env: {
     ...process.env,
-    EXPO_PUBLIC_DOMAIN: process.env.EXPO_PUBLIC_DOMAIN || "https://animenovaa.duckdns.org",
+    EXPO_PUBLIC_DOMAIN: process.env.EXPO_PUBLIC_DOMAIN || "https://anime-nova.top",
   },
 });
 

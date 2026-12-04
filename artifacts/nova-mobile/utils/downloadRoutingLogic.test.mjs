@@ -15,7 +15,7 @@ test("shouldUseNativeDownloadManager keeps VPS proxy/converter and HLS off Downl
     shouldUseNativeDownloadManager({
       platformOs: "android",
       hasNativeModule: true,
-      url: "https://animenovaa.duckdns.org/api/dubbed/stream?url=https%3A%2F%2Fstream.foupix.com%2Fep.mp4",
+      url: "https://anime-nova.top/api/dubbed/stream?url=https%3A%2F%2Fstream.foupix.com%2Fep.mp4",
     }),
     false,
   );
@@ -23,7 +23,7 @@ test("shouldUseNativeDownloadManager keeps VPS proxy/converter and HLS off Downl
     shouldUseNativeDownloadManager({
       platformOs: "android",
       hasNativeModule: true,
-      url: "https://animenovaa.duckdns.org/api/anime/download-mp4?site=kawaii&url=x",
+      url: "https://anime-nova.top/api/anime/download-mp4?site=kawaii&url=x",
     }),
     false,
   );
@@ -31,7 +31,7 @@ test("shouldUseNativeDownloadManager keeps VPS proxy/converter and HLS off Downl
     shouldUseNativeDownloadManager({
       platformOs: "android",
       hasNativeModule: true,
-      url: "https://animenovaa.duckdns.org/api/tg-media/stream/123?dl=1",
+      url: "https://anime-nova.top/api/tg-media/stream/123?dl=1",
     }),
     false,
   );
@@ -73,7 +73,7 @@ test("shouldUseNativeDownloadManager allows direct external MP4 CDNs on Android"
   );
   assert.equal(
     isHlsDownloadCandidate({
-      url: "https://animenovaa.duckdns.org/api/anime/download-mp4?url=x",
+      url: "https://anime-nova.top/api/anime/download-mp4?url=x",
       hlsManifestUrl: "https://cdn.example.com/playlist.m3u8",
     }),
     true,
@@ -150,13 +150,13 @@ test("pickQueuedEntriesToStart enforces maxConcurrent=2", () => {
 });
 
 test("prepareDownloadRequestUrl strips dl=1 from /api/dubbed/stream but keeps dl=1 on /api/anime/video-proxy", () => {
-  const dubbedUrl = "https://animenovaa.duckdns.org/api/dubbed/stream?url=https%3A%2F%2Fstream.foupix.com%2Fep.mp4&dl=1&dlToken=abc";
+  const dubbedUrl = "https://anime-nova.top/api/dubbed/stream?url=https%3A%2F%2Fstream.foupix.com%2Fep.mp4&dl=1&dlToken=abc";
   assert.equal(isDubbedStreamProxyUrl(dubbedUrl), true);
   const cleaned = prepareDownloadRequestUrl(dubbedUrl);
   assert.equal(cleaned.includes("dl=1"), false);
   assert.equal(cleaned.includes("dlToken"), false);
 
-  const vpUrl = "https://animenovaa.duckdns.org/api/anime/video-proxy?url=https%3A%2F%2Fcdn.example%2Fv.mp4";
+  const vpUrl = "https://anime-nova.top/api/anime/video-proxy?url=https%3A%2F%2Fcdn.example%2Fv.mp4";
   assert.equal(isDubbedStreamProxyUrl(vpUrl), false);
   assert.equal(prepareDownloadRequestUrl(vpUrl).includes("dl=1"), true);
 });

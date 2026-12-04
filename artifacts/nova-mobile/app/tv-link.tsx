@@ -131,8 +131,8 @@ export default function TvLinkScreen() {
       setTvSession({
         code: String(data.code),
         sessionSecret: String(data.sessionSecret),
-        activateUrl: String(data.activateUrl || `https://animenovaa.duckdns.org/tv?code=${data.code}`),
-        shortUrl: String(data.shortUrl || "animenovaa.duckdns.org/tv"),
+        activateUrl: String(data.activateUrl || `https://anime-nova.top/tv?code=${data.code}`),
+        shortUrl: String(data.shortUrl || "anime-nova.top/tv"),
         expiresAt: String(data.expiresAt || ""),
       });
     } catch {
@@ -291,7 +291,7 @@ export default function TvLinkScreen() {
     );
   }
 
-  const qrDataUrl = tvSession?.activateUrl || "https://animenovaa.duckdns.org/tv";
+  const qrDataUrl = tvSession?.activateUrl || "https://anime-nova.top/tv";
   const qrUrls = [
     `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=10&color=09090B&bgcolor=FFFFFF&data=${encodeURIComponent(qrDataUrl)}`,
     `https://quickchart.io/qr?size=280&margin=2&text=${encodeURIComponent(qrDataUrl)}`,
@@ -376,7 +376,7 @@ export default function TvLinkScreen() {
                   <View style={styles.stepCopy}>
                     <Text style={[styles.stepLabel, { color: colors.text }]}>افتح كاميرا هاتفك أو المتصفح على الرابط:</Text>
                     <Text selectable style={[styles.urlHighlight, { color: "#38BDF8" }]}>
-                      {tvSession?.shortUrl || "animenovaa.duckdns.org/tv"}
+                      {tvSession?.shortUrl || "anime-nova.top/tv"}
                     </Text>
                   </View>
                 </View>

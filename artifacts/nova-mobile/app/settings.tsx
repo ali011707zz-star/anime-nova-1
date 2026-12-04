@@ -96,7 +96,7 @@ const REPORT_TYPES = [
   { id: "content",    label: "محتوى مفقود",   icon: "film" as const,        color: "#a78bfa",   bg: "rgba(139,92,246,0.12)",   border: "rgba(139,92,246,0.25)" },
   { id: "other",      label: "أخرى",          icon: "chatbubble" as const,  color: "#38bdf8",   bg: "rgba(56,189,248,0.10)",   border: "rgba(56,189,248,0.22)" },
 ];
-const OFFICIAL_SITE = "https://animenovaa.duckdns.org/";
+const OFFICIAL_SITE = "https://anime-nova.top/";
 
 /* ── Toast ── */
 function useToast() {

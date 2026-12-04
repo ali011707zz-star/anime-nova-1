@@ -64,7 +64,7 @@
       [
         "expo-router",
         {
-          "origin": "https://animenovaa.duckdns.org"
+          "origin": "https://anime-nova.top"
         }
       ],
       "expo-font",
@@ -114,7 +114,7 @@
     "runtimeVersion": "1.0.10",
     "updates": {
       "enabled": true,
-      "url": "https://animenovaa.duckdns.org/api/ota/manifest",
+      "url": "https://anime-nova.top/api/ota/manifest",
       "checkAutomatically": "ON_LOAD",
       "fallbackToCacheTimeout": 0
     },

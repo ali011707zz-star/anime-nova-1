@@ -35,7 +35,7 @@ const DEFAULT_CONFIG = {
   version: LATEST_APP_VERSION,
   latestVersion: LATEST_APP_VERSION,
   latestVersionCode: LATEST_VERSION_CODE,
-  apkUrl: "https://animenovaa.duckdns.org/nova.apk?v=" + LATEST_APP_VERSION,
+  apkUrl: "https://anime-nova.top/nova.apk?v=" + LATEST_APP_VERSION,
   tvDownloaderCode: "2576388",
   forceUpdate: true,
   updateTitle: "تحديث إجباري جديد (v1.0.10)",
@@ -136,8 +136,8 @@ router.get("/config", async (req, res) => {
   const outdatedBanner = {
     id: "auto-update-v" + LATEST_APP_VERSION,
     type: "warning" as const,
-    message: "🚀 يتوفر تحديث جديد للتطبيق (v" + LATEST_APP_VERSION + ")! للتحديث على الهاتف حمّله من animenovaa.duckdns.org/nova.apk أو على التلفاز عبر كود Downloader: 2576388",
-    link: "https://animenovaa.duckdns.org/nova.apk",
+    message: "🚀 يتوفر تحديث جديد للتطبيق (v" + LATEST_APP_VERSION + ")! للتحديث على الهاتف حمّله من anime-nova.top/nova.apk أو على التلفاز عبر كود Downloader: 2576388",
+    link: "https://anime-nova.top/nova.apk",
   };
 
   try {

@@ -5,6 +5,7 @@ const PUSH_CATEGORY_SET = new Set(PUSH_CATEGORIES);
 const CHANNEL_ID_RE = /^[a-z0-9_-]{3,48}$/i;
 
 const OPEN_IMAGE_HOSTS = new Set([
+  "anime-nova.top",
   "animenovaa.duckdns.org",
   "s4.anilist.co",
   "img.anili.st",
@@ -72,10 +73,10 @@ export function isTokenMutedForCategory(mutedCategories, category) {
   return mutedCategories.some((item) => normalizePushCategory(item) === cat);
 }
 
-export function resolvePublicNotificationPosterUrl(rawUrl, publicBase = "https://animenovaa.duckdns.org") {
+export function resolvePublicNotificationPosterUrl(rawUrl, publicBase = "https://anime-nova.top") {
   const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
   if (!trimmed) return undefined;
-  const cleanBase = String(publicBase || "https://animenovaa.duckdns.org").replace(/\/+$/, "");
+  const cleanBase = String(publicBase || "https://anime-nova.top").replace(/\/+$/, "");
   if (trimmed.startsWith("/")) {
     const abs = `${cleanBase}${trimmed}`;
     if (abs.includes("/api/push/poster")) return abs;
@@ -91,7 +92,7 @@ export function resolvePublicNotificationPosterUrl(rawUrl, publicBase = "https:/
     return undefined;
   }
   const host = parsed.hostname.toLowerCase();
-  if (host === "animenovaa.duckdns.org") {
+  if (host === "anime-nova.top" || host === "animenovaa.duckdns.org") {
     if (parsed.pathname === "/api/push/poster") return trimmed;
     // Wrap our own dubbed/sd2/carateen/animezid proxies so WebP is always transcoded to JPEG for Android FCM
     if (/\.(?:webp|avif)(?:[?#]|$)/i.test(trimmed) || parsed.pathname.includes("/dubbed/")) {

@@ -189,7 +189,7 @@ router.get(["/push/poster", "/poster"], async (req: Request, res: Response) => {
     return res.status(400).end();
   }
   const host = parsed.hostname.toLowerCase();
-  const isSelfPublic = host === "animenovaa.duckdns.org";
+  const isSelfPublic = host === "anime-nova.top" || host === "animenovaa.duckdns.org";
   let fetchUrl = rawUrl;
   if (isSelfPublic) {
     if (parsed.pathname === "/api/push/poster" || parsed.pathname === "/push/poster") {

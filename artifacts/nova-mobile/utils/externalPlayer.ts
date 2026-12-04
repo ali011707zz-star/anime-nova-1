@@ -1,7 +1,7 @@
 import { Linking, Platform, Alert } from "react-native";
 
 const NOVA_PLAYER_PKG = "com.player.easy";
-const NOVA_PLAYER_URL = "https://animenovaa.duckdns.org/nova-player.apk";
+const NOVA_PLAYER_URL = "https://anime-nova.top/nova-player.apk";
 
 /**
  * Opens the video URL in NOVA Player (com.player.easy).

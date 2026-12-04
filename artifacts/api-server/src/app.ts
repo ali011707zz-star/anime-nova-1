@@ -121,6 +121,8 @@ export async function createApp(): Promise<Express> {
   const ALLOWED_ORIGINS = new Set([
     process.env.FRONTEND_ORIGIN || "",
     process.env.APP_DOMAIN ? `https://${process.env.APP_DOMAIN}` : "",
+    "https://anime-nova.top",
+    "https://animenovaa.duckdns.org",
     process.env.NODE_ENV !== "production" && process.env.APP_DOMAIN
       ? `http://${process.env.APP_DOMAIN}`
       : "",
@@ -240,7 +242,7 @@ export async function createApp(): Promise<Express> {
     // on EVERY route (catalog, images, posters, manga, dubbed, video/HLS proxies, servers).
     // For outdated builds hitting GET /api/config only, return a hard lockdown config payload
     // (maintenanceMode=true, forceUpdate=true, all sources disabled) so old builds show the
-    // mandatory update screen pointing to animenovaa.duckdns.org/app instead of loading anything.
+    // mandatory update screen pointing to anime-nova.top/app instead of loading anything.
     if (!identity.ok) {
       const isConfigCheck = req.method === "GET" && req.path === "/api/config";
       if (isConfigCheck && identity.code === "APP_UPDATE_REQUIRED") {
@@ -249,19 +251,19 @@ export async function createApp(): Promise<Express> {
           latestVersion: "1.0.10",
           latestVersionCode: 11,
           minVersion: DEFAULT_MIN_MOBILE_VERSION,
-          apkUrl: "https://animenovaa.duckdns.org/nova.apk?v=1.0.10",
+          apkUrl: "https://anime-nova.top/nova.apk?v=1.0.10",
           tvDownloaderCode: "2576388",
           forceUpdate: true,
           officialDownloadRequired: true,
           maintenanceMode: true,
           maintenanceMessage:
-            "⚠️ هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً.\nيرجى تحميل النسخة الرسمية (v1.0.10) من الموقع الرسمي:\nanimenovaa.duckdns.org/app\nأو للتلفاز عبر كود Downloader: 2576388",
+            "⚠️ هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً.\nيرجى تحميل النسخة الرسمية (v1.0.10) من الموقع الرسمي:\nanime-nova.top/app\nأو للتلفاز عبر كود Downloader: 2576388",
           updateTitle: "تحديث إجباري — تم إيقاف هذه النسخة نهائياً",
           updateMessage:
             "هذه النسخة قديمة أو غير رسمية ولا تعمل بعد الآن. حمّل النسخة الرسمية (v1.0.10) من موقع انمي نوفا الرسمي.",
           updateChangelog: [
             "تم إيقاف النسخ القديمة والمعدّلة نهائياً لحماية المستخدمين",
-            "حمّل النسخة الرسمية الآمنة والمجانية بدون إعلانات من animenovaa.duckdns.org/app",
+            "حمّل النسخة الرسمية الآمنة والمجانية بدون إعلانات من anime-nova.top/app",
           ],
           sources: {},
           features: {
@@ -290,14 +292,14 @@ export async function createApp(): Promise<Express> {
         error: isFilmClient
           ? `هذه النسخة من NOVA FILM قديمة أو غير صالحة. يرجى التحديث إلى الإصدار v${filmLatest}.`
           : identity.code === "APK_TAMPERED"
-            ? "تم اكتشاف تعديل غير مصرح به على التطبيق. حمّل النسخة الرسمية من animenovaa.duckdns.org/app"
-            : "هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً. حمّل النسخة الرسمية من animenovaa.duckdns.org/app",
+            ? "تم اكتشاف تعديل غير مصرح به على التطبيق. حمّل النسخة الرسمية من anime-nova.top/app"
+            : "هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً. حمّل النسخة الرسمية من anime-nova.top/app",
         code: identity.code,
         officialDownloadRequired: true,
         minVersion: isFilmClient ? filmMin : DEFAULT_MIN_MOBILE_VERSION,
         ...(isFilmClient ? { latestVersion: filmLatest } : {}),
-        apkUrl: "https://animenovaa.duckdns.org/nova.apk?v=1.0.10",
-        officialUrl: "https://animenovaa.duckdns.org/app",
+        apkUrl: "https://anime-nova.top/nova.apk?v=1.0.10",
+        officialUrl: "https://anime-nova.top/app",
       });
       return;
     }

@@ -563,7 +563,7 @@ async function cycleTLSGet(url: string, referer?: string): Promise<string | null
 // ════════════════════════════════════════════════════════════════════
 //  cfProxyGet — fetches via Python curl_cffi proxy (port 8000 locally)
 //  على VPS: CF_PROXY_BASE = http://localhost:8000 (مباشر)
-//  على Replit: NOVA_PROXY_BASE=https://animenovaa.duckdns.org → /api/cfproxy
+//  على Replit: NOVA_PROXY_BASE=https://anime-nova.top → /api/cfproxy
 // ════════════════════════════════════════════════════════════════════
 const CF_PROXY_PORT = process.env.CF_PROXY_PORT || "8000";
 const _NOVA_PROXY_BASE = process.env.NOVA_PROXY_BASE;
@@ -18495,7 +18495,7 @@ async function fetchViaHopx(_url: string, _ref: string, _t?: number): Promise<Re
 
 // ── عنوان VPS الإنتاجي (للروابط المطلقة في M3U8) ────────────────────────────
 // ExoPlayer يحتاج روابط مطلقة حين تكون manifest URL معقدة (proxy URL مع query params)
-const NOVA_PUBLIC_URL = (process.env.NOVA_PUBLIC_URL || "https://animenovaa.duckdns.org").replace(/\/$/, "");
+const NOVA_PUBLIC_URL = (process.env.NOVA_PUBLIC_URL || "https://anime-nova.top").replace(/\/$/, "");
 
 // ── بناء رابط seg-proxy مطلق ─────────────────────────────────────────────────
 function toVpsSegProxy(absUrl: string, ref: string, trace = "", noRef = false): string {
@@ -19252,9 +19252,9 @@ router.get("/anime/hls-proxy", async (req, res) => {
   // First-party signed Telegram stream URLs must never self-loop through video-proxy
   try {
     const parsedSelf = new URL(url);
-    const appDomain = (process.env.APP_DOMAIN || "animenovaa.duckdns.org").toLowerCase();
+    const appDomain = (process.env.APP_DOMAIN || "anime-nova.top").toLowerCase();
     if (
-      (parsedSelf.hostname.toLowerCase() === appDomain || parsedSelf.hostname === "127.0.0.1" || parsedSelf.hostname === "localhost") &&
+      (parsedSelf.hostname.toLowerCase() === appDomain || parsedSelf.hostname.toLowerCase() === "anime-nova.top" || parsedSelf.hostname.toLowerCase() === "anime-nova.top" || parsedSelf.hostname === "127.0.0.1" || parsedSelf.hostname === "localhost") &&
       parsedSelf.pathname.startsWith("/api/tg-media/stream/")
     ) {
       res.setHeader("Cache-Control", "no-store");
@@ -21900,7 +21900,7 @@ router.get("/anime/new-episodes", async (req, res) => {
 
 // ════════════════════════════════════════════════════════════════════
 //  /api/cfproxy/:endpoint — يعيد توجيه الطلبات لـ cf_proxy.py المحلي
-//  يُستخدم من Replit عبر NOVA_PROXY_BASE=https://animenovaa.duckdns.org
+//  يُستخدم من Replit عبر NOVA_PROXY_BASE=https://anime-nova.top
 //  مثال: GET /api/cfproxy/fetch?url=https://...
 // ════════════════════════════════════════════════════════════════════
 const ALLOWED_CFPROXY_ENDPOINTS = new Set(["health", "fetch", "fetch-json", "stream", "chain-fetch"]);

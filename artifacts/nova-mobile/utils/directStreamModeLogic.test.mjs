@@ -42,8 +42,8 @@ test("classifyDeliveryBadge accurately distinguishes direct, client-extract, VIP
   assert.equal(classifyDeliveryBadge("https://cdn.example.com/master.m3u8", "direct").mode, "direct");
   assert.equal(classifyDeliveryBadge("https://cdn.example.com/master.m3u8", "client-extract").mode, "client-extract");
   assert.equal(classifyDeliveryBadge("/api/tg-stream/123?sig=abc", "vps-vip").mode, "vps-vip");
-  assert.equal(classifyDeliveryBadge("https://animenovaa.duckdns.org/api/anime/hls-proxy?url=x").mode, "vps-proxy");
-  assert.equal(classifyDeliveryBadge("https://animenovaa.duckdns.org/api/anime/hls-proxy?url=x&directSegs=1").mode, "direct");
+  assert.equal(classifyDeliveryBadge("https://anime-nova.top/api/anime/hls-proxy?url=x").mode, "vps-proxy");
+  assert.equal(classifyDeliveryBadge("https://anime-nova.top/api/anime/hls-proxy?url=x&directSegs=1").mode, "direct");
 });
 
 test("extractMediaUrlFromHtml extracts HLS from standard embed, packed JS, and OK.ru metadata", () => {
@@ -141,7 +141,7 @@ test("extractMediaFireFileKey and extractMediaFireDirectUrlFromHtml resolve AF a
     "u8x9y0z1a2b3c4d",
   );
   assert.equal(
-    extractMediaFireFileKey("https://animenovaa.duckdns.org/api/aw-dubbed/mf-stream?link=https%3A%2F%2Fwww.mediafire.com%2Ffile%2Fabc12345xyz%2Fep1.mp4%2Ffile"),
+    extractMediaFireFileKey("https://anime-nova.top/api/aw-dubbed/mf-stream?link=https%3A%2F%2Fwww.mediafire.com%2Ffile%2Fabc12345xyz%2Fep1.mp4%2Ffile"),
     "abc12345xyz",
   );
   assert.equal(

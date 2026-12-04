@@ -79,7 +79,7 @@ function proxyNewsThumbUrl(raw: string | null | undefined): string | null {
   if (isBlockedNewsImageUrl(trimmed)) return null;
   if (trimmed.includes("/api/news/image?url=")) return trimmed;
   if (ALLOWED_NEWS_IMG_HOST_RE.test(trimmed)) {
-    return `https://animenovaa.duckdns.org/api/news/image?url=${encodeURIComponent(trimmed)}`;
+    return `https://anime-nova.top/api/news/image?url=${encodeURIComponent(trimmed)}`;
   }
   return trimmed;
 }
@@ -383,7 +383,7 @@ async function fetchNews(): Promise<NewsArticle[]> {
     RSS_SOURCES.map(async (src) => {
       const res = await fetch(src.url, {
         headers: {
-          "User-Agent": "Mozilla/5.0 (compatible; AnimeNova/1.0; +https://animenovaa.duckdns.org)",
+          "User-Agent": "Mozilla/5.0 (compatible; AnimeNova/1.0; +https://anime-nova.top)",
           Accept: "application/rss+xml,application/xml,text/xml,*/*",
         },
         signal: AbortSignal.timeout(10_000),

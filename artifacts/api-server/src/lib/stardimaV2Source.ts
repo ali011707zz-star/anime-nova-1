@@ -13,7 +13,7 @@ const NEW_RELEASES_TTL_MS = 20 * 60_000;
 const DETAIL_TTL_MS = 7 * 24 * 3600_000;
 const SERVER_LIST_TTL_MS = 10 * 60_000;
 const RESOLVED_STREAM_TTL_MS = 10 * 60_000;
-const PUBLIC_BASE = (process.env.NOVA_PUBLIC_URL || "https://animenovaa.duckdns.org").replace(/\/+$/, "");
+const PUBLIC_BASE = (process.env.NOVA_PUBLIC_URL || "https://anime-nova.top").replace(/\/+$/, "");
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const ACCEPT_LANG = "ar,en-US;q=0.9,en;q=0.8";

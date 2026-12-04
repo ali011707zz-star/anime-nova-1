@@ -47,7 +47,7 @@ test("resolveAdmDirectMp4 allows external Pixeldrain & MediaFire CDN & direct MP
   // AW Dubbed Pixeldrain wrapped in video-proxy -> unwraps to external pixeldrain with 0 VPS load
   const pd = resolveAdmDirectMp4({
     site: "animewitcher",
-    url: "https://animenovaa.duckdns.org/api/anime/video-proxy?url=https%3A%2F%2Fpixeldrain.com%2Fapi%2Ffile%2FAbC123xy&ref=https%3A%2F%2Fanimenovaa.duckdns.org",
+    url: "https://anime-nova.top/api/anime/video-proxy?url=https%3A%2F%2Fpixeldrain.com%2Fapi%2Ffile%2FAbC123xy&ref=https%3A%2F%2Fanime-nova.top",
     directType: "mp4",
   });
   assert.equal(pd.eligible, true);
@@ -56,7 +56,7 @@ test("resolveAdmDirectMp4 allows external Pixeldrain & MediaFire CDN & direct MP
   // MediaFire direct CDN MP4
   const mf = resolveAdmDirectMp4({
     site: "animeify",
-    url: "https://animenovaa.duckdns.org/api/anime/video-proxy?url=https%3A%2F%2Fdownload2391.mediafire.com%2Fabcdef123456%2Fxyz%2Fep10.mp4&ref=https%3A%2F%2Fwww.mediafire.com%2F",
+    url: "https://anime-nova.top/api/anime/video-proxy?url=https%3A%2F%2Fdownload2391.mediafire.com%2Fabcdef123456%2Fxyz%2Fep10.mp4&ref=https%3A%2F%2Fwww.mediafire.com%2F",
     directType: "mp4",
   });
   assert.equal(mf.eligible, true);
@@ -75,7 +75,7 @@ test("resolveAdmDirectMp4 allows external Pixeldrain & MediaFire CDN & direct MP
 test("resolveAdmDirectMp4 detects /api/aw-dubbed/mf-stream for zero-load JSON resolve", () => {
   const res = resolveAdmDirectMp4({
     site: "animewitcher",
-    url: "https://animenovaa.duckdns.org/api/aw-dubbed/mf-stream?link=https%3A%2F%2Fwww.mediafire.com%2Ffile%2Fabc123%2Fep1.mp4%2Ffile",
+    url: "https://anime-nova.top/api/aw-dubbed/mf-stream?link=https%3A%2F%2Fwww.mediafire.com%2Ffile%2Fabc123%2Fep1.mp4%2Ffile",
   });
   assert.equal(res.eligible, false);
   assert.equal(res.needsMfResolve, true);
@@ -87,14 +87,14 @@ test("resolveAdmDirectMp4 strictly rejects VPS streams, HLS, IP-bound CDNs, cust
   assert.equal(
     resolveAdmDirectMp4({
       site: "nova_vip",
-      url: "https://animenovaa.duckdns.org/api/tg-media/stream/42?dl=1",
+      url: "https://anime-nova.top/api/tg-media/stream/42?dl=1",
     }).eligible,
     false,
   );
   // Even without site tag, /api/tg-media/ is strictly rejected
   assert.equal(
     resolveAdmDirectMp4({
-      url: "https://animenovaa.duckdns.org/api/tg-media/stream/42",
+      url: "https://anime-nova.top/api/tg-media/stream/42",
     }).eligible,
     false,
   );
@@ -130,7 +130,7 @@ test("resolveAdmDirectMp4 strictly rejects VPS streams, HLS, IP-bound CDNs, cust
   assert.equal(
     resolveAdmDirectMp4({
       site: "animewitcher", // even if site weren't sanime, &ua= rejects it
-      url: "https://animenovaa.duckdns.org/api/anime/video-proxy?url=https%3A%2F%2Fcdn.other.com%2Fep1.mp4&ua=CustomAppUA",
+      url: "https://anime-nova.top/api/anime/video-proxy?url=https%3A%2F%2Fcdn.other.com%2Fep1.mp4&ua=CustomAppUA",
       directType: "mp4",
     }).eligible,
     false,
@@ -140,7 +140,7 @@ test("resolveAdmDirectMp4 strictly rejects VPS streams, HLS, IP-bound CDNs, cust
   assert.equal(
     resolveAdmDirectMp4({
       site: "dubbed_sd2_1",
-      url: "https://animenovaa.duckdns.org/api/anime/video-proxy?url=enc_a1b2c3d4e5f6&ref=enc_9988",
+      url: "https://anime-nova.top/api/anime/video-proxy?url=enc_a1b2c3d4e5f6&ref=enc_9988",
       directType: "mp4",
     }).eligible,
     false,
@@ -170,7 +170,7 @@ test("resolveAdmDirectMp4 strictly rejects VPS streams, HLS, IP-bound CDNs, cust
   assert.equal(
     resolveAdmDirectMp4({
       site: "dubbed_az_1",
-      url: "https://animenovaa.duckdns.org/api/anime/download-mp4?url=https%3A%2F%2Fcdn.example.com%2Fep1.mp4",
+      url: "https://anime-nova.top/api/anime/download-mp4?url=https%3A%2F%2Fcdn.example.com%2Fep1.mp4",
     }).eligible,
     false,
   );
@@ -190,7 +190,7 @@ test("buildAdmFileName & buildAdmIntentUrls produce clean filenames and ADM stan
 test("resolveAdmDirectMp4 strictly rejects Streamtape/host HTML landing pages even when URL ends in .mp4", () => {
   const st = resolveAdmDirectMp4({
     site: "animewitcher",
-    url: "https://animenovaa.duckdns.org/api/anime/video-proxy?url=https%3A%2F%2Fstreamtape.com%2Fv%2Fz7rZjrdKVBhyOA%2F10_Lives_2024_1080p.mp4&ref=https%3A%2F%2Fanimenovaa.duckdns.org",
+    url: "https://anime-nova.top/api/anime/video-proxy?url=https%3A%2F%2Fstreamtape.com%2Fv%2Fz7rZjrdKVBhyOA%2F10_Lives_2024_1080p.mp4&ref=https%3A%2F%2Fanime-nova.top",
     directType: "mp4",
   });
   assert.equal(st.eligible, false);

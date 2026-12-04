@@ -93,7 +93,7 @@ export function getNativeIntegrityHeaders(): Record<string, string> {
 
 export function runtimeIntegrityMessage(reason?: RuntimeIntegrity["reason"]): string {
   if (reason === "tampered-signature" || reason === "invalid-package" || reason === "hook-detected") {
-    return "تم إيقاف التشغيل لأن هذه النسخة معدّلة أو غير رسمية. لحماية جهازك، احذف هذه النسخة وحمّل النسخة الرسمية الآمنة من موقع انمي نوفا الرسمي animenovaa.duckdns.org/app";
+    return "تم إيقاف التشغيل لأن هذه النسخة معدّلة أو غير رسمية. لحماية جهازك، احذف هذه النسخة وحمّل النسخة الرسمية الآمنة من موقع انمي نوفا الرسمي anime-nova.top/app";
   }
   if (reason === "expo-client" || reason === "development") {
     return "هذه النسخة تعمل فقط داخل نسخة الإنتاج الرسمية.";
@@ -101,5 +101,5 @@ export function runtimeIntegrityMessage(reason?: RuntimeIntegrity["reason"]): st
   if (reason === "remote-debugger") {
     return "تم إيقاف التشغيل لأن وضع تصحيح خارجي مفعّل.";
   }
-  return "تعذر التحقق من سلامة نسخة التطبيق. حمّل النسخة الرسمية من animenovaa.duckdns.org/app";
+  return "تعذر التحقق من سلامة نسخة التطبيق. حمّل النسخة الرسمية من anime-nova.top/app";
 }

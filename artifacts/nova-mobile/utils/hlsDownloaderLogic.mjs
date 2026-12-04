@@ -227,7 +227,7 @@ export function canPhoneFetchHlsDirectly(url) {
     return false;
   }
   const host = parsed.hostname.toLowerCase();
-  if (host === "animenovaa.duckdns.org") return false;
+  if (host === "anime-nova.top" || host === "anime-nova.top") return false;
   if (parsed.pathname.startsWith("/api/")) return false;
   for (const blocked of VPS_ONLY_CDN_HOSTS) {
     if (hostMatches(host, blocked)) return false;
@@ -259,7 +259,7 @@ export function buildHlsManifestCandidates({ manifestUrl, fallbackUrl, headers, 
   // Check if primary is an /api/anime/hls-proxy wrapper with an unencrypted URL inside
   if (primary) {
     try {
-      const parsed = new URL(primary, baseUrl || "https://animenovaa.duckdns.org");
+      const parsed = new URL(primary, baseUrl || "https://anime-nova.top");
       if (parsed.pathname.includes("/api/anime/hls-proxy")) {
         const innerUrl = parsed.searchParams.get("url") || "";
         const innerRef = parsed.searchParams.get("ref") || "";
@@ -288,7 +288,7 @@ export function buildHlsManifestCandidates({ manifestUrl, fallbackUrl, headers, 
 
   if (fallback && !fallback.includes("/api/anime/download-mp4")) {
     try {
-      const parsedFallback = new URL(fallback, baseUrl || "https://animenovaa.duckdns.org").toString();
+      const parsedFallback = new URL(fallback, baseUrl || "https://anime-nova.top").toString();
       pushCandidate(parsedFallback, undefined, "vps-hls-proxy");
     } catch {}
   }

@@ -35,27 +35,27 @@ test("normalizeSeoPath and trailing-slash redirect prevent duplicate canonical a
   assert.equal(needsTrailingSlashRedirect("/app/"), true);
   assert.equal(needsTrailingSlashRedirect("/app"), false);
   assert.equal(needsTrailingSlashRedirect("/api/anime/"), false);
-  assert.equal(buildCanonicalUrl("/"), "https://animenovaa.duckdns.org/");
-  assert.equal(buildCanonicalUrl("/app/"), "https://animenovaa.duckdns.org/app");
+  assert.equal(buildCanonicalUrl("/"), "https://anime-nova.top/");
+  assert.equal(buildCanonicalUrl("/app/"), "https://anime-nova.top/app");
 });
 
 test("buildHreflangTags emits ar and x-default matching canonical URL", () => {
   const tags = buildHreflangTags("/app/");
   assert.deepEqual(tags, [
-    { hrefLang: "ar", href: "https://animenovaa.duckdns.org/app" },
-    { hrefLang: "x-default", href: "https://animenovaa.duckdns.org/app" },
+    { hrefLang: "ar", href: "https://anime-nova.top/app" },
+    { hrefLang: "x-default", href: "https://anime-nova.top/app" },
   ]);
 });
 
 test("buildIndexNowPayload includes primary brand pages and valid keyLocation", () => {
   const payload = buildIndexNowPayload();
-  assert.equal(payload.host, "animenovaa.duckdns.org");
+  assert.equal(payload.host, "anime-nova.top");
   assert.equal(payload.key, INDEXNOW_KEY);
-  assert.equal(payload.keyLocation, `https://animenovaa.duckdns.org/${INDEXNOW_KEY}.txt`);
-  assert.ok(payload.urlList.includes("https://animenovaa.duckdns.org/"));
-  assert.ok(payload.urlList.includes("https://animenovaa.duckdns.org/app"));
-  assert.ok(payload.urlList.includes("https://animenovaa.duckdns.org/updates"));
-  assert.ok(payload.urlList.includes("https://animenovaa.duckdns.org/search"));
+  assert.equal(payload.keyLocation, `https://anime-nova.top/${INDEXNOW_KEY}.txt`);
+  assert.ok(payload.urlList.includes("https://anime-nova.top/"));
+  assert.ok(payload.urlList.includes("https://anime-nova.top/app"));
+  assert.ok(payload.urlList.includes("https://anime-nova.top/updates"));
+  assert.ok(payload.urlList.includes("https://anime-nova.top/search"));
 });
 
 test("classifySpaRoute returns 200 indexable for valid routes including /search, 200 noindex for private/player routes, and 404 noindex for unknown routes", () => {
@@ -86,7 +86,7 @@ test("buildRobotsTxt disallows all noindex private/player/search-query routes wi
   for (const mustBlock of ["/watch", "/dubbed/watch", "/aw-dubbed/watch", "/stardima/watch", "/stardima/servers", "/stats", "/download", "/library", "/auth", "/admin"]) {
     assert.ok(txt.includes(`Disallow: ${mustBlock}`), `Missing Disallow for ${mustBlock}`);
   }
-  assert.ok(txt.includes("Sitemap: https://animenovaa.duckdns.org/sitemap.xml"));
+  assert.ok(txt.includes("Sitemap: https://anime-nova.top/sitemap.xml"));
 });
 
 test("CATEGORY_SEO_PAGES gives every canonical category page a unique title, unique description, and substantive SSR copy", () => {
@@ -113,7 +113,7 @@ test("CATEGORY_SEO_PAGES gives every canonical category page a unique title, uni
   assert.notEqual(CATEGORY_SEO_PAGES["/updates"].description, CATEGORY_SEO_PAGES["/latest"].description);
 
   // /aw-dubbed canonicalizes cleanly to /dubbed
-  assert.equal(getCategorySeoPage("/aw-dubbed").canonicalUrl, "https://animenovaa.duckdns.org/dubbed");
+  assert.equal(getCategorySeoPage("/aw-dubbed").canonicalUrl, "https://anime-nova.top/dubbed");
 });
 
 test("buildPageJsonLd includes brand entity sameAs, featureList, and scoped FAQPage only on / and /app", () => {

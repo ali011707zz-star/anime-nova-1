@@ -64,12 +64,19 @@ function loadOtaManifest(): any | null {
   }
 }
 
-function getPublicBaseUrl(_req: Request): string {
-  const configuredHost = (process.env.APP_DOMAIN || "animenovaa.duckdns.org")
+function getPublicBaseUrl(req: Request): string {
+  const reqHost = String(req.headers["x-forwarded-host"] || req.headers.host || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  if (reqHost === "anime-nova.top" || reqHost === "animenovaa.duckdns.org") {
+    return `https://${reqHost}`;
+  }
+  const configuredHost = (process.env.APP_DOMAIN || "anime-nova.top")
     .trim()
     .replace(/^https?:\/\//i, "")
     .replace(/\/.*$/, "");
-  return `https://${configuredHost || "animenovaa.duckdns.org"}`;
+  return `https://${configuredHost || "anime-nova.top"}`;
 }
 
 function sendNoUpdateAvailable(res: Response): void {

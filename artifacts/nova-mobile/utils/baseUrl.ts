@@ -12,7 +12,7 @@ function toAbsUrl(domain: string): string {
   return `https://${domain}`;
 }
 
-const PRODUCTION_SERVER = "https://animenovaa.duckdns.org";
+const PRODUCTION_SERVER = "https://anime-nova.top";
 
 // ── Runtime-overridable API URL ────────────────────────────────────────────
 // يُحمَّل من AsyncStorage عند بدء التطبيق عبر loadRuntimeApiUrl()

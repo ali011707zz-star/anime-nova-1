@@ -55,7 +55,7 @@ function fmtTime(sec: number) {
 import { getBaseUrl } from "@/utils/baseUrl";
 const rawApiBase = getBaseUrl().replace(/\/$/, "");
 const SEARCH_API_BASE = /a\.duckdns\.org/i.test(rawApiBase)
-  ? "https://animenovaa.duckdns.org"
+  ? "https://anime-nova.top"
   : rawApiBase;
 const API_BASE = `${SEARCH_API_BASE}/api`;
 

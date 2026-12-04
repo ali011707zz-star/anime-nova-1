@@ -497,7 +497,7 @@ router.post("/device-link/tv-session/start", async (req: Request, res: Response)
     approvedPayload: null,
   });
 
-  const publicOrigin = (process.env.PUBLIC_ORIGIN || "https://animenovaa.duckdns.org").replace(/\/$/, "");
+  const publicOrigin = (process.env.PUBLIC_ORIGIN || "https://anime-nova.top").replace(/\/$/, "");
   const activateUrl = `${publicOrigin}/tv?code=${code}`;
 
   return res.json({

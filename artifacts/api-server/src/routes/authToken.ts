@@ -36,13 +36,13 @@ function rejectBlockedMobileTokenRequest(req: Request, res: Response): boolean {
     res.status(403).json({
       error: isFilm
         ? `هذه النسخة من NOVA FILM قديمة وتم إيقافها. يرجى التحديث إلى الإصدار v${latestFilmVer}.`
-        : "هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً. حمّل النسخة الرسمية من animenovaa.duckdns.org/app",
+        : "هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً. حمّل النسخة الرسمية من anime-nova.top/app",
       code: "APP_UPDATE_REQUIRED",
       officialDownloadRequired: true,
       minVersion: isFilm ? minFilmVer : DEFAULT_MIN_MOBILE_VERSION,
       ...(isFilm ? { latestVersion: latestFilmVer } : {}),
-      apkUrl: "https://animenovaa.duckdns.org/nova.apk?v=1.0.10",
-      officialUrl: "https://animenovaa.duckdns.org/app",
+      apkUrl: "https://anime-nova.top/nova.apk?v=1.0.10",
+      officialUrl: "https://anime-nova.top/app",
     });
     return true;
   }
@@ -53,14 +53,14 @@ function rejectBlockedMobileTokenRequest(req: Request, res: Response): boolean {
       error: isFilm
         ? `هذه النسخة من NOVA FILM قديمة أو غير صالحة (${identity.code}). يرجى التحديث إلى الإصدار v${latestFilmVer}.`
         : identity.code === "APK_TAMPERED"
-          ? "تم اكتشاف تعديل غير مصرح به على التطبيق. حمّل النسخة الرسمية من animenovaa.duckdns.org/app"
-          : "هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً. حمّل النسخة الرسمية من animenovaa.duckdns.org/app",
+          ? "تم اكتشاف تعديل غير مصرح به على التطبيق. حمّل النسخة الرسمية من anime-nova.top/app"
+          : "هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً. حمّل النسخة الرسمية من anime-nova.top/app",
       code: identity.code,
       officialDownloadRequired: true,
       minVersion: isFilm ? minFilmVer : DEFAULT_MIN_MOBILE_VERSION,
       ...(isFilm ? { latestVersion: latestFilmVer } : {}),
-      apkUrl: "https://animenovaa.duckdns.org/nova.apk?v=1.0.10",
-      officialUrl: "https://animenovaa.duckdns.org/app",
+      apkUrl: "https://anime-nova.top/nova.apk?v=1.0.10",
+      officialUrl: "https://anime-nova.top/app",
     });
     return true;
   }

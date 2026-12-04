@@ -263,7 +263,7 @@ export function getStreamSigningSecret(): string {
 }
 
 export function getPublicApiBase(): string {
-  return (process.env.NOVA_PUBLIC_URL || `https://${process.env.APP_DOMAIN || "animenovaa.duckdns.org"}`).replace(/\/+$/, "");
+  return (process.env.NOVA_PUBLIC_URL || `https://${process.env.APP_DOMAIN || "anime-nova.top"}`).replace(/\/+$/, "");
 }
 
 export function buildSignedStreamPath(episodeId: number, ttlSec = 6 * 3600): string {

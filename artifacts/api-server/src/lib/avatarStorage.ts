@@ -13,11 +13,11 @@ try {
 } catch {}
 
 function getPublicDomain(): string {
-  const configured = (process.env.APP_DOMAIN || "animenovaa.duckdns.org")
+  const configured = (process.env.APP_DOMAIN || "anime-nova.top")
     .trim()
     .replace(/^https?:\/\//i, "")
     .replace(/\/.*$/, "");
-  return `https://${configured || "animenovaa.duckdns.org"}`;
+  return `https://${configured || "anime-nova.top"}`;
 }
 
 /**

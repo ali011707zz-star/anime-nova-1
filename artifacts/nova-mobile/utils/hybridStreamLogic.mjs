@@ -95,18 +95,19 @@ export function isOwnVpsProxyUrl(url) {
  * True ONLY when targetUrl points to our own Nova VPS API origin or is a relative `/api/` route.
  * Never returns true for external CDNs (MediaFire, Pixeldrain, Drive, KW/MP/RE CDNs, etc.).
  */
-export function isFirstPartyVpsUrl(targetUrl, baseUrl = "https://animenovaa.duckdns.org") {
+export function isFirstPartyVpsUrl(targetUrl, baseUrl = "https://anime-nova.top") {
   const raw = String(targetUrl || "").trim();
   if (!raw) return false;
   if (raw.startsWith("/")) return true;
   if (!/^https?:\/\//i.test(raw)) return false;
   try {
     const targetParsed = new URL(raw);
-    const base = trimSlash(baseUrl) || "https://animenovaa.duckdns.org";
+    const base = trimSlash(baseUrl) || "https://anime-nova.top";
     const baseParsed = new URL(base);
     return (
       targetParsed.origin.toLowerCase() === baseParsed.origin.toLowerCase() ||
-      targetParsed.hostname.toLowerCase() === "animenovaa.duckdns.org"
+      targetParsed.hostname.toLowerCase() === "anime-nova.top" ||
+      targetParsed.hostname.toLowerCase() === "anime-nova.top"
     );
   } catch {
     return false;

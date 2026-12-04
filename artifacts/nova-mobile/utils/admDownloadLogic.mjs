@@ -107,7 +107,8 @@ const BLOCKED_HOST_SUFFIXES = [
   "krakenfiles.com",
   "gofile.io",
   "1fichier.com",
-  "animenovaa.duckdns.org",
+  "anime-nova.top",
+  "anime-nova.top",
   "foupix.com",
   "pegasus.5387692.xyz",
   "kawaii-anime.com",
@@ -233,7 +234,7 @@ export function resolveAdmDirectMp4(input = {}) {
     provider = "",
     isEmbed = false,
     headers = null,
-    apiBase = "https://animenovaa.duckdns.org",
+    apiBase = "https://anime-nova.top",
   } = input;
 
   if (!isSiteStaticallyEligibleForAdm(site, provider)) {
@@ -265,7 +266,7 @@ export function resolveAdmDirectMp4(input = {}) {
     }
   }
 
-  let ownHost = "animenovaa.duckdns.org";
+  let ownHost = "anime-nova.top";
   try {
     ownHost = new URL(apiBase).hostname.toLowerCase();
   } catch {}

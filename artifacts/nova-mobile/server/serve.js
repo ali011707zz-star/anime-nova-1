@@ -66,12 +66,12 @@ function serveManifest(platform, res) {
 }
 
 function serveLandingPage(_req, res, landingPageTemplate, appName) {
-  const configuredHost = (process.env.APP_DOMAIN || "animenovaa.duckdns.org")
+  const configuredHost = (process.env.APP_DOMAIN || "anime-nova.top")
     .trim()
     .replace(/^https?:\/\//i, "")
     .replace(/\/.*$/, "");
   const protocol = "https";
-  const host = configuredHost || "animenovaa.duckdns.org";
+  const host = configuredHost || "anime-nova.top";
   const baseUrl = `${protocol}://${host}`;
   const expsUrl = `${host}`;
 

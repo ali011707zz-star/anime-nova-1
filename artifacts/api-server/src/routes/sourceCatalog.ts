@@ -11,7 +11,7 @@ const CATALOG_SECTIONS = new Set(["animation", "cartoon"]);
 const SECTION_CACHE_TTL_MS = 60_000;
 const sectionCache = new Map<string, { expiresAt: number; titles: any[]; providerTotal: number }>();
 const sectionCachePending = new Map<string, Promise<{ titles: any[]; providerTotal: number }>>();
-const PUBLIC_BASE = new URL(process.env.NOVA_PUBLIC_URL || "https://animenovaa.duckdns.org").origin;
+const PUBLIC_BASE = new URL(process.env.NOVA_PUBLIC_URL || "https://anime-nova.top").origin;
 const TMDB_IMAGE_SIZES = new Set(["w92", "w154", "w185", "w342", "w500", "w780", "w1280", "original"]);
 const TMDB_IMAGE_FILE = /^[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)$/i;
 

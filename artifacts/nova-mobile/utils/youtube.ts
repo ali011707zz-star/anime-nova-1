@@ -7,7 +7,7 @@
  */
 export function getYoutubeReferer(): string {
   const configured = process.env.EXPO_PUBLIC_DOMAIN?.trim();
-  if (!configured) return "https://animenovaa.duckdns.org";
+  if (!configured) return "https://anime-nova.top";
   return configured.startsWith("http://") || configured.startsWith("https://")
     ? configured.replace(/\/+$/, "")
     : `https://${configured.replace(/\/+$/, "")}`;

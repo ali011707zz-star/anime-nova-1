@@ -82,12 +82,12 @@ test("resolvePublicNotificationPosterUrl keeps open JPEG/PNG CDNs and proxies We
     "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1.jpg",
   );
   assert.match(
-    resolvePublicNotificationPosterUrl("https://animenovaa.duckdns.org/api/dubbed/sd2/poster?url=https%3A%2F%2Fwatch.stardima.com%2Fp.webp"),
-    /^https:\/\/animenovaa\.duckdns\.org\/api\/push\/poster\?url=/,
+    resolvePublicNotificationPosterUrl("https://anime-nova.top/api/dubbed/sd2/poster?url=https%3A%2F%2Fwatch.stardima.com%2Fp.webp"),
+    /^https:\/\/anime-nova\.top\/api\/push\/poster\?url=/,
   );
   assert.match(
     resolvePublicNotificationPosterUrl("https://azorafly.com/wp-content/uploads/cover.webp"),
-    /^https:\/\/animenovaa\.duckdns\.org\/api\/push\/poster\?url=/,
+    /^https:\/\/anime-nova\.top\/api\/push\/poster\?url=/,
   );
 });
 
@@ -124,7 +124,7 @@ test("buildMangaPushPayload includes chapterSlug, chapter, and proxied poster fo
   assert.equal(manhwa.data.mangaId, "az--solo-leveling");
   assert.equal(manhwa.data.chapter, 185);
   assert.equal(manhwa.data.chapterSlug, "chapter-185");
-  assert.match(manhwa.posterUrl, /^https:\/\/animenovaa\.duckdns\.org\/api\/push\/poster\?url=/);
+  assert.match(manhwa.posterUrl, /^https:\/\/anime-nova\.top\/api\/push\/poster\?url=/);
 });
 
 test("buildDubbedPushPayload preserves awSeries, slug, sd2Slug, sp/carateen showId, epId, and poster for direct episode playback", () => {
@@ -134,12 +134,12 @@ test("buildDubbedPushPayload preserves awSeries, slug, sd2Slug, sp/carateen show
     awSeries: "Zootopia+ Dub",
     titleAr: "زوتوبيا",
     episode: 2,
-    posterUrl: "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/abc.jpg",
+    posterUrl: "https://anime-nova.top/api/source-catalog/tmdb-poster/w342/abc.jpg",
   });
   assert.equal(aw.category, "dubbed");
   assert.equal(aw.data.awSeries, "Zootopia+ Dub");
   assert.equal(aw.data.episode, 2);
-  assert.equal(aw.posterUrl, "https://animenovaa.duckdns.org/api/source-catalog/tmdb-poster/w342/abc.jpg");
+  assert.equal(aw.posterUrl, "https://anime-nova.top/api/source-catalog/tmdb-poster/w342/abc.jpg");
 
   const sp = buildDubbedPushPayload({
     contentKind: "dubbed",
@@ -148,11 +148,11 @@ test("buildDubbedPushPayload preserves awSeries, slug, sd2Slug, sp/carateen show
     epId: "9088",
     titleAr: "المحقق كونان",
     episode: 14,
-    posterUrl: "https://animenovaa.duckdns.org/api/dubbed/carateen/poster?url=https%3A%2F%2Fcdn.spacetoongo.com%2Fx.webp",
+    posterUrl: "https://anime-nova.top/api/dubbed/carateen/poster?url=https%3A%2F%2Fcdn.spacetoongo.com%2Fx.webp",
   });
   assert.equal(sp.data.provider, "sp");
   assert.equal(sp.data.showId, "1251");
   assert.equal(sp.data.epId, "9088");
   assert.equal(sp.data.episode, 14);
-  assert.match(sp.posterUrl, /^https:\/\/animenovaa\.duckdns\.org\/api\/push\/poster\?url=/);
+  assert.match(sp.posterUrl, /^https:\/\/anime-nova\.top\/api\/push\/poster\?url=/);
 });

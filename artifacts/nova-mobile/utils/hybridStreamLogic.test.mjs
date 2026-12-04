@@ -18,7 +18,7 @@ import {
   stripDirectSegsFlag,
 } from "./hybridStreamLogic.mjs";
 
-const BASE = "https://animenovaa.duckdns.org";
+const BASE = "https://anime-nova.top";
 
 test("isFirstPartyVpsUrl isolates Nova VPS URLs from external CDN URLs", () => {
   assert.equal(isFirstPartyVpsUrl(`${BASE}/api/anime/download-mp4?url=x`, BASE), true);
@@ -142,7 +142,7 @@ test("Fixed Deterministic Plan routes SA, NOVA VIP, stream.foupix.com, and Refer
 
 test("resolveDirectInternalMp4Download uses 0% VPS for direct MP4s and preserves VPS for HLS/SA/VIP/Foupix", () => {
   const mfDl = resolveDirectInternalMp4Download({
-    url: "https://animenovaa.duckdns.org/api/aw-dubbed/mf-stream?link=x",
+    url: "https://anime-nova.top/api/aw-dubbed/mf-stream?link=x",
     rawUrl: "https://download1234.mediafire.com/tok/key/ep1.mp4",
     directType: "mp4",
     site: "animewitcher",

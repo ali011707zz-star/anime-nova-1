@@ -78,7 +78,7 @@ async function getToken(): Promise<string> {
 
 const TOKEN   = () => process.env.TELEGRAM_BOT_TOKEN || _cachedToken;
 const API     = () => `https://api.telegram.org/bot${TOKEN()}`;
-const SITE_URL = "https://animenovaa.duckdns.org/";
+const SITE_URL = "https://anime-nova.top/";
 
 function internalApiBaseUrl(): string {
   const configured = process.env.NOVA_INTERNAL_API_URL?.trim().replace(/\/+$/, "");
@@ -97,7 +97,7 @@ function escapeTelegramHtml(value: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
-const APK_DOWNLOAD_URL = "https://animenovaa.duckdns.org/Anime-Nova.apk";
+const APK_DOWNLOAD_URL = "https://anime-nova.top/Anime-Nova.apk";
 const TV_DOWNLOADER_CODE = "2576388";
 
 type TelegramInlineMarkup = {
@@ -2368,7 +2368,7 @@ async function dispatchIngestResultToAdmin(
     const sec = String(s.section || "").toLowerCase();
     const displayTitle = String(s.title_ar || s.title || "عمل جديد").trim();
     const posterUrl = s.poster_file_id
-      ? `https://animenovaa.duckdns.org/api/tg-media/poster/${s.id}`
+      ? `https://anime-nova.top/api/tg-media/poster/${s.id}`
       : (s.poster_url || undefined);
     const isDubbedOrCartoon =
       sec === "cartoon" ||
@@ -2486,7 +2486,7 @@ async function dispatchIngestResultToAdmin(
     const mangaId = `tg-${isManhwa ? "mw" : "mg"}-${s.id}`;
     const displayTitle = String(s.title_ar || s.title || "مانجا").trim();
     const posterUrl = s.poster_file_id
-      ? `https://animenovaa.duckdns.org/api/tg-media/poster/${s.id}`
+      ? `https://anime-nova.top/api/tg-media/poster/${s.id}`
       : (s.poster_url || undefined);
     const chNum = Number(ch.chapter_number || 0);
     const eventKey = `tgbot:manga:${mangaId}:${chNum > 0 ? chNum : ch.id}`;

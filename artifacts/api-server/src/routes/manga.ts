@@ -1233,7 +1233,7 @@ async function fetchMangaDarChapterPages(slug: string, chapter: string) {
     a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
   );
 
-  const appDomain = process.env.APP_DOMAIN || "animenovaa.duckdns.org";
+  const appDomain = process.env.APP_DOMAIN || "anime-nova.top";
   const publicBase = appDomain.startsWith("http") ? appDomain : `https://${appDomain}`;
 
   const pages = rawPages.map((p, idx) => {

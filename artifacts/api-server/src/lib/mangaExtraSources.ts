@@ -62,7 +62,7 @@ function setCached<T>(key: string, data: T, ttlMs: number): void {
 }
 
 function getPublicBase(): string {
-  const appDomain = process.env.APP_DOMAIN || "animenovaa.duckdns.org";
+  const appDomain = process.env.APP_DOMAIN || "anime-nova.top";
   return appDomain.startsWith("http") ? appDomain.replace(/\/+$/, "") : `https://${appDomain}`;
 }
 

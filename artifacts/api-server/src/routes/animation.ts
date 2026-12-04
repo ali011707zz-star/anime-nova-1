@@ -24,7 +24,7 @@ const RUBY_B    = "https://rubystm.com";
 
 // ── Icefy (streams.icefy.top) — عبر Orkestr EU relay ─────────────────────────
 // API: GET /movie/{tmdbId} → {"stream":"https://streams.icefy.top/{hash}/master.m3u8"}
-// CF blocks Replit IPs → route API + HLS through animenovaa.duckdns.org (EU IP)
+// CF blocks Replit IPs → route API + HLS through anime-nova.top (EU IP)
 
 // ── SeePanal (panel.seepanel.top) ─────────────────────────────────────────────
 const SP_BASE = "https://panel.seepanel.top/api";
