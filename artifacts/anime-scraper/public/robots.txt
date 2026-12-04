@@ -20,4 +20,4 @@ Disallow: /stats
 Disallow: /download
 Disallow: /search?
 
-Sitemap: https://animenovaa.duckdns.org/sitemap.xml
+Sitemap: https://anime-nova.top/sitemap.xml

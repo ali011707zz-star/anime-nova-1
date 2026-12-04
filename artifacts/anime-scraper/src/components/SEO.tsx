@@ -1,6 +1,6 @@
 import { Helmet } from "react-helmet-async";
 
-const SITE_URL = "https://animenovaa.duckdns.org";
+const SITE_URL = "https://anime-nova.top";
 const SITE_NAME = "Anime Nova";
 const DEFAULT_IMAGE = `${SITE_URL}/opengraph.jpg`;
 
