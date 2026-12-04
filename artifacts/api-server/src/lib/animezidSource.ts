@@ -5,8 +5,13 @@ import { load } from "cheerio";
 import { isSafeExternalHttpUrl } from "./stardima-playback.mjs";
 
 const ANIMEZID_ORIGIN = "https://animezid.org";
-const BROWSER_UA =
+export const ANIMEZID_BROWSER_UA =
+  "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+// Third-party embed hosts (e.g. voe.sx / cloudwindow-route) bind CDN tokens to the
+// extractor User-Agent; match BASE_HDRS in routes/anime.ts so hls-proxy/seg-proxy succeed.
+export const EMBED_PROXY_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+const BROWSER_UA = ANIMEZID_BROWSER_UA;
 
 export interface AnimeZidCatalogItem {
   id: string;
@@ -1101,7 +1106,7 @@ export async function getAnimeZidDetail(
   return result;
 }
 
-function unsealXorToken(sealedHex: string, maskHex: string): string {
+export function unsealXorToken(sealedHex: string, maskHex: string): string {
   if (!/^[a-f0-9]{64}$/i.test(sealedHex) || !/^[a-f0-9]{64}$/i.test(maskHex)) return "";
   let out = "";
   for (let i = 0; i < 64; i += 2) {
@@ -1111,7 +1116,7 @@ function unsealXorToken(sealedHex: string, maskHex: string): string {
   return out;
 }
 
-function buildPlaybackAuthHeader(targetUrl: string, csrf: string, token: string): Record<string, string> {
+export function buildPlaybackAuthHeader(targetUrl: string, csrf: string, token: string): Record<string, string> {
   if (csrf) return { "X-Playback-CSRF": csrf };
   const pathname = new URL(targetUrl).pathname;
   const proof = crypto.createHash("sha256").update(`${token}|${pathname}`).digest("hex");
@@ -1335,7 +1340,7 @@ function extractDirectFromTexts(texts: string[]): { url: string; type: "hls" | "
 async function extractOkRuDirect(videoId: string): Promise<{ url: string; type: "hls" | "mp4" } | null> {
   const url = `https://ok.ru/videoembed/${encodeURIComponent(videoId)}`;
   const res = await fetch(url, {
-    headers: { "User-Agent": BROWSER_UA, Referer: "https://ok.ru/" },
+    headers: { "User-Agent": EMBED_PROXY_UA, Referer: "https://ok.ru/" },
     signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) return null;
@@ -1368,7 +1373,7 @@ async function extractVoeDirect(
 ): Promise<{ url: string; type: "hls" | "mp4"; referer: string; mirrorEmbedUrl?: string } | null> {
   try {
     const res1 = await fetch(embedUrl, {
-      headers: { "User-Agent": BROWSER_UA, Referer: referer },
+      headers: { "User-Agent": EMBED_PROXY_UA, Referer: referer },
       signal: AbortSignal.timeout(7_000),
       redirect: "follow",
     });
@@ -1379,7 +1384,7 @@ async function extractVoeDirect(
     const jsRedir = html.match(/window\.location\.href\s*=\s*['"](https?:\/\/[^'"]+)['"]/i)?.[1];
     if (jsRedir && isSafeExternalHttpUrl(jsRedir)) {
       const res2 = await fetch(jsRedir, {
-        headers: { "User-Agent": BROWSER_UA, Referer: finalUrl },
+        headers: { "User-Agent": EMBED_PROXY_UA, Referer: finalUrl },
         signal: AbortSignal.timeout(7_000),
         redirect: "follow",
       });
@@ -1437,7 +1442,7 @@ async function extractMegaMaxStream(
 ): Promise<{ url: string; type: "hls" | "mp4"; referer: string } | null> {
   if (!isSafeExternalHttpUrl(embedUrl)) return null;
   const pageRes = await fetch(embedUrl, {
-    headers: { "User-Agent": BROWSER_UA, Referer: `${ANIMEZID_ORIGIN}/`, Accept: "text/html" },
+    headers: { "User-Agent": EMBED_PROXY_UA, Referer: `${ANIMEZID_ORIGIN}/`, Accept: "text/html" },
     signal: AbortSignal.timeout(10_000),
   });
   if (!pageRes.ok) return null;
@@ -1449,7 +1454,7 @@ async function extractMegaMaxStream(
 
   const reloadRes = await fetch(embedUrl, {
     headers: {
-      "User-Agent": BROWSER_UA,
+      "User-Agent": EMBED_PROXY_UA,
       "X-Inertia": "true",
       "X-Inertia-Version": version,
       "X-Inertia-Partial-Data": "streams",
@@ -1537,7 +1542,7 @@ async function extractMegaMaxStream(
         try {
           const r = await fetch(link, {
             headers: {
-              "User-Agent": BROWSER_UA,
+              "User-Agent": EMBED_PROXY_UA,
               Referer: embedUrl,
               "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
             },
@@ -1638,7 +1643,7 @@ async function resolveSingleSource(session: CachedSession, source: AnimeZidServe
   if (host.includes("uqload")) {
     const embedRes = await fetch(embedUrl, {
       headers: {
-        "User-Agent": BROWSER_UA,
+        "User-Agent": EMBED_PROXY_UA,
         Referer: `${ANIMEZID_ORIGIN}/`,
         "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
       },
@@ -1656,7 +1661,7 @@ async function resolveSingleSource(session: CachedSession, source: AnimeZidServe
   } else {
     const embedRes = await fetch(embedUrl, {
       headers: {
-        "User-Agent": BROWSER_UA,
+        "User-Agent": EMBED_PROXY_UA,
         Referer: `${ANIMEZID_ORIGIN}/`,
         "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
       },
@@ -1691,21 +1696,51 @@ async function resolveSingleSource(session: CachedSession, source: AnimeZidServe
   return resolved;
 }
 
+export function parseAnimeZidSourceTier(sourceId: string): {
+  baseId: string;
+  tier: "mm720" | "mm1080" | "mmalt" | "default";
+} {
+  const tierMatch = String(sourceId || "").match(/__(mm720|mm1080|mmalt)$/);
+  const tier = (tierMatch?.[1] as "mm720" | "mm1080" | "mmalt" | undefined) || "default";
+  const baseId = String(sourceId || "").replace(/__(mm720|mm1080|mmalt)$/, "");
+  return { baseId, tier };
+}
+
+export function shouldRetryAnimeZidSessionError(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || "");
+  return msg === "animezid_resolve_http_403" || msg === "animezid_resolve_http_404";
+}
+
 export async function resolveAnimeZidWatchSrc(
   vid: string,
   sourceId?: string,
 ): Promise<AnimeZidResolvedStream> {
-  const session = await createPlaybackSession(vid);
+  const hadCachedSession = sessionCache.has(vid);
+  let session = await createPlaybackSession(vid);
   const watchSources = session.sources.filter((s) => s.type === "embedded_web");
   if (!watchSources.length) {
     throw new Error("animezid_no_sources");
   }
 
   if (sourceId) {
-    const baseId = sourceId.replace(/__(mm720|mm1080|mmalt)$/, "");
+    const { baseId } = parseAnimeZidSourceTier(sourceId);
     const target = watchSources.find((s) => s.id === sourceId || s.id === baseId);
     if (!target) throw new Error("animezid_source_not_found");
-    const resolved = await resolveSingleSource(session, { ...target, id: sourceId });
+    let resolved: AnimeZidResolvedStream | null = null;
+    try {
+      resolved = await resolveSingleSource(session, { ...target, id: sourceId });
+    } catch (err) {
+      if (hadCachedSession && shouldRetryAnimeZidSessionError(err)) {
+        sessionCache.delete(vid);
+        session = await createPlaybackSession(vid);
+        const retrySources = session.sources.filter((s) => s.type === "embedded_web");
+        const retryTarget = retrySources.find((s) => s.id === sourceId || s.id === baseId);
+        if (!retryTarget) throw new Error("animezid_source_not_found");
+        resolved = await resolveSingleSource(session, { ...retryTarget, id: sourceId });
+      } else {
+        throw err;
+      }
+    }
     if (!resolved) throw new Error("animezid_stream_extract_failed");
     return resolved;
   }

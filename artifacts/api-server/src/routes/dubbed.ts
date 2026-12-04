@@ -25,6 +25,7 @@ import {
   type CarateenProvider,
 } from "../lib/carateenSource.js";
 import {
+  ANIMEZID_BROWSER_UA,
   getAnimeZidCatalog,
   getAnimeZidDetail,
   getAnimeZidServers,
@@ -206,6 +207,17 @@ function _dcGet(key: string): any | null {
     const r = JSON.parse(_dcRead(fp, "utf8"));
     if (!Number.isFinite(r._ts) || Date.now() - r._ts > DUBBED_DISK_MAX_STALE_MS) return null;
     if (!Array.isArray(r.data?.results)) return null;
+    return r.data;
+  } catch { return null; }
+}
+
+function _dcGetEpisodes(key: string): any[] | null {
+  try {
+    const fp = _dcJoin(_DC_DIR, key.replace(/[^a-z0-9_-]/gi,"_") + ".json");
+    if (!_dcExists(fp)) return null;
+    const r = JSON.parse(_dcRead(fp, "utf8"));
+    if (!Number.isFinite(r._ts) || Date.now() - r._ts > DUBBED_DISK_MAX_STALE_MS) return null;
+    if (!Array.isArray(r.data) || r.data.length === 0) return null;
     return r.data;
   } catch { return null; }
 }
@@ -497,18 +509,9 @@ function parseArabicToonsEpisodes(html: string, seriesUrl: string): any[] {
   return [...episodes.values()].sort((a, b) => a.number - b.number);
 }
 
-async function fetchStarCimaDubbed(path: string, forceRefresh = false): Promise<any> {
-  const hit = _catalogCache.get(path);
-  if (!forceRefresh && hit && Date.now() - hit.ts < CATALOG_TTL) return hit.data;
+const _scBgRefreshInFlight = new Set<string>();
 
-  // احتفظ بآخر كتالوج صالح كخطة رجوع حتى لو انتهت مدة حداثته القصيرة.
-  // تعطل المصدر الخارجي لا يجب أن يحول كتالوج الهاتف إلى شاشة فارغة.
-  const diskHit = _dcGet(path);
-  const staleData = diskHit ?? (Array.isArray(hit?.data?.results) ? hit.data : null);
-  if (!forceRefresh && diskHit) {
-    _catalogCache.set(path, { data: diskHit, ts: Date.now() - CATALOG_TTL + 10 * 60_000 }); // يُجدَّد خلال 10 دقائق
-  }
-
+async function refreshStarCimaDubbedFromUpstream(path: string): Promise<any | null> {
   try {
     const r = await fetch(`${SC_BASE}${path}`, {
       headers: {
@@ -529,7 +532,6 @@ async function fetchStarCimaDubbed(path: string, forceRefresh = false): Promise<
   } catch (e) {
     logger.warn({ err: e, path }, "dubbed: fetchStarCimaDubbed error; trying Arabic-Toons");
   }
-
   const page = path.match(/^\/api\/dubbed\/catalog\?page=(\d+)$/);
   if (page) {
     const fallback = await fetchArabicToonsCatalogPage(Number(page[1]));
@@ -539,7 +541,30 @@ async function fetchStarCimaDubbed(path: string, forceRefresh = false): Promise<
       return fallback;
     }
   }
-  return staleData;
+  return null;
+}
+
+async function fetchStarCimaDubbed(path: string, forceRefresh = false): Promise<any> {
+  const hit = _catalogCache.get(path);
+  if (!forceRefresh && hit && Date.now() - hit.ts < CATALOG_TTL) return hit.data;
+
+  // احتفظ بآخر كتالوج صالح كخطة رجوع حتى لو انتهت مدة حداثته القصيرة.
+  // تعطل المصدر الخارجي لا يجب أن يحول كتالوج الهاتف إلى شاشة فارغة أو يعطّل الواجهة.
+  const diskHit = _dcGet(path);
+  const staleData = diskHit ?? (Array.isArray(hit?.data?.results) ? hit.data : null);
+  if (!forceRefresh && staleData) {
+    _catalogCache.set(path, { data: staleData, ts: Date.now() - CATALOG_TTL + 10 * 60_000 }); // يُجدَّد خلال 10 دقائق
+    if (!_scBgRefreshInFlight.has(path)) {
+      _scBgRefreshInFlight.add(path);
+      void refreshStarCimaDubbedFromUpstream(path).finally(() => {
+        _scBgRefreshInFlight.delete(path);
+      });
+    }
+    return staleData;
+  }
+
+  const fresh = await refreshStarCimaDubbedFromUpstream(path);
+  return fresh ?? staleData;
 }
 
 function parseCarateenProvider(value: unknown): CarateenProvider | null {
@@ -1154,6 +1179,7 @@ router.get("/dubbed/episodes", async (req, res) => {
     return;
   }
 
+  const staleEps = (Array.isArray(hit?.data) && hit.data.length > 0 ? hit.data : null) ?? _dcGetEpisodes(cacheKey);
   if (arabicToonsSeriesUrl) {
     const html = await fetchArabicToonsHtml(arabicToonsSeriesUrl, `${AT_BASE}/cartoon.php`);
     const arabicToonsEpisodes = html
@@ -1161,6 +1187,7 @@ router.get("/dubbed/episodes", async (req, res) => {
       : [];
     if (arabicToonsEpisodes.length) {
       _catalogCache.set(cacheKey, { data: arabicToonsEpisodes, ts: Date.now() });
+      _dcSet(cacheKey, arabicToonsEpisodes);
       res.setHeader("Cache-Control", "public, max-age=1800");
       res.json({ episodes: sortEps(arabicToonsEpisodes) });
       return;
@@ -1178,7 +1205,7 @@ router.get("/dubbed/episodes", async (req, res) => {
       headers: { "User-Agent": BROWSER_UA, Referer: `${SC_BASE}/dubbed`, Accept: "application/json" },
       signal: AbortSignal.timeout(10000),
     });
-    if (!r.ok) { res.json({ episodes: [] }); return; }
+    if (!r.ok) { res.json({ episodes: staleEps ? sortEps(staleEps) : [] }); return; }
     const data = await r.json();
     const rawEps = Array.isArray(data) ? data : (data.episodes || []);
 
@@ -1202,10 +1229,14 @@ router.get("/dubbed/episodes", async (req, res) => {
       return { ...ep, url };
     });
 
-    _catalogCache.set(cacheKey, { data: episodes, ts: Date.now() });
+    if (episodes.length > 0) {
+      _catalogCache.set(cacheKey, { data: episodes, ts: Date.now() });
+      _dcSet(cacheKey, episodes);
+    }
+    const outEps = episodes.length > 0 ? episodes : (staleEps || []);
     res.setHeader("Cache-Control", "public, max-age=1800");
-    res.json({ episodes: sortEps(episodes) });
-  } catch { res.json({ episodes: [] }); }
+    res.json({ episodes: sortEps(outEps) });
+  } catch { res.json({ episodes: staleEps ? sortEps(staleEps) : [] }); }
 });
 
 // ── GET /api/dubbed/watch-src?epUrl= ──
@@ -2685,7 +2716,7 @@ router.get("/dubbed/animezid/poster", async (req, res) => {
     }
     const r = await fetch(rawUrl, {
       headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "User-Agent": ANIMEZID_BROWSER_UA,
         Referer: "https://animezid.org/",
         Accept: "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8",
       },
