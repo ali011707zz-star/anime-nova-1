@@ -501,7 +501,11 @@ export function classifySpaRoute(rawPath) {
       cleanPath,
     };
   }
-  if (/^\/dubbed\/[^/]+$/.test(cleanPath) || /^\/aw-dubbed\/[^/]+$/.test(cleanPath)) {
+  if (
+    /^\/dubbed\/[^/]+$/.test(cleanPath) ||
+    /^\/aw-dubbed\/[^/]+$/.test(cleanPath) ||
+    /^\/dubbed-anime(?:\/episodes)?\/[^/]+$/.test(cleanPath)
+  ) {
     return {
       kind: "indexable",
       status: 200,

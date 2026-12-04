@@ -292,6 +292,8 @@ function Router({ onMenuClick }: { onMenuClick: () => void }) {
                 <Route path="/spacetoon"                       component={DubbedCombinedLibrary} />
                 <Route path="/cartoon"                         component={DubbedCombinedLibrary} />
                 <Route path="/animation"                       component={DubbedCombinedLibrary} />
+                <Route path="/dubbed-anime/episodes/:slug"     component={DubbedCombinedLibrary} />
+                <Route path="/dubbed-anime/:slug"              component={DubbedCombinedLibrary} />
                 <Route path="/dubbed"                          component={DubbedCombinedLibrary} />
                 <Route path="/dubbed/watch"                    component={DubbedWatch} />
                 <Route path="/dubbed/:key"                     component={DubbedDetail} />

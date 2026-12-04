@@ -15,6 +15,13 @@ import { getEnvOrDb } from "../lib/dbConfig.js";
 import { hasAnyAnimeEpisodeNotificationRecord, hasEpisodeNotificationRecord, saveNotification } from "./notifications.js";
 import { sendNewDubbedEpisodePushDetailed, sendNewEpisodePushDetailed, sendNewMangaChapterPushDetailed, sendSubscribedAlertPush } from "./push.js";
 import { detectNewEpisodesByWatermark, parseCartoonAlertKey } from "../lib/pushAlertsLogic.mjs";
+import {
+  getPublicSiteOrigin,
+  getPublicApkUrl,
+  buildTelegramEpisodeWatchUrl,
+  buildTelegramDubbedWatchUrl,
+  buildTelegramMangaWatchUrl,
+} from "../lib/telegramLinksLogic.mjs";
 import { verifyAnimeRiftEpisodeArabicSubPlayable } from "../lib/animeRiftLatest.js";
 import {
   isEligibleForRiftBackfillRecovery,
@@ -78,7 +85,7 @@ async function getToken(): Promise<string> {
 
 const TOKEN   = () => process.env.TELEGRAM_BOT_TOKEN || _cachedToken;
 const API     = () => `https://api.telegram.org/bot${TOKEN()}`;
-const SITE_URL = "https://anime-nova.top/";
+const getSiteUrl = () => `${getPublicSiteOrigin()}/`;
 
 function internalApiBaseUrl(): string {
   const configured = process.env.NOVA_INTERNAL_API_URL?.trim().replace(/\/+$/, "");
@@ -97,7 +104,7 @@ function escapeTelegramHtml(value: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
-const APK_DOWNLOAD_URL = "https://anime-nova.top/Anime-Nova.apk";
+const getApkDownloadUrl = () => getPublicApkUrl();
 const TV_DOWNLOADER_CODE = "2576388";
 
 type TelegramInlineMarkup = {
@@ -117,27 +124,7 @@ type EpisodeWatchMeta = {
 };
 
 function buildEpisodeWatchUrl(anilistId: number, ep: number, meta?: EpisodeWatchMeta): string {
-  const base = SITE_URL.replace(/\/+$/, "");
-  if (Number.isFinite(anilistId) && anilistId > 0) {
-    const safeEp = Math.max(1, ep);
-    const useAniListId = meta?.hasRealAniListId === false ? 0 : anilistId;
-    const qs = new URLSearchParams({
-      anime: String(useAniListId),
-      anilistId: String(useAniListId),
-      ep: String(safeEp),
-      totalEps: String(safeEp),
-      fromLatest: "1",
-    });
-    const asId = meta?.anslayerId && meta.anslayerId > 0 ? meta.anslayerId : (useAniListId === 0 ? anilistId : 0);
-    if (asId > 0) qs.set("anslayerId", String(asId));
-    const titleVal = (meta?.romaji || meta?.english || "").trim();
-    const engVal = (meta?.english || "").trim();
-    if (titleVal) qs.set("title", titleVal);
-    if (engVal) qs.set("english", engVal);
-    if (meta?.site) qs.set("site", meta.site);
-    return `${base}/watch?${qs.toString()}`;
-  }
-  return base;
+  return buildTelegramEpisodeWatchUrl(anilistId, ep, meta);
 }
 
 function buildEpisodeMarkup(anilistId: number, ep: number, meta?: EpisodeWatchMeta): TelegramInlineMarkup {
@@ -145,7 +132,7 @@ function buildEpisodeMarkup(anilistId: number, ep: number, meta?: EpisodeWatchMe
     inline_keyboard: [
       [
         { text: "▶️ شاهد الحلقة الآن", url: buildEpisodeWatchUrl(anilistId, ep, meta) },
-        { text: "📲 تحميل التطبيق", url: APK_DOWNLOAD_URL },
+        { text: "📲 تحميل التطبيق", url: getApkDownloadUrl() },
       ],
     ],
   };
@@ -166,7 +153,7 @@ function buildEpisodeCaption(title: string, ep: number, anilistId = 0, meta?: Ep
     `▶️ <b>شاهد الحلقة مباشرة:</b> <a href="${escapeTelegramHtml(watchUrl)}">اضغط هنا لفتح الحلقة ${escapeTelegramHtml(ep)}</a>`,
     ``,
     `━━━━━━━━━━━━━━━`,
-    `📱 <b>تطبيق الهاتف (APK):</b> <a href="${APK_DOWNLOAD_URL}">تحميل مباشر</a>`,
+    `📱 <b>تطبيق الهاتف (APK):</b> <a href="${getApkDownloadUrl()}">تحميل مباشر</a>`,
     `📺 <b>كود التلفاز (Downloader):</b> <code>${TV_DOWNLOADER_CODE}</code>`,
   ].join("\n");
 }
@@ -619,6 +606,7 @@ async function deliverNewEpisodeNotification(
     site: meta?.site,
     cover: poster || meta?.cover,
     hasRealAniListId: meta?.hasRealAniListId,
+    isDonghua,
   };
   const caption = buildEpisodeCaption(title, ep, anilistId, watchMeta);
 
@@ -1181,6 +1169,10 @@ function buildDubbedEpisodeCaption(item: any): string {
   const epLine = isMovie
     ? "🎞️ <b>فيلم كامل</b> · دبلجة عربية عالية الجودة وبدون إعلانات"
     : `🎬 <b>الحلقة ${escapeTelegramHtml(epNum)}</b> · دبلجة عربية عالية الجودة وبدون تقطيع`;
+  const watchUrl = buildTelegramDubbedWatchUrl(item);
+  const watchCta = isMovie
+    ? `▶️ <b>شاهد الفيلم مباشرة:</b> <a href="${escapeTelegramHtml(watchUrl)}">اضغط هنا لفتح الفيلم</a>`
+    : `▶️ <b>شاهد الحلقة مباشرة:</b> <a href="${escapeTelegramHtml(watchUrl)}">اضغط هنا لفتح الحلقة ${escapeTelegramHtml(epNum)}</a>`;
   return [
     `🍿 <b>حان وقت المتعة! إصدار مدبلج جديد أصبح متاحاً الآن على نوفا 🔥</b>`,
     `🏷️ <b>${sectionBadge}</b>`,
@@ -1188,19 +1180,22 @@ function buildDubbedEpisodeCaption(item: any): string {
     `✨ <b>${escapeTelegramHtml(title)}</b>`,
     epLine,
     ``,
+    watchCta,
+    ``,
     `━━━━━━━━━━━━━━━`,
-    `📱 <b>تطبيق الهاتف (APK):</b> <a href="${APK_DOWNLOAD_URL}">تحميل مباشر</a>`,
+    `📱 <b>تطبيق الهاتف (APK):</b> <a href="${getApkDownloadUrl()}">تحميل مباشر</a>`,
     `📺 <b>كود التلفاز (Downloader):</b> <code>${TV_DOWNLOADER_CODE}</code>`,
-    `🌐 <b>الموقع:</b> ${SITE_URL}`,
+    `🌐 <b>الموقع:</b> ${getSiteUrl()}`,
   ].join("\n");
 }
 
-function buildDubbedMarkup(): TelegramInlineMarkup {
+function buildDubbedMarkup(item?: any): TelegramInlineMarkup {
+  const watchUrl = item ? buildTelegramDubbedWatchUrl(item) : getSiteUrl();
   return {
     inline_keyboard: [
       [
-        { text: "📲 تحميل التطبيق", url: APK_DOWNLOAD_URL },
-        { text: "🌐 فتح الموقع", url: SITE_URL },
+        { text: "▶️ شاهد الآن", url: watchUrl },
+        { text: "📲 تحميل التطبيق", url: getApkDownloadUrl() },
       ],
     ],
   };
@@ -1236,17 +1231,21 @@ function buildMangaCaption(item: any, story: string): string {
     lines.push(`📖 <b>لمحة عن القصة:</b>`);
     lines.push(`${escapeTelegramHtml(excerpt)}`);
   }
+  const mangaUrl = buildTelegramMangaWatchUrl(item);
   lines.push(``);
+  if (item?.id || item?.mangaId) {
+    lines.push(`📖 <b>اقرأ مباشرة:</b> <a href="${escapeTelegramHtml(mangaUrl)}">اضغط هنا لفتح ${isChapterUpdate ? `الفصل ${escapeTelegramHtml(chNum)}` : "العمل"}</a>`);
+  }
   lines.push(`🔒 <b>حصرياً داخل تطبيق Anime NOVA</b> (يدعم التحميل والقراءة أوفلاين!)`);
   lines.push(`━━━━━━━━━━━━━━━`);
-  lines.push(`📱 <b>حمّل التطبيق الآن:</b> <a href="${APK_DOWNLOAD_URL}">تحميل مباشر (APK)</a>`);
+  lines.push(`📱 <b>حمّل التطبيق الآن:</b> <a href="${getApkDownloadUrl()}">تحميل مباشر (APK)</a>`);
   lines.push(`📺 <b>كود التلفاز (Downloader):</b> <code>${TV_DOWNLOADER_CODE}</code>`);
   return lines.join("\n");
 }
 
 function buildAppOnlyMarkup(label = "📲 تحميل تطبيق Anime NOVA"): TelegramInlineMarkup {
   return {
-    inline_keyboard: [[{ text: label, url: APK_DOWNLOAD_URL }]],
+    inline_keyboard: [[{ text: label, url: getApkDownloadUrl() }]],
   };
 }
 
@@ -2000,7 +1999,7 @@ function buildNewsCaption(article: any): string {
     "",
     "💬 <i>شاركنا رأيك وتابع بقية الأخبار والتفاصيل داخل تطبيق Anime NOVA!</i>",
     "━━━━━━━━━━━━━━━",
-    `📱 <b>تحميل التطبيق:</b> <a href="${APK_DOWNLOAD_URL}">تحميل مباشر (APK)</a>`,
+    `📱 <b>تحميل التطبيق:</b> <a href="${getApkDownloadUrl()}">تحميل مباشر (APK)</a>`,
     `📺 <b>كود التلفاز (Downloader):</b> <code>${TV_DOWNLOADER_CODE}</code>`,
   );
   return lines.join("\n");
@@ -2831,7 +2830,7 @@ async function handleUpdate(update: any) {
   if (text === "/help") {
     await sendMessage(chatId,
       `🆘 <b>المساعدة</b>\n\n` +
-      `🌐 الموقع: ${(() => { const d = process.env.APP_DOMAIN; return d ? (d.startsWith("http") ? d : `https://${d}`) : "https://anime-nova.app"; })()}\n\n` +
+      `🌐 الموقع: ${getPublicSiteOrigin()}\n\n` +
       `📝 للإبلاغ عن مشكلة: /report ثم اكتب المشكلة\n` +
       `💡 اقتراحات؟ أرسلها مباشرة!\n` +
       `🔧 مشاكل تقنية؟ اوصف المشكلة وسنتواصل معك`

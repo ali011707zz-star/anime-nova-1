@@ -1570,7 +1570,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [isAppLocked]);
 
   const officialApkDownloadUrl =
-    remoteConfig.apkUrl || "https://animenovaa.duckdns.org/nova.apk?v=1.0.10";
+    remoteConfig.apkUrl || "https://anime-nova.top/nova.apk?v=1.0.10";
 
   return (
     <AppContext.Provider value={contextValue}>
@@ -1588,7 +1588,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               : `هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً. حمّل أحدث إصدار رسمي (v${remoteLatestVer}) من موقع انمي نوفا الرسمي للمتابعة.`}
           </Text>
           <Pressable
-            onPress={() => Linking.openURL("https://animenovaa.duckdns.org/app").catch(() => {})}
+            onPress={() => Linking.openURL("https://anime-nova.top/app").catch(() => {})}
             style={blockedStyles.primaryBtn}
           >
             <Text style={blockedStyles.primaryBtnText}>فتح صفحة التحميل الرسمية</Text>
@@ -1616,10 +1616,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             {remoteConfig.maintenanceMessage || "سنعود قريبًا. يرجى المحاولة لاحقًا."}
           </Text>
           <Pressable
-            onPress={() => Linking.openURL("https://animenovaa.duckdns.org/app").catch(() => {})}
+            onPress={() => Linking.openURL("https://anime-nova.top/app").catch(() => {})}
             style={blockedStyles.primaryBtn}
           >
-            <Text style={blockedStyles.primaryBtnText}>الموقع الرسمي (animenovaa.duckdns.org/app)</Text>
+            <Text style={blockedStyles.primaryBtnText}>الموقع الرسمي (anime-nova.top/app)</Text>
           </Pressable>
         </View>
       ) : children}

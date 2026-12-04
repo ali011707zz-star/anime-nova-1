@@ -101,7 +101,7 @@ export function AppUpdateModal() {
     (latestVersionCode > CURRENT_VERSION_CODE && compareAppVersions(CURRENT_APP_VERSION, rawRemoteVersion) <= 0);
 
   const displayVersion = hasNewerVersion ? rawRemoteVersion : CURRENT_APP_VERSION;
-  const apkUrl = remoteConfig.apkUrl || `https://animenovaa.duckdns.org/nova.apk?v=${displayVersion}`;
+  const apkUrl = remoteConfig.apkUrl || `https://anime-nova.top/nova.apk?v=${displayVersion}`;
   const rawChangelog =
     Array.isArray(remoteConfig.updateChangelog) && remoteConfig.updateChangelog.length > 0
       ? remoteConfig.updateChangelog

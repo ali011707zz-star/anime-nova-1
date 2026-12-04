@@ -11,7 +11,7 @@ import { Stack, usePathname, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import * as SplashScreen from "expo-splash-screen";
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { Animated, AppState, BackHandler, Dimensions, Easing, I18nManager, Image, Platform, StatusBar, StyleSheet, Text, TextInput, View } from "react-native";
+import { Animated, AppState, BackHandler, Dimensions, Easing, I18nManager, Image, Linking, Platform, StatusBar, StyleSheet, Text, TextInput, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as Sentry from "@sentry/react-native";
@@ -28,6 +28,7 @@ import { isTvDevice, requestTvFocusRecovery, useTvMetrics } from "@/utils/tv";
 import { pingMobileAppPresence } from "@/utils/analytics";
 import { resolveTvRootBackExit } from "@/utils/playerUxLogic.mjs";
 import { resolveNotificationRouteTarget } from "@/utils/notificationRoutingLogic.mjs";
+import { resolveIncomingAppUrl } from "@/utils/deepLinkLogic.mjs";
 import { prewarmAnimeRiftDeviceOnPhone } from "@/utils/animeRiftClient";
 
 // Lazy-load TelegramAnnouncementModal so expo-video is NEVER parsed/initialized
@@ -128,6 +129,50 @@ function RootLayoutNav() {
     animationDuration: 180,
     ...(tvMode ? { orientation: "landscape" as const } : {}),
   };
+
+  const lastHandledDeepLinkRef = useRef<{ url: string; ts: number }>({ url: "", ts: 0 });
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+
+  const openIncomingDeepLink = useCallback((rawUrl: string | null | undefined) => {
+    if (!rawUrl) return;
+    const now = Date.now();
+    if (
+      lastHandledDeepLinkRef.current.url === rawUrl &&
+      now - lastHandledDeepLinkRef.current.ts < 2500
+    ) {
+      return;
+    }
+    const target = resolveIncomingAppUrl(rawUrl);
+    if (!target) return;
+    lastHandledDeepLinkRef.current = { url: rawUrl, ts: now };
+    const navMethod = pathnameRef.current === "/watch" ? router.replace : router.push;
+    if (target.kind === "string") {
+      navMethod(target.href as any);
+      return;
+    }
+    navMethod({
+      pathname: target.pathname,
+      params: target.params,
+    } as any);
+  }, [router]);
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    let active = true;
+    Linking.getInitialURL()
+      .then((initialUrl) => {
+        if (active && initialUrl) openIncomingDeepLink(initialUrl);
+      })
+      .catch(() => {});
+    const sub = Linking.addEventListener("url", ({ url }) => {
+      if (active && url) openIncomingDeepLink(url);
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [openIncomingDeepLink]);
 
   useEffect(() => {
     if (Platform.OS === "web") return;

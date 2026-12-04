@@ -36,6 +36,7 @@ import {
   getCategorySeoPage,
   needsTrailingSlashRedirect,
 } from "./lib/seoLogic.mjs";
+import { buildAndroidAssetLinks } from "./lib/telegramLinksLogic.mjs";
 import { getAnimeSeoEntryById, getArabicAnimeTitleById } from "./lib/arabicAnimeTitles.js";
 import crashReportRouter from "./routes/crashReport.js";
 import hlsProxyRouter from "./routes/hlsProxy.js";
@@ -62,6 +63,8 @@ import {
   isOutdatedMobileUserAgent,
   getDeviceUserTokenInfo,
   validateDownloadToken,
+  MOBILE_PACKAGE_NAME,
+  OFFICIAL_ANDROID_CERT_SHA256,
 } from "./lib/security.js";
 
 // ── المسارات التي تتطلب توكن صالح ──
@@ -476,6 +479,18 @@ export async function createApp(): Promise<Express> {
     immutable: true,
     etag: false,
   }));
+  // Android App Links verification (enables direct app opening from https://anime-nova.top Telegram links)
+  app.get("/.well-known/assetlinks.json", (_req, res) => {
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.json(
+      buildAndroidAssetLinks({
+        packageNames: [MOBILE_PACKAGE_NAME],
+        sha256CertFingerprints: [OFFICIAL_ANDROID_CERT_SHA256],
+      }),
+    );
+  });
+
   // Dynamic sitemap.xml & robots.txt (must precede static files so /app + 100 anime URLs are always served)
   app.use(sitemapRouter);
 

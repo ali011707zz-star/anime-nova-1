@@ -49,6 +49,133 @@
         "android.permission.DOWNLOAD_WITHOUT_NOTIFICATION",
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.REQUEST_INSTALL_PACKAGES"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "anime-nova.top",
+              "pathPrefix": "/watch"
+            },
+            {
+              "scheme": "https",
+              "host": "www.anime-nova.top",
+              "pathPrefix": "/watch"
+            },
+            {
+              "scheme": "https",
+              "host": "anime-nova.top",
+              "pathPrefix": "/anime"
+            },
+            {
+              "scheme": "https",
+              "host": "www.anime-nova.top",
+              "pathPrefix": "/anime"
+            },
+            {
+              "scheme": "https",
+              "host": "anime-nova.top",
+              "pathPrefix": "/dubbed-anime"
+            },
+            {
+              "scheme": "https",
+              "host": "www.anime-nova.top",
+              "pathPrefix": "/dubbed-anime"
+            },
+            {
+              "scheme": "https",
+              "host": "anime-nova.top",
+              "pathPrefix": "/dubbed"
+            },
+            {
+              "scheme": "https",
+              "host": "www.anime-nova.top",
+              "pathPrefix": "/dubbed"
+            },
+            {
+              "scheme": "https",
+              "host": "anime-nova.top",
+              "pathPrefix": "/aw-dubbed"
+            },
+            {
+              "scheme": "https",
+              "host": "www.anime-nova.top",
+              "pathPrefix": "/aw-dubbed"
+            },
+            {
+              "scheme": "https",
+              "host": "anime-nova.top",
+              "pathPrefix": "/manga"
+            },
+            {
+              "scheme": "https",
+              "host": "www.anime-nova.top",
+              "pathPrefix": "/manga"
+            },
+            {
+              "scheme": "https",
+              "host": "anime-nova.top",
+              "pathPrefix": "/stardima"
+            },
+            {
+              "scheme": "https",
+              "host": "www.anime-nova.top",
+              "pathPrefix": "/stardima"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        },
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "animenovaa.duckdns.org",
+              "pathPrefix": "/watch"
+            },
+            {
+              "scheme": "https",
+              "host": "animenovaa.duckdns.org",
+              "pathPrefix": "/anime"
+            },
+            {
+              "scheme": "https",
+              "host": "animenovaa.duckdns.org",
+              "pathPrefix": "/dubbed-anime"
+            },
+            {
+              "scheme": "https",
+              "host": "animenovaa.duckdns.org",
+              "pathPrefix": "/dubbed"
+            },
+            {
+              "scheme": "https",
+              "host": "animenovaa.duckdns.org",
+              "pathPrefix": "/aw-dubbed"
+            },
+            {
+              "scheme": "https",
+              "host": "animenovaa.duckdns.org",
+              "pathPrefix": "/manga"
+            },
+            {
+              "scheme": "https",
+              "host": "animenovaa.duckdns.org",
+              "pathPrefix": "/stardima"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
       ]
     },
     "web": {

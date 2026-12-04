@@ -299,7 +299,7 @@ export function WrappedCardPanel({ displayName, username, avatarUrl }: Props) {
 
           {/* Footer Watermark */}
           <View style={st.cardFooter}>
-            <Text style={st.footerText}>animenovaa.duckdns.org</Text>
+            <Text style={st.footerText}>anime-nova.top</Text>
             <Text style={st.footerText}>Anime NOVA</Text>
           </View>
         </LinearGradient>
