@@ -39,6 +39,7 @@ import {
   type ProxyFallbackDescriptor,
 } from "@/utils/hybridStreamLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
+import { canAdvanceToNextEpisode } from "@/utils/nextEpisodeLogic.mjs";
 import { secureFetch } from "@/utils/secureApi";
 import { getLastNativeTvFocusTag, hasNativeTvKeyBridge, isNativeTvRingActive, TvPressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
@@ -2555,7 +2556,7 @@ function ExpoRiftPlayer({
       setSleepTriggeredCard(true);
       return;
     }
-    if (transition.shouldAdvanceToNext && onNextEpisode && (episode ?? 0) < totalEps) {
+    if (transition.shouldAdvanceToNext && canAdvanceToNextEpisode({ onNextEpisode, episode, totalEps })) {
       setSleepNextCountdown(3);
     }
   }, [isEnded, sleepSeriesKey, animePlayback, onNextEpisode, episode, totalEps]);
@@ -4564,7 +4565,7 @@ function ExpoRiftPlayer({
               <Ionicons name="refresh" size={16} color="#fff" />
               <Text style={s.endBtnLabel}>إعادة</Text>
             </Pressable>
-            {onNextEpisode && ((episode ?? 0) < totalEps) && (
+            {canAdvanceToNextEpisode({ onNextEpisode, episode, totalEps }) && (
               <Pressable onPress={() => { setAutoCountdown(0); aliveRef.current = false; onNextEpisode!(); }} style={s.endNextBtn}>
                 <Ionicons name="play-skip-forward" size={16} color="#fff" />
                 <Text style={s.endBtnLabel}>

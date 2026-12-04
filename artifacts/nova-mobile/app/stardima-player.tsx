@@ -430,13 +430,26 @@ export default function StardimaPlayerScreen() {
   }, [reloadKey, resolveSelectedServer]);
 
   if (directSource?.length && resumeReady) {
+    const hasPrevEpisode = currentEpisodeIndex > 0 || Boolean(readParam(params.prevEpisodeId));
+    const hasNextEpisode =
+      (currentEpisodeIndex >= 0 && currentEpisodeIndex + 1 < episodeSequence.length) ||
+      Boolean(readParam(params.nextEpisodeId));
+    const playerEpisode =
+      currentEpisodeIndex >= 0
+        ? currentEpisodeIndex + 1
+        : (Number(readParam(params.episodeIndex)) || 0) + 1;
+    const playerTotalEps = Math.max(
+      episodeSequence.length || 0,
+      Number(readParam(params.totalEpisodes)) || 0,
+      hasNextEpisode ? playerEpisode + 1 : playerEpisode,
+    );
     return (
       <RiftPlayer
         key={`${serverId}-${reloadKey}`}
         sources={directSource}
         title={title}
-        episode={currentEpisodeIndex >= 0 ? currentEpisodeIndex + 1 : Number(readParam(params.episodeIndex)) + 1}
-        totalEps={episodeSequence.length || Number(readParam(params.totalEpisodes)) || 1}
+        episode={playerEpisode}
+        totalEps={playerTotalEps}
         initialPosition={resumeTime}
         episodeTitle={[
           episodeTitle,
@@ -453,13 +466,10 @@ export default function StardimaPlayerScreen() {
           progressRef.current = { position, duration };
           analyticsRef.current?.markProgress(position);
         }}
-        onPrevEpisode={currentEpisodeIndex > 0 || readParam(params.prevEpisodeId)
+        onPrevEpisode={hasPrevEpisode
           ? () => { void openAdjacentEpisode("prev"); }
           : undefined}
-        onNextEpisode={(
-          (currentEpisodeIndex >= 0 && currentEpisodeIndex + 1 < episodeSequence.length) ||
-          Boolean(readParam(params.nextEpisodeId))
-        ) ? () => { void openAdjacentEpisode("next"); } : undefined}
+        onNextEpisode={hasNextEpisode ? () => { void openAdjacentEpisode("next"); } : undefined}
         onToggleOrientation={onToggleOrientation}
         onError={() => {
           void saveProgress();

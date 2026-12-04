@@ -29,6 +29,7 @@ import {
   getTvSeekCommitDelayMs,
 } from "../utils/playerUxLogic.mjs";
 import type { PlayerSource, SubCue } from "./RiftPlayer";
+import { canAdvanceToNextEpisode } from "@/utils/nextEpisodeLogic.mjs";
 const Pressable = TvPressable;
 
 type Props = {
@@ -394,7 +395,7 @@ function TvPlayerSurface({
   setShowSpeeds,
 }: TvPlayerSurfaceProps) {
   const progress = duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0;
-  const canNext = Boolean(onNextEpisode && (episode ?? 0) < totalEps);
+  const canNext = canAdvanceToNextEpisode({ onNextEpisode, episode, totalEps });
 
   const closeMenus = () => {
     setShowSources(false);
@@ -1377,7 +1378,7 @@ export function RiftPlayer({
   }
 
   const progress = duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0;
-  const canNext = Boolean(onNextEpisode && (episode ?? 0) < totalEps);
+  const canNext = canAdvanceToNextEpisode({ onNextEpisode, episode, totalEps });
 
   return (
     <View style={styles.root}>

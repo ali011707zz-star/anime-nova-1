@@ -30,6 +30,7 @@ import { useColors } from "@/hooks/useColors";
 import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
 import { createPlaybackTraceId, withPlaybackTrace } from "@/utils/playbackTrace";
 import { inferDubbedSourceFromKey, parseCarateenEpisodeUrl } from "@/utils/carateenEpisodeRef.mjs";
+import { resolveDubbedAdjacentEpisodes, sortDubbedEpisodesAscending } from "@/utils/nextEpisodeLogic.mjs";
 import { extractMediaUrlFromHtml } from "@/utils/directStreamModeLogic.mjs";
 import {
   buildDeterministicPlayerSource,
@@ -199,20 +200,39 @@ export default function DubbedWatchScreen() {
           const d = await r.json();
           const flat: DubbedEpRef[] = [];
           const seasons = Array.isArray(d?.seasons) ? d.seasons : [];
-          for (const s of seasons) {
-            const sLabel = s.label || "الموسم 1";
-            for (const item of s.episodes || []) {
+          if (seasons.length > 0) {
+            for (const s of seasons) {
+              const sLabel = s.label || "الموسم 1";
+              const seasonRows: DubbedEpRef[] = [];
+              for (const item of s.episodes || []) {
+                const epIdVal = String(item.epId ?? item.id ?? "").trim();
+                const numVal = Number(item.number) || seasonRows.length + 1;
+                seasonRows.push({
+                  number: numVal,
+                  title: item.title || `الحلقة ${numVal}`,
+                  url: item.url || (epIdVal ? `carateen://sd2/${showId}/${epIdVal}` : ""),
+                  seasonLabel: sLabel,
+                  epId: epIdVal || undefined,
+                  watchUrl: String(item.watchUrl || ""),
+                });
+              }
+              flat.push(...sortDubbedEpisodesAscending(seasonRows));
+            }
+          } else if (Array.isArray(d?.episodes)) {
+            for (let i = 0; i < d.episodes.length; i++) {
+              const item = d.episodes[i];
               const epIdVal = String(item.epId ?? item.id ?? "").trim();
-              const numVal = Number(item.number) || flat.length + 1;
+              const numVal = Number(item.number ?? item.episode_number ?? i + 1) || i + 1;
               flat.push({
                 number: numVal,
                 title: item.title || `الحلقة ${numVal}`,
                 url: item.url || (epIdVal ? `carateen://sd2/${showId}/${epIdVal}` : ""),
-                seasonLabel: sLabel,
+                seasonLabel: season || "الموسم 1",
                 epId: epIdVal || undefined,
                 watchUrl: String(item.watchUrl || ""),
               });
             }
+            flat.splice(0, flat.length, ...sortDubbedEpisodesAscending(flat));
           }
           if (!cancelled && flat.length > 0) setEpisodeList(flat);
         } else if (isCarateenSource && provider && showId) {
@@ -226,10 +246,11 @@ export default function DubbedWatchScreen() {
           if (seasons.length > 0) {
             for (const s of seasons) {
               const sLabel = s.label || "الموسم 1";
+              const seasonRows: DubbedEpRef[] = [];
               for (const item of s.episodes || []) {
                 const epIdVal = String(item.epId ?? item.id ?? "").trim();
-                const numVal = Number(item.number) || flat.length + 1;
-                flat.push({
+                const numVal = Number(item.number) || seasonRows.length + 1;
+                seasonRows.push({
                   number: numVal,
                   title: item.title || item.pref || `الحلقة ${numVal}`,
                   url: item.url || (epIdVal ? `carateen://${provider}/${showId}/${epIdVal}` : ""),
@@ -238,6 +259,7 @@ export default function DubbedWatchScreen() {
                   videoId: item.video_id ? String(item.video_id) : undefined,
                 });
               }
+              flat.push(...sortDubbedEpisodesAscending(seasonRows));
             }
           } else if (Array.isArray(d?.episodes)) {
             for (let i = 0; i < d.episodes.length; i++) {
@@ -253,6 +275,7 @@ export default function DubbedWatchScreen() {
                 videoId: item.video_id ? String(item.video_id) : undefined,
               });
             }
+            flat.splice(0, flat.length, ...sortDubbedEpisodesAscending(flat));
           }
           if (!cancelled && flat.length > 0) setEpisodeList(flat);
         } else if (isAzSource && showId) {
@@ -277,7 +300,7 @@ export default function DubbedWatchScreen() {
               watchUrl: String(item.watchUrl || ""),
             });
           }
-          if (!cancelled && flat.length > 0) setEpisodeList(flat);
+          if (!cancelled && flat.length > 0) setEpisodeList(sortDubbedEpisodesAscending(flat));
         } else if (!isAzSource && !isSd2Source && !isCarateenSource) {
           let targetSeries = series && series !== "https:%" && !series.endsWith(":%") ? series : "";
           const parseAtEpisodes = (d: any): DubbedEpRef[] => {
@@ -286,14 +309,16 @@ export default function DubbedWatchScreen() {
             if (seasons.length > 0) {
               for (const s of seasons) {
                 const sLabel = s.label || "الموسم 1";
+                const seasonRows: DubbedEpRef[] = [];
                 for (const item of s.episodes || []) {
-                  flat.push({
-                    number: Number(item.number) || flat.length + 1,
-                    title: item.title || `الحلقة ${item.number || flat.length + 1}`,
+                  seasonRows.push({
+                    number: Number(item.number) || seasonRows.length + 1,
+                    title: item.title || `الحلقة ${item.number || seasonRows.length + 1}`,
                     url: item.url || "",
                     seasonLabel: sLabel,
                   });
                 }
+                flat.push(...sortDubbedEpisodesAscending(seasonRows));
               }
             } else if (Array.isArray(d?.episodes)) {
               for (const item of d.episodes) {
@@ -337,29 +362,29 @@ export default function DubbedWatchScreen() {
     return () => { cancelled = true; };
   }, [isAzSource, isSd2Source, isCarateenSource, isMovieEntry, provider, showId, series, season]);
 
-  const currentEpIndex = useMemo(() => {
-    if (!episodeList.length) return -1;
-    if (episodeId) {
-      const byEpId = episodeList.findIndex((item) => item.epId === episodeId);
-      if (byEpId >= 0) return byEpId;
-    }
-    const byUrl = epUrl ? episodeList.findIndex((item) => item.url === epUrl) : -1;
-    if (byUrl >= 0) return byUrl;
-    return episodeList.findIndex((item) => item.number === episodeNumber);
-  }, [episodeList, episodeId, epUrl, episodeNumber]);
-
-  const matchedEpRef = useMemo(() => {
-    if (currentEpIndex >= 0) return episodeList[currentEpIndex];
-    return episodeList.find((item) => item.number === episodeNumber) || episodeList[0] || null;
-  }, [currentEpIndex, episodeList, episodeNumber]);
+  const {
+    currentEpIndex,
+    matchedEpRef,
+    prevEpRef,
+    nextEpRef,
+    playerTotalEps,
+  } = useMemo(
+    () =>
+      resolveDubbedAdjacentEpisodes(episodeList, {
+        episodeId,
+        watchUrl: requestedWatchUrl || "",
+        epUrl,
+        season,
+        episodeNumber,
+        totalEpsParam,
+      }),
+    [episodeList, episodeId, requestedWatchUrl, epUrl, season, episodeNumber, totalEpsParam],
+  );
 
   const effectiveEpisodeId = episodeId || matchedEpRef?.epId || "";
   const effectiveVideoId = requestedVideoId || matchedEpRef?.videoId || "";
   const effectiveWatchUrl = requestedWatchUrl || matchedEpRef?.watchUrl || "";
   const effectiveEpUrl = epUrl || matchedEpRef?.url || "";
-
-  const prevEpRef = currentEpIndex > 0 ? episodeList[currentEpIndex - 1] : null;
-  const nextEpRef = currentEpIndex >= 0 && currentEpIndex < episodeList.length - 1 ? episodeList[currentEpIndex + 1] : null;
 
   const navigateToEpisode = useCallback((target: DubbedEpRef | null) => {
     if (!target) return;
@@ -1934,6 +1959,7 @@ export default function DubbedWatchScreen() {
           sources={sources}
           title={`${title || ""} · ${season || ""}`}
           episode={episodeNumber}
+          totalEps={playerTotalEps}
           initialPosition={resumeTime}
           onToggleOrientation={onToggleOrientation}
           onProgress={onProgress}
