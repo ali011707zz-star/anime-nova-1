@@ -599,8 +599,12 @@ router.get("/dubbed/carateen/catalog", async (req, res) => {
 
   try {
     const all = await getCarateenCatalog(req.query.refresh === "1");
-    const order = req.query.order === "oldest" ? "oldest" : "newest";
+    const rawOrder = String(req.query.order || req.query.sort || "newest").trim().toLowerCase();
+    const order = rawOrder === "oldest" ? "oldest" : (rawOrder === "name" || rawOrder === "alpha") ? "name" : "newest";
     const orderedAll = [...all].sort((a, b) => {
+      if (order === "name") {
+        return String(a.title || "").localeCompare(String(b.title || ""), "ar", { sensitivity: "base" });
+      }
       const ya = parseInt(a.year || "0", 10) || 0;
       const yb = parseInt(b.year || "0", 10) || 0;
       if (order === "oldest") {
@@ -2312,7 +2316,8 @@ function awSearchResults(catalog: AwCatalogItem[], query: string): AwCatalogItem
 router.get("/aw-dubbed/catalog", async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page as string || "1", 10) || 1);
   const q = (req.query.q as string || "").trim();
-  const order = req.query.order === "oldest" ? "oldest" : req.query.order === "alpha" ? "alpha" : "newest";
+  const rawAwOrder = String(req.query.order || req.query.sort || "newest").trim().toLowerCase();
+  const order = rawAwOrder === "oldest" ? "oldest" : (rawAwOrder === "alpha" || rawAwOrder === "name") ? "alpha" : "newest";
   try {
     let catalog = await getAwCatalog();
     if (order === "oldest") {
@@ -2693,6 +2698,34 @@ function proxyAnimeZidPosterUrl(raw: unknown): string {
   return value;
 }
 
+const animeZidPosterInFlight = new Map<string, Promise<{ buf: Buffer; contentType: string } | null>>();
+
+async function optimizePosterToJpeg(srcPath: string, optPath: string): Promise<Buffer | null> {
+  const tmpOut = `${optPath}.${process.pid}.${Date.now()}.tmp.jpg`;
+  try {
+    const { execFile } = await import("node:child_process");
+    await new Promise<void>((resolve, reject) => {
+      execFile(
+        "/usr/bin/ffmpeg",
+        ["-y", "-loglevel", "error", "-i", srcPath, "-vf", "scale='min(380,iw)':-2", "-frames:v", "1", "-q:v", "4", tmpOut],
+        { timeout: 10000 },
+        (err) => (err ? reject(err) : resolve()),
+      );
+    });
+    if (fs.existsSync(tmpOut)) {
+      const optBuf = fs.readFileSync(tmpOut);
+      if (optBuf.length > 500) {
+        try { fs.renameSync(tmpOut, optPath); } catch { try { fs.unlinkSync(tmpOut); } catch {} }
+        return optBuf;
+      }
+      try { fs.unlinkSync(tmpOut); } catch {}
+    }
+  } catch {
+    try { fs.unlinkSync(tmpOut); } catch {}
+  }
+  return null;
+}
+
 router.get("/dubbed/animezid/poster", async (req, res) => {
   const rawUrl = String(req.query.url || "").trim();
   if (!rawUrl || !/^https?:\/\/(?:[a-z0-9-]+\.)*animezid\.org\//i.test(rawUrl)) {
@@ -2703,41 +2736,60 @@ router.get("/dubbed/animezid/poster", async (req, res) => {
   const extMatch = rawUrl.match(/\.(webp|jpe?g|png)(?:[?#]|$)/i);
   const ext = (extMatch ? extMatch[1] : "jpg").toLowerCase();
   const fallbackContentType = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
-  const cacheFile = path.join(ANIMEZID_POSTER_CACHE_DIR, hash + "." + ext);
+  const optFile = path.join(ANIMEZID_POSTER_CACHE_DIR, `${hash}.opt.jpg`);
+  const cacheFile = path.join(ANIMEZID_POSTER_CACHE_DIR, `${hash}.${ext}`);
   try {
-    if (fs.existsSync(cacheFile)) {
-      const buf = fs.readFileSync(cacheFile);
-      if (buf.length > 200) {
-        res.setHeader("Content-Type", fallbackContentType);
+    if (fs.existsSync(optFile)) {
+      const optBuf = fs.readFileSync(optFile);
+      if (optBuf.length > 500) {
+        res.setHeader("Content-Type", "image/jpeg");
         res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
-        res.send(buf);
+        res.send(optBuf);
         return;
       }
     }
-    const r = await fetch(rawUrl, {
-      headers: {
-        "User-Agent": ANIMEZID_BROWSER_UA,
-        Referer: "https://animezid.org/",
-        Accept: "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8",
-      },
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!r.ok) {
+    let pending = animeZidPosterInFlight.get(hash);
+    if (!pending) {
+      pending = (async () => {
+        if (fs.existsSync(cacheFile)) {
+          const existing = fs.readFileSync(cacheFile);
+          if (existing.length > 200) {
+            const optBuf = await optimizePosterToJpeg(cacheFile, optFile);
+            if (optBuf) return { buf: optBuf, contentType: "image/jpeg" };
+            return { buf: existing, contentType: fallbackContentType };
+          }
+        }
+        const r = await fetch(rawUrl, {
+          headers: {
+            "User-Agent": ANIMEZID_BROWSER_UA,
+            Referer: "https://animezid.org/",
+            Accept: "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8",
+          },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!r.ok) return null;
+        const upstreamType = (r.headers.get("content-type") || "").toLowerCase();
+        const buf = Buffer.from(await r.arrayBuffer());
+        const headStr = buf.subarray(0, 64).toString("utf8").trim().toLowerCase();
+        const looksHtml = headStr.startsWith("<!doctype") || headStr.startsWith("<html") || upstreamType.includes("text/html");
+        if (buf.length <= 200 || looksHtml) return null;
+        try { fs.writeFileSync(cacheFile, buf); } catch {}
+        const optBuf = await optimizePosterToJpeg(cacheFile, optFile);
+        if (optBuf) return { buf: optBuf, contentType: "image/jpeg" };
+        return { buf, contentType: upstreamType.startsWith("image/") ? upstreamType : fallbackContentType };
+      })().finally(() => {
+        animeZidPosterInFlight.delete(hash);
+      });
+      animeZidPosterInFlight.set(hash, pending);
+    }
+    const result = await pending;
+    if (!result) {
       res.status(502).end();
       return;
     }
-    const upstreamType = (r.headers.get("content-type") || "").toLowerCase();
-    const buf = Buffer.from(await r.arrayBuffer());
-    const headStr = buf.subarray(0, 64).toString("utf8").trim().toLowerCase();
-    const looksHtml = headStr.startsWith("<!doctype") || headStr.startsWith("<html") || upstreamType.includes("text/html");
-    if (buf.length <= 200 || looksHtml) {
-      res.status(502).end();
-      return;
-    }
-    try { fs.writeFileSync(cacheFile, buf); } catch {}
-    res.setHeader("Content-Type", upstreamType.startsWith("image/") ? upstreamType : fallbackContentType);
+    res.setHeader("Content-Type", result.contentType);
     res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
-    res.send(buf);
+    res.send(result.buf);
   } catch {
     res.status(502).end();
   }

@@ -21,6 +21,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
 import { proxyPosterUrl } from "@/utils/media";
 import { getPosterResizeMethod, resolveTmdbPosterSize, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
+import { DUBBED_SORT_OPTIONS, sortDubbedRows, type DubbedSortOrder } from "@/utils/dubbedSortLogic.mjs";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import {
@@ -398,6 +399,51 @@ const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, b
   );
 });
 
+function DubbedSortBar({
+  value,
+  onChange,
+  countText,
+  accentColor,
+  tvMode,
+}: {
+  value: DubbedSortOrder;
+  onChange: (next: DubbedSortOrder) => void;
+  countText: string;
+  accentColor: string;
+  tvMode: boolean;
+}) {
+  const colors = useColors();
+  return (
+    <View style={[s.filterBar, { borderBottomColor: colors.border }]}>
+      <View style={s.filterGroup}>
+        {DUBBED_SORT_OPTIONS.map(opt => {
+          const active = value === opt.key;
+          return (
+            <Pressable
+              key={opt.key}
+              onPress={() => onChange(opt.key)}
+              focusable={tvMode}
+              style={({ focused }) => [
+                s.filterChip,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+                active && { backgroundColor: `${accentColor}26`, borderColor: `${accentColor}8C` },
+                tvMode && tvFocusStyle(focused),
+              ]}
+            >
+              <Text style={[s.filterChipText, { color: active ? accentColor : colors.textSecondary }]}>
+                {opt.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <Text style={[s.filterChipText, { color: colors.textMuted }]}>
+        {countText}
+      </Text>
+    </View>
+  );
+}
+
 // ─────────────────────────────────────────────────────────
 // أنيميشن مدبلج list
 // ─────────────────────────────────────────────────────────
@@ -417,6 +463,7 @@ function AnimationList({ searchQ }: { searchQ: string }) {
   const router = useRouter();
   const BASE = getBaseUrl();
   const catalog = useDubbedCatalogFeed("animation", searchQ);
+  const [sortFilter,  setSortFilter]  = useState<DubbedSortOrder>("newest");
   const [series,      setSeries]      = useState<AwSeries[]>([]);
   const [page,        setPage]        = useState(1);
   const [totalPages,  setTotalPages]  = useState(1);
@@ -435,7 +482,8 @@ function AnimationList({ searchQ }: { searchQ: string }) {
     const ctrl = reset ? ctrlRef.current! : new AbortController();
     reset ? setLoading(true) : setLoadingMore(true);
     try {
-      const r = await fetch(`${BASE}/api/aw-dubbed/catalog?page=${p}`, { signal: ctrl.signal });
+      const orderParam = sortFilter === "name" ? "alpha" : sortFilter;
+      const r = await fetch(`${BASE}/api/aw-dubbed/catalog?page=${p}&order=${orderParam}`, { signal: ctrl.signal });
       const d = await r.json();
       if (ctrl.signal.aborted) return;
        const next = Array.isArray(d.results)
@@ -446,7 +494,7 @@ function AnimationList({ searchQ }: { searchQ: string }) {
       setPage(p);
     } catch (e: any) { if (e?.name === "AbortError") return; }
     if (!ctrlRef.current?.signal.aborted) { setLoading(false); setLoadingMore(false); }
-  }, [BASE]);
+  }, [BASE, sortFilter]);
 
   useEffect(() => { loadPage(1, true); }, [loadPage]);
 
@@ -492,9 +540,14 @@ function AnimationList({ searchQ }: { searchQ: string }) {
   };
 
   const displayList = searchQ.trim().length >= 2 ? searchRes : series;
-  const rows = mergeCatalogRows(
+  const mergedRows = mergeCatalogRows(
     displayList.map((item) => ({ kind: "aw" as const, item })),
     catalog.items.map((item) => ({ kind: "catalog" as const, item })),
+  );
+  const rows = sortDubbedRows(mergedRows, sortFilter, (row) =>
+    row.kind === "aw"
+      ? { title: row.item.titleAr || row.item.title, year: (row.item as any).year }
+      : { title: row.item.title_ar || row.item.title_en, year: row.item.release_year },
   );
   const displayedStarDima = rows.filter((row) => row.kind === "catalog").length;
 
@@ -530,7 +583,15 @@ function AnimationList({ searchQ }: { searchQ: string }) {
   );
 
   return (
-    <FlatList
+    <View style={{ flex: 1 }}>
+      <DubbedSortBar
+        value={sortFilter}
+        onChange={setSortFilter}
+        countText={rows.length > 0 ? `${rows.length} أنيميشن مدبلج` : "أنيميشن مدبلج"}
+        accentColor="#10B981"
+        tvMode={tvMode}
+      />
+      <FlatList
       ref={listRef}
       data={rows}
       style={{ width: gridWidth, alignSelf: "center" }}
@@ -610,6 +671,7 @@ function AnimationList({ searchQ }: { searchQ: string }) {
         </View>
       }
     />
+    </View>
   );
 }
 
@@ -641,6 +703,7 @@ function CartoonList({ searchQ }: { searchQ: string }) {
   const router = useRouter();
   const BASE = getBaseUrl();
   const catalog = useDubbedCatalogFeed("cartoon", searchQ);
+  const [sortFilter,  setSortFilter]  = useState<DubbedSortOrder>("newest");
   const [series,      setSeries]      = useState<DubbedSeries[]>([]);
   const [page,        setPage]        = useState(1);
   const [totalPages,  setTotalPages]  = useState(1);
@@ -775,9 +838,14 @@ function CartoonList({ searchQ }: { searchQ: string }) {
   };
 
   const displayList = searchQ.trim().length >= 2 ? searchRes : series;
-  const rows = mergeCatalogRows(
+  const mergedRows = mergeCatalogRows(
     displayList.map((item) => ({ kind: "dubbed" as const, item })),
     catalog.items.map((item) => ({ kind: "catalog" as const, item })),
+  );
+  const rows = sortDubbedRows(mergedRows, sortFilter, (row) =>
+    row.kind === "dubbed"
+      ? { title: row.item.title, year: (row.item as any).year }
+      : { title: row.item.title_ar || row.item.title_en, year: row.item.release_year },
   );
   const displayedStarDima = rows.filter((row) => row.kind === "catalog").length;
 
@@ -828,9 +896,18 @@ function CartoonList({ searchQ }: { searchQ: string }) {
   );
 
   return (
-    <FlatList
+    <View style={{ flex: 1 }}>
+      <DubbedSortBar
+        value={sortFilter}
+        onChange={setSortFilter}
+        countText={rows.length > 0 ? `${rows.length} كرتون مدبلج` : "كرتون مدبلج"}
+        accentColor="#A78BFA"
+        tvMode={tvMode}
+      />
+      <FlatList
+      ref={listRef}
       data={rows}
-        style={{ width: gridWidth, alignSelf: "center" }}
+      style={{ width: gridWidth, alignSelf: "center" }}
       key={`aw-cartoon-grid-${columns}`}
       keyExtractor={row => row.kind === "dubbed" ? `dubbed:${row.item.key || row.item.title}` : `catalog:${row.item.provider_title_id}`}
       numColumns={columns}
@@ -906,6 +983,7 @@ function CartoonList({ searchQ }: { searchQ: string }) {
         </View>
       }
     />
+    </View>
   );
 }
 
@@ -937,7 +1015,9 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
     setPosterRetryToken(token => token + 1);
   }, []));
   const BASE = getBaseUrl();
-  const queryKey = spacetoonQueryKey(searchQ);
+  const [sortFilter, setSortFilter] = useState<DubbedSortOrder>("newest");
+  const queryPart = spacetoonQueryKey(searchQ);
+  const queryKey = `${sortFilter}|${queryPart}`;
   const initialCache = spacetoonCatalogCache.get(queryKey);
   const [series, setSeries] = useState<SpacetoonSeries[]>(() => initialCache?.series ?? []);
   const [page, setPage] = useState(() => initialCache?.page ?? 1);
@@ -973,6 +1053,7 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
         page: String(nextPage),
         limit: "36",
         provider: "sp",
+        order: sortFilter,
       });
       if (query) params.set("q", query);
       const response = await fetch(`${BASE}/api/dubbed/carateen/catalog?${params}`);
@@ -1023,7 +1104,7 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
         loadingMoreRef.current = false;
       }
     }
-  }, [BASE, queryKey, searchQ]);
+  }, [BASE, queryKey, searchQ, sortFilter]);
 
   useEffect(() => {
     requestIdRef.current += 1;
@@ -1051,7 +1132,7 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
       return;
     }
 
-    const timer = setTimeout(() => { void loadPage(1, true); }, queryKey ? 300 : 0);
+    const timer = setTimeout(() => { void loadPage(1, true); }, queryPart ? 300 : 0);
     return () => clearTimeout(timer);
   }, [loadPage, queryKey]);
 
@@ -1075,7 +1156,15 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
   };
 
   return (
-    <FlatList
+    <View style={{ flex: 1 }}>
+      <DubbedSortBar
+        value={sortFilter}
+        onChange={setSortFilter}
+        countText={series.length > 0 ? `${series.length} عمل سبيستون` : "سبيستون"}
+        accentColor="#38BDF8"
+        tvMode={tvMode}
+      />
+      <FlatList
       ref={listRef}
       data={series}
       style={{ width: gridWidth, alignSelf: "center" }}
@@ -1154,6 +1243,7 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
         </View>
       }
     />
+    </View>
   );
 }
 
@@ -1338,7 +1428,7 @@ function Cartoon2List({ searchQ }: { searchQ: string }) {
   const cycleOrder = () => {
     setOrderFilter(prev => prev === "newest" ? "oldest" : prev === "oldest" ? "title" : "newest");
   };
-  const orderLabel = orderFilter === "newest" ? "الأحدث" : orderFilter === "oldest" ? "الأقدم" : "الاسم";
+  const orderLabel = orderFilter === "newest" ? "الأحدث" : orderFilter === "oldest" ? "الأقدم" : "بالاسم";
 
   return (
     <View style={{ flex: 1 }}>

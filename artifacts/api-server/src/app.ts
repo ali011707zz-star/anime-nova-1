@@ -181,10 +181,19 @@ export async function createApp(): Promise<Express> {
     cors(corsOptions)(req, res, next);
   });
 
-  // ── Global Rate Limit — 300 طلب/دقيقة لكل IP (حماية من DDoS) ─────────────
+  // ── Global Rate Limit — 300 طلب/دقيقة لكل IP (مع استثناء مسارات البوسترات) ──
+  const POSTER_IMAGE_PATH = /^\/api\/(?:dubbed\/(?:animezid\/poster|carateen\/poster|sd2\/poster|img)|source-catalog\/tmdb-poster\/|tg-media\/poster\/|avatars\/)/;
   app.use(async (req, res, next) => {
     if (isTrustedInternalRequest(req)) return next();
     const ip = getClientIp(req);
+    if (POSTER_IMAGE_PATH.test(req.path)) {
+      if (!checkRateLimit(`poster:${ip}`, 2400, 60_000)) {
+        res.status(429).json({ error: "Too many poster requests." });
+        return;
+      }
+      next();
+      return;
+    }
     if (!checkRateLimit(`global:${ip}`, 300, 60_000)) {
       res.status(429).json({ error: "Too many requests. Please slow down." });
       return;
