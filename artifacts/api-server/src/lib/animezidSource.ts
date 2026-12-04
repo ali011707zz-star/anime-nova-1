@@ -211,15 +211,43 @@ function cleanAnimeZidDescription(raw: string): string {
     .trim();
 }
 
-function parseMetaCounts(text: string): { year: string; seasonsCount: number; episodesCount: number } {
-  const yearMatch = text.match(/\b(19\d{2}|20\d{2})\b/);
-  const seasonMatch = text.match(/(\d+)\s*موسم/);
-  const epMatch = text.match(/(\d+)\s*حلقة/);
+export function extractSpacedMetaText($: ReturnType<typeof load>, el: any): string {
+  const spans = $(el)
+    .find("span")
+    .map((_, s) => $(s).text().replace(/\s+/g, " ").trim())
+    .get()
+    .filter(Boolean);
+  if (spans.length > 0) return spans.join(" ");
+  return String($(el).text() || "").replace(/\s+/g, " ").trim();
+}
+
+export function parseMetaCounts(text: string): { year: string; seasonsCount: number; episodesCount: number } {
+  const normalized = String(text || "").replace(/\s+/g, " ").trim();
+  const yearMatch = normalized.match(/\b(19\d{2}|20\d{2})\b/);
+  const seasonMatch = normalized.match(/(?:^|\s)(\d{1,3})\s*موسم/);
+  const epMatch = normalized.match(/(?:^|\s)(\d{1,4})\s*حلقة/);
   return {
     year: yearMatch ? yearMatch[1] : "",
     seasonsCount: seasonMatch ? Number.parseInt(seasonMatch[1], 10) || 1 : 1,
     episodesCount: epMatch ? Number.parseInt(epMatch[1], 10) || 0 : 0,
   };
+}
+
+export function extractAnimeZidSeasonPageUrls($: ReturnType<typeof load>, baseSeasonUrl: string, maxPages = 12): string[] {
+  const urls = new Map<number, string>();
+  $("a[href*='page=']").each((_, el) => {
+    const href = String($(el).attr("href") || "").trim();
+    if (!href) return;
+    const m = href.match(/[?&]page=(\d+)/);
+    if (!m) return;
+    const pageNum = Number.parseInt(m[1], 10);
+    if (!Number.isInteger(pageNum) || pageNum < 2 || pageNum > maxPages) return;
+    try {
+      const abs = new URL(href, baseSeasonUrl).toString();
+      if (!urls.has(pageNum)) urls.set(pageNum, abs);
+    } catch {}
+  });
+  return [...urls.entries()].sort((a, b) => a[0] - b[0]).map(([, u]) => u);
 }
 
 function parseCards($: ReturnType<typeof load>, dubbedOnly = false): AnimeZidCatalogItem[] {
@@ -259,7 +287,8 @@ function parseCards($: ReturnType<typeof load>, dubbedOnly = false): AnimeZidCat
 
     const imgEl = card.find("img").first();
     const poster = String(imgEl.attr("data-src") || imgEl.attr("src") || "").trim();
-    const metaText = String(card.find(".az-card__meta").text() || card.text() || "");
+    const metaNode = card.find(".az-card__meta").first();
+    const metaText = metaNode.length ? extractSpacedMetaText($, metaNode) : String(card.text() || "");
     const counts = parseMetaCounts(metaText);
 
     results.push({
@@ -1023,7 +1052,8 @@ export async function getAnimeZidDetail(
       "",
   ).trim();
 
-  const heroText = $(".az-series-detail-hero").text().replace(/\s+/g, " ");
+  const heroNode = $(".az-series-detail-hero").first();
+  const heroText = heroNode.length ? extractSpacedMetaText($, heroNode) : "";
   const descRaw = $(".az-series-description__copy").first().text().replace(/\s+/g, " ").trim()
     || String($("meta[name='description']").attr("content") || "").trim();
 
@@ -1046,8 +1076,9 @@ export async function getAnimeZidDetail(
     const sNum = Number.parseInt(m[1], 10);
     if (!sNum || seenSeasons.has(sNum)) return;
     seenSeasons.add(sNum);
-    const txt = a.text().replace(/\s+/g, " ").trim();
-    const epM = txt.match(/(\d+)\s*حلقة/);
+    const metaNode = a.find(".az-card__meta").first();
+    const txt = metaNode.length ? extractSpacedMetaText($, metaNode) : a.text().replace(/\s+/g, " ").trim();
+    const epM = txt.match(/(?:^|\s)(\d{1,4})\s*حلقة/);
     seasons.push({
       seasonNumber: sNum,
       label: `الموسم ${sNum}`,
@@ -1060,9 +1091,12 @@ export async function getAnimeZidDetail(
   let activeSeason = seasonKey > 0 ? seasonKey : (seasons[0]?.seasonNumber ?? 1);
   let episodes = parseEpisodesFromHtml($);
 
+  let $activeSeasonDoc = $;
+  let activeSeasonUrl = seriesUrl;
   if (seasons.length > 0) {
     const targetSeason = seasons.find((s) => s.seasonNumber === activeSeason) || seasons[0];
     activeSeason = targetSeason.seasonNumber;
+    activeSeasonUrl = targetSeason.url;
     if (seasonKey > 0 || seasons.length > 1 || (targetSeason.episodeCount > 0 && episodes.length < targetSeason.episodeCount)) {
       try {
         const sHtml = await fetchHtml(targetSeason.url, seriesUrl);
@@ -1070,11 +1104,31 @@ export async function getAnimeZidDetail(
         const seasonEps = parseEpisodesFromHtml($s);
         if (seasonEps.length > 0) {
           episodes = seasonEps;
+          $activeSeasonDoc = $s;
         }
       } catch {
         // Keep root episodes as fallback
       }
     }
+  }
+  // Fetch paginated season episodes (AnimeZid shows 60 episodes per page, e.g. Dragon Ball Super has 131 across 3 pages)
+  const extraPageUrls = extractAnimeZidSeasonPageUrls($activeSeasonDoc, activeSeasonUrl);
+  if (extraPageUrls.length > 0) {
+    const pageResults = await Promise.all(
+      extraPageUrls.map((pageUrl) =>
+        fetchHtml(pageUrl, activeSeasonUrl)
+          .then((html) => parseEpisodesFromHtml(load(html)))
+          .catch(() => [] as AnimeZidEpisode[]),
+      ),
+    );
+    const mergedByVid = new Map<string, AnimeZidEpisode>();
+    for (const ep of episodes) mergedByVid.set(ep.vid, ep);
+    for (const list of pageResults) {
+      for (const ep of list) {
+        if (!mergedByVid.has(ep.vid)) mergedByVid.set(ep.vid, ep);
+      }
+    }
+    episodes = [...mergedByVid.values()].sort((a, b) => a.number - b.number);
   }
 
   const anilist = await fetchAnilistByTitle([...englishCandidates, titleAr], titleAr);

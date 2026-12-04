@@ -300,7 +300,31 @@ export default function DubbedWatchScreen() {
               watchUrl: String(item.watchUrl || ""),
             });
           }
-          if (!cancelled && flat.length > 0) setEpisodeList(sortDubbedEpisodesAscending(flat));
+          const sortedSeasonEps = sortDubbedEpisodesAscending(flat);
+          const seasonsArr = Array.isArray(d?.seasons) ? d.seasons : [];
+          const activeSeasonNum = Number(d?.activeSeason || (seasonNumMatch ? seasonNumMatch[1] : 1)) || 1;
+          const nextSeasonObj = seasonsArr.find((s: any) => Number(s?.seasonNumber) > activeSeasonNum);
+          if (nextSeasonObj && !cancelled) {
+            try {
+              const nr = await fetch(
+                `${BASE}/api/dubbed/animezid/detail?slug=${encodeURIComponent(showId)}&season=${encodeURIComponent(String(nextSeasonObj.seasonNumber))}`,
+              );
+              if (nr.ok && !cancelled) {
+                const nd = await nr.json();
+                const rawNextSeasonEps: DubbedEpRef[] = (nd?.episodes || []).map((item: any, idx: number) => ({
+                    number: Number(item.number) || idx + 1,
+                    title: item.title || `الحلقة ${Number(item.number) || idx + 1}`,
+                    url: item.watchUrl || "",
+                    seasonLabel: nextSeasonObj.label || `الموسم ${nextSeasonObj.seasonNumber}`,
+                    epId: String(item.vid || "").trim() || undefined,
+                    watchUrl: String(item.watchUrl || ""),
+                  }));
+                const nextSeasonEps = sortDubbedEpisodesAscending(rawNextSeasonEps) as DubbedEpRef[];
+                if (nextSeasonEps.length > 0) sortedSeasonEps.push(nextSeasonEps[0]);
+              }
+            } catch {}
+          }
+          if (!cancelled && sortedSeasonEps.length > 0) setEpisodeList(sortedSeasonEps);
         } else if (!isAzSource && !isSd2Source && !isCarateenSource) {
           let targetSeries = series && series !== "https:%" && !series.endsWith(":%") ? series : "";
           const parseAtEpisodes = (d: any): DubbedEpRef[] => {
@@ -1955,7 +1979,7 @@ export default function DubbedWatchScreen() {
       <>
         <RewardedAdPrompt />
         <RiftPlayer
-          key={`${effectiveEpUrl || effectiveEpisodeId || episodeNumber}-${selectedSlotKey || "default"}`}
+          key={`${effectiveEpisodeId || effectiveEpUrl || episodeNumber}-${selectedSlotKey || "default"}`}
           sources={sources}
           title={`${title || ""} · ${season || ""}`}
           episode={episodeNumber}

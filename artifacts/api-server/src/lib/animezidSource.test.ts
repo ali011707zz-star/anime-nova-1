@@ -7,7 +7,11 @@ import {
   parseAnimeZidSourceTier,
   shouldRetryAnimeZidSessionError,
   unsealXorToken,
+  extractSpacedMetaText,
+  parseMetaCounts,
+  extractAnimeZidSeasonPageUrls,
 } from "./animezidSource.js";
+import { load } from "cheerio";
 
 test("ANIMEZID_BROWSER_UA uses modern mobile Chrome while EMBED_PROXY_UA matches hls-proxy", () => {
   assert.match(ANIMEZID_BROWSER_UA, /Chrome\/13[1-9]\./);
@@ -39,4 +43,25 @@ test("unsealXorToken and buildPlaybackAuthHeader produce deterministic valid aut
   });
   const proofHdr = buildPlaybackAuthHeader("https://animezid.org/web-playback/sessions", "", token);
   assert.match(proofHdr["X-Playback-Proof"], /^[a-f0-9]{64}$/);
+});
+
+test("extractSpacedMetaText + parseMetaCounts avoid concatenating year/season digits into episode counts", () => {
+  const $card = load('<span class="az-card__meta"><span>2026</span><span>1 موسم</span><span>1 حلقة</span></span>');
+  const meta = extractSpacedMetaText($card, $card(".az-card__meta").first());
+  assert.deepEqual(parseMetaCounts(meta), { year: "2026", seasonsCount: 1, episodesCount: 1 });
+
+  const $season = load('<a href="/series/dragon-ball-super-beerus-ar/season/1/"><span class="az-badge"><span>الموسم</span><strong>1</strong></span><span class="az-card__meta"><span>1 حلقة</span></span></a>');
+  const seasonMeta = extractSpacedMetaText($season, $season("a .az-card__meta").first());
+  assert.equal(parseMetaCounts(seasonMeta).episodesCount, 1);
+});
+
+test("extractAnimeZidSeasonPageUrls collects unique sorted page 2+ URLs", () => {
+  const $p = load('<a href="?page=3">3</a><a href="?page=2">2</a><a href="?page=1">1</a><a href="?page=2">dup</a>');
+  assert.deepEqual(
+    extractAnimeZidSeasonPageUrls($p, "https://animezid.org/series/dragon-ball-super-ar/season/1/"),
+    [
+      "https://animezid.org/series/dragon-ball-super-ar/season/1/?page=2",
+      "https://animezid.org/series/dragon-ball-super-ar/season/1/?page=3",
+    ],
+  );
 });
