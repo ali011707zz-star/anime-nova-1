@@ -1,362 +1,1462 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Nova Control — إدارة Anime NOVA</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
-    :root{color-scheme:dark;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#09090f;color:#f6f3ff}
-    *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% 0,#32136f 0,transparent 38%),#09090f;min-height:100vh}
-    main{width:min(1240px,calc(100% - 28px));margin:0 auto;padding:28px 0 70px}
-    .panel,.card{background:#12121bde;border:1px solid #ffffff15;border-radius:22px;box-shadow:0 24px 80px #0008;padding:22px}
-    h1{margin:0 0 6px;font-size:26px}h2{font-size:20px;margin:0 0 6px}.muted{color:#aaa6b8;font-size:13px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-    input,select,textarea,button{font:inherit;border-radius:11px;border:1px solid #ffffff1a;background:#0d0d15;color:#fff;padding:11px 13px}
-    input,textarea{width:100%}input::placeholder,textarea::placeholder{color:#777386}button{cursor:pointer;background:#6d28d9;border-color:#8b5cf680;transition:.18s transform,.18s filter}button:hover{filter:brightness(1.16);transform:translateY(-1px)}
-    button.secondary{background:#252532}button.danger{background:#9f1239}.login{max-width:430px;margin:12vh auto}.field{margin:12px 0}.field label{display:block;margin-bottom:7px;color:#d5d0e2;font-size:13px}
-    .error{color:#fb7185;min-height:22px;margin:10px 0}.success{color:#86efac;min-height:22px;margin:10px 0}.hidden{display:none}.toolbar{justify-content:space-between;margin:0 0 18px}
-    .eyebrow{color:#c4b5fd;font-size:12px;font-weight:700;letter-spacing:.04em}
-    .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0}
-    .stat{padding:17px;border-radius:16px;background:linear-gradient(145deg,#1c1630,#151520);border:1px solid #ffffff12}
-    .stat.highlight{background:linear-gradient(145deg,#251745,#171329);border-color:#a855f745}
-    .stat strong{display:block;font-size:27px;margin-top:5px}
-    .stat span{color:#aaa6b8;font-size:12px}
-    .stat small{display:block;color:#c4b5fd;font-size:11px;margin-top:6px;line-height:1.5}
-    .controls{display:grid;grid-template-columns:minmax(220px,1fr) 170px auto;gap:10px;align-items:center;margin:14px 0 18px}.controls input{width:auto}
-    .table-wrap{overflow:auto;border:1px solid #ffffff10;border-radius:16px}table{width:100%;border-collapse:collapse;min-width:860px}th,td{text-align:right;padding:14px 12px;border-bottom:1px solid #ffffff10;font-size:13px;vertical-align:middle}th{color:#aaa6b8;font-weight:600;background:#171522}tbody tr:hover{background:#ffffff04}tbody tr:last-child td{border-bottom:0}
-    .user-name{font-weight:700;color:#fff}.user-handle{font-size:12px;color:#a78bfa;margin-top:3px;direction:ltr;text-align:right}.email{direction:ltr;text-align:right;color:#d8d3e6}.date{white-space:nowrap;color:#d6d0e2}
-    .badge{display:inline-block;padding:5px 10px;border-radius:99px;background:#31205d;color:#d8b4fe;font-size:12px;font-weight:600}.badge.premium{background:#164e3b;color:#86efac}.badge.admin{background:#713f12;color:#fde68a}.badge.pending{background:#3b1d2e;color:#fda4af}
-    .analytics{margin:24px 0}.analytics-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.analytics-card{padding:16px;border-radius:16px;background:linear-gradient(145deg,#151d35,#141421);border:1px solid #60a5fa20}.analytics-card strong{display:block;font-size:26px;margin-top:5px}.analytics-card span{color:#aaa6b8;font-size:12px}.analytics-card small{display:block;color:#7dd3fc;font-size:11px;margin-top:5px;line-height:1.5}.analytics-columns{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}.analytics-list{margin:0;padding:0;list-style:none}.analytics-list li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #ffffff10;font-size:13px}.analytics-list li:last-child{border-bottom:0}.analytics-value{color:#c4b5fd;font-weight:700;white-space:nowrap}.truth-note{margin:12px 0 0;padding:11px 13px;border-radius:12px;background:#0c2a2a;border:1px solid #34d39933;color:#a7f3d0;font-size:12px;line-height:1.8}
-    .actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.actions button{padding:8px 10px;font-size:12px}.empty{text-align:center!important;color:#aaa6b8;padding:30px}
-    .comments-section{margin:28px 0;padding-top:20px;border-top:1px solid #ffffff14}
-    .comments-list{display:flex;flex-direction:column;gap:12px}
-    .comment-card{padding:16px 18px;border-radius:16px;background:linear-gradient(145deg,#181528,#12121d);border:1px solid #ffffff14}
-    .comment-card.unreplied{border-color:#a855f745}
-    .comment-header{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:10px}
-    .comment-badges{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-    .anime-badge{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:10px;background:#261a47;border:1px solid #8b5cf655;color:#e9d5ff;font-size:12px;font-weight:700}
-    .ep-badge{display:inline-flex;align-items:center;padding:5px 10px;border-radius:10px;background:#132a3e;border:1px solid #38bdf844;color:#7dd3fc;font-size:12px;font-weight:700}
-    .comment-meta{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px;font-size:13px}
-    .comment-text{margin:8px 0 12px;padding:12px 14px;border-radius:12px;background:#0c0c14;border:1px solid #ffffff0d;color:#f5f3ff;font-size:14px;line-height:1.75;white-space:pre-wrap;word-break:break-word}
-    .replies-box{margin:10px 0 12px;padding-right:14px;border-right:2px solid #8b5cf655;display:flex;flex-direction:column;gap:8px}
-    .reply-item{padding:10px 12px;border-radius:11px;background:#141222;border:1px solid #ffffff10;font-size:13px}
-    .reply-item.admin-reply{background:#1b1534;border-color:#a855f755}
-    .reply-box{margin-top:12px;padding:12px;border-radius:12px;background:#0e0d18;border:1px solid #8b5cf645}
-    .reply-box textarea{min-height:78px;resize:vertical;margin-bottom:8px}
-    dialog{border:1px solid #8b5cf680;border-radius:18px;background:#171522;color:#fff;box-shadow:0 24px 80px #000b;padding:22px;max-width:390px;width:calc(100% - 32px)}dialog::backdrop{background:#0009}.modal-title{font-size:20px;font-weight:700;margin:0 0 8px}.modal-note{color:#aaa6b8;font-size:13px;margin:0 0 16px}.modal-actions{display:flex;gap:8px;justify-content:flex-start;margin-top:18px}
-    @media(max-width:800px){main{padding-top:16px}.panel{padding:16px;border-radius:18px}.stats,.analytics-grid{grid-template-columns:repeat(2,1fr)}.analytics-columns{grid-template-columns:1fr}.controls{grid-template-columns:1fr 1fr}.controls input{grid-column:1/-1}.toolbar{align-items:flex-start}.toolbar h1{font-size:22px}}
-    @media(max-width:500px){main{width:calc(100% - 16px)}.stats{gap:8px}.stat{padding:13px}.stat strong{font-size:22px}.controls{grid-template-columns:1fr}.controls input{grid-column:auto}.login{margin-top:8vh}}
+    :root {
+      color-scheme: dark;
+      --bg: #0b0d14;
+      --surface: #121520;
+      --surface-2: #171b29;
+      --surface-inset: #0d1018;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text: #f3f5fa;
+      --text-secondary: #b4bccd;
+      --text-muted: #7c8599;
+      --accent: #7c3aed;
+      --accent-soft: rgba(124, 58, 237, 0.14);
+      --accent-border: rgba(139, 92, 246, 0.35);
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.14);
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 9px;
+      --font-display: "Cairo", system-ui, -apple-system, sans-serif;
+      --font-body: "IBM Plex Sans Arabic", "Cairo", system-ui, sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--font-body); -webkit-font-smoothing: antialiased; }
+    body { min-height: 100vh; overflow-x: hidden; }
+    .hidden { display: none !important; }
+    .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; direction: ltr; display: inline-block; }
+
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 40px;
+      padding: 8px 16px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--accent-border);
+      background: var(--accent);
+      color: #fff;
+      font-weight: 600;
+      font-size: 13.5px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+    button:hover:not(:disabled) { transform: translateY(-1px); background: #6d28d9; }
+    button:active:not(:disabled) { transform: translateY(0); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid #a78bfa;
+      outline-offset: 2px;
+    }
+    button.secondary {
+      background: var(--surface-2);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+    button.secondary:hover:not(:disabled) { background: #1e2334; }
+    button.ghost {
+      background: transparent;
+      border-color: var(--border);
+      color: var(--text-secondary);
+    }
+    button.ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+    button.danger {
+      background: var(--red-soft);
+      border-color: rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+    }
+    button.danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.24); color: #fff; }
+    button.sm { min-height: 34px; padding: 6px 12px; font-size: 12.5px; }
+
+    input, select, textarea {
+      width: 100%;
+      min-height: 42px;
+      padding: 10px 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--surface-inset);
+      color: var(--text);
+      font-size: 14px;
+    }
+    input::placeholder, textarea::placeholder { color: var(--text-muted); }
+
+    /* Login Screen */
+    .login-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 400px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 28px 24px;
+    }
+    .login-brand {
+      font-family: var(--font-display);
+      font-size: 24px;
+      font-weight: 800;
+      margin: 0 0 6px;
+      letter-spacing: -0.01em;
+    }
+    .login-sub {
+      margin: 0 0 22px;
+      color: var(--text-secondary);
+      font-size: 13.5px;
+      line-height: 1.6;
+    }
+    .field { margin-bottom: 16px; }
+    .field label {
+      display: block;
+      margin-bottom: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .pw-wrap { position: relative; }
+    .pw-wrap input { padding-left: 48px; }
+    .pw-toggle {
+      position: absolute;
+      left: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      min-height: 32px;
+      padding: 4px 8px;
+      background: transparent;
+      border: 0;
+      color: var(--text-muted);
+    }
+    .pw-toggle:hover:not(:disabled) { transform: translateY(-50%); background: rgba(255,255,255,0.06); color: var(--text); }
+
+    .msg-error { color: #fca5a5; font-size: 13px; min-height: 20px; margin: 8px 0; }
+    .msg-success { color: #6ee7b7; font-size: 13px; min-height: 20px; margin: 8px 0; }
+
+    /* Top Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(11, 13, 20, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .brand-title {
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 800;
+      color: var(--text);
+      white-space: nowrap;
+      flex-shrink: 0;
+      margin: 0;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .nav-tab {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text-secondary);
+      padding: 7px 13px;
+      min-height: 36px;
+      border-radius: var(--radius-sm);
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+    .nav-tab:hover:not(:disabled) {
+      transform: none;
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    .nav-tab.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: #ddd6fe;
+    }
+    .nav-count {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 11.5px;
+      color: var(--amber);
+      margin-right: 4px;
+    }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .mobile-tabs {
+      display: none;
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 0 12px 10px;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .mobile-tabs::-webkit-scrollbar { display: none; }
+
+    @media (max-width: 840px) {
+      .nav-links { display: none; }
+      .mobile-tabs { display: flex; }
+      .topbar-inner { padding: 10px 14px 8px; }
+      .mobile-tabs .nav-tab { padding: 6px 11px; min-height: 34px; font-size: 13px; }
+    }
+
+    /* Main Container */
+    .shell {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 20px 16px 56px;
+    }
+    .meta-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding-bottom: 16px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+    .meta-strip-items { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .meta-sep { opacity: 0.45; }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .section-head h2 {
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 700;
+      margin: 0;
+      color: var(--text);
+    }
+    .section-sub { color: var(--text-muted); font-size: 12.5px; }
+
+    /* Cards & Grids */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .live-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .split-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .kpi-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+    .live-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--green);
+    }
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      animation: pulseLive 1.8s infinite;
+    }
+    @keyframes pulseLive {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .live-dot { animation: none; }
+    }
+
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 28px;
+      font-weight: 600;
+      color: var(--text);
+      margin-top: 8px;
+      line-height: 1.15;
+    }
+    .kpi-foot {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+    .kpi-action-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #c4b5fd;
+      background: none;
+      border: 0;
+      padding: 0;
+      min-height: auto;
+    }
+    .kpi-action-link:hover:not(:disabled) { background: none; transform: none; text-decoration: underline; }
+
+    .ratio-bar {
+      height: 5px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.07);
+      overflow: hidden;
+      margin-top: 10px;
+      display: flex;
+    }
+    .ratio-fill-a { background: #8b5cf6; height: 100%; transition: width 0.25s ease; }
+    .ratio-fill-b { background: #38bdf8; height: 100%; transition: width 0.25s ease; }
+
+    /* Lists in Analytics */
+    .metric-list { list-style: none; margin: 12px 0 0; padding: 0; }
+    .metric-list li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 13.5px;
+    }
+    .metric-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+    .metric-list .label { color: var(--text-secondary); }
+    .metric-list .val {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .rank-idx {
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      font-size: 12px;
+      margin-left: 8px;
+    }
+    .info-banner {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      line-height: 1.7;
+    }
+
+    /* Filter & Search Bar */
+    .filter-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .segmented {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      overflow-x: auto;
+      max-width: 100%;
+    }
+    .seg-btn {
+      background: transparent;
+      border: 0;
+      color: var(--text-secondary);
+      min-height: 32px;
+      padding: 5px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .seg-btn:hover:not(:disabled) { transform: none; background: rgba(255,255,255,0.05); color: var(--text); }
+    .seg-btn.active { background: var(--surface-2); color: var(--text); border: 1px solid var(--border-strong); }
+
+    .search-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1 1 260px;
+      max-width: 440px;
+    }
+
+    /* Comments Cards */
+    .comments-stack { display: flex; flex-direction: column; gap: 12px; }
+    .comment-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+    }
+    .comment-item.needs-reply { border-color: rgba(245, 158, 11, 0.35); }
+    .comment-kicker {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+    }
+    .comment-context {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      color: var(--text-secondary);
+    }
+    .comment-anime { font-weight: 700; color: #ddd6fe; }
+    .state-text { font-weight: 600; font-size: 12px; }
+    .state-text.pending { color: var(--amber); }
+    .state-text.replied { color: var(--green); }
+    .state-text.admin { color: #c4b5fd; }
+
+    .comment-author {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .author-name { font-weight: 700; font-size: 14.5px; color: var(--text); }
+    .author-handle { font-family: var(--font-mono); font-size: 12.5px; color: #a78bfa; direction: ltr; }
+    .author-email { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); direction: ltr; word-break: break-all; }
+
+    .comment-body {
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--surface-inset);
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.75;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .replies-thread {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .reply-row {
+      padding-right: 12px;
+      border-right: 2px solid var(--border-strong);
+    }
+    .reply-row.admin-reply { border-right-color: var(--accent); }
+    .reply-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+      font-size: 12.5px;
+    }
+    .reply-text { font-size: 13.5px; color: var(--text-secondary); line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+
+    .comment-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .reply-composer {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .reply-composer textarea { min-height: 82px; resize: vertical; margin-bottom: 10px; }
+    .composer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    /* Users Table + Mobile User Cards */
+    .table-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    th, td {
+      text-align: right;
+      padding: 13px 14px;
+      border-bottom: 1px solid var(--border);
+      font-size: 13.5px;
+      vertical-align: middle;
+    }
+    th {
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--surface-2);
+    }
+    tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
+    tbody tr:last-child td { border-bottom: 0; }
+
+    .plan-label { font-weight: 600; font-size: 13px; }
+    .plan-label.free { color: var(--text-secondary); }
+    .plan-label.premium { color: var(--green); }
+    .plan-label.admin { color: var(--amber); }
+
+    .users-mobile-cards { display: none; flex-direction: column; gap: 10px; }
+    .user-mobile-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 15px;
+    }
+    .user-mobile-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .user-mobile-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+    }
+    .user-mobile-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .user-mobile-actions button { flex: 1 1 120px; }
+
+    .empty-state {
+      text-align: center;
+      padding: 36px 18px;
+      color: var(--text-muted);
+      font-size: 14px;
+    }
+
+    dialog {
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      color: var(--text);
+      padding: 22px;
+      max-width: 400px;
+      width: calc(100% - 28px);
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.72); }
+    .dialog-title { font-family: var(--font-display); font-size: 19px; font-weight: 700; margin: 0 0 6px; }
+    .dialog-actions { display: flex; gap: 8px; margin-top: 18px; }
+    .dialog-actions button { flex: 1; }
+
+    @media (max-width: 980px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 760px) {
+      .live-grid, .split-grid { grid-template-columns: 1fr; }
+      .table-card { display: none; }
+      .users-mobile-cards { display: flex; }
+      .search-row { max-width: none; width: 100%; }
+      .kpi-value { font-size: 24px; }
+      .shell { padding: 14px 12px 48px; }
+    }
+    @media (max-width: 430px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+      .card { padding: 14px; }
+      .comment-item { padding: 14px; }
+    }
   </style>
 </head>
-<body><main>
-  <section id="login" class="panel login">
-    <div class="eyebrow">PRIVATE ADMIN AREA</div><h1>Nova Control</h1><p class="muted">لوحة الإدارة الخاصة — لا يوجد رابط عام لهذه الصفحة.</p>
-    <form id="loginForm"><div class="field"><label>كلمة المرور</label><input id="password" type="password" autocomplete="current-password" required></div>
-      <div id="loginError" class="error"></div><button type="submit">دخول آمن</button>
-    </form>
+<body>
+
+  <!-- Login View -->
+  <section id="login" class="login-wrap">
+    <div class="login-card">
+      <h1 class="login-brand">Nova Control</h1>
+      <p class="login-sub">لوحة إدارة Anime NOVA الخاصة لمتابعة الإحصاءات والتعليقات واشتراكات المستخدمين.</p>
+      <form id="loginForm">
+        <div class="field">
+          <label for="password">كلمة المرور</label>
+          <div class="pw-wrap">
+            <input id="password" type="password" autocomplete="current-password" placeholder="أدخل كلمة مرور الإدارة" required>
+            <button type="button" id="togglePw" class="pw-toggle" aria-label="إظهار أو إخفاء كلمة المرور">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="loginError" class="msg-error" role="status" aria-live="polite"></div>
+        <button type="submit" style="width:100%">دخول آمن</button>
+      </form>
+    </div>
   </section>
-  <section id="app" class="panel hidden">
-    <div class="row toolbar">
-      <div><div class="eyebrow">NOVA CONTROL / ADMINISTRATION</div><h1>إدارة Anime NOVA</h1><span class="muted">إحصائيات التطبيق الشاملة، إدارة التعليقات والرد المباشر، والاشتراكات</span></div>
-      <div class="row"><button id="refreshAllBtn" class="secondary">تحديث الكل</button><button id="logout" class="secondary">تسجيل الخروج</button></div>
-    </div>
 
-    <div class="stats">
-      <div class="stat highlight">
-        <span>إجمالي مستخدمي التطبيق (الكل)</span>
-        <strong id="totalAppUsers">—</strong>
-        <small id="totalAppUsersSub">حسابات مسجلة + أجهزة تستخدم التطبيق بدون حساب</small>
-      </div>
-      <div class="stat highlight">
-        <span>مستخدمو التطبيق بدون حساب (زوار)</span>
-        <strong id="guestUsers">—</strong>
-        <small id="guestUsersSub">موبايل/تلفاز: — · ويب: —</small>
-      </div>
-      <div class="stat">
-        <span>الحسابات المسجلة (Google / بريد)</span>
-        <strong id="totalUsers">—</strong>
-        <small id="registeredSub">مجانية: — · مميزة: —</small>
-      </div>
-      <div class="stat">
-        <span>إجمالي التعليقات في التطبيق</span>
-        <strong id="totalComments">—</strong>
-        <small id="commentsSub">بانتظار رد الإدارة: —</small>
-      </div>
-      <div class="stat">
-        <span>اشتراكات مميزة</span>
-        <strong id="premiumUsers">—</strong>
-        <small id="freeUsersSub">حسابات مجانية: <span id="freeUsers">—</span></small>
-      </div>
-      <div class="stat">
-        <span>آخر تحديث</span>
-        <strong id="updatedAt" style="font-size:18px">—</strong>
-        <small>تحديث تلقائي كل دقيقة</small>
-      </div>
-    </div>
+  <!-- App View -->
+  <div id="app" class="hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <h1 class="brand-title">Nova Control</h1>
 
-    <section class="analytics">
-      <div class="row toolbar"><div><h2>إحصائيات الاستخدام والمشاهدات</h2><span class="muted">تُسجل المشاهدة بعد تقدم الفيديو 10 ثوانٍ على الأقل، وتُحتسب جميع المشاهدات بدون سقف 1000.</span></div></div>
-      <div class="analytics-grid">
-        <div class="analytics-card"><span>النشطون الآن (زوار + مسجلون)</span><strong id="activeUsers">—</strong><small id="activeUsersSplit">آخر 5 دقائق</small></div>
-        <div class="analytics-card"><span>يشاهدون حلقة الآن</span><strong id="watchingNow">—</strong><small id="watchingSplit">ويب — · موبايل —</small></div>
-        <div class="analytics-card"><span>مشاهدات الحلقات المؤكدة</span><strong id="episodeViews">—</strong><small id="episodeViewsToday">اليوم (الرياض): —</small></div>
-        <div class="analytics-card"><span>آخر تسجيل مشاهدة</span><strong id="lastEventAt" style="font-size:16px">—</strong><small>من بيانات التطبيق</small></div>
-      </div>
-      <div class="analytics-columns">
-        <div class="card"><h2>النشاط والأجهزة حسب المنصة</h2><ul class="analytics-list">
-          <li><span>نشطون الآن عبر الويب</span><span class="analytics-value" id="activeWeb">—</span></li>
-          <li><span>نشطون الآن عبر الموبايل والتلفاز</span><span class="analytics-value" id="activeMobile">—</span></li>
-          <li><span>مشاهدات الويب المؤكدة</span><span class="analytics-value" id="viewsWeb">—</span></li>
-          <li><span>مشاهدات الموبايل والتلفاز المؤكدة</span><span class="analytics-value" id="viewsMobile">—</span></li>
-          <li><span>إجمالي أجهزة الموبايل والتلفاز المسجلة</span><span class="analytics-value" id="mobileDevices">—</span></li>
-          <li><span>إجمالي زوار منصة الويب</span><span class="analytics-value" id="webVisitors">—</span></li>
-        </ul></div>
-        <div class="card"><h2>الأكثر مشاهدة مؤخراً</h2><p id="topEpisodesNote" class="muted"></p><ul class="analytics-list" id="topEpisodes"><li><span class="muted">لا توجد بيانات مسجلة بعد</span></li></ul></div>
-      </div>
-      <div class="truth-note" id="truthNote">تُحتسب المشاهدة المؤكدة بعد مشاهدة 10 ثوانٍ فعلية على الأقل من الحلقة، ويُحتسب إجمالي مستخدمي التطبيق بجمع الحسابات المسجلة مع الأجهزة الفريدة التي تستخدم التطبيق بدون تسجيل دخول.</div>
-      <div id="statsError" class="error" role="status" aria-live="polite"></div>
-    </section>
+        <nav class="nav-links" aria-label="أقسام لوحة الإدارة">
+          <button type="button" class="nav-tab active" data-tab="overview">نظرة عامة</button>
+          <button type="button" class="nav-tab" data-tab="analytics">المشاهدات والأجهزة</button>
+          <button type="button" class="nav-tab" data-tab="comments">
+            التعليقات <span class="nav-count hidden" id="navUnrepliedDesktop"></span>
+          </button>
+          <button type="button" class="nav-tab" data-tab="users">المستخدمون</button>
+        </nav>
 
-    <section class="comments-section" id="commentsSection">
-      <div class="row toolbar">
-        <div>
-          <h2>💬 تعليقات التطبيق والرد المباشر</h2>
-          <span class="muted">جميع تعليقات المستخدمين في التطبيق مع اسم الأنمي ورقم الحلقة — يمكنك الرد عليهم مباشرة ليصلهم إشعار من الإدارة.</span>
+        <div class="topbar-actions">
+          <button type="button" id="refreshAllBtn" class="secondary sm">تحديث</button>
+          <button type="button" id="logout" class="ghost sm">خروج</button>
         </div>
       </div>
-      <div class="controls">
-        <input id="commentSearch" placeholder="ابحث باسم الأنمي، رقم الحلقة، اسم المستخدم، أو نص التعليق...">
-        <select id="commentFilter">
-          <option value="all">كل التعليقات</option>
-          <option value="unreplied">بانتظار رد الإدارة</option>
-          <option value="episode">تعليقات الحلقات فقط</option>
-          <option value="general">التعليقات العامة على الأنمي</option>
-        </select>
-        <button id="refreshComments" class="secondary">تحديث التعليقات</button>
-      </div>
-      <div id="commentFeedback" class="success"></div>
-      <div id="commentError" class="error"></div>
-      <div id="commentsList" class="comments-list">
-        <div class="card empty">جارٍ تحميل التعليقات...</div>
-      </div>
-    </section>
 
-    <section style="margin-top:28px;padding-top:20px;border-top:1px solid #ffffff14">
-      <div class="row toolbar"><div><h2>المستخدمون المسجلون والاشتراكات</h2><span class="muted">اختر مدة الأيام ثم اضغط منح للمستخدم المطلوب</span></div></div>
-      <div class="controls"><input id="search" placeholder="بحث بالبريد أو اسم المستخدم أو الاسم الظاهر"><select id="planFilter"><option value="">كل الخطط</option><option value="free">مجاني</option><option value="premium">مميز</option><option value="admin">مدير</option></select><button id="refresh" class="secondary">تحديث القائمة</button></div>
-      <div id="error" class="error"></div><div id="success" class="success"></div>
-      <div class="table-wrap"><table><thead><tr><th>المستخدم</th><th>البريد</th><th>الخطة</th><th>ينتهي في</th><th>تاريخ التسجيل</th><th>الإجراء</th></tr></thead><tbody id="users"></tbody></table></div>
-    </section>
-  </section>
+      <nav class="mobile-tabs" aria-label="أقسام لوحة الإدارة للجوال">
+        <button type="button" class="nav-tab active" data-tab="overview">نظرة عامة</button>
+        <button type="button" class="nav-tab" data-tab="analytics">المشاهدات</button>
+        <button type="button" class="nav-tab" data-tab="comments">
+          التعليقات <span class="nav-count hidden" id="navUnrepliedMobile"></span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="users">المستخدمون</button>
+      </nav>
+    </header>
 
+    <main class="shell">
+      <div class="meta-strip">
+        <div class="meta-strip-items">
+          <span>آخر تحديث: <strong id="updatedAt" class="num">—</strong></span>
+          <span class="meta-sep">·</span>
+          <span>آخر تسجيل مشاهدة: <strong id="lastEventAt">—</strong></span>
+        </div>
+        <span>تحديث تلقائي كل دقيقة</span>
+      </div>
+
+      <!-- TAB 1: Overview -->
+      <section id="tab-overview" class="tab-panel">
+        <div class="live-grid">
+          <div class="card">
+            <div class="kpi-label">
+              <span>النشطون الآن</span>
+              <span class="live-tag"><span class="live-dot" aria-hidden="true"></span> مباشر · آخر 5 د</span>
+            </div>
+            <div class="kpi-value num" id="activeUsers">—</div>
+            <div class="kpi-foot" id="activeUsersSplit">زوار: — · مسجلون: —</div>
+          </div>
+
+          <div class="card">
+            <div class="kpi-label">
+              <span>يشاهدون حلقة الآن</span>
+              <span class="live-tag"><span class="live-dot" aria-hidden="true"></span> بث نشط</span>
+            </div>
+            <div class="kpi-value num" id="watchingNow">—</div>
+            <div class="kpi-foot" id="watchingSplit">موبايل: — · ويب: —</div>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="card">
+            <div class="kpi-label"><span>إجمالي مستخدمي التطبيق</span></div>
+            <div class="kpi-value num" id="totalAppUsers">—</div>
+            <div class="ratio-bar" aria-hidden="true">
+              <div class="ratio-fill-a" id="barUsersReg" style="width:0%"></div>
+              <div class="ratio-fill-b" id="barUsersGuest" style="width:100%"></div>
+            </div>
+            <div class="kpi-foot" id="totalAppUsersSub">مسجلون: — · زوار: —</div>
+          </div>
+
+          <div class="card">
+            <div class="kpi-label"><span>الزوار بدون حساب</span></div>
+            <div class="kpi-value num" id="guestUsers">—</div>
+            <div class="ratio-bar" aria-hidden="true">
+              <div class="ratio-fill-a" id="barGuestMob" style="width:50%"></div>
+              <div class="ratio-fill-b" id="barGuestWeb" style="width:50%"></div>
+            </div>
+            <div class="kpi-foot" id="guestUsersSub">موبايل/تلفاز: — · ويب: —</div>
+          </div>
+
+          <div class="card">
+            <div class="kpi-label"><span>الحسابات المسجلة</span></div>
+            <div class="kpi-value num" id="totalUsers">—</div>
+            <div class="kpi-foot" id="registeredSub">مجانية: — · مميزة: —</div>
+          </div>
+
+          <div class="card">
+            <div class="kpi-label"><span>التعليقات</span></div>
+            <div class="kpi-value num" id="totalComments">—</div>
+            <div class="kpi-foot" id="commentsSub">بانتظار رد الإدارة: —</div>
+            <button type="button" class="kpi-action-link" id="jumpUnreplied">عرض بانتظار الرد ←</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px">
+          <div class="kpi-label">
+            <span>مشاهدات الحلقات المؤكدة</span>
+            <span class="section-sub">تُحتسب بعد 10 ثوانٍ فعلية بدون سقف</span>
+          </div>
+          <div class="kpi-value num" id="episodeViews">—</div>
+          <div class="kpi-foot" id="episodeViewsToday">اليوم: —</div>
+        </div>
+
+        <div class="info-banner" id="truthNote">
+          تُحتسب المشاهدة المؤكدة بعد مشاهدة 10 ثوانٍ فعلية على الأقل من الحلقة، ويُحتسب إجمالي المستخدمين بجمع الحسابات المسجلة مع الأجهزة الفريدة التي تستخدم التطبيق كزوار.
+        </div>
+        <div id="statsError" class="msg-error" role="status" aria-live="polite"></div>
+      </section>
+
+      <!-- TAB 2: Analytics -->
+      <section id="tab-analytics" class="tab-panel hidden">
+        <div class="section-head">
+          <h2>تفاصيل النشاط والأجهزة</h2>
+          <span class="section-sub">توزيع الحضور والمشاهدات بين الويب وتطبيق الهاتف والتلفاز</span>
+        </div>
+
+        <div class="split-grid">
+          <div class="card">
+            <div class="kpi-label"><span>النشاط والأجهزة حسب المنصة</span></div>
+            <ul class="metric-list">
+              <li><span class="label">نشطون الآن عبر الويب</span><span class="val" id="activeWeb">—</span></li>
+              <li><span class="label">نشطون الآن عبر الموبايل والتلفاز</span><span class="val" id="activeMobile">—</span></li>
+              <li><span class="label">مشاهدات الويب المؤكدة</span><span class="val" id="viewsWeb">—</span></li>
+              <li><span class="label">مشاهدات الموبايل والتلفاز المؤكدة</span><span class="val" id="viewsMobile">—</span></li>
+              <li><span class="label">أجهزة الموبايل والتلفاز المسجلة</span><span class="val" id="mobileDevices">—</span></li>
+              <li><span class="label">إجمالي زوار منصة الويب</span><span class="val" id="webVisitors">—</span></li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <div class="kpi-label"><span>الأكثر مشاهدة مؤخراً</span></div>
+            <div class="kpi-foot" id="topEpisodesNote" style="margin-top:4px"></div>
+            <ul class="metric-list" id="topEpisodes">
+              <li><span class="label">لا توجد بيانات مسجلة بعد</span></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Comments -->
+      <section id="tab-comments" class="tab-panel hidden">
+        <div class="section-head">
+          <h2>تعليقات التطبيق والرد المباشر</h2>
+          <span class="section-sub" id="commentsHeaderSub">الرد المباشر يرسل إشعاراً فورياً للمستخدم داخل التطبيق</span>
+        </div>
+
+        <div class="filter-toolbar">
+          <div class="segmented" role="tablist" aria-label="تصفية التعليقات">
+            <button type="button" class="seg-btn active" data-cfilter="all">الكل</button>
+            <button type="button" class="seg-btn" data-cfilter="unreplied">بانتظار الرد</button>
+            <button type="button" class="seg-btn" data-cfilter="episode">الحلقات</button>
+            <button type="button" class="seg-btn" data-cfilter="general">العامة</button>
+          </div>
+          <div class="search-row">
+            <input id="commentSearch" placeholder="ابحث باسم الأنمي، الحلقة، أو المستخدم...">
+            <button type="button" id="refreshComments" class="secondary sm">بحث</button>
+          </div>
+        </div>
+
+        <div id="commentFeedback" class="msg-success" role="status" aria-live="polite"></div>
+        <div id="commentError" class="msg-error" role="status" aria-live="polite"></div>
+        <div id="commentsList" class="comments-stack">
+          <div class="card empty-state">جارٍ تحميل التعليقات...</div>
+        </div>
+      </section>
+
+      <!-- TAB 4: Users & Subscriptions -->
+      <section id="tab-users" class="tab-panel hidden">
+        <div class="section-head">
+          <h2>المستخدمون المسجلون والاشتراكات</h2>
+          <span class="section-sub">إدارة الخطط ومنح الاشتراك المميز بالأيام</span>
+        </div>
+
+        <div class="filter-toolbar">
+          <div class="segmented" role="tablist" aria-label="تصفية الخطط">
+            <button type="button" class="seg-btn active" data-pfilter="">الكل</button>
+            <button type="button" class="seg-btn" data-pfilter="free">مجاني</button>
+            <button type="button" class="seg-btn" data-pfilter="premium">مميز</button>
+            <button type="button" class="seg-btn" data-pfilter="admin">مدير</button>
+          </div>
+          <div class="search-row">
+            <input id="search" placeholder="بحث بالبريد أو اسم المستخدم...">
+            <button type="button" id="refresh" class="secondary sm">بحث</button>
+          </div>
+        </div>
+
+        <div id="error" class="msg-error" role="status" aria-live="polite"></div>
+        <div id="success" class="msg-success" role="status" aria-live="polite"></div>
+
+        <div class="table-card">
+          <table>
+            <thead>
+              <tr>
+                <th>المستخدم</th>
+                <th>البريد</th>
+                <th>الخطة</th>
+                <th>ينتهي في</th>
+                <th>تاريخ التسجيل</th>
+                <th>الإجراء</th>
+              </tr>
+            </thead>
+            <tbody id="users"></tbody>
+          </table>
+        </div>
+
+        <div id="usersMobile" class="users-mobile-cards"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Grant Subscription Dialog -->
   <dialog id="grantDialog">
-    <h2 class="modal-title">منح اشتراك مميز</h2>
-    <p id="grantUser" class="modal-note"></p>
-    <label class="field"><span>مدة الاشتراك بالأيام</span><input id="grantDays" type="number" min="1" max="3650" value="30"></label>
-    <p id="grantPreview" class="muted"></p>
-    <div class="modal-actions"><button id="confirmGrant">تأكيد المنح</button><button id="cancelGrant" class="secondary">إلغاء</button></div>
+    <h2 class="dialog-title">منح اشتراك مميز</h2>
+    <p id="grantUser" class="section-sub" style="margin:0 0 14px"></p>
+    <div class="field">
+      <label for="grantDays">مدة الاشتراك بالأيام</label>
+      <input id="grantDays" type="number" min="1" max="3650" value="30">
+    </div>
+    <p id="grantPreview" class="section-sub" style="margin:0"></p>
+    <div class="dialog-actions">
+      <button type="button" id="confirmGrant">تأكيد المنح</button>
+      <button type="button" id="cancelGrant" class="secondary">إلغاء</button>
+    </div>
   </dialog>
-</main>
-<script>
-const base=location.pathname.replace(/\/+$/,""),$=id=>document.getElementById(id);
-async function api(path,opt={}){const url=path.startsWith("/api/")?path:base+"/api"+path;const r=await fetch(url,{credentials:"same-origin",headers:{"Content-Type":"application/json",...(opt.headers||{})},...opt});const d=await r.json().catch(()=>({}));if(r.status===401&&path!=="/login"){showLogin();throw new Error("انتهت الجلسة")}if(!r.ok)throw new Error(d.error||"حدث خطأ");return d}
-let statsTimer;
-function showLogin(){clearInterval(statsTimer);$("login").classList.remove("hidden");$("app").classList.add("hidden")}
-function showApp(){$("login").classList.add("hidden");$("app").classList.remove("hidden");loadAll();clearInterval(statsTimer);statsTimer=setInterval(()=>{loadStats();loadComments(true)},60000)}
-function clearMessages(){$("error").textContent="";$("success").textContent=""}
-function fmtDate(v){return v?new Intl.DateTimeFormat("en-GB-u-ca-gregory",{dateStyle:"medium",timeStyle:"short"}).format(new Date(v)):"—"}
-function planBadge(plan){const label={free:"مجاني",premium:"مميز",admin:"مدير"}[plan]||plan;return `<span class="badge ${esc(plan)}">${label}</span>`}
-async function loadAll(){clearMessages();await Promise.all([loadStats(),loadComments(),loadUsers()])}
 
-async function loadStats(){
-  const statIds=["totalAppUsers","guestUsers","totalUsers","totalComments","premiumUsers","freeUsers","updatedAt","activeUsers","watchingNow","episodeViews","episodeViewsToday","activeWeb","activeMobile","viewsWeb","viewsMobile","mobileDevices","webVisitors","lastEventAt"];
-  try{
-    const d=await api("/api/admin/stats");
-    const a=d.analytics||{};
-    const regUsers=typeof d.totalUsers==="number"?d.totalUsers:0;
-    const guestUsers=typeof d.guestUsers==="number"?d.guestUsers:(typeof a.guestUsers==="number"?a.guestUsers:0);
-    const totalApp=typeof d.totalAppUsers==="number"?d.totalAppUsers:(regUsers+guestUsers);
-    $("totalAppUsers").textContent=totalApp.toLocaleString("en-US");
-    $("totalAppUsersSub").textContent=`مسجلون: ${regUsers.toLocaleString("en-US")} · زوار بدون حساب: ${guestUsers.toLocaleString("en-US")}`;
-    $("guestUsers").textContent=guestUsers.toLocaleString("en-US");
-    $("guestUsersSub").textContent=`موبايل/تلفاز: ${(d.guestMobileUsers??a.mobileDevices??0).toLocaleString("en-US")} · ويب: ${(d.guestWebUsers??a.webVisitors??0).toLocaleString("en-US")}`;
-    $("totalUsers").textContent=regUsers.toLocaleString("en-US");
-    $("registeredSub").textContent=`مجانية: ${(d.freeUsers??0).toLocaleString("en-US")} · مميزة: ${(d.premiumUsers??0).toLocaleString("en-US")}`;
-    if(typeof d.totalComments==="number")$("totalComments").textContent=d.totalComments.toLocaleString("en-US");
-    $("premiumUsers").textContent=d.premiumUsers??"—";
-    $("freeUsers").textContent=d.freeUsers??"—";
-    $("updatedAt").textContent=new Date().toLocaleTimeString("ar-SA");
-    $("activeUsers").textContent=typeof a.activeUsers==="number"?a.activeUsers:"—";
-    if($("activeUsersSplit"))$("activeUsersSplit").textContent=`زوار: ${a.activeGuests??0} · مسجلون: ${a.activeRegistered??0} (آخر 5 د)`;
-    $("watchingNow").textContent=typeof a.watchingNow==="number"?a.watchingNow:"—";
-    $("watchingSplit").textContent=`زوار ${a.watchingGuests??0} · مسجلون ${a.watchingRegistered??0} (موبايل ${a.watchingMobile??0} · ويب ${a.watchingWeb??0})`;
-    $("episodeViews").textContent=typeof a.episodeViews==="number"?a.episodeViews.toLocaleString("en-US"):"—";
-    const todayCount=a.episodeViewsToday??"—";
-    const last24hCount=a.episodeViews24h!==undefined?` · آخر 24س: ${a.episodeViews24h}`:"";
-    const guestViewsNote=typeof a.episodeViewsGuests==="number"?` · زوار: ${a.episodeViewsGuests.toLocaleString("en-US")} · مسجلون: ${(a.episodeViewsRegistered||0).toLocaleString("en-US")}`:"";
-    $("episodeViewsToday").textContent=`اليوم: ${todayCount}${last24hCount}${guestViewsNote}`;
-    $("activeWeb").textContent=a.activeWeb??"—";
-    $("activeMobile").textContent=a.activeMobile??"—";
-    $("viewsWeb").textContent=typeof a.episodeViewsWeb==="number"?a.episodeViewsWeb.toLocaleString("en-US"):"—";
-    $("viewsMobile").textContent=typeof a.episodeViewsMobile==="number"?a.episodeViewsMobile.toLocaleString("en-US"):"—";
-    $("mobileDevices").textContent=typeof (d.mobileDevicesCount??a.mobileDevices)==="number"?(d.mobileDevicesCount??a.mobileDevices).toLocaleString("en-US"):"—";
-    $("webVisitors").textContent=typeof (d.webVisitorsCount??a.webVisitors)==="number"?(d.webVisitorsCount??a.webVisitors).toLocaleString("en-US"):"—";
-    $("lastEventAt").textContent=a.lastEventAt?fmtDate(a.lastEventAt):"لا توجد بيانات";
-    $("truthNote").textContent=`إجمالي المشاهدات المؤكدة (${(a.episodeViews||0).toLocaleString("en-US")}) يُجلب بالكامل من قاعدة البيانات دون حد الـ 1000 صف، وإجمالي مستخدمي التطبيق (${totalApp.toLocaleString("en-US")}) يشمل الحسابات المسجلة والأجهزة الفريدة التي تستخدم التطبيق كزوار.`;
-    $("topEpisodesNote").textContent=`أكثر الحلقات مشاهدة من إجمالي ${(a.episodeViews||0).toLocaleString("en-US")} مشاهدة مؤكدة.`;
-    const top=a.topEpisodes||[];
-    $("topEpisodes").innerHTML=top.length
-      ? top.map(x=>`<li><span>${esc(x.title||"بدون عنوان")} · حلقة ${esc(x.episode)}</span><span class="analytics-value">${x.views} مشاهدة</span></li>`).join("")
-      : "<li><span class=\"muted\">لا توجد بيانات مؤكدة بعد</span></li>";
-    $("statsError").textContent="";
-  }catch(x){
-    for(const id of statIds)if($(id))$(id).textContent="—";
-    $("watchingSplit").textContent="ويب — · موبايل —";
-    $("topEpisodes").innerHTML="<li><span class=\"muted\">تعذر تحميل البيانات</span></li>";
-    $("topEpisodesNote").textContent="";
-    $("statsError").textContent=`تعذر تحميل الإحصاءات: ${x.message}`;
-  }
-}
+  <script>
+    const base = location.pathname.replace(/\/+$/, "");
+    const $ = (id) => document.getElementById(id);
 
-async function loadComments(silent=false){
-  if(!silent){$("commentError").textContent=""}
-  try{
-    const q=encodeURIComponent($("commentSearch").value.trim());
-    const filter=encodeURIComponent($("commentFilter").value);
-    const d=await api(`/api/admin/comments?q=${q}&filter=${filter}&limit=200`);
-    const rows=d.comments||[];
-    if(typeof d.total==="number")$("totalComments").textContent=d.total.toLocaleString("en-US");
-    if(typeof d.unrepliedCount==="number")$("commentsSub").textContent=`بانتظار رد الإدارة: ${d.unrepliedCount} · تعليقات الحلقات: ${d.episodeCommentsCount??0}`;
-    if(!rows.length){
-      $("commentsList").innerHTML=`<div class="card empty">لا توجد تعليقات مطابقة للفلتر المحدد</div>`;
-      return;
+    let activeTab = "overview";
+    let commentFilter = "all";
+    let planFilter = "";
+    let statsTimer = null;
+    let pendingGrantId = "";
+
+    const AR_MONTHS = [
+      "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+      "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
+    ];
+
+    function fmtDate(v) {
+      if (!v) return "—";
+      const d = new Date(v);
+      if (Number.isNaN(d.getTime())) return "—";
+      const day = d.getDate();
+      const month = AR_MONTHS[d.getMonth()] || "";
+      const year = d.getFullYear();
+      let hours = d.getHours();
+      const mins = String(d.getMinutes()).padStart(2, "0");
+      const period = hours >= 12 ? "م" : "ص";
+      hours = hours % 12 || 12;
+      return `${day} ${month} ${year} · ${hours}:${mins} ${period}`;
     }
-    $("commentsList").innerHTML=rows.map(c=>{
-      const epLabel=c.episodeNumber!==null&&c.episodeNumber!==undefined?`الحلقة ${esc(c.episodeNumber)}`:"تعليق عام على العمل";
-      const statusBadge=c.isAdminComment
-        ? `<span class="badge admin">رد الإدارة</span>`
-        : (c.hasAdminReply?`<span class="badge premium">تم الرد ✓</span>`:`<span class="badge pending">بانتظار الرد</span>`);
-      const repliesHtml=(c.replies||[]).length
-        ? `<div class="replies-box">${c.replies.map(r=>`
-            <div class="reply-item ${r.isAdminComment?'admin-reply':''}">
-              <div class="row" style="justify-content:space-between;margin-bottom:4px">
-                <div>
-                  <strong style="color:${r.isAdminComment?'#fde68a':'#e9d5ff'}">${esc(r.username)}</strong>
-                  ${r.isAdminComment?`<span class="badge admin" style="margin-right:6px;padding:2px 7px;font-size:10px">إدارة</span>`:""}
-                  ${r.userHandle?`<span class="muted" style="direction:ltr;margin-right:6px">@${esc(r.userHandle)}</span>`:""}
-                </div>
-                <div class="row" style="gap:8px">
-                  <span class="date" style="font-size:11px">${fmtDate(r.createdAt)}</span>
-                  <button class="danger" style="padding:4px 8px;font-size:11px" data-comment-action="delete" data-id="${esc(r.id)}">حذف</button>
-                </div>
-              </div>
-              <div style="white-space:pre-wrap;line-height:1.6">${esc(r.text)}</div>
-            </div>
-          `).join("")}</div>`
-        : "";
 
-      return `
-        <div class="comment-card ${!c.hasAdminReply&&!c.isAdminComment?'unreplied':''}" data-comment-id="${esc(c.id)}">
-          <div class="comment-header">
-            <div class="comment-badges">
-              <span class="anime-badge">📺 ${esc(c.animeTitle||"أنمي")}</span>
-              <span class="ep-badge">🎬 ${epLabel}</span>
-              ${statusBadge}
-            </div>
-            <span class="date" style="font-size:12px">${fmtDate(c.createdAt)}</span>
-          </div>
-          <div class="comment-meta">
-            <span class="user-name">${esc(c.username||"مستخدم")}</span>
-            ${c.userHandle?`<span class="user-handle">@${esc(c.userHandle)}</span>`:""}
-            ${c.email?`<span class="muted" style="direction:ltr">(${esc(c.email)})</span>`:""}
-            ${c.replyToUsername?`<span class="muted">↩️ رداً على @${esc(c.replyToUsername)}</span>`:""}
-            ${c.likes?`<span class="muted">❤️ ${esc(c.likes)}</span>`:""}
-          </div>
-          <div class="comment-text">${esc(c.text)}</div>
-          ${repliesHtml}
-          <div class="actions">
-            <button data-comment-action="toggle-reply" data-id="${esc(c.id)}">↩️ رد مباشر من الإدارة</button>
-            <button class="danger" data-comment-action="delete" data-id="${esc(c.id)}">حذف التعليق</button>
-          </div>
-          <div id="replyBox-${esc(c.id)}" class="reply-box hidden">
-            <textarea id="replyInput-${esc(c.id)}" placeholder="اكتب رد الإدارة على ${esc(c.username)} في (${esc(c.animeTitle)} - ${epLabel})..."></textarea>
-            <div class="row" style="justify-content:space-between">
-              <span class="muted">سيظهر الرد تحت تعليق المستخدم في التطبيق ويصله إشعار فوري.</span>
-              <div class="row">
-                <button data-comment-action="send-reply" data-id="${esc(c.id)}" data-anime-title="${esc(c.animeTitle||"")}">إرسال الرد ✓</button>
-                <button class="secondary" data-comment-action="toggle-reply" data-id="${esc(c.id)}">إغلاق</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      `;
-    }).join("");
-  }catch(x){
-    $("commentError").textContent=`تعذر تحميل التعليقات: ${x.message}`;
-  }
-}
-
-async function loadUsers(){try{const q=encodeURIComponent($("search").value),plan=encodeURIComponent($("planFilter").value);const d=await api("/api/admin/users?q="+q+"&plan="+plan);const rows=d.users||[];$("users").innerHTML=rows.map(u=>`<tr><td><div class="user-name">${esc(u.displayName||"بدون اسم")}</div><div class="user-handle">${u.username?"@"+esc(u.username):"لا يوجد اسم مستخدم"}</div></td><td class="email">${esc(u.email||"—")}</td><td>${planBadge(u.plan)}</td><td class="date">${fmtDate(u.expiresAt)}</td><td class="date">${fmtDate(u.createdAt)}</td><td class="actions">${u.plan==="admin"?"<span class=\"muted\">صلاحية مدير</span>":`<button data-action="grant" data-id="${esc(u.id)}">منح</button><button class="secondary" data-action="free" data-id="${esc(u.id)}">إلغاء</button>`}</td></tr>`).join("")||"<tr><td colspan=6 class=empty>لا يوجد مستخدمون مطابقون للبحث</td></tr>"}catch(x){$("error").textContent=x.message}}
-let pendingGrantId="";
-function updateGrantPreview(){const days=Number($("grantDays").value);$("grantPreview").textContent=Number.isInteger(days)&&days>0?`ينتهي في: ${fmtDate(Date.now()+days*86400000)} (ميلادي)`:"أدخل عدد أيام صحيحاً"}
-function openGrant(id,label){pendingGrantId=id;$("grantUser").textContent=`المستخدم: ${label}`;$("grantDays").value=30;updateGrantPreview();$("grantDialog").showModal()}
-async function confirmGrant(){const days=Number($("grantDays").value);if(!Number.isInteger(days)||days<1||days>3650){$("error").textContent="اختر عدداً صحيحاً بين 1 و3650 يوماً";return}$("grantDialog").close();await api("/api/admin/users/"+encodeURIComponent(pendingGrantId)+"/grant",{method:"POST",body:JSON.stringify({days})});$("success").textContent=`تم منح اشتراك مميز لمدة ${days} يوماً ✓`;await loadAll()}
-async function changePlan(id,action,label){clearMessages();if(action==="free"){if(!confirm("إلغاء الاشتراك لهذا المستخدم؟"))return;await api("/api/admin/users/"+encodeURIComponent(id)+"/plan",{method:"PATCH",body:JSON.stringify({plan:"free"})});$("success").textContent="تم إلغاء الاشتراك بنجاح ✓";await loadAll()}else openGrant(id,label)}
-async function boot(){try{const d=await api("/me");d.authenticated?showApp():showLogin()}catch{showLogin()}}
-$("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="";try{await api("/login",{method:"POST",body:JSON.stringify({password:$("password").value})});$("password").value="";showApp()}catch(x){$("loginError").textContent=x.message}};
-$("logout").onclick=async()=>{await api("/logout",{method:"POST"});showLogin()};
-$("refresh").onclick=loadUsers;
-$("refreshAllBtn").onclick=loadAll;
-$("refreshComments").onclick=()=>loadComments();
-$("commentSearch").onkeydown=e=>{if(e.key==="Enter")loadComments()};
-$("commentFilter").onchange=()=>loadComments();
-$("commentsList").onclick=async e=>{
-  const btn=e.target.closest("button[data-comment-action]");
-  if(!btn)return;
-  const id=btn.dataset.id;
-  const action=btn.dataset.commentAction;
-  $("commentError").textContent="";
-  $("commentFeedback").textContent="";
-  if(action==="toggle-reply"){
-    const box=$("replyBox-"+id);
-    if(box){
-      box.classList.toggle("hidden");
-      if(!box.classList.contains("hidden"))$("replyInput-"+id)?.focus();
+    function fmtTimeOnly(d = new Date()) {
+      let hours = d.getHours();
+      const mins = String(d.getMinutes()).padStart(2, "0");
+      const secs = String(d.getSeconds()).padStart(2, "0");
+      const period = hours >= 12 ? "م" : "ص";
+      hours = hours % 12 || 12;
+      return `${hours}:${mins}:${secs} ${period}`;
     }
-    return;
-  }
-  if(action==="send-reply"){
-    const input=$("replyInput-"+id);
-    const text=(input?.value||"").trim();
-    if(!text){$("commentError").textContent="اكتب نص الرد أولاً";return}
-    btn.disabled=true;
-    try{
-      const res=await api(`/api/admin/comments/${encodeURIComponent(id)}/reply`,{
-        method:"POST",
-        body:JSON.stringify({text,animeTitle:btn.dataset.animeTitle||""}),
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]
+      ));
+    }
+
+    async function api(path, opt = {}) {
+      const url = path.startsWith("/api/") ? path : base + "/api" + path;
+      const r = await fetch(url, {
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", ...(opt.headers || {}) },
+        ...opt,
       });
-      if(input)input.value="";
-      $("commentFeedback").textContent=res?.message||"تم إرسال رد الإدارة على التعليق بنجاح ✓";
-      await Promise.all([loadComments(true),loadStats()]);
-    }catch(x){
-      $("commentError").textContent=x.message;
-    }finally{
-      btn.disabled=false;
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 401 && path !== "/login") {
+        showLogin();
+        throw new Error("انتهت الجلسة");
+      }
+      if (!r.ok) throw new Error(d.error || "حدث خطأ");
+      return d;
     }
-    return;
-  }
-  if(action==="delete"){
-    if(!confirm("هل تريد حذف هذا التعليق نهائياً؟"))return;
-    btn.disabled=true;
-    try{
-      await api(`/api/admin/comments/${encodeURIComponent(id)}`,{method:"DELETE"});
-      $("commentFeedback").textContent="تم حذف التعليق بنجاح ✓";
-      await Promise.all([loadComments(true),loadStats()]);
-    }catch(x){
-      $("commentError").textContent=x.message;
-    }finally{
-      btn.disabled=false;
+
+    function switchTab(tab) {
+      activeTab = tab;
+      document.querySelectorAll(".tab-panel").forEach((el) => {
+        el.classList.toggle("hidden", el.id !== "tab-" + tab);
+      });
+      document.querySelectorAll(".nav-tab[data-tab]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.tab === tab);
+      });
     }
-  }
-};
-$("search").onkeydown=e=>{if(e.key==="Enter")loadUsers()};$("planFilter").onchange=loadUsers;$("grantDays").oninput=updateGrantPreview;$("confirmGrant").onclick=async()=>{try{await confirmGrant()}catch(x){$("error").textContent=x.message}};$("cancelGrant").onclick=()=>$("grantDialog").close();$("users").onclick=async e=>{const b=e.target.closest("button[data-id]");if(!b)return;try{const row=b.closest("tr");await changePlan(b.dataset.id,b.dataset.action,row?.querySelector(".email")?.textContent||"")}catch(x){$("error").textContent=x.message}};boot();
-function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]))}
-</script></body></html>
+
+    function showLogin() {
+      clearInterval(statsTimer);
+      $("login").classList.remove("hidden");
+      $("app").classList.add("hidden");
+    }
+
+    function showApp() {
+      $("login").classList.add("hidden");
+      $("app").classList.remove("hidden");
+      loadAll();
+      clearInterval(statsTimer);
+      statsTimer = setInterval(() => {
+        loadStats();
+        loadComments(true);
+      }, 60000);
+    }
+
+    function clearMessages() {
+      $("error").textContent = "";
+      $("success").textContent = "";
+    }
+
+    function planLabelHtml(plan) {
+      const label = { free: "مجاني", premium: "مميز", admin: "مدير" }[plan] || plan;
+      return `<span class="plan-label ${esc(plan)}">${esc(label)}</span>`;
+    }
+
+    function updateUnrepliedBadges(count) {
+      const n = Number(count) || 0;
+      [$("navUnrepliedDesktop"), $("navUnrepliedMobile")].forEach((el) => {
+        if (!el) return;
+        if (n > 0) {
+          el.textContent = `(${n})`;
+          el.classList.remove("hidden");
+        } else {
+          el.textContent = "";
+          el.classList.add("hidden");
+        }
+      });
+    }
+
+    async function loadAll() {
+      clearMessages();
+      await Promise.all([loadStats(), loadComments(), loadUsers()]);
+    }
+
+    async function loadStats() {
+      const statIds = [
+        "totalAppUsers", "guestUsers", "totalUsers", "totalComments",
+        "updatedAt", "activeUsers", "watchingNow", "episodeViews",
+        "activeWeb", "activeMobile", "viewsWeb", "viewsMobile",
+        "mobileDevices", "webVisitors", "lastEventAt"
+      ];
+      try {
+        const d = await api("/api/admin/stats");
+        const a = d.analytics || {};
+        const regUsers = typeof d.totalUsers === "number" ? d.totalUsers : 0;
+        const guestUsers = typeof d.guestUsers === "number"
+          ? d.guestUsers
+          : (typeof a.guestUsers === "number" ? a.guestUsers : 0);
+        const totalApp = typeof d.totalAppUsers === "number" ? d.totalAppUsers : (regUsers + guestUsers);
+
+        const guestMob = Number(d.guestMobileUsers ?? a.mobileDevices ?? 0);
+        const guestWeb = Number(d.guestWebUsers ?? a.webVisitors ?? 0);
+        const regPct = totalApp > 0 ? Math.round((regUsers / totalApp) * 100) : 0;
+        const guestPct = Math.max(0, 100 - regPct);
+        const guestSum = guestMob + guestWeb;
+        const mobPct = guestSum > 0 ? Math.round((guestMob / guestSum) * 100) : 50;
+
+        $("totalAppUsers").textContent = totalApp.toLocaleString("en-US");
+        $("barUsersReg").style.width = `${regPct}%`;
+        $("barUsersGuest").style.width = `${guestPct}%`;
+        $("totalAppUsersSub").textContent = `مسجلون: ${regUsers.toLocaleString("en-US")} (${regPct}%) · زوار: ${guestUsers.toLocaleString("en-US")}`;
+
+        $("guestUsers").textContent = guestUsers.toLocaleString("en-US");
+        $("barGuestMob").style.width = `${mobPct}%`;
+        $("barGuestWeb").style.width = `${Math.max(0, 100 - mobPct)}%`;
+        $("guestUsersSub").textContent = `موبايل/تلفاز: ${guestMob.toLocaleString("en-US")} · ويب: ${guestWeb.toLocaleString("en-US")}`;
+
+        $("totalUsers").textContent = regUsers.toLocaleString("en-US");
+        $("registeredSub").textContent = `مجانية: ${(d.freeUsers ?? 0).toLocaleString("en-US")} · مميزة: ${(d.premiumUsers ?? 0).toLocaleString("en-US")}`;
+
+        if (typeof d.totalComments === "number") {
+          $("totalComments").textContent = d.totalComments.toLocaleString("en-US");
+        }
+
+        $("updatedAt").textContent = fmtTimeOnly();
+        $("activeUsers").textContent = typeof a.activeUsers === "number" ? a.activeUsers : "—";
+        $("activeUsersSplit").textContent = `زوار: ${a.activeGuests ?? 0} · مسجلون: ${a.activeRegistered ?? 0} (موبايل ${a.activeMobile ?? 0} · ويب ${a.activeWeb ?? 0})`;
+
+        $("watchingNow").textContent = typeof a.watchingNow === "number" ? a.watchingNow : "—";
+        $("watchingSplit").textContent = `زوار ${a.watchingGuests ?? 0} · مسجلون ${a.watchingRegistered ?? 0} (موبايل ${a.watchingMobile ?? 0} · ويب ${a.watchingWeb ?? 0})`;
+
+        $("episodeViews").textContent = typeof a.episodeViews === "number" ? a.episodeViews.toLocaleString("en-US") : "—";
+        const todayCount = a.episodeViewsToday ?? "—";
+        const last24hCount = a.episodeViews24h !== undefined ? ` · آخر 24س: ${a.episodeViews24h}` : "";
+        const guestViewsNote = typeof a.episodeViewsGuests === "number"
+          ? ` · زوار: ${a.episodeViewsGuests.toLocaleString("en-US")} · مسجلون: ${(a.episodeViewsRegistered || 0).toLocaleString("en-US")}`
+          : "";
+        $("episodeViewsToday").textContent = `اليوم: ${todayCount}${last24hCount}${guestViewsNote}`;
+
+        $("activeWeb").textContent = a.activeWeb ?? "—";
+        $("activeMobile").textContent = a.activeMobile ?? "—";
+        $("viewsWeb").textContent = typeof a.episodeViewsWeb === "number" ? a.episodeViewsWeb.toLocaleString("en-US") : "—";
+        $("viewsMobile").textContent = typeof a.episodeViewsMobile === "number" ? a.episodeViewsMobile.toLocaleString("en-US") : "—";
+        $("mobileDevices").textContent = typeof (d.mobileDevicesCount ?? a.mobileDevices) === "number"
+          ? (d.mobileDevicesCount ?? a.mobileDevices).toLocaleString("en-US")
+          : "—";
+        $("webVisitors").textContent = typeof (d.webVisitorsCount ?? a.webVisitors) === "number"
+          ? (d.webVisitorsCount ?? a.webVisitors).toLocaleString("en-US")
+          : "—";
+        $("lastEventAt").textContent = a.lastEventAt ? fmtDate(a.lastEventAt) : "لا توجد بيانات";
+
+        $("truthNote").textContent = `إجمالي المشاهدات المؤكدة (${(a.episodeViews || 0).toLocaleString("en-US")}) يُجلب بالكامل من قاعدة البيانات دون حد الـ 1000 صف، وإجمالي مستخدمي التطبيق (${totalApp.toLocaleString("en-US")}) يشمل الحسابات المسجلة والأجهزة الفريدة التي تستخدم التطبيق كزوار.`;
+        $("topEpisodesNote").textContent = `أكثر الحلقات مشاهدة من إجمالي ${(a.episodeViews || 0).toLocaleString("en-US")} مشاهدة مؤكدة`;
+
+        const top = a.topEpisodes || [];
+        $("topEpisodes").innerHTML = top.length
+          ? top.map((x, idx) => `
+              <li>
+                <span class="label"><span class="rank-idx">${String(idx + 1).padStart(2, "0")}.</span>${esc(x.title || "بدون عنوان")} · حلقة ${esc(x.episode)}</span>
+                <span class="val">${Number(x.views || 0).toLocaleString("en-US")} مشاهدة</span>
+              </li>
+            `).join("")
+          : `<li><span class="label">لا توجد بيانات مؤكدة بعد</span></li>`;
+        $("statsError").textContent = "";
+      } catch (x) {
+        for (const id of statIds) if ($(id)) $(id).textContent = "—";
+        $("watchingSplit").textContent = "موبايل: — · ويب: —";
+        $("topEpisodes").innerHTML = `<li><span class="label">تعذر تحميل البيانات</span></li>`;
+        $("topEpisodesNote").textContent = "";
+        $("statsError").textContent = `تعذر تحميل الإحصاءات: ${x.message}`;
+      }
+    }
+
+    async function loadComments(silent = false) {
+      if (!silent) $("commentError").textContent = "";
+      try {
+        const q = encodeURIComponent($("commentSearch").value.trim());
+        const filter = encodeURIComponent(commentFilter);
+        const d = await api(`/api/admin/comments?q=${q}&filter=${filter}&limit=200`);
+        const rows = d.comments || [];
+
+        if (typeof d.total === "number") $("totalComments").textContent = d.total.toLocaleString("en-US");
+        if (typeof d.unrepliedCount === "number") {
+          $("commentsSub").textContent = `بانتظار رد الإدارة: ${d.unrepliedCount} · تعليقات الحلقات: ${d.episodeCommentsCount ?? 0}`;
+          $("commentsHeaderSub").textContent = `إجمالي ${d.total ?? rows.length} تعليق · بانتظار الرد: ${d.unrepliedCount}`;
+          updateUnrepliedBadges(d.unrepliedCount);
+        }
+
+        if (!rows.length) {
+          $("commentsList").innerHTML = `<div class="card empty-state">لا توجد تعليقات مطابقة للتصفية المحددة</div>`;
+          return;
+        }
+
+        $("commentsList").innerHTML = rows.map((c) => {
+          const epLabel = c.episodeNumber !== null && c.episodeNumber !== undefined
+            ? `الحلقة ${esc(c.episodeNumber)}`
+            : "تعليق عام";
+          const stateHtml = c.isAdminComment
+            ? `<span class="state-text admin">رد الإدارة</span>`
+            : c.hasAdminReply
+              ? `<span class="state-text replied">تم الرد ✓</span>`
+              : `<span class="state-text pending">بانتظار الرد</span>`;
+
+          const replies = Array.isArray(c.replies) ? c.replies : [];
+          const repliesHtml = replies.length
+            ? `<div class="replies-thread">
+                ${replies.map((r) => `
+                  <div class="reply-row ${r.isAdminComment ? "admin-reply" : ""}">
+                    <div class="reply-head">
+                      <div>
+                        <span class="author-name" style="font-size:13px">${esc(r.username || "مستخدم")}</span>
+                        ${r.isAdminComment ? `<span class="state-text admin" style="margin-right:6px">إدارة</span>` : ""}
+                        ${r.userHandle ? `<span class="author-handle" style="margin-right:6px">@${esc(r.userHandle)}</span>` : ""}
+                      </div>
+                      <div style="display:flex;align-items:center;gap:8px">
+                        <span class="num" style="font-size:11.5px;color:var(--text-muted)">${fmtDate(r.createdAt)}</span>
+                        <button type="button" class="danger sm" style="min-height:26px;padding:2px 8px;font-size:11.5px" data-comment-action="delete" data-id="${esc(r.id)}">حذف</button>
+                      </div>
+                    </div>
+                    <div class="reply-text">${esc(r.text)}</div>
+                  </div>
+                `).join("")}
+              </div>`
+            : "";
+
+          const needsReply = !c.hasAdminReply && !c.isAdminComment;
+          return `
+            <article class="comment-item ${needsReply ? "needs-reply" : ""}" data-comment-id="${esc(c.id)}">
+              <div class="comment-kicker">
+                <div class="comment-context">
+                  <span class="comment-anime">${esc(c.animeTitle || "أنمي")}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>${epLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>${fmtDate(c.createdAt)}</span>
+                </div>
+                ${stateHtml}
+              </div>
+
+              <div class="comment-author">
+                <span class="author-name">${esc(c.username || "مستخدم")}</span>
+                ${c.userHandle ? `<span class="author-handle">@${esc(c.userHandle)}</span>` : ""}
+                ${c.email ? `<span class="author-email">${esc(c.email)}</span>` : ""}
+                ${c.replyToUsername ? `<span style="font-size:12px;color:var(--text-muted)">رداً على @${esc(c.replyToUsername)}</span>` : ""}
+                ${c.likes ? `<span style="font-size:12px;color:var(--text-muted)">إعجابات: ${esc(c.likes)}</span>` : ""}
+              </div>
+
+              <div class="comment-body">${esc(c.text)}</div>
+              ${repliesHtml}
+
+              <div class="comment-actions">
+                <button type="button" class="sm" data-comment-action="toggle-reply" data-id="${esc(c.id)}">رد مباشر</button>
+                <button type="button" class="danger sm" data-comment-action="delete" data-id="${esc(c.id)}">حذف التعليق</button>
+              </div>
+
+              <div id="replyBox-${esc(c.id)}" class="reply-composer hidden">
+                <textarea id="replyInput-${esc(c.id)}" placeholder="اكتب رد الإدارة على ${esc(c.username || "المستخدم")} (${esc(c.animeTitle || "")} · ${epLabel})..."></textarea>
+                <div class="composer-bar">
+                  <span class="section-sub">يصل ردك كإشعار فوري للمستخدم داخل التطبيق.</span>
+                  <div style="display:flex;gap:8px">
+                    <button type="button" class="sm" data-comment-action="send-reply" data-id="${esc(c.id)}" data-anime-title="${esc(c.animeTitle || "")}">إرسال الرد</button>
+                    <button type="button" class="secondary sm" data-comment-action="toggle-reply" data-id="${esc(c.id)}">إغلاق</button>
+                  </div>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join("");
+      } catch (x) {
+        $("commentError").textContent = `تعذر تحميل التعليقات: ${x.message}`;
+      }
+    }
+
+    async function loadUsers() {
+      try {
+        const q = encodeURIComponent($("search").value.trim());
+        const plan = encodeURIComponent(planFilter);
+        const d = await api("/api/admin/users?q=" + q + "&plan=" + plan);
+        const rows = d.users || [];
+
+        $("users").innerHTML = rows.length
+          ? rows.map((u) => `
+              <tr data-email="${esc(u.email || "")}">
+                <td>
+                  <div style="font-weight:700">${esc(u.displayName || "بدون اسم")}</div>
+                  <div class="author-handle">${u.username ? "@" + esc(u.username) : "بدون معرّف"}</div>
+                </td>
+                <td class="author-email">${esc(u.email || "—")}</td>
+                <td>${planLabelHtml(u.plan)}</td>
+                <td>${fmtDate(u.expiresAt)}</td>
+                <td>${fmtDate(u.createdAt)}</td>
+                <td>
+                  ${u.plan === "admin"
+                    ? `<span class="section-sub">صلاحية مدير</span>`
+                    : `<div style="display:flex;gap:6px">
+                        <button type="button" class="sm" data-action="grant" data-id="${esc(u.id)}">منح</button>
+                        <button type="button" class="secondary sm" data-action="free" data-id="${esc(u.id)}">إلغاء</button>
+                      </div>`}
+                </td>
+              </tr>
+            `).join("")
+          : `<tr><td colspan="6" class="empty-state">لا يوجد مستخدمون مطابقون للبحث</td></tr>`;
+
+        $("usersMobile").innerHTML = rows.length
+          ? rows.map((u) => `
+              <div class="user-mobile-card" data-email="${esc(u.email || "")}">
+                <div class="user-mobile-top">
+                  <div>
+                    <div style="font-weight:700;font-size:14.5px">${esc(u.displayName || "بدون اسم")}</div>
+                    <div class="author-handle" style="margin-top:2px">${u.username ? "@" + esc(u.username) : "بدون معرّف"}</div>
+                  </div>
+                  ${planLabelHtml(u.plan)}
+                </div>
+                <div class="author-email" style="margin-bottom:8px">${esc(u.email || "—")}</div>
+                <div class="user-mobile-meta">
+                  <span>التسجيل: ${fmtDate(u.createdAt)}</span>
+                  <span>الانتهاء: ${fmtDate(u.expiresAt)}</span>
+                </div>
+                <div class="user-mobile-actions">
+                  ${u.plan === "admin"
+                    ? `<span class="section-sub">صلاحية مدير</span>`
+                    : `<button type="button" class="sm" data-action="grant" data-id="${esc(u.id)}">منح اشتراك مميز</button>
+                       <button type="button" class="secondary sm" data-action="free" data-id="${esc(u.id)}">إلغاء الاشتراك</button>`}
+                </div>
+              </div>
+            `).join("")
+          : `<div class="card empty-state">لا يوجد مستخدمون مطابقون للبحث</div>`;
+      } catch (x) {
+        $("error").textContent = x.message;
+      }
+    }
+
+    function updateGrantPreview() {
+      const days = Number($("grantDays").value);
+      $("grantPreview").textContent = Number.isInteger(days) && days > 0
+        ? `ينتهي الاشتراك في: ${fmtDate(Date.now() + days * 86400000)}`
+        : "أدخل عدد أيام صحيحاً";
+    }
+
+    function openGrant(id, label) {
+      pendingGrantId = id;
+      $("grantUser").textContent = `المستخدم: ${label}`;
+      $("grantDays").value = 30;
+      updateGrantPreview();
+      $("grantDialog").showModal();
+    }
+
+    async function confirmGrant() {
+      const days = Number($("grantDays").value);
+      if (!Number.isInteger(days) || days < 1 || days > 3650) {
+        $("error").textContent = "اختر عدداً صحيحاً بين 1 و3650 يوماً";
+        return;
+      }
+      $("grantDialog").close();
+      await api("/api/admin/users/" + encodeURIComponent(pendingGrantId) + "/grant", {
+        method: "POST",
+        body: JSON.stringify({ days }),
+      });
+      $("success").textContent = `تم منح اشتراك مميز لمدة ${days} يوماً ✓`;
+      await loadAll();
+    }
+
+    async function changePlan(id, action, label) {
+      clearMessages();
+      if (action === "free") {
+        if (!confirm("إلغاء الاشتراك المميز لهذا المستخدم؟")) return;
+        await api("/api/admin/users/" + encodeURIComponent(id) + "/plan", {
+          method: "PATCH",
+          body: JSON.stringify({ plan: "free" }),
+        });
+        $("success").textContent = "تم إلغاء الاشتراك بنجاح ✓";
+        await loadAll();
+      } else {
+        openGrant(id, label);
+      }
+    }
+
+    async function boot() {
+      try {
+        const d = await api("/me");
+        d.authenticated ? showApp() : showLogin();
+      } catch {
+        showLogin();
+      }
+    }
+
+    $("togglePw").onclick = () => {
+      const pw = $("password");
+      pw.type = pw.type === "password" ? "text" : "password";
+    };
+
+    $("loginForm").onsubmit = async (e) => {
+      e.preventDefault();
+      $("loginError").textContent = "";
+      try {
+        await api("/login", { method: "POST", body: JSON.stringify({ password: $("password").value }) });
+        $("password").value = "";
+        showApp();
+      } catch (x) {
+        $("loginError").textContent = x.message;
+      }
+    };
+
+    $("logout").onclick = async () => {
+      await api("/logout", { method: "POST" });
+      showLogin();
+    };
+
+    $("refreshAllBtn").onclick = loadAll;
+
+    document.querySelectorAll(".nav-tab[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+
+    $("jumpUnreplied").onclick = () => {
+      commentFilter = "unreplied";
+      document.querySelectorAll("[data-cfilter]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.cfilter === "unreplied");
+      });
+      switchTab("comments");
+      loadComments();
+    };
+
+    document.querySelectorAll("[data-cfilter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        commentFilter = btn.dataset.cfilter || "all";
+        document.querySelectorAll("[data-cfilter]").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        loadComments();
+      });
+    });
+
+    document.querySelectorAll("[data-pfilter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        planFilter = btn.dataset.pfilter || "";
+        document.querySelectorAll("[data-pfilter]").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        loadUsers();
+      });
+    });
+
+    $("refreshComments").onclick = () => loadComments();
+    $("commentSearch").onkeydown = (e) => { if (e.key === "Enter") loadComments(); };
+
+    $("refresh").onclick = loadUsers;
+    $("search").onkeydown = (e) => { if (e.key === "Enter") loadUsers(); };
+
+    $("commentsList").onclick = async (e) => {
+      const btn = e.target.closest("button[data-comment-action]");
+      if (!btn) return;
+      const id = btn.dataset.id;
+      const action = btn.dataset.commentAction;
+      $("commentError").textContent = "";
+      $("commentFeedback").textContent = "";
+
+      if (action === "toggle-reply") {
+        const box = $("replyBox-" + id);
+        if (box) {
+          box.classList.toggle("hidden");
+          if (!box.classList.contains("hidden")) $("replyInput-" + id)?.focus();
+        }
+        return;
+      }
+
+      if (action === "send-reply") {
+        const input = $("replyInput-" + id);
+        const text = (input?.value || "").trim();
+        if (!text) {
+          $("commentError").textContent = "اكتب نص الرد أولاً";
+          return;
+        }
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/admin/comments/${encodeURIComponent(id)}/reply`, {
+            method: "POST",
+            body: JSON.stringify({ text, animeTitle: btn.dataset.animeTitle || "" }),
+          });
+          if (input) input.value = "";
+          $("commentFeedback").textContent = res?.message || "تم إرسال رد الإدارة على التعليق بنجاح ✓";
+          await Promise.all([loadComments(true), loadStats()]);
+        } catch (x) {
+          $("commentError").textContent = x.message;
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+
+      if (action === "delete") {
+        if (!confirm("هل تريد حذف هذا التعليق نهائياً؟")) return;
+        btn.disabled = true;
+        try {
+          await api(`/api/admin/comments/${encodeURIComponent(id)}`, { method: "DELETE" });
+          $("commentFeedback").textContent = "تم حذف التعليق بنجاح ✓";
+          await Promise.all([loadComments(true), loadStats()]);
+        } catch (x) {
+          $("commentError").textContent = x.message;
+        } finally {
+          btn.disabled = false;
+        }
+      }
+    };
+
+    function handleUserListClick(e) {
+      const b = e.target.closest("button[data-id]");
+      if (!b) return;
+      const holder = b.closest("[data-email]");
+      const email = holder?.dataset.email || "";
+      changePlan(b.dataset.id, b.dataset.action, email).catch((x) => {
+        $("error").textContent = x.message;
+      });
+    }
+    $("users").onclick = handleUserListClick;
+    $("usersMobile").onclick = handleUserListClick;
+
+    $("grantDays").oninput = updateGrantPreview;
+    $("confirmGrant").onclick = async () => {
+      try {
+        await confirmGrant();
+      } catch (x) {
+        $("error").textContent = x.message;
+      }
+    };
+    $("cancelGrant").onclick = () => $("grantDialog").close();
+
+    boot();
+  </script>
+</body>
+</html>
