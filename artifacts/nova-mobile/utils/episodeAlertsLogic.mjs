@@ -1,9 +1,12 @@
 export const ALLOWED_ALERT_KINDS = new Set([
   "anime",
+  "donghua",
   "dubbed-anime",
   "dubbed",
   "aw-dubbed",
   "stardima",
+  "manga",
+  "animation",
 ]);
 
 export function normalizeAlertKind(kind) {
@@ -15,7 +18,7 @@ export function normalizeAlertContentKey(contentKind, contentKey) {
   const kind = normalizeAlertKind(contentKind);
   const raw = String(contentKey || "").trim();
   if (!raw) return "";
-  if (kind === "anime") {
+  if (kind === "anime" || kind === "donghua") {
     const digits = raw.replace(/[^0-9]/g, "");
     return digits || raw.toLowerCase();
   }

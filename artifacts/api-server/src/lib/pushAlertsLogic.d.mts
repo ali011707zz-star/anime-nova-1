@@ -1,8 +1,10 @@
 export declare const DEFAULT_LEGACY_CHANNEL_ID: string;
 export declare const UPGRADED_ALERT_CHANNEL_ID: string;
-export declare const PUSH_CATEGORIES: readonly ["anime", "donghua", "dubbed", "manga"];
+export declare const LIGHT_VIBRATION_TIMINGS: readonly string[];
+export declare const DEFAULT_NOTIFICATION_POSTER_URL: string;
+export declare const PUSH_CATEGORIES: readonly ["anime", "donghua", "dubbed", "manga", "news"];
 
-export type PushCategory = "anime" | "donghua" | "dubbed" | "manga";
+export type PushCategory = "anime" | "donghua" | "dubbed" | "manga" | "news";
 
 export declare function sanitizeChannelId(raw: unknown): string | null;
 export declare function resolveDeviceChannelId(deviceChannelId: unknown, fallback?: string): string;
@@ -38,6 +40,7 @@ export declare function buildFcmAndroidConfig(payload: {
     sound?: string;
     default_sound?: boolean;
     default_vibrate_timings: boolean;
+    vibrate_timings: string[];
     default_light_settings: boolean;
     notification_priority: string;
     visibility: string;
@@ -111,6 +114,23 @@ export declare function buildDubbedPushPayload(input: {
   body: string;
   posterUrl: string | undefined;
   category: "dubbed";
+  eventKey: string;
+  data: Record<string, string | number | boolean>;
+};
+
+export declare function buildNewsPushPayload(input: {
+  id?: string;
+  title?: string;
+  description?: string;
+  source?: string;
+  url?: string;
+  posterUrl?: string;
+  eventKey?: string;
+}): {
+  title: string;
+  body: string;
+  posterUrl: string | undefined;
+  category: "news";
   eventKey: string;
   data: Record<string, string | number | boolean>;
 };

@@ -1,4 +1,4 @@
-export type EpisodeAlertKind = "anime" | "dubbed-anime" | "dubbed" | "aw-dubbed" | "stardima";
+export type EpisodeAlertKind = "anime" | "donghua" | "dubbed-anime" | "dubbed" | "aw-dubbed" | "stardima" | "manga" | "animation";
 
 export declare const ALLOWED_ALERT_KINDS: Set<string>;
 export declare function normalizeAlertKind(kind: unknown): EpisodeAlertKind;

@@ -763,7 +763,7 @@ export default function AnimeDetailScreen() {
           ) : (tvMode ? <View style={d.topBarSpacer} /> : null)}
           {!tvMode && anime.id ? (
             <EpisodeAlertBell
-              contentKind="anime"
+              contentKind={anime.countryOfOrigin === "CN" ? "donghua" : "anime"}
               contentKey={String(anime.id)}
               animeId={Number(anime.id)}
               title={anime.title?.english || anime.title?.romaji || arabicTitle || "أنمي"}

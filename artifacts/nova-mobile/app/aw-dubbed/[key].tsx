@@ -350,6 +350,13 @@ export default function AwDubbedDetailScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <DubbedRichDetailsView
+        alertBellProps={favKey ? {
+          contentKind: "aw-dubbed",
+          contentKey: favKey,
+          title: title || displayTitle,
+          titleAr: displayTitle,
+          posterUrl: poster || null,
+        } : null}
         title={displayTitle}
         titleEn={title && title !== displayTitle ? title : null}
         poster={poster || null}

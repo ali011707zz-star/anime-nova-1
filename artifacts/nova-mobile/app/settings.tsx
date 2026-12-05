@@ -2580,6 +2580,7 @@ export default function SettingsScreen() {
                     { key: "donghua" as PushMuteCategory, label: "الدونغهوا الصيني", sub: "حلقات الدونغهوا الصينية الجديدة", icon: "flame-outline" as const, color: "#F97316" },
                     { key: "dubbed" as PushMuteCategory, label: "المدبلج والكرتون", sub: "الأنمي المدبلج والكرتون والأفلام", icon: "tv-outline" as const, color: "#06B6D4" },
                     { key: "manga" as PushMuteCategory, label: "المانجا والمانهوا", sub: "فصول المانجا والمانهوا والمانها", icon: "book-outline" as const, color: "#EC4899" },
+                    { key: "news" as PushMuteCategory, label: "أخبار الأنمي", sub: "آخر أخبار وإعلانات الأنمي", icon: "newspaper-outline" as const, color: "#F59E0B" },
                   ]
                 ).map((cat) => {
                   const enabled = !mutedPushCats.includes(cat.key);

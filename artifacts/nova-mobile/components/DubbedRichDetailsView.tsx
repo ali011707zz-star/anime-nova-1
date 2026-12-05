@@ -24,6 +24,7 @@ import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { copyTextToClipboard } from "@/utils/clipboard";
 import { SafePosterImage } from "@/components/SafePosterImage";
+import { EpisodeAlertBell, type EpisodeAlertBellProps } from "@/components/EpisodeAlertBell";
 import { PosterZoomModal } from "@/components/PosterZoomModal";
 import { YoutubeTrailerModal } from "@/components/YoutubeTrailerModal";
 
@@ -118,6 +119,7 @@ export interface DubbedRichDetailsProps {
   onOpenEpisodes: () => void;
   onBack: () => void;
   onRetryEpisodes?: () => void;
+  alertBellProps?: EpisodeAlertBellProps | null;
 }
 
 function useDetailStyles() {
@@ -270,6 +272,7 @@ export function DubbedRichDetailsView({
   onOpenEpisodes,
   onBack,
   onRetryEpisodes,
+  alertBellProps = null,
 }: DubbedRichDetailsProps) {
   const { colors, d } = useDetailStyles();
   const insets = useSafeAreaInsets();
@@ -508,6 +511,9 @@ export function DubbedRichDetailsView({
               <View style={d.topBarStatusDot} />
               <Text style={[d.topBarStatusText, tvMode && d.tvTopBarStatusText]}>{statusAr}</Text>
             </View>
+          ) : null}
+          {!tvMode && alertBellProps?.contentKey ? (
+            <EpisodeAlertBell {...alertBellProps} />
           ) : null}
           {onToggleFavorite ? (
             <Pressable

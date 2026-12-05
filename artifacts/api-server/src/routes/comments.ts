@@ -48,6 +48,7 @@ export async function notifyCommentTargets(input: {
   allowSelfNotify?: boolean;
   directTargetUserId?: string | null;
   animeTitle?: string | null;
+  posterUrl?: string | null;
   isAdminReply?: boolean;
 }): Promise<{ targetUsers: number; delivered: number }> {
   const targetIds = new Set<string>();
@@ -115,12 +116,15 @@ export async function notifyCommentTargets(input: {
       eventKey: `comment:${String(input.comment?.id || Date.now())}:${userId}`,
       title: notificationTitle,
       body: notificationBody,
+      posterUrl: input.posterUrl || undefined,
       data: {
         type: parentId || input.directTargetUserId ? "comment-reply" : "comment-mention",
+        contentKind: "comment",
         commentId: String(input.comment?.id || ""),
         animeId: input.comment?.anime_id ?? null,
         tmdbId: input.comment?.tmdb_id ?? null,
         episode: input.comment?.episode_number ?? null,
+        title: input.animeTitle || "",
       },
     }).catch((error: any) => {
       console.warn(`[comments] push failed: ${error?.message || String(error)}`);

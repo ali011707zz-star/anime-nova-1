@@ -13,7 +13,7 @@ import { isWebAdmin } from "./webAdmin.js";
 import { sbDelete, sbInsert, sbSelect, sbUpsert } from "../lib/supabaseClient.js";
 import { getEnvOrDb } from "../lib/dbConfig.js";
 import { hasAnyAnimeEpisodeNotificationRecord, hasEpisodeNotificationRecord, saveNotification } from "./notifications.js";
-import { sendNewDubbedEpisodePushDetailed, sendNewEpisodePushDetailed, sendNewMangaChapterPushDetailed, sendSubscribedAlertPush } from "./push.js";
+import { sendNewDubbedEpisodePushDetailed, sendNewEpisodePushDetailed, sendNewMangaChapterPushDetailed, sendNewsPushDetailed, sendSubscribedAlertPush } from "./push.js";
 import { detectNewEpisodesByWatermark, parseCartoonAlertKey } from "../lib/pushAlertsLogic.mjs";
 import {
   getPublicSiteOrigin,
@@ -1111,6 +1111,17 @@ let donghuaSchedulerFirstRun = true;
 let mangaSchedulerFirstRun = true;
 let newsSchedulerFirstRun = true;
 
+async function shouldSilentlySeedPoller(bootKey: string): Promise<boolean> {
+  try {
+    const rows = await sbSelect("app_config", { key: `eq.${bootKey}` }, { limit: 1 });
+    if (Array.isArray(rows) && rows.length > 0) return false;
+    await sbUpsert("app_config", { key: bootKey, value: new Date().toISOString() }, "key").catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function hasAnyNotifKeys(keys: string[]): Promise<boolean> {
   for (const k of keys) {
     if (notifiedEpisodes.has(k) || telegramNotifiedEpisodes.has(k)) return true;
@@ -1286,15 +1297,17 @@ async function pollDubbedLatest(): Promise<void> {
     const list: any[] = Array.isArray(data?.items) ? data.items : [];
     if (!list.length) return;
 
-    // أول دورة: بذر جميع العناصر الحالية بدون إرسال لتجنب إغراق القناة
+    // أول دورة فقط على الإطلاق (محفوظة في DB حتى لا تضيع الحلقات بعد إعادة تشغيل PM2)
     if (dubbedSchedulerFirstRun) {
       dubbedSchedulerFirstRun = false;
-      for (const item of list) {
-        const keys = collectDubbedKeys(item);
-        if (keys.length) await markNotifKeys(keys);
+      if (await shouldSilentlySeedPoller("tg_boot_dubbed_v2")) {
+        for (const item of list) {
+          const keys = collectDubbedKeys(item);
+          if (keys.length) await markNotifKeys(keys);
+        }
+        console.log(`[scheduler] 🌱 dubbed latest startup: seeded=${list.length}`);
+        return;
       }
-      console.log(`[scheduler] 🌱 dubbed latest startup: seeded=${list.length}`);
-      return;
     }
 
     const channelId = process.env.TELEGRAM_CHANNEL_ID;
@@ -1413,14 +1426,11 @@ async function pollDubbedLatest(): Promise<void> {
 
 async function pollSubscribedCartoonAlerts(): Promise<void> {
   try {
-    const alertRows = await sbSelect<{
-      content_kind: string;
-      content_key: string;
-      title: string;
-      title_ar?: string | null;
-      poster_url?: string | null;
-    }>("mobile_episode_alerts", { content_kind: "eq.dubbed" }, { limit: 500 });
-    if (!alertRows.length) return;
+    const [dubbedRows, dubbedAnimeRows, awDubbedRows] = await Promise.all([
+      sbSelect<{ content_kind: string; content_key: string; title: string; title_ar?: string | null; poster_url?: string | null }>("mobile_episode_alerts", { content_kind: "eq.dubbed" }, { limit: 500 }),
+      sbSelect<{ content_kind: string; content_key: string; title: string; title_ar?: string | null; poster_url?: string | null }>("mobile_episode_alerts", { content_kind: "eq.dubbed-anime" }, { limit: 300 }),
+      sbSelect<{ content_kind: string; content_key: string; title: string; title_ar?: string | null; poster_url?: string | null }>("mobile_episode_alerts", { content_kind: "eq.aw-dubbed" }, { limit: 300 }),
+    ]);
 
     const uniqueShows = new Map<string, {
       provider: "sp" | "carateen";
@@ -1430,20 +1440,214 @@ async function pollSubscribedCartoonAlerts(): Promise<void> {
       titleAr: string;
       posterUrl: string;
     }>();
+    const uniqueSd2 = new Map<string, { slug: string; contentKey: string; title: string; titleAr: string; posterUrl: string }>();
 
-    for (const row of alertRows) {
+    for (const row of dubbedRows) {
       const parsed = parseCartoonAlertKey(row.content_key);
-      if (!parsed || (parsed.provider !== "sp" && parsed.provider !== "carateen")) continue;
-      const mapKey = `${parsed.provider}:${parsed.showId}`;
-      if (!uniqueShows.has(mapKey)) {
-        uniqueShows.set(mapKey, {
-          provider: parsed.provider,
-          showId: parsed.showId,
-          contentKey: mapKey,
-          title: String(row.title_ar || row.title || mapKey).trim(),
-          titleAr: String(row.title_ar || row.title || "").trim(),
-          posterUrl: String(row.poster_url || "").trim(),
+      if (!parsed) continue;
+      if (parsed.provider === "sp" || parsed.provider === "carateen") {
+        const mapKey = `${parsed.provider}:${parsed.showId}`;
+        if (!uniqueShows.has(mapKey)) {
+          uniqueShows.set(mapKey, {
+            provider: parsed.provider,
+            showId: parsed.showId,
+            contentKey: mapKey,
+            title: String(row.title_ar || row.title || mapKey).trim(),
+            titleAr: String(row.title_ar || row.title || "").trim(),
+            posterUrl: String(row.poster_url || "").trim(),
+          });
+        }
+      } else if (parsed.provider === "sd2") {
+        const mapKey = `sd2:${parsed.slug}`;
+        if (!uniqueSd2.has(mapKey)) {
+          uniqueSd2.set(mapKey, {
+            slug: parsed.slug,
+            contentKey: mapKey,
+            title: String(row.title_ar || row.title || parsed.slug).trim(),
+            titleAr: String(row.title_ar || row.title || "").trim(),
+            posterUrl: String(row.poster_url || "").trim(),
+          });
+        }
+      }
+    }
+
+    // 1. Subscribed sd2 (ستارديما) bell alerts
+    for (const show of uniqueSd2.values()) {
+      try {
+        const resp = await fetch(
+          `${internalApiBaseUrl()}/api/dubbed/sd2/episodes?slug=${encodeURIComponent(show.slug)}&refresh=1`,
+          { headers: { "User-Agent": "NovaBot/1.0", Accept: "application/json" }, signal: AbortSignal.timeout(15_000) },
+        );
+        if (!resp.ok) continue;
+        const json = (await resp.json().catch(() => null)) as { image?: string; episodes?: Array<{ epId?: string; number?: number; title?: string; thumbnail?: string }> } | null;
+        const episodes = Array.isArray(json?.episodes) ? json.episodes : [];
+        if (!episodes.length) continue;
+        const wmKey = `bell_wm:dubbed:${show.contentKey}`;
+        const wmRows = await sbSelect<{ value: string }>("app_config", { key: `eq.${wmKey}` }, { limit: 1 });
+        let prevState: { knownIds?: string[]; maxNumber?: number; count?: number } | null = null;
+        if (wmRows[0]?.value) { try { prevState = JSON.parse(wmRows[0].value); } catch { prevState = null; } }
+        const diff = detectNewEpisodesByWatermark(prevState, episodes);
+        await sbUpsert("app_config", { key: wmKey, value: JSON.stringify(diff.nextState) }, "key").catch(() => {});
+        if (diff.isSeed || !diff.newEpisodes.length) continue;
+        for (const ep of diff.newEpisodes.slice(-2)) {
+          const poster = show.posterUrl || json?.image || ep.thumbnail || undefined;
+          const epEventKey = `sd2:${show.slug}:${ep.epId || ep.number}`;
+          const bellPush = await sendSubscribedAlertPush({
+            contentKind: "dubbed",
+            contentKey: show.contentKey,
+            title: show.title,
+            titleAr: show.titleAr || show.title,
+            episode: ep.number,
+            posterUrl: poster,
+            eventKey: epEventKey,
+            sectionLabel: "ستارديما مدبلج",
+            routeData: { sd2Slug: show.slug, ...(ep.epId ? { epId: String(ep.epId) } : {}) },
+          });
+          await sendNewDubbedEpisodePushDetailed({
+            contentKind: "dubbed",
+            contentKey: show.contentKey,
+            sd2Slug: show.slug,
+            title: show.title,
+            titleAr: show.titleAr || show.title,
+            episode: ep.number,
+            sectionLabel: "ستارديما مدبلج",
+            posterUrl: poster,
+            eventKey: epEventKey,
+            excludeTokens: bellPush.matchedTokens.length ? new Set(bellPush.matchedTokens) : undefined,
+          }).catch(() => null);
+        }
+      } catch (e: any) {
+        console.warn(`[scheduler] sd2 bell check failed for ${show.contentKey}:`, e?.message || String(e));
+      }
+    }
+
+    // 2. Subscribed dubbed-anime (AnimeZid) bell alerts
+    const uniqueDubbedAnime = new Map<string, { slug: string; title: string; titleAr: string; posterUrl: string }>();
+    for (const row of dubbedAnimeRows) {
+      const slug = String(row.content_key || "").trim();
+      if (!slug || uniqueDubbedAnime.has(slug)) continue;
+      uniqueDubbedAnime.set(slug, {
+        slug,
+        title: String(row.title_ar || row.title || slug).trim(),
+        titleAr: String(row.title_ar || row.title || "").trim(),
+        posterUrl: String(row.poster_url || "").trim(),
+      });
+    }
+    for (const show of uniqueDubbedAnime.values()) {
+      try {
+        const resp = await fetch(
+          `${internalApiBaseUrl()}/api/dubbed/animezid/detail?slug=${encodeURIComponent(show.slug)}`,
+          { headers: { "User-Agent": "NovaBot/1.0", Accept: "application/json" }, signal: AbortSignal.timeout(15_000) },
+        );
+        if (!resp.ok) continue;
+        const json = (await resp.json().catch(() => null)) as { poster?: string; episodes?: Array<{ id?: string; epId?: string; number?: number; ep?: number; title?: string }> } | null;
+        const rawEps = Array.isArray(json?.episodes) ? json.episodes : [];
+        if (!rawEps.length) continue;
+        const episodes = rawEps.map((e, i) => ({ epId: String(e.epId || e.id || e.number || e.ep || i + 1), number: Number(e.number || e.ep || i + 1), title: String(e.title || "") }));
+        const wmKey = `bell_wm:dubbed-anime:${show.slug}`;
+        const wmRows = await sbSelect<{ value: string }>("app_config", { key: `eq.${wmKey}` }, { limit: 1 });
+        let prevState: { knownIds?: string[]; maxNumber?: number; count?: number } | null = null;
+        if (wmRows[0]?.value) { try { prevState = JSON.parse(wmRows[0].value); } catch { prevState = null; } }
+        const diff = detectNewEpisodesByWatermark(prevState, episodes);
+        await sbUpsert("app_config", { key: wmKey, value: JSON.stringify(diff.nextState) }, "key").catch(() => {});
+        if (diff.isSeed || !diff.newEpisodes.length) continue;
+        for (const ep of diff.newEpisodes.slice(-2)) {
+          const poster = show.posterUrl || json?.poster || undefined;
+          const epEventKey = `dubbed:dubbed-anime:${show.slug}:${ep.number}`;
+          const bellPush = await sendSubscribedAlertPush({
+            contentKind: "dubbed-anime",
+            contentKey: show.slug,
+            title: show.title,
+            titleAr: show.titleAr || show.title,
+            episode: ep.number,
+            posterUrl: poster,
+            eventKey: epEventKey,
+            sectionLabel: "أنمي مدبلج",
+            routeData: { slug: show.slug },
+          });
+          await sendNewDubbedEpisodePushDetailed({
+            contentKind: "dubbed-anime",
+            dubbedKind: "dubbed-anime",
+            contentKey: show.slug,
+            dubbedSlug: show.slug,
+            title: show.title,
+            titleAr: show.titleAr || show.title,
+            episode: ep.number,
+            sectionLabel: "أنمي مدبلج",
+            posterUrl: poster,
+            eventKey: epEventKey,
+            excludeTokens: bellPush.matchedTokens.length ? new Set(bellPush.matchedTokens) : undefined,
+          }).catch(() => null);
+        }
+      } catch (e: any) {
+        console.warn(`[scheduler] dubbed-anime bell check failed for ${show.slug}:`, e?.message || String(e));
+      }
+    }
+
+    // 3. Subscribed aw-dubbed bell alerts
+    const uniqueAw = new Map<string, { awKey: string; title: string; titleAr: string; posterUrl: string }>();
+    for (const row of awDubbedRows) {
+      const awKey = String(row.content_key || "").trim();
+      if (!awKey || uniqueAw.has(awKey)) continue;
+      uniqueAw.set(awKey, {
+        awKey,
+        title: String(row.title_ar || row.title || awKey).trim(),
+        titleAr: String(row.title_ar || row.title || "").trim(),
+        posterUrl: String(row.poster_url || "").trim(),
+      });
+    }
+    for (const show of uniqueAw.values()) {
+      try {
+        const resp = await fetch(
+          `${internalApiBaseUrl()}/api/aw-dubbed/episodes?series=${encodeURIComponent(show.awKey)}`,
+          { headers: { "User-Agent": "NovaBot/1.0", Accept: "application/json" }, signal: AbortSignal.timeout(15_000) },
+        );
+        if (!resp.ok) continue;
+        const json = (await resp.json().catch(() => null)) as { episodes?: Array<{ number?: number; ep_number?: number; title?: string }> } | null;
+        const rawEps = Array.isArray(json?.episodes) ? json.episodes : [];
+        if (!rawEps.length) continue;
+        const episodes = rawEps.map((e, i) => {
+          const num = Number(e.number ?? e.ep_number ?? i + 1);
+          return { epId: String(num), number: num, title: String(e.title || "") };
         });
+        const wmKey = `bell_wm:aw-dubbed:${show.awKey}`;
+        const wmRows = await sbSelect<{ value: string }>("app_config", { key: `eq.${wmKey}` }, { limit: 1 });
+        let prevState: { knownIds?: string[]; maxNumber?: number; count?: number } | null = null;
+        if (wmRows[0]?.value) { try { prevState = JSON.parse(wmRows[0].value); } catch { prevState = null; } }
+        const diff = detectNewEpisodesByWatermark(prevState, episodes);
+        await sbUpsert("app_config", { key: wmKey, value: JSON.stringify(diff.nextState) }, "key").catch(() => {});
+        if (diff.isSeed || !diff.newEpisodes.length) continue;
+        for (const ep of diff.newEpisodes.slice(-2)) {
+          const poster = show.posterUrl || undefined;
+          const epEventKey = `dubbed:aw-dubbed:${show.awKey}:${ep.number}`;
+          const bellPush = await sendSubscribedAlertPush({
+            contentKind: "aw-dubbed",
+            contentKey: show.awKey,
+            title: show.title,
+            titleAr: show.titleAr || show.title,
+            episode: ep.number,
+            posterUrl: poster,
+            eventKey: epEventKey,
+            sectionLabel: "أنمي مدبلج",
+            routeData: { awKey: show.awKey, awSeries: show.awKey },
+          });
+          await sendNewDubbedEpisodePushDetailed({
+            contentKind: "aw-dubbed",
+            dubbedKind: "aw-dubbed",
+            contentKey: show.awKey,
+            awKey: show.awKey,
+            awSeries: show.awKey,
+            title: show.title,
+            titleAr: show.titleAr || show.title,
+            episode: ep.number,
+            sectionLabel: "أنمي مدبلج",
+            posterUrl: poster,
+            eventKey: epEventKey,
+            excludeTokens: bellPush.matchedTokens.length ? new Set(bellPush.matchedTokens) : undefined,
+          }).catch(() => null);
+        }
+      } catch (e: any) {
+        console.warn(`[scheduler] aw-dubbed bell check failed for ${show.awKey}:`, e?.message || String(e));
       }
     }
 
@@ -1550,7 +1754,7 @@ async function pollCartoonCatalogLatest(): Promise<void> {
         const rows = Array.isArray(json?.results) ? json.results : [];
         for (const item of rows) {
           const numericId = Number(item?.id || 0);
-          if (!Number.isFinite(numericId) || numericId <= 0 || numericId >= 9_000_000_000) continue;
+          if (!Number.isFinite(numericId) || numericId <= 0) continue;
           allItems.push({ provider: p.id, label: p.label, item });
         }
       } catch (e: any) {
@@ -1561,11 +1765,13 @@ async function pollCartoonCatalogLatest(): Promise<void> {
 
     if (cartoonCatalogFirstRun) {
       cartoonCatalogFirstRun = false;
-      for (const entry of allItems) {
-        await markNotifKeys([`tg_cartoon_cat:${entry.provider}:${entry.item.id}`]);
+      if (await shouldSilentlySeedPoller("tg_boot_cartoon_cat_v2")) {
+        for (const entry of allItems) {
+          await markNotifKeys([`tg_cartoon_cat:${entry.provider}:${entry.item.id}`]);
+        }
+        console.log(`[scheduler] 🌱 cartoon catalog (sp/carateen) startup: seeded=${allItems.length}`);
+        return;
       }
-      console.log(`[scheduler] 🌱 cartoon catalog (sp/carateen) startup: seeded=${allItems.length}`);
-      return;
     }
 
     let sent = 0;
@@ -1708,11 +1914,13 @@ async function pollDonghuaLatest(): Promise<void> {
 
     if (donghuaSchedulerFirstRun) {
       donghuaSchedulerFirstRun = false;
-      for (const c of candidates) {
-        await markNotifKeys([`tg_donghua:${c.animeId}:${c.episode}`]);
+      if (await shouldSilentlySeedPoller("tg_boot_donghua_v2")) {
+        for (const c of candidates) {
+          await markNotifKeys([`tg_donghua:${c.animeId}:${c.episode}`]);
+        }
+        console.log(`[scheduler] 🌱 donghua (CN) startup: seeded=${candidates.length}`);
+        return;
       }
-      console.log(`[scheduler] 🌱 donghua (CN) startup: seeded=${candidates.length}`);
-      return;
     }
 
     let sent = 0;
@@ -1814,12 +2022,14 @@ async function pollMangaLatest(): Promise<void> {
     // أول دورة: بذر جميع العناصر الحالية بدون إرسال لتجنب التكرار وإغراق القناة
     if (mangaSchedulerFirstRun) {
       mangaSchedulerFirstRun = false;
-      for (const item of list) {
-        const keys = collectMangaKeys(item);
-        if (keys.length) await markNotifKeys(keys);
+      if (await shouldSilentlySeedPoller("tg_boot_manga_v2")) {
+        for (const item of list) {
+          const keys = collectMangaKeys(item);
+          if (keys.length) await markNotifKeys(keys);
+        }
+        console.log(`[scheduler] 🌱 manga/manhwa latest startup: seeded=${list.length}`);
+        return;
       }
-      console.log(`[scheduler] 🌱 manga/manhwa latest startup: seeded=${list.length}`);
-      return;
     }
 
     // إرسال أحدث فصول المانجا والمانهوا إلى قناة تليجرام موقوف — يتم إرسال إشعارات الهاتف + حفظ الإشعار داخل التطبيق فقط
@@ -2016,18 +2226,20 @@ async function pollNewsLatest(): Promise<void> {
     const list: any[] = Array.isArray(data?.articles) ? data.articles : [];
     if (!list.length) return;
 
-    // أول دورة: بذر الأخبار الحالية بصمت لمنع إرسال أخبار قديمة وإغراق القناة
+    // أول دورة فقط على الإطلاق (محفوظة في DB حتى لا تضيع الأخبار بعد إعادة تشغيل PM2)
     if (newsSchedulerFirstRun) {
       newsSchedulerFirstRun = false;
-      for (const art of list) {
-        const keys = collectNewsKeys(art);
-        if (keys.length) await markNotifKeys(keys);
+      if (await shouldSilentlySeedPoller("tg_boot_news_v2")) {
+        for (const art of list) {
+          const keys = collectNewsKeys(art);
+          if (keys.length) await markNotifKeys(keys);
+        }
+        console.log(`[scheduler] 🌱 anime news startup: seeded=${list.length}`);
+        return;
       }
-      console.log(`[scheduler] 🌱 anime news startup: seeded=${list.length}`);
-      return;
     }
 
-    // إرسال أخبار الأنمي إلى قناة تليجرام موقوف — يتم فقط حفظ الإشعار داخل التطبيق (والحلقات/المدبلج/المانجا مستمرة في تليجرام)
+    // إرسال أخبار الأنمي إلى قناة تليجرام موقوف — يتم إرسال إشعار الهاتف (مع نغمة واهتزاز خفيف وصورة) + حفظ الإشعار داخل التطبيق
     let sent = 0;
     for (let idx = 0; idx < list.length; idx++) {
       const art = list[idx];
@@ -2040,17 +2252,34 @@ async function pollNewsLatest(): Promise<void> {
         continue;
       }
 
-      const thumb = typeof art?.thumbnail === "string" && /^https?:\/\//i.test(art.thumbnail) ? art.thumbnail : "";
+      const thumb =
+        typeof art?.thumbnail === "string" && (/^https?:\/\//i.test(art.thumbnail) || art.thumbnail.startsWith("/api/"))
+          ? art.thumbnail
+          : "";
+      const newsTitle = String(art?.title || "خبر أنمي جديد").slice(0, 140);
+      const newsBody = String(art?.description || "خبر جديد في عالم الأنمي").slice(0, 220);
+      const newsPush = await sendNewsPushDetailed({
+        id: String(art?.id || keys[0] || ""),
+        title: newsTitle,
+        description: newsBody,
+        source: String(art?.source || ""),
+        url: String(art?.url || ""),
+        posterUrl: thumb || undefined,
+        eventKey: `news:${String(art?.id || keys[0] || Date.now()).slice(0, 64)}`,
+      }).catch((err) => {
+        console.warn("[push] anime news push failed:", err instanceof Error ? err.message : String(err));
+        return null;
+      });
       await markNotifKeys(keys);
       sent++;
       await saveNotification({
         type: "anime_news",
-        title: String(art?.title || "خبر أنمي جديد").slice(0, 140),
-        body: String(art?.description || "خبر جديد في عالم الأنمي").slice(0, 220),
+        title: newsTitle,
+        body: newsBody,
         image_url: thumb || undefined,
         link_path: "/news",
       }).catch(() => {});
-      console.log(`[scheduler] 📰 حُفظ إشعار خبر أنمي للتطبيق فقط (تليجرام موقوف) → ${String(art?.title || "").slice(0, 60)}`);
+      console.log(`[scheduler] 📰 إشعار خبر أنمي للتطبيق → ${newsTitle.slice(0, 60)} (push=${newsPush?.targets ?? 0})`);
       if (sent >= 3) break;
     }
   } catch (e: any) {

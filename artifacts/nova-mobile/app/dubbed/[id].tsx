@@ -620,6 +620,13 @@ export default function DubbedDetailScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <DubbedRichDetailsView
+        alertBellProps={favKey ? {
+          contentKind: "dubbed",
+          contentKey: favKey,
+          title: title || favKey,
+          titleAr: title || null,
+          posterUrl: posterSrc || null,
+        } : null}
         title={title}
         poster={posterSrc}
         sectionLabel={sectionLabelText}

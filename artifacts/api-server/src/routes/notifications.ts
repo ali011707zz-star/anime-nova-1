@@ -3,7 +3,8 @@
  */
 import { Router, type Request, type Response } from "express";
 import pg from "pg";
-import { sendMobilePushDetailed } from "./push.js";
+import { sendMobilePushDetailed, sendSubscribedAlertPush } from "./push.js";
+import { sbSelect, sbUpsert } from "../lib/supabaseClient.js";
 import { resolvePublicNotificationPosterUrl } from "../lib/pushAlertsLogic.mjs";
 import { isWebAdmin } from "./webAdmin.js";
 import { checkAppSecret, isTrustedInternalRequest } from "../lib/security.js";
@@ -108,10 +109,14 @@ export async function saveNotification(n: NotifInsert): Promise<void> {
 
   try {
     // تحقق أنه غير موجود في آخر 48 ساعة
+    const safeEpisodeNum =
+      n.episode_num != null && Number.isFinite(Number(n.episode_num))
+        ? Math.trunc(Number(n.episode_num))
+        : null;
     const existing = await pool.query(
       `SELECT id FROM notifications WHERE type=$1 AND title=$2 AND episode_num IS NOT DISTINCT FROM $3
        AND created_at > NOW() - INTERVAL '48 hours' LIMIT 1`,
-      [n.type, n.title, n.episode_num ?? null]
+      [n.type, n.title, safeEpisodeNum]
     );
     if (existing.rows.length > 0) {
       _addedKeys.add(dedupKey);
@@ -130,7 +135,7 @@ export async function saveNotification(n: NotifInsert): Promise<void> {
         n.link_path ?? null,
         n.anime_id ?? null,
         n.tmdb_id ?? null,
-        n.episode_num ?? null,
+        safeEpisodeNum,
       ]
     );
     _addedKeys.add(dedupKey);
@@ -242,31 +247,47 @@ async function checkNewAnimation(): Promise<void> {
       }
     }
 
-    // جلب ترند الأنيميشن من TMDB
-    const url = `${TMDB_BASE}/discover/movie?api_key=${TMDB_KEY}&with_genres=16&sort_by=popularity.desc&page=1&language=ar`;
-    const r = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-    if (!r.ok) return;
-    const data = await r.json() as any;
-    const results: any[] = data?.results ?? [];
+    // جلب أحدث أفلام ومسلسلات الأنيميشن العالمي من TMDB
+    const [movieRes, tvRes] = await Promise.all([
+      fetch(`${TMDB_BASE}/discover/movie?api_key=${TMDB_KEY}&with_genres=16&sort_by=popularity.desc&page=1&language=ar`, { signal: AbortSignal.timeout(10_000) }).catch(() => null),
+      fetch(`${TMDB_BASE}/discover/tv?api_key=${TMDB_KEY}&with_genres=16&sort_by=popularity.desc&page=1&language=ar`, { signal: AbortSignal.timeout(10_000) }).catch(() => null),
+    ]);
+    const movieJson = movieRes && movieRes.ok ? ((await movieRes.json().catch(() => null)) as any) : null;
+    const tvJson = tvRes && tvRes.ok ? ((await tvRes.json().catch(() => null)) as any) : null;
+    const combined: Array<{ mediaType: "movie" | "tv"; item: any }> = [
+      ...((movieJson?.results ?? []) as any[]).slice(0, 12).map((item) => ({ mediaType: "movie" as const, item })),
+      ...((tvJson?.results ?? []) as any[]).slice(0, 12).map((item) => ({ mediaType: "tv" as const, item })),
+    ];
+    if (!combined.length) return;
 
-    // عند بدء التشغيل لأول مرة، سجّل القائمة الحالية في الذاكرة دون إرسال إشعارات مكررة
+    // بذر لمرة واحدة فقط (محفوظ في قاعدة البيانات حتى لا تضيع الإشعارات بعد إعادة تشغيل PM2)
     if (!_animSeededOnStartup) {
-      for (const item of results) {
-        if (item?.id) _notifiedAnimation.add(String(item.id));
-      }
       _animSeededOnStartup = true;
-      return;
+      const bootRows = await sbSelect("app_config", { key: "eq.tg_boot_anim_v2" }, { limit: 1 }).catch(() => []);
+      if (!bootRows.length) {
+        for (const { mediaType, item } of combined) {
+          if (item?.id) {
+            _notifiedAnimation.add(String(item.id));
+            _notifiedAnimation.add(`${mediaType}:${item.id}`);
+          }
+        }
+        await sbUpsert("app_config", { key: "tg_boot_anim_v2", value: new Date().toISOString() }, "key").catch(() => {});
+        return;
+      }
     }
 
     const minYear = new Date().getUTCFullYear() - 1;
     let added = 0;
-    for (const item of results.slice(0, 10)) {
-      const id = String(item.id);
-      if (_notifiedAnimation.has(id)) continue;
+    for (const { mediaType, item } of combined) {
+      const id = String(item?.id || "").trim();
+      if (!id) continue;
+      const key = `${mediaType}:${id}`;
+      if (_notifiedAnimation.has(id) || _notifiedAnimation.has(key)) continue;
 
-      const releaseYear = Number(String(item.release_date || "").slice(0, 4));
+      const dateStr = String(item.release_date || item.first_air_date || "");
+      const releaseYear = Number(dateStr.slice(0, 4));
       if (!releaseYear || releaseYear < minYear) {
-        _notifiedAnimation.add(id);
+        _notifiedAnimation.add(key);
         continue;
       }
 
@@ -275,34 +296,52 @@ async function checkNewAnimation(): Promise<void> {
       const poster = item.poster_path
         ? resolvePublicNotificationPosterUrl(`https://image.tmdb.org/t/p/w342${item.poster_path}`)
         : undefined;
+      const typeLabel = mediaType === "tv" ? "مسلسل أنيميشن جديد" : "فيلم أنيميشن جديد";
 
       await saveNotification({
         type: "animation_new",
         title: titleEn,
         title_ar: titleAr !== titleEn ? titleAr : undefined,
-        body: item.release_date ? `${item.release_date.slice(0, 4)} · أنيميشن جديد` : "أنيميشن جديد",
+        body: dateStr ? `${dateStr.slice(0, 4)} · ${typeLabel}` : typeLabel,
         image_url: poster,
-        link_path: `/animation/movie/${id}`,
+        link_path: `/animation/${mediaType}/${id}`,
         tmdb_id: id,
       });
       _notifiedAnimation.add(id);
+      _notifiedAnimation.add(key);
+      const bellPush = await sendSubscribedAlertPush({
+        contentKind: "animation",
+        contentKey: key,
+        title: titleEn,
+        titleAr,
+        episode: 1,
+        isMovie: mediaType === "movie",
+        posterUrl: poster,
+        eventKey: `animation:${mediaType}:${id}`,
+        sectionLabel: "الأنيميشن العالمي",
+        routeData: {
+          mediaType,
+          tmdbId: id,
+        },
+      }).catch(() => ({ matchedTokens: [] as string[], summary: null }));
       const result = await sendMobilePushDetailed({
-        title: `🎬 أنيميشن جديد · ${titleAr}`,
-        body: item.release_date
-          ? `${item.release_date.slice(0, 4)} · متاح الآن على Anime NOVA`
+        title: `🎬 ${typeLabel} · ${titleAr}`,
+        body: dateStr
+          ? `${dateStr.slice(0, 4)} · متاح الآن على Anime NOVA`
           : "متاح الآن على Anime NOVA",
         posterUrl: poster,
         category: "dubbed",
+        excludeTokens: bellPush.matchedTokens.length ? new Set(bellPush.matchedTokens) : undefined,
         data: {
           type: "animation-new",
           contentKind: "animation",
-          mediaType: "movie",
+          mediaType,
           tmdbId: id,
           autoPlay: "1",
           title: titleAr,
           poster: poster || "",
         },
-        eventKey: `animation:${id}`,
+        eventKey: `animation:${mediaType}:${id}`,
       }).catch((pushError: any) => {
         console.warn(`[anim-scheduler] mobile push failed: ${pushError?.message || String(pushError)}`);
         return null;

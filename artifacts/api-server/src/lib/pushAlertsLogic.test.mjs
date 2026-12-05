@@ -11,13 +11,18 @@ import {
   sanitizeMutedCategories,
   isTokenMutedForCategory,
   resolvePublicNotificationPosterUrl,
+  LIGHT_VIBRATION_TIMINGS,
+  DEFAULT_NOTIFICATION_POSTER_URL,
   buildAnimeOrDonghuaPushPayload,
   buildMangaPushPayload,
   buildDubbedPushPayload,
+  buildNewsPushPayload,
 } from "./pushAlertsLogic.mjs";
 
 test("resolveDeviceChannelId preserves upgraded channel and falls back safely for legacy devices", () => {
-  assert.equal(resolveDeviceChannelId("nova-alerts-v2"), UPGRADED_ALERT_CHANNEL_ID);
+  assert.equal(UPGRADED_ALERT_CHANNEL_ID, "nova-alerts-v3");
+  assert.equal(resolveDeviceChannelId("nova-alerts-v3"), UPGRADED_ALERT_CHANNEL_ID);
+  assert.equal(resolveDeviceChannelId("nova-alerts-v2"), "nova-alerts-v2");
   assert.equal(resolveDeviceChannelId(null), DEFAULT_LEGACY_CHANNEL_ID);
   assert.equal(resolveDeviceChannelId("invalid channel!"), DEFAULT_LEGACY_CHANNEL_ID);
 });
@@ -57,6 +62,8 @@ test("buildFcmAndroidConfig attaches image, channelId, tag, and default_sound cl
   assert.equal(cfg.priority, "HIGH");
   assert.equal(cfg.notification.channel_id, "nova-alerts-v2");
   assert.equal(cfg.notification.default_sound, true);
+  assert.equal(cfg.notification.default_vibrate_timings, false);
+  assert.deepEqual(cfg.notification.vibrate_timings, [...LIGHT_VIBRATION_TIMINGS]);
   assert.equal(cfg.notification.image, "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx213356.jpg");
 });
 
@@ -155,4 +162,30 @@ test("buildDubbedPushPayload preserves awSeries, slug, sd2Slug, sp/carateen show
   assert.equal(sp.data.epId, "9088");
   assert.equal(sp.data.episode, 14);
   assert.match(sp.posterUrl, /^https:\/\/anime-nova\.top\/api\/push\/poster\?url=/);
+});
+
+test("news category, tg-media/news poster proxy, and buildNewsPushPayload work cleanly", () => {
+  assert.equal(normalizePushCategory("news"), "news");
+  assert.equal(normalizePushCategory("anime_news"), "news");
+  assert.equal(normalizePushCategory("anime-news"), "news");
+  assert.match(
+    resolvePublicNotificationPosterUrl("/api/news/image?url=https%3A%2F%2Fexample.com%2Fa.jpg"),
+    /^https:\/\/anime-nova\.top\/api\/push\/poster\?url=/,
+  );
+  assert.match(
+    resolvePublicNotificationPosterUrl("/api/tg-media/poster/17"),
+    /^https:\/\/anime-nova\.top\/api\/push\/poster\?url=/,
+  );
+  const news = buildNewsPushPayload({
+    id: "n1",
+    title: "إعلان الموسم الجديد",
+    description: "تفاصيل العرض الأول",
+    posterUrl: "/api/news/image?url=https%3A%2F%2Fexample.com%2Fb.jpg",
+  });
+  assert.equal(news.category, "news");
+  assert.equal(news.data.type, "anime-news");
+  assert.equal(news.data.contentKind, "news");
+  assert.match(news.posterUrl || "", /^https:\/\/anime-nova\.top\/api\/push\/poster\?url=/);
+  const fallbackNews = buildNewsPushPayload({ id: "n2", title: "خبر بدون صورة" });
+  assert.equal(fallbackNews.posterUrl, DEFAULT_NOTIFICATION_POSTER_URL);
 });

@@ -17,6 +17,34 @@ export function resolveNotificationRouteTarget(rawData) {
   const hasEpisode = Number.isFinite(episodeNum) && episodeNum > 0;
   const epId = String(rawData.epId || rawData.episodeId || "").trim();
 
+  const type = String(rawData.type || "").trim().toLowerCase();
+
+  // 0a. Anime News -> open News tab directly
+  if (type === "anime-news" || contentKind === "news" || category === "news") {
+    return {
+      kind: "string",
+      href: "/(tabs)/news",
+    };
+  }
+
+  // 0b. Comment replies & mentions -> open comments screen on the exact thread
+  if (type === "comment-reply" || type === "comment-mention" || contentKind === "comment") {
+    const commentAnimeId = Number(rawData.animeId || 0);
+    const tmdbId = String(rawData.tmdbId || "").trim();
+    const commentId = String(rawData.commentId || "").trim();
+    return {
+      kind: "object",
+      pathname: "/comments",
+      params: {
+        ...(commentAnimeId > 0 ? { animeId: String(commentAnimeId) } : {}),
+        ...(tmdbId ? { tmdbId } : {}),
+        ...(hasEpisode ? { ep: String(episodeNum) } : {}),
+        ...(commentId ? { commentId, highlightId: commentId } : {}),
+        ...(title ? { title } : {}),
+      },
+    };
+  }
+
   // 1. Manga / Manhwa / Manhua -> open manga screen & jump directly into chapter reader
   if (
     contentKind === "manga" ||

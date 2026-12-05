@@ -684,6 +684,13 @@ export default function StardimaTitleScreen() {
     <View style={[styles.screen]}>
       <RewardedAdPrompt />
       <DubbedRichDetailsView
+        alertBellProps={providerTitleId ? {
+          contentKind: "stardima",
+          contentKey: providerTitleId,
+          title: title?.title_en || titleText(title),
+          titleAr: titleText(title),
+          posterUrl: title?.poster_url || null,
+        } : null}
         title={titleText(title)}
         titleEn={title?.title_en || null}
         poster={title?.poster_url || null}

@@ -263,6 +263,13 @@ export default function AnimationDetailScreen() {
 
   return (
     <DubbedRichDetailsView
+      alertBellProps={id ? {
+        contentKind: "animation",
+        contentKey: `${isTV ? "tv" : "movie"}:${id}`,
+        title: englishTitle || displayTitle,
+        titleAr: displayTitle,
+        posterUrl: detail.poster_path ? `${IMG_W}${detail.poster_path}` : null,
+      } : null}
       title={displayTitle}
       titleEn={englishTitle}
       poster={detail.poster_path ? `${IMG_W}${detail.poster_path}` : null}

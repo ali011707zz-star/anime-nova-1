@@ -28,6 +28,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getWatchContentId, useApp } from "@/context/AppContext";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
 import { CustomListPickerModal } from "@/components/CustomListPickerModal";
+import { EpisodeAlertBell } from "@/components/EpisodeAlertBell";
 import { CreatorWorksModal } from "@/components/CreatorWorksModal";
 import { getWatchlistStatusMeta, WatchlistStatus } from "@/utils/watchlistStatus";
 import { useColors } from "@/hooks/useColors";
@@ -1404,6 +1405,16 @@ export default function MangaDetailScreen() {
             </Pressable>
 
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            {!tvMode && (manga?.id || decodedId) ? (
+              <EpisodeAlertBell
+                compact
+                contentKind="manga"
+                contentKey={String(manga?.id || decodedId)}
+                title={englishTitle || primaryTitle}
+                titleAr={arabicTitle || primaryTitle}
+                posterUrl={cover || null}
+              />
+            ) : null}
             <Pressable
               onPress={() => setShowCustomLists(true)}
               style={styles.favTopBtn}

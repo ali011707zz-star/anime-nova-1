@@ -1,6 +1,8 @@
 export const DEFAULT_LEGACY_CHANNEL_ID = "nova-new-episodes";
-export const UPGRADED_ALERT_CHANNEL_ID = "nova-alerts-v2";
-export const PUSH_CATEGORIES = ["anime", "donghua", "dubbed", "manga"];
+export const UPGRADED_ALERT_CHANNEL_ID = "nova-alerts-v3";
+export const LIGHT_VIBRATION_TIMINGS = ["0s", "0.11s", "0.07s", "0.11s"];
+export const DEFAULT_NOTIFICATION_POSTER_URL = "https://anime-nova.top/opengraph.jpg";
+export const PUSH_CATEGORIES = ["anime", "donghua", "dubbed", "manga", "news"];
 const PUSH_CATEGORY_SET = new Set(PUSH_CATEGORIES);
 const CHANNEL_ID_RE = /^[a-z0-9_-]{3,48}$/i;
 
@@ -50,6 +52,7 @@ export function normalizePushCategory(raw) {
     return "dubbed";
   }
   if (k === "manga" || k === "manhwa" || k === "manhua" || k === "manga_chapter") return "manga";
+  if (k === "news" || k === "anime_news" || k === "anime-news") return "news";
   return PUSH_CATEGORY_SET.has(k) ? k : null;
 }
 
@@ -94,8 +97,13 @@ export function resolvePublicNotificationPosterUrl(rawUrl, publicBase = "https:/
   const host = parsed.hostname.toLowerCase();
   if (host === "anime-nova.top" || host === "animenovaa.duckdns.org") {
     if (parsed.pathname === "/api/push/poster") return trimmed;
-    // Wrap our own dubbed/sd2/carateen/animezid proxies so WebP is always transcoded to JPEG for Android FCM
-    if (/\.(?:webp|avif)(?:[?#]|$)/i.test(trimmed) || parsed.pathname.includes("/dubbed/")) {
+    // Wrap our own dubbed/sd2/carateen/animezid/news/tg-media proxies so WebP or >800KB images are always transcoded to JPEG for Android FCM
+    if (
+      /\.(?:webp|avif)(?:[?#]|$)/i.test(trimmed) ||
+      parsed.pathname.includes("/dubbed/") ||
+      parsed.pathname.includes("/news/image") ||
+      parsed.pathname.includes("/tg-media/poster")
+    ) {
       return `${cleanBase}/api/push/poster?url=${encodeURIComponent(trimmed)}`;
     }
     return trimmed;
@@ -180,7 +188,8 @@ export function buildFcmAndroidConfig(payload) {
     notification: {
       channel_id: resolveDeviceChannelId(payload?.channelId, DEFAULT_LEGACY_CHANNEL_ID),
       ...(customSound ? { sound: customSound } : { default_sound: true }),
-      default_vibrate_timings: true,
+      default_vibrate_timings: false,
+      vibrate_timings: [...LIGHT_VIBRATION_TIMINGS],
       default_light_settings: true,
       notification_priority: "PRIORITY_MAX",
       visibility: "PUBLIC",
@@ -378,6 +387,30 @@ export function buildDubbedPushPayload(input) {
       title: displayTitle,
       poster: resolvedPoster || "",
       ...routeData,
+    },
+  };
+}
+
+export function buildNewsPushPayload(input) {
+  const newsId = String(input?.newsId || input?.id || "").trim();
+  const headline = String(input?.title || "خبر أنمي جديد").trim().slice(0, 140);
+  const summary = String(input?.summary || input?.description || "تفاصيل جديدة في عالم الأنمي — اضغط للقراءة").trim().slice(0, 200);
+  const resolvedPoster = resolvePublicNotificationPosterUrl(input?.posterUrl) || DEFAULT_NOTIFICATION_POSTER_URL;
+  const safeId = sanitizeEventKeyPart(newsId || headline, "news");
+  const eventKey = String(input?.eventKey || "").trim() || `news:${safeId}`;
+
+  return {
+    title: "📰 خبر جديد في عالم الأنمي!",
+    body: summary ? `✨ ${headline}\n${summary}` : `✨ ${headline}`,
+    posterUrl: resolvedPoster,
+    category: "news",
+    eventKey,
+    data: {
+      type: "anime-news",
+      contentKind: "news",
+      ...(newsId ? { newsId } : {}),
+      title: headline,
+      poster: resolvedPoster,
     },
   };
 }

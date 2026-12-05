@@ -14,8 +14,8 @@ import {
 export const PUSH_REGISTERED_KEY = "nova-push-token-registered-v1";
 const PUSH_MUTED_CATEGORIES_KEY = "nova-push-muted-categories-v1";
 
-export type PushMuteCategory = "anime" | "donghua" | "dubbed" | "manga";
-const VALID_MUTE_CATEGORIES: PushMuteCategory[] = ["anime", "donghua", "dubbed", "manga"];
+export type PushMuteCategory = "anime" | "donghua" | "dubbed" | "manga" | "news";
+const VALID_MUTE_CATEGORIES: PushMuteCategory[] = ["anime", "donghua", "dubbed", "manga", "news"];
 
 function sanitizeMutedCategories(input: unknown): PushMuteCategory[] {
   if (!Array.isArray(input)) return [];
@@ -39,7 +39,9 @@ export async function getMutedPushCategories(): Promise<PushMuteCategory[]> {
 export const PUSH_ENABLED_KEY = "nova-push-notifications-enabled-v1";
 const PUSH_TOKEN_KEY = "nova-expo-push-token-v1";
 const FCM_TOKEN_CHECKED_AT_KEY = "nova-fcm-token-checked-at-v1";
-export const PUSH_CHANNEL_ID = "nova-alerts-v2";
+const PUSH_CHANNEL_SYNCED_KEY = "nova-push-channel-synced-v1";
+export const PUSH_CHANNEL_ID = "nova-alerts-v3";
+export const PUSH_LIGHT_VIBRATION_PATTERN = [0, 110, 70, 110];
 const CHANNEL_ID = PUSH_CHANNEL_ID;
 
 let registrationInFlight: Promise<boolean> | null = null;
@@ -105,7 +107,7 @@ async function registerPushNotificationsOnce(forceTokenRefresh = false): Promise
         enableLights: true,
         lightColor: "#8B5CF6",
         sound: "default",
-        vibrationPattern: [0, 250, 120, 250],
+        vibrationPattern: [...PUSH_LIGHT_VIBRATION_PATTERN],
         showBadge: true,
       });
     }
@@ -198,9 +200,12 @@ async function registerPushNotificationsOnce(forceTokenRefresh = false): Promise
       }
     } catch { /* ignore */ }
 
+    const syncedChannel = await AsyncStorage.getItem(PUSH_CHANNEL_SYNCED_KEY).catch(() => null);
+    const channelUpgraded = syncedChannel !== CHANNEL_ID;
     const tokenChanged = Boolean(previousToken && previousToken !== token);
     if (
       !tokenChanged &&
+      !channelUpgraded &&
       shouldSkipDuplicatePushRegister(
         token,
         storedUserId,
@@ -253,6 +258,7 @@ async function registerPushNotificationsOnce(forceTokenRefresh = false): Promise
     await AsyncStorage.multiSet([
       [PUSH_TOKEN_KEY, token],
       [PUSH_REGISTERED_KEY, "1"],
+      [PUSH_CHANNEL_SYNCED_KEY, CHANNEL_ID],
     ]);
     console.info(`[push] token registration succeeded platform=${Platform.OS}`);
     return true;

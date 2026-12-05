@@ -91,3 +91,27 @@ test("dubbed-anime, sd2, spacetoon/carateen, and animation route directly to epi
   assert.equal(anim.kind, "string");
   assert.match(anim.href, /^\/animation\/watch\?id=1022789&type=movie&ep=1/);
 });
+
+test("anime news and comment replies/mentions route directly to news tab and comments screen", () => {
+  const news = resolveNotificationRouteTarget({
+    type: "anime-news",
+    contentKind: "news",
+    title: "خبر أنمي جديد",
+  });
+  assert.equal(news.kind, "string");
+  assert.equal(news.href, "/(tabs)/news");
+
+  const reply = resolveNotificationRouteTarget({
+    type: "comment-reply",
+    contentKind: "comment",
+    animeId: "16498",
+    episode: "5",
+    commentId: "cmt-42",
+    title: "هجوم العمالقة",
+  });
+  assert.equal(reply.kind, "object");
+  assert.equal(reply.pathname, "/comments");
+  assert.equal(reply.params.animeId, "16498");
+  assert.equal(reply.params.ep, "5");
+  assert.equal(reply.params.highlightId, "cmt-42");
+});

@@ -7,10 +7,12 @@ import { sbDelete, sbInsertIgnore, sbPatch, sbSelect, sbUpsert } from "../lib/su
 import { getMobileUserId, checkRateLimit, getClientIp } from "../lib/security.js";
 import { sendFcmMessage } from "../lib/fcm.js";
 import {
+  DEFAULT_NOTIFICATION_POSTER_URL,
   PUSH_CATEGORIES,
   buildAnimeOrDonghuaPushPayload,
   buildDubbedPushPayload,
   buildMangaPushPayload,
+  buildNewsPushPayload,
   isTokenMutedForCategory,
   normalizePushCategory,
   resolveDeviceChannelId,
@@ -674,13 +676,15 @@ router.post(["/push/test-delayed", "/test-delayed"], async (req: Request, res: R
 
   const channelId = resolveDeviceChannelId(reqChannel || storedChannel);
   const sendNow = async () => {
+    const testPoster = DEFAULT_NOTIFICATION_POSTER_URL;
     const payload = {
       title: "🔔 اختبار إشعارات الخلفية · Anime NOVA",
-      body: "ممتاز! إشعارات الخلفية تعمل بقوتها الكاملة حتى عند إغلاق التطبيق 🎉",
+      body: "ممتاز! الإشعارات تعمل بنغمة واهتزاز خفيف مع البوستر حتى عند إغلاق التطبيق 🎉",
       channelId,
       sound: "default",
       tag: `nova-test-${Date.now()}`,
-      data: { type: "push-test", channelId },
+      richContent: { image: testPoster },
+      data: { type: "push-test", channelId, poster: testPoster },
     };
     if (isExpoToken(token)) {
       await postExpoJson(EXPO_PUSH_URL, [{ ...payload, to: token }], "ticket").catch(() => {});
@@ -1084,7 +1088,7 @@ export async function sendMobilePushDetailed(input: {
     return { eventKey, targets: 0, delivered: 0, pending: 0, failed: 0, queueReady: true, complete: true };
   }
 
-  const resolvedPosterUrl = resolvePublicNotificationPosterUrl(input.posterUrl);
+  const resolvedPosterUrl = resolvePublicNotificationPosterUrl(input.posterUrl) || DEFAULT_NOTIFICATION_POSTER_URL;
   const mergedData: Record<string, unknown> = {
     ...(input.data || {}),
     ...(resolvedPosterUrl ? { poster: resolvedPosterUrl } : {}),
@@ -1380,6 +1384,26 @@ export async function sendNewDubbedEpisodePushDetailed(input: {
     posterUrl: payload.posterUrl,
     category: payload.category,
     excludeTokens: input.excludeTokens,
+    eventKey: payload.eventKey,
+    data: payload.data,
+  });
+}
+
+export async function sendNewsPushDetailed(input: {
+  id?: string;
+  title: string;
+  description?: string;
+  source?: string;
+  url?: string;
+  posterUrl?: string;
+  eventKey?: string;
+}): Promise<PushDeliverySummary> {
+  const payload = buildNewsPushPayload(input);
+  return sendMobilePushDetailed({
+    title: payload.title,
+    body: payload.body,
+    posterUrl: payload.posterUrl,
+    category: payload.category,
     eventKey: payload.eventKey,
     data: payload.data,
   });

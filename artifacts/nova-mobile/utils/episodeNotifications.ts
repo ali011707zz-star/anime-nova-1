@@ -3,13 +3,13 @@ import * as Notifications from "expo-notifications";
 import * as FileSystem from "expo-file-system";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl } from "./api";
-import { arePushNotificationsEnabled } from "./pushNotifications";
+import { arePushNotificationsEnabled, PUSH_CHANNEL_ID, PUSH_LIGHT_VIBRATION_PATTERN } from "./pushNotifications";
 
 const KNOWN_EPISODES_KEY = "nova-known-latest-episodes-v2";
 const NOTIFIED_EPISODES_KEY = "nova-notified-latest-episodes-v1";
 const LAST_SYNC_KEY = "nova-latest-episodes-last-sync-v1";
 const SYNC_MIN_INTERVAL_MS = 3 * 60_000;
-const CHANNEL_ID = "nova-alerts-v2";
+const CHANNEL_ID = PUSH_CHANNEL_ID;
 let ready: Promise<boolean> | null = null;
 let syncInFlight: Promise<void> | null = null;
 
@@ -57,7 +57,7 @@ function configure(): Promise<boolean> {
             enableLights: true,
             lightColor: "#8B5CF6",
             sound: "default",
-            vibrationPattern: [0, 250, 120, 250],
+            vibrationPattern: [...PUSH_LIGHT_VIBRATION_PATTERN],
             showBadge: true,
           });
         }
