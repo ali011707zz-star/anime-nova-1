@@ -8,6 +8,8 @@ import { getNativeIntegrityHeaders, getRuntimeIntegrity } from "./runtimeIntegri
 
 const TOKEN_KEY = "nova_anon_token";
 const TOKEN_EXP_KEY = "nova_anon_token_exp";
+const TOKEN_FETCHED_AT_KEY = "nova_anon_token_fetched_at";
+const LOCAL_TOKEN_MAX_AGE_MS = 220_000;
 const USER_TOKEN_KEY = "nova_user_token";
 const DOWNLOAD_TOKEN_KEY = "nova_download_token";
 const DOWNLOAD_TOKEN_EXP_KEY = "nova_download_token_exp";
@@ -41,6 +43,7 @@ const APP_UA = `NovaAnime/${APP_VERSION} (Mobile)`;
 
 let _cachedToken: string | null = null;
 let _cachedExp: number = 0;
+let _cachedTokenFetchedAt: number = 0;
 let _cachedDownloadToken: string | null = null;
 let _cachedDownloadExp: number = 0;
 let _cachedUserToken: string | null | undefined = undefined;
@@ -88,15 +91,22 @@ async function secureDelete(key: string): Promise<void> {
 }
 
 async function getStoredToken(): Promise<string | null> {
-  const [token, expStr] = await Promise.all([
+  const [token, expStr, fetchedAtStr] = await Promise.all([
     secureGet(TOKEN_KEY),
     secureGet(TOKEN_EXP_KEY),
+    secureGet(TOKEN_FETCHED_AT_KEY),
   ]);
   if (!token || !expStr) return null;
   const exp = parseInt(expStr, 10);
-  if (isNaN(exp) || Date.now() / 1000 > exp - 60) return null;
+  const fetchedAt = parseInt(fetchedAtStr || "0", 10);
+  const nowMs = Date.now();
+  if (isNaN(exp) || nowMs / 1000 > exp - 60) return null;
+  if (fetchedAt > 0 && (nowMs < fetchedAt - 30_000 || nowMs - fetchedAt > LOCAL_TOKEN_MAX_AGE_MS)) {
+    return null;
+  }
   _cachedToken = token;
   _cachedExp = exp;
+  _cachedTokenFetchedAt = fetchedAt || nowMs;
   return token;
 }
 
@@ -129,7 +139,14 @@ async function doFetchFreshToken(): Promise<string | null> {
       clearTimeout(timer);
       if (res.status === 403) {
         const body = await res.clone().json().catch(() => ({}));
-        if (body?.officialDownloadRequired || body?.code === "APP_UPDATE_REQUIRED" || body?.code === "APK_TAMPERED") {
+        if (
+          body?.code !== "INVALID_TOKEN" &&
+          (body?.officialDownloadRequired ||
+            body?.code === "APP_UPDATE_REQUIRED" ||
+            body?.code === "APK_TAMPERED" ||
+            body?.code === "INVALID_CLIENT" ||
+            body?.code === "INVALID_PACKAGE")
+        ) {
           notifyOfficialAppRequired(body?.code);
           return null;
         }
@@ -137,11 +154,14 @@ async function doFetchFreshToken(): Promise<string | null> {
       if (!res.ok) continue;
       const data = await res.json();
       if (!data.token || !data.exp) continue;
+      const fetchedAt = Date.now();
       _cachedToken = data.token;
       _cachedExp = Number(data.exp);
+      _cachedTokenFetchedAt = fetchedAt;
       void Promise.all([
         secureSet(TOKEN_KEY, data.token),
         secureSet(TOKEN_EXP_KEY, data.exp.toString()),
+        secureSet(TOKEN_FETCHED_AT_KEY, String(fetchedAt)),
       ]);
       if (data.downloadToken && data.downloadExp) {
         _cachedDownloadToken = String(data.downloadToken);
@@ -171,11 +191,23 @@ async function fetchFreshToken(): Promise<string | null> {
   return _inflightFetch;
 }
 
+function isCachedTokenFresh(): boolean {
+  if (!_cachedToken) return false;
+  const nowMs = Date.now();
+  if (nowMs / 1000 >= _cachedExp - 60) return false;
+  if (_cachedTokenFetchedAt > 0) {
+    if (nowMs < _cachedTokenFetchedAt - 30_000 || nowMs - _cachedTokenFetchedAt > LOCAL_TOKEN_MAX_AGE_MS) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export async function getAuthToken(): Promise<string | null> {
   if (!getRuntimeIntegrity().trusted) {
     throw new Error("Untrusted runtime");
   }
-  if (_cachedToken && Date.now() / 1000 < _cachedExp - 60) return _cachedToken;
+  if (isCachedTokenFresh()) return _cachedToken;
   const stored = await getStoredToken();
   if (stored) return stored;
   return fetchFreshToken();
@@ -204,18 +236,20 @@ export async function getDownloadToken(): Promise<string | null> {
 
 /** Pre-warm: يُستدعى قبل الطلبات المتوازية لضمان وجود توكن صالح */
 export async function warmAuthToken(): Promise<void> {
-  if (_cachedToken && Date.now() / 1000 < _cachedExp - 60) return;
+  if (isCachedTokenFresh()) return;
   await getAuthToken();
 }
 
 export async function invalidateToken(): Promise<void> {
   _cachedToken = null;
   _cachedExp = 0;
+  _cachedTokenFetchedAt = 0;
   _cachedDownloadToken = null;
   _cachedDownloadExp = 0;
   await Promise.all([
     secureDelete(TOKEN_KEY),
     secureDelete(TOKEN_EXP_KEY),
+    secureDelete(TOKEN_FETCHED_AT_KEY),
     secureDelete(DOWNLOAD_TOKEN_KEY),
     secureDelete(DOWNLOAD_TOKEN_EXP_KEY),
   ]);
@@ -261,15 +295,22 @@ export async function secureFetch(
   if (res.status === 403) {
     try {
       const body = await res.clone().json();
-      if (body?.officialDownloadRequired || body?.code === "APP_UPDATE_REQUIRED" || body?.code === "APK_TAMPERED") {
-        notifyOfficialAppRequired(body?.code);
-        return res;
-      }
       if (body?.code === "INVALID_TOKEN") {
         await invalidateToken();
         const fresh = await fetchFreshToken();
         // أعد المحاولة فقط إذا حصلنا على توكن جديد فعلاً (تجنّب طلب ثانٍ بدون توكن)
         if (fresh) return fetch(url, { ...options, headers: buildHeaders(fresh) });
+        return res;
+      }
+      if (
+        body?.officialDownloadRequired ||
+        body?.code === "APP_UPDATE_REQUIRED" ||
+        body?.code === "APK_TAMPERED" ||
+        body?.code === "INVALID_CLIENT" ||
+        body?.code === "INVALID_PACKAGE"
+      ) {
+        notifyOfficialAppRequired(body?.code);
+        return res;
       }
     } catch { /* ليس JSON أو خطأ آخر — أعد الرد الأصلي */ }
   }
@@ -301,6 +342,18 @@ export async function secureStreamFetch(
   const signal = _signal === null ? undefined : _signal;
   let res = await (expoFetch(url, { ...restOpts, body, signal, headers }) as unknown as Promise<Response>);
   if (res.status === 403) {
+    const body = await res.clone().json().catch(() => ({} as any));
+    if (
+      body?.code !== "INVALID_TOKEN" &&
+      (body?.officialDownloadRequired ||
+        body?.code === "APP_UPDATE_REQUIRED" ||
+        body?.code === "APK_TAMPERED" ||
+        body?.code === "INVALID_CLIENT" ||
+        body?.code === "INVALID_PACKAGE")
+    ) {
+      notifyOfficialAppRequired(body?.code);
+      return res;
+    }
     await invalidateToken();
     const fresh = await fetchFreshToken();
     if (fresh) {

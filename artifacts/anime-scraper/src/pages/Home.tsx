@@ -496,8 +496,8 @@ export default function Home() {
       dir="rtl"
     >
       <SEO
-        title="انمي نوفا Anime Nova : الأنمي والمانجا وسبيستون للأندرويد"
-        description="شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا (Anime Nova) للأندرويد وTV."
+        title="انمي نوفا | الأنمي والمانجا وسبيستون — Anime Nova"
+        description="شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا للأندرويد وTV."
         imageAlt="شعار وبوستر انمي نوفا Anime Nova الرسمي للأنمي والمانجا"
         path="/"
       />
@@ -1203,12 +1203,23 @@ export default function Home() {
           aria-label="عن تطبيق وموقع انمي نوفا"
           className="mt-10 mx-3.5 rounded-2xl border border-white/10 bg-white/[0.02] p-5 text-right"
         >
-          <h1 className="text-base sm:text-lg font-black text-white mb-2">
-            انمي نوفا (أنمي نوفا) — تطبيق وموقع Anime NOVA الرسمي لمشاهدة وتحميل الأنمي المترجم والمدبلج والمانجا
-          </h1>
-          <p className="text-xs sm:text-sm leading-relaxed text-zinc-400 mb-3">
-            مرحباً بك في <strong>انمي نوفا (أنمي نوفا - Anime NOVA)</strong>، المنصة العربية المتكاملة لمشاهدة وتحميل مسلسلات وأفلام الأنمي المترجم والمدبلج بجودة عالية 1080p FHD، وقراءة فصول المانجا اليابانية والمانهوا الكورية الملونة المترجمة للعربية، بالإضافة إلى مكتبة شاملة لأعمال سبيستون والكرتون المدبلج والأنيميشن مجاناً وبدون إعلانات مزعجة.
-          </p>
+          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 mb-3">
+            <img
+              src="/og-square.jpg"
+              alt="شعار وبوستر انمي نوفا Anime Nova الرسمي للأنمي والمانجا"
+              width={160}
+              height={160}
+              className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-white/10 shrink-0"
+            />
+            <div>
+              <h1 className="text-base sm:text-lg font-black text-white mb-1.5">
+                انمي نوفا | الأنمي والمانجا وسبيستون — الموقع والتطبيق الرسمي (Anime Nova)
+              </h1>
+              <p className="text-xs sm:text-sm leading-relaxed text-zinc-400">
+                <strong>انمي نوفا (Anime Nova)</strong>: شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا للأندرويد وTV.
+              </p>
+            </div>
+          </div>
           <h2 className="text-sm sm:text-base font-extrabold text-cyan-400 mb-1.5">
             تحميل تطبيق انمي نوفا للأندرويد والتلفاز الذكي (Anime NOVA APK v1.0.10)
           </h2>

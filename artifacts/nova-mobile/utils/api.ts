@@ -9,7 +9,14 @@ export async function fetchRemoteConfig() {
     });
     if (!res.ok) {
       const body = await res.clone().json().catch(() => ({}));
-      if (body?.officialDownloadRequired) {
+      if (
+        body?.code !== "INVALID_TOKEN" &&
+        (body?.officialDownloadRequired ||
+          body?.code === "APP_UPDATE_REQUIRED" ||
+          body?.code === "APK_TAMPERED" ||
+          body?.code === "INVALID_CLIENT" ||
+          body?.code === "INVALID_PACKAGE")
+      ) {
         throw new Error("OFFICIAL_APP_REQUIRED");
       }
       throw new Error("config fetch failed");

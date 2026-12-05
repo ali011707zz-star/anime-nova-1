@@ -655,7 +655,7 @@ export default function AnimationWatchScreen() {
       try {
         const response = await secureFetch(`${getBaseUrl()}/api/animation/source-resolve`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "x-nova-client": "mobile" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             sourceId: src.site,
             title: titleStr,

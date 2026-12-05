@@ -74,7 +74,7 @@ function buildSitemapXml(trendingAnime: Array<{ id: number; updatedAt?: number }
   const staticUrls = [
     url(`${BASE}/`,          "1.0", "daily",  today, [
       { loc: `${BASE}/og-square.jpg`, title: "شعار وبوستر انمي نوفا Anime Nova الرسمي" },
-      { loc: `${BASE}/opengraph.jpg`, title: "انمي نوفا Anime Nova : الأنمي والمانجا وسبيستون للأندرويد" },
+      { loc: `${BASE}/opengraph.jpg`, title: "انمي نوفا | الأنمي والمانجا وسبيستون — Anime Nova" },
       { loc: `${BASE}/icon-512.png`,  title: "شعار تطبيق وموقع انمي نوفا Anime Nova" },
     ]),
     url(`${BASE}/app`,       "1.0", "daily",  today, [

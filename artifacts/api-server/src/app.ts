@@ -269,10 +269,10 @@ export async function createApp(): Promise<Express> {
           officialDownloadRequired: true,
           maintenanceMode: true,
           maintenanceMessage:
-            "⚠️ هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً.\nيرجى تحميل النسخة الرسمية (v1.0.10) من الموقع الرسمي:\nanime-nova.top/app\nأو للتلفاز عبر كود Downloader: 2576388",
+            "⚠️ هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً.\nيرجى تحميل النسخة الرسمية (v1.0.10) من الموقع الرسمي: anime-nova.top/app\nللتلفاز Android TV (كود Downloader: 2576388): إذا حدثت فوق نسخة قديمة واستمرت الرسالة، احذف التطبيق القديم أولاً ثم أعد التثبيت.",
           updateTitle: "تحديث إجباري — تم إيقاف هذه النسخة نهائياً",
           updateMessage:
-            "هذه النسخة قديمة أو غير رسمية ولا تعمل بعد الآن. حمّل النسخة الرسمية (v1.0.10) من موقع انمي نوفا الرسمي.",
+            "هذه النسخة قديمة أو غير رسمية ولا تعمل بعد الآن. حمّل النسخة الرسمية (v1.0.10) من موقع انمي نوفا الرسمي (وللتلفاز احذف النسخة القديمة أولاً ثم ثبّت بالكود 2576388).",
           updateChangelog: [
             "تم إيقاف النسخ القديمة والمعدّلة نهائياً لحماية المستخدمين",
             "حمّل النسخة الرسمية الآمنة والمجانية بدون إعلانات من anime-nova.top/app",
@@ -328,9 +328,8 @@ export async function createApp(): Promise<Express> {
         console.warn(`[mobile-gate] rejected media path=${req.path} code=INVALID_TOKEN hasAppToken=${Boolean(token)} hasDownloadToken=${Boolean(downloadToken)}`);
       }
       res.status(403).json({
-        error: "انتهت جلسة النسخة الرسمية. أعد فتح التطبيق.",
+        error: "انتهت جلسة التطبيق المؤقتة. جارٍ تجديد الجلسة تلقائياً.",
         code: "INVALID_TOKEN",
-        officialDownloadRequired: true,
       });
       return;
     }
@@ -881,6 +880,14 @@ export async function createApp(): Promise<Express> {
 
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     res.redirect(302, `/watch?${params.toString()}`);
+  });
+
+  // Keep brand favicons & app icons revalidatable so search crawlers pick up updates quickly
+  app.use((req, res, next) => {
+    if (/^\/(favicon\.ico|favicon-48x48\.png|icon-192\.png|icon-512\.png|apple-touch-icon\.png)$/.test(req.path)) {
+      res.setHeader("Cache-Control", "public, max-age=86400");
+    }
+    next();
   });
 
   // Serve static files except index.html so HTML routes go through renderSeoHtml

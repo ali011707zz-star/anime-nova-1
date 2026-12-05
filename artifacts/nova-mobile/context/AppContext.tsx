@@ -558,6 +558,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [favoritesHydrated, setFavoritesHydrated] = useState(false);
   const [officialAppRequired, setOfficialAppRequired] = useState(false);
   const [officialLockCode, setOfficialLockCode] = useState<string | undefined>(undefined);
+  const [focusedLockBtn, setFocusedLockBtn] = useState<"app" | "apk" | "tg" | null>(null);
 
   useEffect(() => {
     return onOfficialAppRequired((code) => {
@@ -1587,26 +1588,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               ? "هذه النسخة غير رسمية أو تم التعديل عليها خارج المصدر الرسمي. لحماية جهازك، احذفها وحمّل النسخة الرسمية الآمنة والمجانية بدون إعلانات من موقعنا الرسمي."
               : `هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً. حمّل أحدث إصدار رسمي (v${remoteLatestVer}) من موقع انمي نوفا الرسمي للمتابعة.`}
           </Text>
+          <View style={blockedStyles.tvGuideBox}>
+            <Text style={blockedStyles.tvGuideTitle}>
+              تنبيه هام لمستخدمي التلفاز (Android TV):
+            </Text>
+            <Text style={blockedStyles.tvGuideText}>
+              إذا حدّثت التطبيق واستمرت هذه الرسالة، فغالباً بقيت نسخة قديمة مخزنة على التلفاز بسبب تعارض التثبيت. احذف التطبيق من إعدادات التلفاز أولاً، ثم حمّل النسخة الرسمية عبر Downloader بالكود {remoteConfig.tvDownloaderCode || "2576388"}.
+            </Text>
+          </View>
           <Pressable
+            hasTVPreferredFocus
+            onFocus={() => setFocusedLockBtn("app")}
+            onBlur={() => setFocusedLockBtn((prev) => (prev === "app" ? null : prev))}
             onPress={() => Linking.openURL("https://anime-nova.top/app").catch(() => {})}
-            style={blockedStyles.primaryBtn}
+            style={[blockedStyles.primaryBtn, focusedLockBtn === "app" && blockedStyles.focusedBtn]}
           >
             <Text style={blockedStyles.primaryBtnText}>فتح صفحة التحميل الرسمية</Text>
           </Pressable>
           <Pressable
+            onFocus={() => setFocusedLockBtn("apk")}
+            onBlur={() => setFocusedLockBtn((prev) => (prev === "apk" ? null : prev))}
             onPress={() => Linking.openURL(officialApkDownloadUrl).catch(() => {})}
-            style={blockedStyles.secondaryBtn}
+            style={[blockedStyles.secondaryBtn, focusedLockBtn === "apk" && blockedStyles.focusedBtn]}
           >
             <Text style={blockedStyles.secondaryBtnText}>تحميل التحديث مباشرة (APK)</Text>
           </Pressable>
           <Pressable
+            onFocus={() => setFocusedLockBtn("tg")}
+            onBlur={() => setFocusedLockBtn((prev) => (prev === "tg" ? null : prev))}
             onPress={() => Linking.openURL("https://t.me/Anime_NOVA_0").catch(() => {})}
-            style={blockedStyles.telegramBtn}
+            style={[blockedStyles.telegramBtn, focusedLockBtn === "tg" && blockedStyles.focusedBtn]}
           >
             <Text style={blockedStyles.telegramBtnText}>قناة تيليجرام الرسمية (@Anime_NOVA_0)</Text>
           </Pressable>
           <Text style={blockedStyles.tvNote}>
             لشاشات التلفاز Android TV — كود Downloader: {remoteConfig.tvDownloaderCode || "2576388"}
+          </Text>
+          <Text style={blockedStyles.diagNote}>
+            الإصدار المثبت: v{installedVer} · رمز التحقق: {officialLockCode || (isHardMandatoryUpdate ? "OUTDATED" : "CONFIG")}
           </Text>
         </View>
       ) : remoteConfig.maintenanceMode ? (
@@ -1708,9 +1727,44 @@ const blockedStyles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "700",
   },
+  tvGuideBox: {
+    width: "100%",
+    maxWidth: 420,
+    backgroundColor: "rgba(34,211,238,0.08)",
+    borderWidth: 1,
+    borderColor: "rgba(34,211,238,0.28)",
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: 18,
+  },
+  tvGuideTitle: {
+    color: "#22D3EE",
+    fontSize: 13,
+    fontWeight: "800",
+    textAlign: "center",
+    marginBottom: 4,
+  },
+  tvGuideText: {
+    color: "#E4E4E7",
+    fontSize: 12,
+    lineHeight: 19,
+    textAlign: "center",
+  },
+  focusedBtn: {
+    borderWidth: 2,
+    borderColor: "#FFFFFF",
+    transform: [{ scale: 1.03 }],
+  },
   tvNote: {
-    color: "#71717A",
+    color: "#A1A1AA",
     fontSize: 12,
     textAlign: "center",
+  },
+  diagNote: {
+    color: "#71717A",
+    fontSize: 11,
+    textAlign: "center",
+    marginTop: 6,
   },
 });
