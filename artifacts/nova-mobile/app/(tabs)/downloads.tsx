@@ -1504,7 +1504,8 @@ const createDownloadStyles = (colors: ThemePalette) => StyleSheet.create({
     borderWidth: 1, borderColor: colors.border,
   },
   searchInput: {
-    flex: 1, minWidth: 0, paddingVertical: 10, color: colors.textPrimary,
+    flex: 1, height: 40, paddingVertical: 0, includeFontPadding: false,
+    textAlignVertical: "center", color: colors.textPrimary,
     fontSize: 13, fontFamily: "Cairo_400Regular", textAlign: "right",
   },
   completedHeading: {

@@ -21,7 +21,7 @@ import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
 import { PublicProfileModal } from "@/components/PublicProfileModal";
 import { useApp } from "@/context/AppContext";
-import { syncLocalMangaReadsToLeaderboard } from "@/utils/achievements";
+import { getTotalMangaChaptersReadCount, syncLocalMangaReadsToLeaderboard } from "@/utils/achievements";
 
 // Guarantees child[0] is ALWAYS on the physical RIGHT side of the screen regardless of OS RTL flag.
 const ROW_RTL = (I18nManager.isRTL ? "row" : "row-reverse") as "row" | "row-reverse";
@@ -161,6 +161,7 @@ export default function LeaderboardScreen() {
   const [ranks, setRanks] = useState<RankTier[]>([]);
   const [myRank, setMyRank] = useState<SelfRank | null>(null);
   const [totalUsers, setTotalUsers] = useState(0);
+  const [localMangaChapters, setLocalMangaChapters] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -176,8 +177,11 @@ export default function LeaderboardScreen() {
       else setLoading(true);
       setError(null);
       try {
-        if (targetCategory === "manga" && currentUser) {
-          await syncLocalMangaReadsToLeaderboard(isRefresh).catch(() => {});
+        if (targetCategory === "manga") {
+          void getTotalMangaChaptersReadCount().then(setLocalMangaChapters).catch(() => {});
+          if (currentUser) {
+            await syncLocalMangaReadsToLeaderboard(true).catch(() => {});
+          }
         }
         const res = await secureFetch(
           `${getBaseUrl()}/api/leaderboard?category=${targetCategory}&period=${targetPeriod}&limit=50`,
@@ -601,6 +605,25 @@ export default function LeaderboardScreen() {
                 💎 وصلت لأعلى رتبة في Anime NOVA!
               </Text>
             )}
+          </View>
+        </View>
+      ) : isManga && localMangaChapters > 0 ? (
+        <View style={[styles.selfBarWrap, { paddingBottom: bottomPad }]}>
+          <View style={[styles.selfBar, { borderColor: "rgba(168, 85, 247, 0.55)" }]}>
+            <View style={styles.selfBarTop}>
+              <View style={styles.rowCenter}>
+                <Text style={styles.rowName} numberOfLines={1}>
+                  تقدمك المحفوظ على الجهاز
+                </Text>
+                <Text style={[styles.selfRankSub, { color: "#D8B4FE" }]} numberOfLines={1}>
+                  {currentUser ? "جارٍ مزامنة فصولك مع القائمة" : "سجّل دخولك لربط فصولك وترتيبك"}
+                </Text>
+              </View>
+              <View style={styles.rowScoreBox}>
+                <Text style={[styles.rowScoreVal, { color: "#FACC15" }]}>{formatNum(localMangaChapters)}</Text>
+                <Text style={styles.rowScoreUnit}>{unitLabel}</Text>
+              </View>
+            </View>
           </View>
         </View>
       ) : null}

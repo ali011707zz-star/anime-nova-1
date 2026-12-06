@@ -164,7 +164,7 @@ router.post("/leaderboard/manga-read", async (req: Request, res: Response) => {
     const incoming: Array<{ key: string; ts: number }> = [];
 
     if (Array.isArray(req.body?.chapters)) {
-      for (const item of req.body.chapters.slice(0, 500)) {
+      for (const item of req.body.chapters.slice(0, 2000)) {
         const comp = sanitizeChapterCompositeKey(item?.mangaId, item?.chapterKey);
         if (!comp) continue;
         const rawTs = Number(item?.readAt);
@@ -229,10 +229,8 @@ router.post("/leaderboard/manga-read", async (req: Request, res: Response) => {
         },
         "key",
       );
-      // Force snapshot refresh on next GET only if cache is older than 60s
-      if (cachedSnapshot && Date.now() - cachedSnapshot.computedAt > 60_000) {
-        cachedSnapshot = null;
-      }
+      // Always invalidate cached leaderboard snapshot when new chapters are recorded
+      cachedSnapshot = null;
     }
 
     return res.json({

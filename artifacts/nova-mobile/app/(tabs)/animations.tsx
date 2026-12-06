@@ -282,6 +282,10 @@ export default function AnimationsScreen() {
                 onChangeText={setSearchQ}
                 placeholder={type === "movie" ? "ابحث عن فيلم أنيميشن…" : "ابحث عن مسلسل أنيميشن…"}
                 placeholderTextColor={colors.textMuted}
+                selectionColor={colors.accent}
+                underlineColorAndroid="transparent"
+                multiline={false}
+                numberOfLines={1}
                 style={[s.searchInput, tvMode && s.tvSearchInput]}
               />
               {searchQ ? (
@@ -459,9 +463,9 @@ const createAnimationStyles = (colors: ThemePalette) => StyleSheet.create({
   typeTabTextActive: { color: colors.buttonText },
   searchWrap: { marginBottom: 8 },
   tvSearchWrap: { marginBottom: 8 },
-  searchBar: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: colors.input, borderRadius: 14, borderWidth: 1, borderColor: colors.accentBorder, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 8 },
-  tvSearchBar: { borderRadius: 11, paddingHorizontal: 12, paddingVertical: 6, marginBottom: 5 },
-  searchInput: { flex: 1, color: colors.textPrimary, fontSize: 14, fontFamily: "Cairo_400Regular", textAlign: "right" },
+  searchBar: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: colors.input, borderRadius: 14, borderWidth: 1, borderColor: colors.accentBorder, paddingHorizontal: 12, minHeight: 44, paddingVertical: 0, marginBottom: 8 },
+  tvSearchBar: { borderRadius: 11, paddingHorizontal: 12, minHeight: 42, paddingVertical: 0, marginBottom: 5 },
+  searchInput: { flex: 1, height: 40, paddingVertical: 0, includeFontPadding: false, textAlignVertical: "center", color: colors.textPrimary, fontSize: 14, fontFamily: "Cairo_400Regular", textAlign: "right" },
   tvSearchInput: { fontSize: 14, lineHeight: 21 },
   searchDropdown: { backgroundColor: colors.surfaceElevated, borderRadius: 16, borderWidth: 1, borderColor: colors.border },
   searchItem: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border },

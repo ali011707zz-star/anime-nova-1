@@ -2144,11 +2144,12 @@ const s = StyleSheet.create({
     marginHorizontal: 16, marginBottom: 8, marginTop: 4,
     backgroundColor: "rgba(255,255,255,0.05)",
     borderRadius: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.10)",
-    paddingVertical: 10,
+    minHeight: 44, paddingVertical: 0,
   },
   searchInput: {
-    flex: 1, color: "#fff", fontSize: 14,
+    flex: 1, height: 40, color: "#fff", fontSize: 14,
     fontFamily: "Cairo_400Regular", textAlign: "right", paddingRight: 8,
+    paddingVertical: 0, includeFontPadding: false, textAlignVertical: "center",
   },
 });
 

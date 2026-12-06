@@ -255,6 +255,10 @@ export async function invalidateToken(): Promise<void> {
   ]);
 }
 
+export async function getUserAuthToken(): Promise<string | null> {
+  return getUserTokenCached();
+}
+
 export async function setUserAuthToken(token: string | null): Promise<void> {
   _cachedUserToken = token;
   if (token) await secureSet(USER_TOKEN_KEY, token);

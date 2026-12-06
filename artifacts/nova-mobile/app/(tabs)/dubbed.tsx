@@ -199,6 +199,9 @@ export default function DubbedScreen() {
             onChangeText={setSearchQ}
             placeholder="ابحث في الكرتون المدبلج..."
             placeholderTextColor={colors.textMuted}
+            underlineColorAndroid="transparent"
+            multiline={false}
+            numberOfLines={1}
             style={[styles.searchInput, { color: colors.textPrimary }]}
             autoFocus
           />
@@ -273,11 +276,12 @@ const styles = StyleSheet.create({
     marginHorizontal: 16, marginBottom: 8,
     backgroundColor: "rgba(255,255,255,0.05)",
     borderRadius: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.10)",
-    paddingVertical: 10,
+    minHeight: 44, paddingVertical: 0,
   },
   searchInput: {
-    flex: 1, color: "#fff", fontSize: 14,
+    flex: 1, height: 40, color: "#fff", fontSize: 14,
     fontFamily: "Cairo_400Regular", textAlign: "right", paddingRight: 8,
+    paddingVertical: 0, includeFontPadding: false, textAlignVertical: "center",
   },
   grid: { padding: 12, paddingBottom: 100 },
   card: { borderRadius: 12, overflow: "hidden" },

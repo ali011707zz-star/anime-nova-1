@@ -375,8 +375,12 @@ export default function SearchScreen() {
       .then(v => { if (v) setHistory(JSON.parse(v)); });
   }, []);
 
+  const prevInitialQueryRef = useRef(initialQuery);
   useEffect(() => {
-    setQuery(initialQuery);
+    if (prevInitialQueryRef.current !== initialQuery) {
+      prevInitialQueryRef.current = initialQuery;
+      setQuery(initialQuery);
+    }
   }, [initialQuery]);
 
   const searchAbortRef = useRef<AbortController | null>(null);
@@ -577,17 +581,25 @@ export default function SearchScreen() {
               onChangeText={setQuery}
               placeholder="ابحث عن أنمي بالعربية أو الإنجليزية..."
               placeholderTextColor={colors.textMuted}
+              selectionColor={colors.accent}
+              underlineColorAndroid="transparent"
+              multiline={false}
+              numberOfLines={1}
+              returnKeyType="search"
               style={s.mobileSearchInput}
               focusable
             />
-            {query ? (
+            <View
+              style={{ width: 22, alignItems: "center", justifyContent: "center", opacity: query ? 1 : 0 }}
+              pointerEvents={query ? "auto" : "none"}
+            >
               <Pressable
-                focusable={tvMode}
+                focusable={tvMode && Boolean(query)}
                 onPress={() => { setQuery(""); inputRef.current?.focus(); }}
               >
                 <Ionicons name="close-circle" size={17} color={colors.textMuted} />
               </Pressable>
-            ) : null}
+            </View>
             <Ionicons name="search" size={19} color="#0ea5e9" />
           </View>
         </View>
@@ -865,14 +877,14 @@ const createSearchStyles = (colors: ThemePalette, s = 1) => StyleSheet.create({
   mobileTitleGroup: { flex: 1, flexDirection: ROW_RTL, alignItems: "center", gap: 7, minWidth: 0 },
   mobileTitle: { flexShrink: 1, color: colors.textPrimary, fontSize: Math.round(15.5 * s), fontFamily: "Cairo_800ExtraBold" },
   mobileBackButton: { width: Math.round(36 * s), height: Math.round(36 * s), alignItems: "center", justifyContent: "center", borderRadius: Math.round(11 * s), backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border, flexShrink: 0 },
-  mobileSearchBar: { minHeight: Math.round(46 * s), flexDirection: ROW_RTL, alignItems: "center", gap: 7, paddingHorizontal: 9, borderRadius: Math.round(13 * s), backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border },
+  mobileSearchBar: { height: Math.round(46 * s), minHeight: Math.round(46 * s), flexDirection: ROW_RTL, alignItems: "center", gap: 7, paddingHorizontal: 9, borderRadius: Math.round(13 * s), backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border },
   mobileFilterButton: { width: Math.round(32 * s), height: Math.round(32 * s), alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, position: "relative" },
   mobileFilterButtonActive: { backgroundColor: colors.destructive, borderColor: colors.destructive },
   mobileFilterCount: { position: "absolute", top: -5, right: -5, minWidth: 15, height: 15, alignItems: "center", justifyContent: "center", borderRadius: 8, backgroundColor: colors.destructive, borderWidth: 1, borderColor: colors.surface },
   mobileFilterCountText: { color: colors.destructiveForeground, fontSize: 8, fontFamily: "Cairo_700Bold" },
-  mobileSearchInput: { flex: 1, minWidth: 0, color: colors.textPrimary, fontSize: Math.round(12.5 * s), fontFamily: "Cairo_400Regular", textAlign: "right", writingDirection: "rtl" },
-  searchBar: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: colors.input, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: colors.border, marginBottom: 6 },
-  searchInput: { flex: 1, color: colors.textPrimary, fontSize: 12, fontFamily: "Cairo_700Bold", textAlign: "right" },
+  mobileSearchInput: { flex: 1, height: Math.round(40 * s), paddingVertical: 0, paddingHorizontal: 4, includeFontPadding: false, textAlignVertical: "center", color: colors.textPrimary, fontSize: Math.round(13 * s), fontFamily: "Cairo_400Regular", textAlign: "right" },
+  searchBar: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: colors.input, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 4, minHeight: 44, borderWidth: 1, borderColor: colors.border, marginBottom: 6 },
+  searchInput: { flex: 1, height: 38, paddingVertical: 0, includeFontPadding: false, textAlignVertical: "center", color: colors.textPrimary, fontSize: 13, fontFamily: "Cairo_700Bold", textAlign: "right" },
   tvSearchBar: { minHeight: 72, paddingHorizontal: 22, paddingVertical: 14, borderRadius: 18, gap: 14 },
   tvSearchInput: { fontSize: 23, lineHeight: 34 },
   filterRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 6 },

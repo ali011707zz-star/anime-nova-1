@@ -5,6 +5,7 @@ import Constants from "expo-constants";
 import { DEFAULT_CONFIG, fetchRemoteConfig, getBaseUrl, RemoteConfig } from "@/utils/api";
 import { getAuthToken, onOfficialAppRequired, secureFetch, setUserAuthToken } from "@/utils/secureApi";
 import { setActiveThemeIsWhite } from "@/utils/tv";
+import { syncLocalMangaReadsToLeaderboard } from "@/utils/achievements";
 import { resolveDubbedHistoryParams } from "@/utils/carateenEpisodeRef.mjs";
 import { normalizeWatchlistStatus, resolveWatchlistStatus, WatchlistStatus } from "@/utils/watchlistStatus";
 
@@ -620,6 +621,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
       await AsyncStorage.setItem("nova-mobile-user", JSON.stringify(next));
       setCurrentUser(next);
+      void syncLocalMangaReadsToLeaderboard(true);
     } catch {
       // A stored user remains usable while the VPS is temporarily unavailable.
     } finally {

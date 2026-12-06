@@ -750,10 +750,10 @@ const s = StyleSheet.create({
   searchWrap: {
     flexDirection: "row", alignItems: "center", gap: 8,
     marginHorizontal: 16, marginBottom: 8,
-    paddingHorizontal: 12, paddingVertical: 9,
+    paddingHorizontal: 12, minHeight: 42, paddingVertical: 0,
     borderRadius: 12, borderWidth: 1,
   },
-  searchInput: { flex: 1, fontSize: 13, fontFamily: "Cairo_400Regular", textAlign: "right" },
+  searchInput: { flex: 1, height: 38, paddingVertical: 0, includeFontPadding: false, textAlignVertical: "center", fontSize: 13, fontFamily: "Cairo_400Regular", textAlign: "right" },
 
   list: { paddingHorizontal: 16, gap: 10 },
   historyItem: { flexDirection: "row", borderRadius: 12, overflow: "hidden", borderWidth: 1, position: "relative" },

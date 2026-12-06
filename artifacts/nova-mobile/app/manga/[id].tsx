@@ -36,7 +36,7 @@ import { captureRef } from "react-native-view-shot";
 import { MangaClipCropModal } from "@/components/MangaClipCropModal";
 import { PartyOverlayModal, usePartyRoom } from "@/components/PartyOverlayModal";
 import { buildPartyNavigationTarget } from "@/utils/partySessionStore";
-import { recordMangaChapterReadForBadges } from "@/utils/achievements";
+import { getMangaReadProgress, recordMangaChapterReadForBadges } from "@/utils/achievements";
 import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
 import { proxyPosterUrl } from "@/utils/media";
@@ -357,6 +357,8 @@ export default function MangaDetailScreen() {
   const [rootChapter, setRootChapter] = useState<MangaChapter | null>(null);
   const [readerSessionId, setReaderSessionId] = useState(0);
   const [readerActiveTotalPages, setReaderActiveTotalPages] = useState(0);
+  const [readChapterSlugs, setReadChapterSlugs] = useState<Set<string>>(new Set());
+  const [lastReadChapterSlug, setLastReadChapterSlug] = useState<string | null>(null);
   const readerSessionIdRef = useRef(0);
   readerSessionIdRef.current = readerSessionId;
   const appendedSlugsRef = useRef<Set<string>>(new Set());
@@ -751,6 +753,40 @@ export default function MangaDetailScreen() {
     [decodedId, inferredSource, manga?.id, manga?.source]
   );
 
+  const canonicalMangaId = useMemo(
+    () => String(manga?.id || decodedId || params.id || "").trim(),
+    [manga?.id, decodedId, params.id]
+  );
+
+  const reloadReadProgress = useCallback(async () => {
+    const aliases = [decodedId, String(params.id || ""), manga?.id || ""].filter(Boolean);
+    if (aliases.length === 0) return;
+    const prog = await getMangaReadProgress(aliases[0], aliases);
+    setReadChapterSlugs(new Set(prog.readSlugs));
+    setLastReadChapterSlug(prog.lastChapterSlug);
+  }, [decodedId, params.id, manga?.id]);
+
+  useEffect(() => {
+    void reloadReadProgress();
+  }, [reloadReadProgress, readerOpen]);
+
+  const markChapterRead = useCallback(
+    (chapter: MangaChapter) => {
+      const chSlug = String(chapter?.slug || "").trim();
+      if (!chSlug) return;
+      setReadChapterSlugs((prev) => {
+        if (prev.has(chSlug)) return prev;
+        const next = new Set(prev);
+        next.add(chSlug);
+        return next;
+      });
+      setLastReadChapterSlug(chSlug);
+      const targetId = canonicalMangaId || decodedId || String(params.id || "");
+      void recordMangaChapterReadForBadges(targetId, chSlug);
+    },
+    [canonicalMangaId, decodedId, params.id]
+  );
+
   const openChapterInApp = useCallback(
     (chapter: MangaChapter) => {
       const nextSession = readerSessionIdRef.current + 1;
@@ -767,7 +803,7 @@ export default function MangaDetailScreen() {
       setReaderChromeVisible(!readerSettingsRef.current.fullscreen);
       setReaderOpen(true);
       void loadChapterPages(chapter);
-      void recordMangaChapterReadForBadges(String(params.id || ""), chapter.slug);
+      markChapterRead(chapter);
       if (readPartyRef.current?.session?.isHost) {
         void readPartyRef.current.pushHostSync({
           chapterSlug: chapter.slug,
@@ -776,7 +812,7 @@ export default function MangaDetailScreen() {
         });
       }
     },
-    [loadChapterPages]
+    [loadChapterPages, markChapterRead]
   );
 
   // If navigated directly from Downloads screen with ?offlineChapter=<slug>, open offline immediately!
@@ -1223,6 +1259,14 @@ export default function MangaDetailScreen() {
 
   const firstChapter = chaptersAsc[0] || null;
   const latestChapter = chaptersAsc[chaptersAsc.length - 1] || null;
+  const lastReadChapter = useMemo(
+    () => (lastReadChapterSlug ? chaptersAsc.find((c) => c.slug === lastReadChapterSlug) || null : null),
+    [chaptersAsc, lastReadChapterSlug]
+  );
+  const readChaptersInMangaCount = useMemo(
+    () => chaptersAsc.reduce((acc, c) => (readChapterSlugs.has(c.slug) ? acc + 1 : acc), 0),
+    [chaptersAsc, readChapterSlugs]
+  );
 
   // Favorite support for Manga / Manhwa
   const targetMangaId = manga?.id || decodedId;
@@ -1511,6 +1555,12 @@ export default function MangaDetailScreen() {
                     <Text style={styles.statText}>{totalChaptersCount} فصل</Text>
                   </View>
                 )}
+                {readChaptersInMangaCount > 0 && (
+                  <View style={[styles.statPill, { borderColor: "rgba(16, 185, 129, 0.45)", backgroundColor: "rgba(16, 185, 129, 0.16)" }]}>
+                    <Ionicons name="checkmark-done-outline" size={13} color="#34D399" />
+                    <Text style={[styles.statText, { color: "#A7F3D0" }]}>قرأت {readChaptersInMangaCount} فصل</Text>
+                  </View>
+                )}
               </View>
             </View>
           </View>
@@ -1542,12 +1592,16 @@ export default function MangaDetailScreen() {
                     <Ionicons name="book" size={cta.iconSize} color="#FFFFFF" />
                   </View>
                   <View style={styles.chaptersCtaTextWrap}>
-                    <Text style={[styles.chaptersCtaTitle, { fontSize: cta.titleSize, lineHeight: cta.titleLineHeight }]}>قراءة الفصول</Text>
+                    <Text style={[styles.chaptersCtaTitle, { fontSize: cta.titleSize, lineHeight: cta.titleLineHeight }]}>
+                      {lastReadChapter ? `متابعة القراءة (فصل ${formatChapterNumber(lastReadChapter)})` : "قراءة الفصول"}
+                    </Text>
                     <Text style={[styles.chaptersCtaSub, { fontSize: cta.subSize, lineHeight: cta.subLineHeight }]} numberOfLines={1}>
                       {loading && chaptersAsc.length === 0
                         ? "جاري تجهيز قائمة الفصول..."
                         : totalChaptersCount > 0
-                        ? `تصفح جميع الفصول المتوفرة (${totalChaptersCount} فصل)`
+                        ? readChaptersInMangaCount > 0
+                          ? `قرأت ${readChaptersInMangaCount} من ${totalChaptersCount} فصل`
+                          : `تصفح جميع الفصول المتوفرة (${totalChaptersCount} فصل)`
                         : "لم تصدر فصول بعد (قيد الترجمة والرفع)"}
                     </Text>
                   </View>
@@ -1938,7 +1992,9 @@ export default function MangaDetailScreen() {
                   numberOfLines={1}
                 >
                   {chaptersAsc.length > 0
-                    ? `إجمالي ${chaptersAsc.length} فصل • يعرض ${pagedChapters.length} فصل في هذه الصفحة`
+                    ? readChaptersInMangaCount > 0
+                      ? `قرأت ${readChaptersInMangaCount} من ${chaptersAsc.length} فصل • يعرض ${pagedChapters.length}`
+                      : `إجمالي ${chaptersAsc.length} فصل • يعرض ${pagedChapters.length} فصل في هذه الصفحة`
                     : "قائمة الفصول"}
                 </Text>
               </View>
@@ -1967,9 +2023,9 @@ export default function MangaDetailScreen() {
           >
             {chaptersAsc.length > 0 && (
               <View style={styles.quickReadRow}>
-                {firstChapter && (
+                {(lastReadChapter || firstChapter) && (
                   <Pressable
-                    onPress={() => openChapterInApp(firstChapter)}
+                    onPress={() => openChapterInApp(lastReadChapter || firstChapter!)}
                     style={[
                       styles.quickReadBtn,
                       { backgroundColor: colors.homeAccent || "#0EA5E9" },
@@ -1977,7 +2033,9 @@ export default function MangaDetailScreen() {
                   >
                     <Ionicons name="play" size={15} color="#09090B" />
                     <Text style={styles.quickReadPrimaryText}>
-                      ابدأ من الفصل ({formatChapterNumber(firstChapter)})
+                      {lastReadChapter
+                        ? `متابعة من الفصل (${formatChapterNumber(lastReadChapter)})`
+                        : `ابدأ من الفصل (${formatChapterNumber(firstChapter!)})`}
                     </Text>
                   </Pressable>
                 )}
@@ -2177,7 +2235,8 @@ export default function MangaDetailScreen() {
                 ) : null
               }
               renderItem={({ item: ch }) => {
-                const isCurrent = activeChapter?.slug === ch.slug;
+                const isCurrent = activeChapter?.slug === ch.slug || lastReadChapterSlug === ch.slug;
+                const isRead = readChapterSlugs.has(ch.slug);
                 const numLabel = formatChapterNumber(ch);
                 const dateLabel = formatArabicChapterDate(ch.createdAt || ch.date);
                 const isDownloaded = downloadedMap.has(ch.slug);
@@ -2190,8 +2249,14 @@ export default function MangaDetailScreen() {
                       {
                         backgroundColor: isCurrent
                           ? "rgba(245, 158, 11, 0.14)"
-                          : colors.surface,
-                        borderColor: isCurrent ? colors.homeAccent : colors.border,
+                          : isRead
+                            ? "rgba(16, 185, 129, 0.08)"
+                            : colors.surface,
+                        borderColor: isCurrent
+                          ? colors.homeAccent
+                          : isRead
+                            ? "rgba(16, 185, 129, 0.42)"
+                            : colors.border,
                       },
                     ]}
                   >
@@ -2235,10 +2300,12 @@ export default function MangaDetailScreen() {
                           numberOfLines={1}
                         >
                           {dateLabel
-                            ? `📅 ${dateLabel}${isDownloaded ? " • بدون إنترنت" : ""}`
-                            : isDownloaded
-                              ? "متاح للقراءة بدون إنترنت ✓"
-                              : "مترجم بالعربية"}
+                            ? `📅 ${dateLabel}${isRead ? " • مقروء ✓" : ""}${isDownloaded ? " • بدون إنترنت" : ""}`
+                            : isRead
+                              ? (isDownloaded ? "مقروء ✓ • بدون إنترنت" : "مقروء ✓")
+                              : isDownloaded
+                                ? "متاح للقراءة بدون إنترنت ✓"
+                                : "مترجم بالعربية"}
                         </Text>
                       </View>
                     </View>
@@ -2801,7 +2868,10 @@ export default function MangaDetailScreen() {
                     void handlePrefetchNextChapter(parsed.afterSlug);
                   } else if (parsed?.type === "ACTIVE_CHAPTER_CHANGE" && typeof parsed.slug === "string") {
                     const matched = chaptersAsc.find((c) => c.slug === parsed.slug);
-                    if (matched) setActiveChapter(matched);
+                    if (matched) {
+                      setActiveChapter(matched);
+                      markChapterRead(matched);
+                    }
                     if (typeof parsed.page === "number") setReaderCurrentPage(parsed.page);
                     if (typeof parsed.total === "number" && parsed.total > 0) {
                       setReaderActiveTotalPages(parsed.total);
@@ -3578,10 +3648,13 @@ const styles = StyleSheet.create({
   },
   chapterSearchInput: {
     flex: 1,
+    height: 38,
     fontSize: 12.5,
     fontFamily: "Cairo_600SemiBold",
     textAlign: "right",
     paddingVertical: 0,
+    includeFontPadding: false,
+    textAlignVertical: "center",
   },
   paginationWrap: {
     marginTop: 2,

@@ -125,11 +125,14 @@ function createStyles(colors: ThemePalette) {
     },
     searchInput: {
       flex: 1,
+      height: 40,
       color: colors.textPrimary,
       fontFamily: "Cairo_400Regular",
       fontSize: 13,
       textAlign: "right",
-      paddingVertical: 8,
+      paddingVertical: 0,
+      includeFontPadding: false,
+      textAlignVertical: "center",
     },
     sectionLabel: {
       color: colors.textSecondary,

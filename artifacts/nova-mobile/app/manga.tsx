@@ -115,10 +115,13 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
+    height: 38,
     fontSize: 13,
     fontFamily: "Cairo_600SemiBold",
     textAlign: "right",
     paddingVertical: 0,
+    includeFontPadding: false,
+    textAlignVertical: "center",
   },
   clearBtn: {
     padding: 2,
