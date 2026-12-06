@@ -290,7 +290,7 @@ export default function Browse() {
   return (
     <main className="bg-[#09090B] min-h-screen text-white pb-28" dir="rtl">
       <SEO
-        title="تصفح مكتبة الأنمي المترجم | انمي نوفا Anime Nova"
+        title="تصفح مكتبة الأنمي المترجم | انمي نوفا - Anime Nova"
         description="تصفح آلاف مسلسلات وأفلام الأنمي المترجمة بالعربية على انمي نوفا مع فلترة حسب التصنيف والسنة والحالة والتقييم العالمي بجودة FHD مجاناً."
         path="/browse"
       />

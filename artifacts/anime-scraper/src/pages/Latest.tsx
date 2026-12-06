@@ -240,7 +240,7 @@ export default function Latest() {
   return (
     <main className="min-h-screen bg-[#020617] text-white pb-28 font-['Cairo']" dir="rtl">
       <SEO
-        title="أحدث حلقات الأنمي المضافة اليوم | انمي نوفا Anime Nova"
+        title="أحدث حلقات الأنمي المضافة اليوم | انمي نوفا - Anime Nova"
         description="تابع أحدث حلقات الأنمي المترجمة والمدبلجة فور صدورها يومياً بجودة FHD 1080p مع تحديث مستمر على مدار الساعة عبر انمي نوفا."
         path="/latest"
       />

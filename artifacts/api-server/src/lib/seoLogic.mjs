@@ -1,17 +1,18 @@
 export const SITE_BASE = "https://anime-nova.top";
+export const SITE_DISPLAY_NAME = "انمي نوفا - Anime Nova";
 export const APP_VERSION = "1.0.10";
 export const OFFICIAL_TELEGRAM_URL = "https://t.me/Anime_NOVA_0";
 export const INDEXNOW_KEY = "animenova2576388indexnowkey2026";
 
 export const SEO_DEFAULTS = {
   home: {
-    title: "انمي نوفا | الأنمي والمانجا وسبيستون — Anime Nova",
+    title: "انمي نوفا - Anime Nova | الأنمي والمانجا وسبيستون",
     description:
       "شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا للأندرويد وTV.",
     imageAlt: "شعار وبوستر انمي نوفا Anime Nova الرسمي للأنمي والمانجا",
   },
   app: {
-    title: "تحميل تطبيق انمي نوفا الرسمي للأندرويد والتلفاز",
+    title: "تحميل تطبيق انمي نوفا الرسمي | انمي نوفا - Anime Nova",
     description: `حمّل تطبيق انمي نوفا الرسمي (Anime Nova APK v${APP_VERSION}) للأندرويد وAndroid TV بكود Downloader 2576388 لمشاهدة الأنمي والمانجا وسبيستون مجاناً.`,
     imageAlt: "تحميل تطبيق انمي نوفا Anime Nova APK الرسمي للأندرويد و Android TV",
   },
@@ -171,7 +172,7 @@ const FEATURED_ANIME_LINKS = [
 export const CATEGORY_SEO_PAGES = {
   "/browse": {
     canonicalPath: "/browse",
-    title: "تصفح مكتبة الأنمي المترجم | انمي نوفا Anime Nova",
+    title: "تصفح مكتبة الأنمي المترجم | انمي نوفا - Anime Nova",
     description:
       "تصفح آلاف مسلسلات وأفلام الأنمي المترجمة بالعربية على انمي نوفا مع فلترة حسب التصنيف والسنة والحالة والتقييم العالمي بجودة FHD مجاناً.",
     heading: "تصفح مكتبة الأنمي المترجم بالكامل على انمي نوفا",
@@ -189,7 +190,7 @@ export const CATEGORY_SEO_PAGES = {
   },
   "/manga": {
     canonicalPath: "/manga",
-    title: "مكتبة المانجا والمانهوا المترجمة | انمي نوفا Anime Nova",
+    title: "مكتبة المانجا والمانهوا المترجمة | انمي نوفا - Anime Nova",
     description:
       "اقرأ وحمّل أشهر أعمال المانجا اليابانية والمانهوا الكورية الملونة والمانها الصينية مترجمة للعربية مجاناً بجودة فائقة عبر انمي نوفا.",
     heading: "مكتبة المانجا اليابانية والمانهوا الكورية المترجمة للعربية",
@@ -211,7 +212,7 @@ export const CATEGORY_SEO_PAGES = {
   },
   "/dubbed": {
     canonicalPath: "/dubbed",
-    title: "مكتبة الأنمي والكرتون المدبلج | انمي نوفا Anime Nova",
+    title: "مكتبة الأنمي والكرتون المدبلج | انمي نوفا - Anime Nova",
     description:
       "شاهد وحمّل أشهر مسلسلات وأفلام الأنمي والكرتون والأنيميشن المدبلجة للعربية وأعمال سبيستون الكلاسيكية والحديثة مجاناً عبر انمي نوفا.",
     heading: "مكتبة الأنمي والكرتون والأنيميشن المدبلج للعربية",
@@ -234,7 +235,7 @@ export const CATEGORY_SEO_PAGES = {
   },
   "/aw-dubbed": {
     canonicalPath: "/dubbed",
-    title: "مكتبة الأنمي والكرتون المدبلج | انمي نوفا Anime Nova",
+    title: "مكتبة الأنمي والكرتون المدبلج | انمي نوفا - Anime Nova",
     description:
       "شاهد وحمّل أشهر مسلسلات وأفلام الأنمي والكرتون والأنيميشن المدبلجة للعربية وأعمال سبيستون الكلاسيكية والحديثة مجاناً عبر انمي نوفا.",
     heading: "مكتبة الأنمي والكرتون والأنيميشن المدبلج للعربية",
@@ -256,7 +257,7 @@ export const CATEGORY_SEO_PAGES = {
   },
   "/spacetoon": {
     canonicalPath: "/spacetoon",
-    title: "مسلسلات وأفلام سبيستون المدبلجة | انمي نوفا Anime Nova",
+    title: "مسلسلات وأفلام سبيستون المدبلجة | انمي نوفا - Anime Nova",
     description:
       "شاهد وحمّل أجمل مسلسلات وأفلام سبيستون الكلاسيكية والحديثة المدبلجة للعربية بجودة عالية وبدون إعلانات عبر موقع وتطبيق انمي نوفا.",
     heading: "مسلسلات وأفلام سبيستون الكلاسيكية والحديثة المدبلجة",
@@ -279,7 +280,7 @@ export const CATEGORY_SEO_PAGES = {
   },
   "/cartoon": {
     canonicalPath: "/cartoon",
-    title: "كرتون مدبلج ومترجم بالعربية | انمي نوفا Anime Nova",
+    title: "كرتون مدبلج ومترجم بالعربية | انمي نوفا - Anime Nova",
     description:
       "مشاهدة وتحميل مسلسلات وأفلام الكرتون المدبلجة والمترجمة للعربية لجميع الأعمار بجودة عالية وسيرفرات سريعة بدون إعلانات عبر انمي نوفا.",
     heading: "مسلسلات وأفلام الكرتون المدبلج والمترجم بالعربية",
@@ -302,7 +303,7 @@ export const CATEGORY_SEO_PAGES = {
   },
   "/animation": {
     canonicalPath: "/animation",
-    title: "أفلام ومسلسلات الأنيميشن المدبلجة | انمي نوفا Anime Nova",
+    title: "أفلام ومسلسلات الأنيميشن المدبلجة | انمي نوفا - Anime Nova",
     description:
       "شاهد وحمّل أحدث أفلام ومسلسلات الأنيميشن العالمية مدبلجة للعربية ومترجمة بجودة FHD 1080p مجاناً وبدون إعلانات عبر انمي نوفا.",
     heading: "أفلام ومسلسلات الأنيميشن العالمية المدبلجة والمترجمة",
@@ -325,7 +326,7 @@ export const CATEGORY_SEO_PAGES = {
   },
   "/latest": {
     canonicalPath: "/latest",
-    title: "أحدث حلقات الأنمي المضافة اليوم | انمي نوفا Anime Nova",
+    title: "أحدث حلقات الأنمي المضافة اليوم | انمي نوفا - Anime Nova",
     description:
       "تابع أحدث حلقات الأنمي المترجمة والمدبلجة فور صدورها يومياً بجودة FHD 1080p مع تحديث مستمر على مدار الساعة عبر انمي نوفا.",
     heading: "أحدث حلقات الأنمي المترجمة المضافة اليوم",
@@ -348,7 +349,7 @@ export const CATEGORY_SEO_PAGES = {
   },
   "/updates": {
     canonicalPath: "/updates",
-    title: "تحديثات وإصدارات تطبيق وموقع انمي نوفا | Anime Nova",
+    title: "تحديثات وإصدارات تطبيق وموقع انمي نوفا | انمي نوفا - Anime Nova",
     description:
       "تعرّف على أحدث إصدارات وتحديثات تطبيق وموقع انمي نوفا (Anime Nova APK)، المميزات الجديدة، إصلاحات السيرفرات، وسجل التطويرات الرسمية.",
     heading: "سجل تحديثات وإصدارات منصة وتطبيق انمي نوفا (Anime Nova)",
@@ -371,7 +372,7 @@ export const CATEGORY_SEO_PAGES = {
   },
   "/schedule": {
     canonicalPath: "/schedule",
-    title: "جدول مواعيد عرض حلقات الأنمي الأسبوعي | انمي نوفا",
+    title: "جدول مواعيد عرض حلقات الأنمي الأسبوعي | انمي نوفا - Anime Nova",
     description:
       "تعرّف على جدول مواعيد عرض حلقات الأنمي الموسمية الجديدة طوال أيام الأسبوع بتوقيتك المحلي مع عدّاد تنازلي دقيق عبر انمي نوفا.",
     heading: "جدول مواعيد عرض حلقات الأنمي الأسبوعي بتوقيتك المحلي",
@@ -394,7 +395,7 @@ export const CATEGORY_SEO_PAGES = {
   },
   "/seasons": {
     canonicalPath: "/seasons",
-    title: "مواسم الأنمي — الشتاء والربيع والصيف والخريف | انمي نوفا",
+    title: "مواسم الأنمي — الشتاء والربيع والصيف والخريف | انمي نوفا - Anime Nova",
     description:
       "استكشف أرشيف مواسم الأنمي الكامل على انمي نوفا: الموسم الحالي، الموسم القادم، والمواسم السابقة للشتاء والربيع والصيف والخريف.",
     heading: "دليل مواسم الأنمي الكامل (الموسم الحالي والقادم والسابقة)",
@@ -415,7 +416,7 @@ export const CATEGORY_SEO_PAGES = {
   },
   "/upcoming": {
     canonicalPath: "/upcoming",
-    title: "أنميات قادمة قريباً والأكثر ترقباً | انمي نوفا Anime Nova",
+    title: "أنميات قادمة قريباً والأكثر ترقباً | انمي نوفا - Anime Nova",
     description:
       "اكتشف قائمة مسلسلات وأفلام الأنمي القادمة قريباً والأكثر ترقباً للمواسم المقبلة مع مواعيد الإصدار والتصنيفات على انمي نوفا.",
     heading: "قائمة الأنميات القادمة قريباً والأكثر ترقباً",
@@ -437,7 +438,7 @@ export const CATEGORY_SEO_PAGES = {
   },
   "/search": {
     canonicalPath: "/search",
-    title: "البحث في مكتبة الأنمي والمانجا والمدبلج | انمي نوفا",
+    title: "البحث في مكتبة الأنمي والمانجا والمدبلج | انمي نوفا - Anime Nova",
     description:
       "ابحث بالعربية أو الإنجليزية عن أي أنمي مترجم أو مدبلج أو فيلم أو مانجا في مكتبة انمي نوفا، مع دعم البحث المتقدم والبحث بالصورة.",
     heading: "البحث الذكي في مكتبة انمي نوفا للأنمي والمانجا",
@@ -552,14 +553,12 @@ export function buildPageJsonLd({
   const websiteNode = {
     "@type": "WebSite",
     "@id": `${base}/#website`,
-    name: "انمي نوفا",
+    name: SITE_DISPLAY_NAME,
     alternateName: [
+      "انمي نوفا",
       "Anime Nova",
-      "انمي نوفا | Anime Nova",
       "أنمي نوفا",
-      "Anime NOVA",
-      "موقع انمي نوفا",
-      "تطبيق انمي نوفا",
+      "anime-nova.top",
     ],
     url: `${base}/`,
     inLanguage: "ar",
@@ -575,8 +574,8 @@ export function buildPageJsonLd({
   const orgNode = {
     "@type": "Organization",
     "@id": `${base}/#organization`,
-    name: "انمي نوفا",
-    alternateName: ["Anime Nova", "انمي نوفا | Anime Nova", "أنمي نوفا", "Anime NOVA"],
+    name: SITE_DISPLAY_NAME,
+    alternateName: ["انمي نوفا", "Anime Nova", "أنمي نوفا", "anime-nova.top"],
     url: `${base}/`,
     sameAs: [OFFICIAL_TELEGRAM_URL],
     image: [`${base}/og-square.jpg`, `${base}/opengraph.jpg`],
@@ -677,14 +676,22 @@ export function buildPageJsonLd({
     return {
       "@context": "https://schema.org",
       "@graph": [
-        websiteNode,
         orgNode,
         appNode,
         faqNode,
         {
+          "@type": "WebPage",
+          "@id": `${canonical}#page`,
+          name: title,
+          description: desc,
+          url: canonical,
+          inLanguage: "ar",
+          isPartOf: { "@id": `${base}/#website` },
+        },
+        {
           "@type": "BreadcrumbList",
           itemListElement: [
-            { "@type": "ListItem", position: 1, name: "انمي نوفا | Anime Nova", item: `${base}/` },
+            { "@type": "ListItem", position: 1, name: SITE_DISPLAY_NAME, item: `${base}/` },
             { "@type": "ListItem", position: 2, name: "تحميل تطبيق انمي نوفا APK", item: `${base}/app` },
           ],
         },
@@ -708,12 +715,20 @@ export function buildPageJsonLd({
     return {
       "@context": "https://schema.org",
       "@graph": [
-        websiteNode,
         seriesNode,
+        {
+          "@type": "WebPage",
+          "@id": `${canonical}#page`,
+          name: title,
+          description: desc,
+          url: canonical,
+          inLanguage: "ar",
+          isPartOf: { "@id": `${base}/#website` },
+        },
         {
           "@type": "BreadcrumbList",
           itemListElement: [
-            { "@type": "ListItem", position: 1, name: "انمي نوفا", item: `${base}/` },
+            { "@type": "ListItem", position: 1, name: SITE_DISPLAY_NAME, item: `${base}/` },
             { "@type": "ListItem", position: 2, name: "تصفح الأنمي", item: `${base}/browse` },
             { "@type": "ListItem", position: 3, name: animeName || title, item: canonical },
           ],
@@ -725,7 +740,6 @@ export function buildPageJsonLd({
   return {
     "@context": "https://schema.org",
     "@graph": [
-      websiteNode,
       {
         "@type": "CollectionPage",
         "@id": `${canonical}#page`,
@@ -738,7 +752,7 @@ export function buildPageJsonLd({
       {
         "@type": "BreadcrumbList",
         itemListElement: [
-          { "@type": "ListItem", position: 1, name: "انمي نوفا", item: `${base}/` },
+          { "@type": "ListItem", position: 1, name: SITE_DISPLAY_NAME, item: `${base}/` },
           { "@type": "ListItem", position: 2, name: title, item: canonical },
         ],
       },

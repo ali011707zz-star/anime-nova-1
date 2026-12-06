@@ -75,7 +75,7 @@ export default function Updates() {
     <main className="min-h-screen pb-28 font-['Cairo']"
       style={{ background: "var(--bg-base, #09090B)", color: "white" }} dir="rtl">
       <SEO
-        title="تحديثات وإصدارات تطبيق وموقع انمي نوفا | Anime Nova"
+        title="تحديثات وإصدارات تطبيق وموقع انمي نوفا | انمي نوفا - Anime Nova"
         description="تعرّف على أحدث إصدارات وتحديثات تطبيق وموقع انمي نوفا (Anime Nova APK)، المميزات الجديدة، إصلاحات السيرفرات، وسجل التطويرات الرسمية."
         path="/updates"
       />

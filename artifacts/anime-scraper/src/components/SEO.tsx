@@ -1,7 +1,7 @@
 import { Helmet } from "react-helmet-async";
 
 const SITE_URL = "https://anime-nova.top";
-const SITE_NAME = "Anime Nova";
+const SITE_NAME = "انمي نوفا - Anime Nova";
 const DEFAULT_IMAGE = `${SITE_URL}/opengraph.jpg`;
 
 interface SEOProps {
@@ -23,10 +23,9 @@ export default function SEO({
   type = "website",
   noIndex = false,
 }: SEOProps) {
-  const fullTitle =
-    title.includes("نوفا") || /animes*nova/i.test(title)
-      ? title
-      : `${title} | انمي نوفا - ${SITE_NAME}`;
+  const fullTitle = title.includes(SITE_NAME)
+    ? title
+    : `${title} | ${SITE_NAME}`;
 
   const desc =
     description ||
@@ -48,6 +47,7 @@ export default function SEO({
       <link rel="canonical" href={url} />
       {!noIndex && <link rel="alternate" hrefLang="ar" href={url} />}
       {!noIndex && <link rel="alternate" hrefLang="x-default" href={url} />}
+      <meta property="og:site_name" content={SITE_NAME} />
       <meta property="og:title" content={fullTitle} />
       <meta property="og:description" content={desc} />
       <meta property="og:url" content={url} />

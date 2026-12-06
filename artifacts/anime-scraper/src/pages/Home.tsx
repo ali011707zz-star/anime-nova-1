@@ -496,7 +496,7 @@ export default function Home() {
       dir="rtl"
     >
       <SEO
-        title="انمي نوفا | الأنمي والمانجا وسبيستون — Anime Nova"
+        title="انمي نوفا - Anime Nova | الأنمي والمانجا وسبيستون"
         description="شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا للأندرويد وTV."
         imageAlt="شعار وبوستر انمي نوفا Anime Nova الرسمي للأنمي والمانجا"
         path="/"
@@ -1213,7 +1213,7 @@ export default function Home() {
             />
             <div>
               <h1 className="text-base sm:text-lg font-black text-white mb-1.5">
-                انمي نوفا | الأنمي والمانجا وسبيستون — الموقع والتطبيق الرسمي (Anime Nova)
+                انمي نوفا - Anime Nova | الأنمي والمانجا وسبيستون
               </h1>
               <p className="text-xs sm:text-sm leading-relaxed text-zinc-400">
                 <strong>انمي نوفا (Anime Nova)</strong>: شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا للأندرويد وTV.

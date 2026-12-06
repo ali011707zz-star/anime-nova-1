@@ -659,7 +659,7 @@ export async function createApp(): Promise<Express> {
       const animeMatch = cleanPath.match(/^\/anime\/(\d+)$/);
       const categoryPage = getCategorySeoPage(cleanPath, SITE_BASE);
       if (status === 404) {
-        title = "الصفحة غير موجودة (404) | أنمي نوفا Anime NOVA";
+        title = "الصفحة غير موجودة (404) | انمي نوفا - Anime Nova";
         desc = "عذراً، الصفحة التي تبحث عنها غير موجودة على موقع أنمي نوفا.";
         rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
           <h1>الصفحة غير موجودة (404)</h1>
@@ -691,7 +691,7 @@ export async function createApp(): Promise<Express> {
         if (!meta.titleAr && !meta.titleEn && meta.confirmedNotFound) {
           status = 404;
           robots = "noindex, nofollow";
-          title = "الأنمي غير موجود (404) | أنمي نوفا Anime NOVA";
+          title = "الأنمي غير موجود (404) | انمي نوفا - Anime Nova";
           desc = "عذراً، لم يتم العثور على هذا الأنمي في مكتبة أنمي نوفا.";
           rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
             <h1>الأنمي غير موجود (404)</h1>
@@ -701,7 +701,7 @@ export async function createApp(): Promise<Express> {
         } else if (!meta.titleAr && !meta.titleEn) {
           // Transient AniList timeout/rate-limit: stay 200 indexable with no-cache instead of poisoning with 404+noindex
           upstreamFallback = true;
-          title = `مشاهدة وتحميل حلقات الأنمي مترجمة | انمي نوفا Anime Nova`;
+          title = `مشاهدة وتحميل حلقات الأنمي مترجمة | انمي نوفا - Anime Nova`;
           desc = `شاهد وحمّل جميع حلقات الأنمي مترجمة بالعربية بجودة FHD 1080p مجاناً وبدون إعلانات على موقع وتطبيق انمي نوفا Anime Nova.`;
           ogImage = `https://img.anili.st/media/${animeId}`;
           rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
@@ -717,7 +717,7 @@ export async function createApp(): Promise<Express> {
           animeGenres = meta.genres;
           animeEpisodes = meta.episodes;
           animeYear = meta.seasonYear;
-          title = `مشاهدة أنمي ${mainTitle}${subTitle} مترجم | انمي نوفا`;
+          title = `مشاهدة أنمي ${mainTitle}${subTitle} مترجم | انمي نوفا - Anime Nova`;
           desc = `شاهد وحمّل جميع حلقات أنمي ${mainTitle}${subTitle} مترجمة بالعربية بجودة FHD 1080p مجاناً وبدون إعلانات على موقع وتطبيق انمي نوفا Anime Nova.`;
           ogImage = `https://img.anili.st/media/${animeId}`;
           const metaFacts: string[] = [];

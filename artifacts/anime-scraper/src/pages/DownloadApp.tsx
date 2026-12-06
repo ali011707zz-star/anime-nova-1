@@ -236,7 +236,7 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
 
   useEffect(() => {
     const prevTitle = document.title;
-    document.title = "تحميل تطبيق انمي نوفا الرسمي للأندرويد والتلفاز";
+    document.title = "تحميل تطبيق انمي نوفا الرسمي | انمي نوفا - Anime Nova";
     const canonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     const prevCanonical = canonical?.href;
     if (canonical) {
@@ -286,7 +286,7 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
       }`}
     >
       <SEO
-        title="تحميل تطبيق انمي نوفا الرسمي للأندرويد والتلفاز"
+        title="تحميل تطبيق انمي نوفا الرسمي | انمي نوفا - Anime Nova"
         description="حمّل تطبيق انمي نوفا الرسمي (Anime Nova APK v1.0.10) للأندرويد وAndroid TV بكود Downloader 2576388 لمشاهدة الأنمي والمانجا وسبيستون مجاناً."
         imageAlt="تحميل تطبيق انمي نوفا Anime Nova APK الرسمي للأندرويد و Android TV"
         path="/app"
@@ -309,13 +309,23 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
                 onBack();
               }
             }}
-            aria-label="موقع انمي نوفا Anime Nova الرسمي"
+            aria-label="انمي نوفا - Anime Nova"
             className="flex items-center gap-2 shrink-0 select-none"
             dir="ltr"
           >
-            <span className="w-1 h-6 rounded-full bg-[#06b6d4]" />
-            <span className="text-lg sm:text-xl font-black tracking-wide">
-              ANIME <span className="text-[#06b6d4]">NOVA</span>
+            <span className="w-1 h-7 rounded-full bg-[#06b6d4]" />
+            <span className="flex flex-col leading-none">
+              <span className="text-base sm:text-lg font-black tracking-wide leading-none">
+                ANIME <span className="text-[#06b6d4]">NOVA</span>
+              </span>
+              <span
+                dir="rtl"
+                className={`text-[10px] font-bold mt-0.5 leading-tight ${
+                  lightMode ? "text-slate-600" : "text-slate-300"
+                }`}
+              >
+                انمي نوفا
+              </span>
             </span>
           </a>
 

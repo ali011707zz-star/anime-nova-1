@@ -26,7 +26,7 @@ export function Header({ onMenuClick }: HeaderProps) {
         className="flex min-h-6 items-center justify-center gap-1.5 border-b border-cyan-500/15 bg-cyan-500/[0.07] px-3 py-0.5 text-center text-[10px] font-bold font-['Cairo'] text-cyan-300/90 transition-colors hover:bg-cyan-500/[0.14]"
       >
         <span aria-hidden="true">✈</span>
-        <span>قناة Anime NOVA على تلجرام — انضم الآن</span>
+        <span>قناة انمي نوفا - Anime Nova على تلجرام — انضم الآن</span>
       </a>
 
       {/* Unified Mobile Header Layout: Left Menu button | Right Search Pill + | ANIME NOVA */}
@@ -80,23 +80,34 @@ export function Header({ onMenuClick }: HeaderProps) {
 
           <Link
             href="/"
-            aria-label="انمي نوفا Anime Nova — الصفحة الرئيسية"
-            className="flex items-center gap-[5px] shrink-0 active:opacity-80 transition-opacity"
+            aria-label="انمي نوفا - Anime Nova — الصفحة الرئيسية"
+            className="flex items-center gap-1.5 shrink-0 active:opacity-80 transition-opacity"
           >
-            <span
-              className="text-[17px] font-extrabold tracking-[0.5px] font-['Cairo']"
-              style={{ color: "var(--text-main, #F3F4F6)" }}
-            >
-              ANIME
-            </span>
-            <span
-              className="text-[17px] font-extrabold tracking-[1px] font-['Cairo']"
-              style={{ color: "var(--accent-home, #06b6d4)" }}
-            >
-              NOVA
-            </span>
+            <div className="flex flex-col items-end leading-none">
+              <div className="flex items-center gap-[4px]">
+                <span
+                  className="text-[16px] font-extrabold tracking-[0.5px] font-['Cairo'] leading-none"
+                  style={{ color: "var(--text-main, #F3F4F6)" }}
+                >
+                  ANIME
+                </span>
+                <span
+                  className="text-[16px] font-extrabold tracking-[1px] font-['Cairo'] leading-none"
+                  style={{ color: "var(--accent-home, #06b6d4)" }}
+                >
+                  NOVA
+                </span>
+              </div>
+              <span
+                dir="rtl"
+                className="text-[10px] font-bold font-['Cairo'] leading-tight mt-[2px]"
+                style={{ color: "var(--text-muted, #94A3B8)" }}
+              >
+                انمي نوفا
+              </span>
+            </div>
             <div
-              className="w-[3px] h-[22px] rounded-full ml-1"
+              className="w-[3px] h-[24px] rounded-full ml-0.5"
               style={{ backgroundColor: "var(--accent-home, #06b6d4)" }}
             />
           </Link>

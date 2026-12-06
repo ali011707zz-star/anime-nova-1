@@ -291,7 +291,7 @@ export default function Schedule() {
   return (
     <div className="bg-[#08080F] min-h-screen text-white font-['Cairo']" dir="rtl">
       <SEO
-        title="جدول مواعيد عرض حلقات الأنمي الأسبوعي | انمي نوفا"
+        title="جدول مواعيد عرض حلقات الأنمي الأسبوعي | انمي نوفا - Anime Nova"
         description="تعرّف على جدول مواعيد عرض حلقات الأنمي الموسمية الجديدة طوال أيام الأسبوع بتوقيتك المحلي مع عدّاد تنازلي دقيق عبر انمي نوفا."
         path="/schedule"
       />

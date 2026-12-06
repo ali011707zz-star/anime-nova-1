@@ -472,7 +472,7 @@ export default function Search() {
   return (
     <main className="bg-[#0A0A0F] min-h-screen text-white pb-24" dir="rtl">
       <SEO
-        title="البحث في مكتبة الأنمي والمانجا والمدبلج | انمي نوفا"
+        title="البحث في مكتبة الأنمي والمانجا والمدبلج | انمي نوفا - Anime Nova"
         description="ابحث بالعربية أو الإنجليزية عن أي أنمي مترجم أو مدبلج أو فيلم أو مانجا في مكتبة انمي نوفا، مع دعم البحث المتقدم والبحث بالصورة."
         path="/search"
       />

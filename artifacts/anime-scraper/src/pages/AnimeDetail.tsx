@@ -555,7 +555,7 @@ export default function AnimeDetail() {
   return (
     <main className="bg-[#09090B] min-h-screen pb-32 text-white" dir="rtl">
       <SEO
-        title={titleAr && titleAr !== displayTitle ? `مشاهدة أنمي ${titleAr} (${displayTitle}) مترجم | انمي نوفا Anime NOVA` : `مشاهدة أنمي ${displayTitle} مترجم | انمي نوفا Anime NOVA`}
+        title={titleAr && titleAr !== displayTitle ? `مشاهدة أنمي ${titleAr} (${displayTitle}) مترجم | انمي نوفا - Anime Nova` : `مشاهدة أنمي ${displayTitle} مترجم | انمي نوفا - Anime Nova`}
         description={descAr || `شاهد وحمّل جميع حلقات أنمي ${titleAr && titleAr !== displayTitle ? `${titleAr} (${displayTitle})` : displayTitle} مترجم للعربية بجودة عالية 1080p FHD مجاناً وبدون إعلانات عبر موقع وتطبيق انمي نوفا (أنمي نوفا - Anime NOVA).`}
         image={anime.coverImage?.extraLarge || anime.coverImage?.large || anime.bannerImage}
         path={`/anime/${params.id}`}
