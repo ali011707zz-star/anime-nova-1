@@ -163,3 +163,14 @@ test("parseImportCommand preserves #gsc.tab=0 inside URL without polluting title
   assert.equal(res.request.fromEp, 1);
   assert.equal(res.request.toEp, 33);
 });
+
+test("parseImportCommand parses multi-word #كرتون مدبلج 2 hashtag into cartoon2", () => {
+  const res = parseImportCommand(
+    "/استيراد #كرتون مدبلج 2 | المنقذ والاليات الموسم الاول | https://stardima-57.stardima.de/watch/episodes/ep1/#gsc.tab=0 | من 1 الي 33"
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.request.section, "cartoon2");
+  assert.equal(res.request.title, "المنقذ والاليات الموسم الاول");
+  assert.equal(res.request.fromEp, 1);
+  assert.equal(res.request.toEp, 33);
+});

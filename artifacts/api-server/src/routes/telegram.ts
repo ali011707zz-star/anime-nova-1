@@ -2446,9 +2446,10 @@ export async function syncAdminTelegramCommands(targetChatIds?: (string | number
     { command: "leech",     description: "سحب ورفع حلقات من روابط 🚀" },
     { command: "import",    description: "استيراد مسلسل كامل تلقائياً 📥" },
     { command: "queue",     description: "حالة طابور السحب والرفع 📊" },
-    { command: "ai",        description: "اسأل OpenCode للمصادر والترتيب 🤖" },
+    { command: "ai",        description: "تفعيل الدردشة المباشرة مع OpenCode 🤖" },
     { command: "models",    description: "عرض وتبديل النماذج المجانية 🎛️" },
     { command: "grab",      description: "فحص رابط محمي بدون إعلانات 🌐" },
+    { command: "exit",      description: "إنهاء الدردشة مع OpenCode 🛑" },
     { command: "ai_new",    description: "بدء محادثة جديدة مع OpenCode 🔄" },
     { command: "templates", description: "صيغ رفع الحلقات 📋" },
     { command: "pending",   description: "الحلقات المعلّقة ⏳" },
@@ -2776,15 +2777,45 @@ async function dispatchIngestResultToAdmin(
   }
 }
 
-const adminAiPrefs = new Map<string, { model: string; sessionId: string | null }>();
+const adminAiPrefs = new Map<string, { model: string; sessionId: string | null; activeChat: boolean }>();
 function getAdminAiPref(chatId: string | number) {
   const key = String(chatId);
   let cur = adminAiPrefs.get(key);
   if (!cur) {
-    cur = { model: "opencode/deepseek-v4.1-flash-free", sessionId: null };
+    cur = { model: "opencode/mimo-v2.6-flash-free", sessionId: null, activeChat: false };
     adminAiPrefs.set(key, cur);
   }
   return cur;
+}
+function buildAiChatKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: "🎛️ تغيير النموذج", callback_data: "tg_ai_open_models" },
+        { text: "🛑 إنهاء الدردشة", callback_data: "tg_ai_exit" },
+      ],
+    ],
+  };
+}
+async function handleOpenCodeChatTurn(chatId: number | string, promptBody: string) {
+  const pref = getAdminAiPref(chatId);
+  await sendMessage(chatId, `🤖 <i>جاري التفكير عبر ${escapeTelegramHtml(pref.model.replace(/^opencode\//, ""))}...</i>`);
+  const aiRes = await askRemoteAi({
+    prompt: promptBody,
+    model: pref.model,
+    sessionId: pref.sessionId,
+  });
+  if (!aiRes.ok || !aiRes.reply) {
+    await sendMessage(
+      chatId,
+      `⚠️ تعذر الرد حالياً (${escapeTelegramHtml(aiRes.error || "ضغط في الخادم")}). جرّب مرة ثانية أو بدّل النموذج من /models.`,
+      { reply_markup: buildAiChatKeyboard() }
+    );
+    return;
+  }
+  if (aiRes.sessionId) pref.sessionId = aiRes.sessionId;
+  if (aiRes.model) pref.model = aiRes.model;
+  await sendTelegramTextChunks(chatId, aiRes.reply, { reply_markup: buildAiChatKeyboard() });
 }
 async function sendTelegramTextChunks(chatId: number | string, plainText: string, extra: Record<string, any> = {}) {
   const clean = String(plainText || "").trim() || "—";
@@ -2827,6 +2858,35 @@ async function handleUpdate(update: any) {
         return;
       }
     }
+    if (data === "tg_ai_exit" && cq.message?.chat?.id) {
+      const pref = getAdminAiPref(cq.message.chat.id);
+      pref.activeChat = false;
+      await answerCallbackQuery(cq.id, "🛑 تم إنهاء دردشة OpenCode");
+      await sendMessage(cq.message.chat.id, "🛑 تم إغلاق وضع الدردشة مع OpenCode. أرسل /ai في أي وقت للعودة.");
+      return;
+    }
+    if (data === "tg_ai_open_models" && cq.message?.chat?.id) {
+      await answerCallbackQuery(cq.id, "⏳ جارٍ جلب النماذج...");
+      const cId = cq.message.chat.id;
+      const res = await fetchRemoteAiModels(false);
+      if (res.ok && res.models.length > 0) {
+        const pref = getAdminAiPref(cId);
+        const rows: any[] = [];
+        const list = res.models.slice(0, 16);
+        for (let i = 0; i < list.length; i += 2) {
+          rows.push(
+            list.slice(i, i + 2).map((m) => ({
+              text: (m === pref.model ? "✅ " : "") + m.replace(/^opencode\//, ""),
+              callback_data: `tg_ai_model:${m}`,
+            }))
+          );
+        }
+        await sendMessage(cId, `🤖 <b>اختر نموذج OpenCode المجاني</b> (النشط: <code>${escapeTelegramHtml(pref.model)}</code>):`, {
+          reply_markup: { inline_keyboard: rows },
+        });
+      }
+      return;
+    }
     if (data.startsWith("tg_ai_model:")) {
       const chosen = data.slice("tg_ai_model:".length).trim();
       if (chosen && cq.message?.chat?.id) {
@@ -2834,7 +2894,9 @@ async function handleUpdate(update: any) {
         pref.model = chosen;
         pref.sessionId = null;
         await answerCallbackQuery(cq.id, `✅ تم التبديل إلى ${chosen}`);
-        await sendMessage(cq.message.chat.id, `🤖 تم اختيار نموذج OpenCode: <code>${escapeTelegramHtml(chosen)}</code>`);
+        await sendMessage(cq.message.chat.id, `🤖 تم اختيار نموذج OpenCode: <code>${escapeTelegramHtml(chosen)}</code>`, {
+          reply_markup: pref.activeChat ? buildAiChatKeyboard() : undefined,
+        });
         return;
       }
     }
@@ -3197,31 +3259,31 @@ async function handleUpdate(update: any) {
     return;
   }
 
-  /* /ai أو /اسال أو /ذكاء <سؤال> */
+  /* /exit أو /خروج — إنهاء وضع الدردشة مع OpenCode */
+  if (/^\/(exit|خروج|ai_exit)(\s|$)/i.test(text)) {
+    const pref = getAdminAiPref(chatId);
+    pref.activeChat = false;
+    await sendMessage(chatId, "🛑 تم إنهاء وضع الدردشة مع OpenCode. أرسل /ai في أي وقت لتفعيله مجدداً.");
+    return;
+  }
+
+  /* /ai أو /اسال أو /ذكاء — تفعيل الدردشة المباشرة أو إرسال سؤال فوري */
   if (/^\/(ai|اسال|اسأل|ذكاء)(\s+|$)/i.test(text)) {
     const promptBody = text.replace(/^\/(ai|اسال|اسأل|ذكاء)\s*/i, "").trim();
+    const pref = getAdminAiPref(chatId);
+    pref.activeChat = true;
     if (!promptBody) {
       await sendMessage(
         chatId,
-        "🤖 اكتب سؤالك أو روابطك لترتيبها بعد الأمر، مثال:\n" +
-        "<code>/ai رتب هذه الروابط لصيغة أمر /سحب</code>\n" +
-        "أو أرسل /models لاختيار النموذج."
+        `🤖 <b>تم تفعيل وضع الدردشة مع OpenCode!</b>\n` +
+        `النموذج النشط: <code>${escapeTelegramHtml(pref.model.replace(/^opencode\//, ""))}</code>\n\n` +
+        `💬 اكتب أي رسالة أو الصق روابطك هنا مباشرة (بدون كتابة /ai كل مرة).\n` +
+        `🛑 للخروج أرسل /exit أو اضغط الزر بالأسفل.`,
+        { reply_markup: buildAiChatKeyboard() }
       );
       return;
     }
-    const pref = getAdminAiPref(chatId);
-    await sendMessage(chatId, `🤖 <i>جاري التفكير عبر ${escapeTelegramHtml(pref.model)}...</i>`);
-    const aiRes = await askRemoteAi({
-      prompt: promptBody,
-      model: pref.model,
-      sessionId: pref.sessionId,
-    });
-    if (!aiRes.ok || !aiRes.reply) {
-      await sendMessage(chatId, `❌ تعذر الرد من OpenCode: <code>${escapeTelegramHtml(aiRes.error || "خطأ غير معروف")}</code>`);
-      return;
-    }
-    if (aiRes.sessionId) pref.sessionId = aiRes.sessionId;
-    await sendTelegramTextChunks(chatId, aiRes.reply);
+    await handleOpenCodeChatTurn(chatId, promptBody);
     return;
   }
 
@@ -3365,15 +3427,20 @@ async function handleUpdate(update: any) {
     }
   }
 
+  /* إذا كان وضع الدردشة مع OpenCode مفعّلاً لهذا الأدمن → أرسل الرسالة مباشرة إلى OpenCode */
+  if (text && !text.startsWith("/") && getAdminAiPref(chatId).activeChat) {
+    await handleOpenCodeChatTurn(chatId, text);
+    return;
+  }
+
   /* رسالة عادية من أدمن ولا توجد حلقة معلّقة حالياً */
   await sendMessage(
     chatId,
     `ℹ️ لا توجد حلقة معلّقة أو رابط بديل مطلوب حالياً.\n\n` +
     `• أرسل /تلقائي لشرح الرفع السريع (دفعة + سحب + استيراد)\n` +
     `• أرسل /الطابور لمتابعة حالة السحب والرفع\n` +
-    `• أرسل /صيغ لعرض صيغ رفع الحلقات اليدوية\n` +
-    `• أرسل /معلق للتحقق من الحلقات المعلّقة\n` +
-    `• أرسل /ai ثم سؤالك لاستخدام OpenCode أو /grab لفحص رابط محمي`
+    `• أرسل /ai لتفعيل الدردشة المباشرة مع OpenCode\n` +
+    `• أرسل /grab متبوعاً بالرابط لفحص رابط محمي بدون إعلانات`
   );
 }
 

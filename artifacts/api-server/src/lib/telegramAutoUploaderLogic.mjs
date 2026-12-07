@@ -73,7 +73,24 @@ function parseHeaderMetadata(headerText) {
     return ` __PROTECTED_URL_${idx}__ `;
   });
 
-  // Extract hashtags
+  // Match multi-word section hashtags first (e.g. #كرتون مدبلج 2, #انميشن مدبلج, #سبيس تون)
+  const multiWordTagRe = /#(?:كرتون\s*(?:مدبلج\s*)?[12]|انيميشن\s*مدبلج|انميشن\s*مدبلج|سبيس\s*تون|انمي\s*(?:مترجم|مدبلج|دبلجه\s*انجليزيه?|انجليزي)|مدبلج\s*عربي|cartoon\s*[12]|aw\s*(?:animation|dubbed)|dub\s*(?:ar|en))(?=$|[\s|\n])/giu;
+  const multiTags = cleaned.match(multiWordTagRe) || [];
+  for (const mTag of multiTags) {
+    const cleanMulti = normalizeMediaTitle(mTag.slice(1).replace(/_/g, " "));
+    const sec = normalizeSection(cleanMulti);
+    if (sec && !section) section = sec;
+    if (/(انجليز|dub en)/.test(cleanMulti)) {
+      if (!audioRaw) audioRaw = "dub_en";
+    } else if (/(مترجم|\bsub\b)/.test(cleanMulti)) {
+      if (!audioRaw) audioRaw = "sub";
+    } else if (/(مدبلج|عربي|dub ar)/.test(cleanMulti)) {
+      if (!audioRaw) audioRaw = "dub_ar";
+    }
+    cleaned = cleaned.replace(mTag, " ");
+  }
+
+  // Extract single-token hashtags
   const tags = cleaned.match(/#[\p{L}\p{N}_-]+/gu) || [];
   for (const tag of tags) {
     const cleanTag = normalizeMediaTitle(tag.slice(1).replace(/_/g, " "));

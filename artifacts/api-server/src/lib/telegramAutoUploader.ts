@@ -1081,6 +1081,7 @@ async function downloadSourceToMp4(
       return false;
     };
 
+    let remoteDownloadError: string | null = null;
     const tryRemoteBrowserForUrl = async (targetUrl: string): Promise<boolean> => {
       const remoteRes = await fetchViaRemoteWorker(targetUrl, { includeHtml: true, waitMs: 2200 });
       if (!remoteRes?.ok) return false;
@@ -1093,10 +1094,13 @@ async function downloadSourceToMp4(
             try {
               await runFfmpegHlsToMp4(mUrl, outMp4, baseRef);
               return true;
-            } catch {}
+            } catch (err: any) {
+              remoteDownloadError = err?.message || "hls_failed";
+            }
           }
           const subErr = await tryDirectHttpDownload(mUrl, outMp4, baseRef, cookieStr);
           if (subErr === null) return true;
+          remoteDownloadError = subErr;
         }
       }
       if (remoteRes.html && !/just a moment|cf-browser-verification/i.test(remoteRes.html)) {
@@ -1104,7 +1108,8 @@ async function downloadSourceToMp4(
         if (await tryDownloadExtracted(ext, baseRef, cookieStr)) return true;
       }
       if (remoteRes.iframes?.length) {
-        ytTargetUrl = remoteRes.iframes[0];
+        const preferred = remoteRes.iframes.find((u) => !/hyperwatching\.com/i.test(u)) || remoteRes.iframes[0];
+        ytTargetUrl = preferred;
       }
       return false;
     };
@@ -1150,7 +1155,11 @@ async function downloadSourceToMp4(
       if (targetForBrowser !== resolved.url) {
         downloaded = await tryRemoteBrowserForUrl(resolved.url);
         if (downloaded) return { filePath: outMp4 };
-      } else if (needsRemoteBrowser) {
+      }
+      if (remoteDownloadError) {
+        throw new Error(remoteDownloadError);
+      }
+      if (needsRemoteBrowser) {
         throw new Error("cloudflare_403");
       }
     }
@@ -1169,6 +1178,80 @@ async function downloadSourceToMp4(
   throw new Error(directErr || "unsupported_url");
 }
 
+async function tryParallelRangeDownload(
+  finalUrl: string,
+  totalBytes: number,
+  destPath: string,
+  headers: Record<string, string>
+): Promise<boolean> {
+  try {
+    const probe = await fetch(finalUrl, {
+      headers: { ...headers, Range: "bytes=0-1023" },
+      redirect: "follow",
+      signal: AbortSignal.timeout(15_000),
+    });
+    const probeBuf = Buffer.from(await probe.arrayBuffer().catch(() => new ArrayBuffer(0)));
+    if (probe.status !== 206 || probeBuf.length === 0) return false;
+    const headTxt = probeBuf.subarray(0, 64).toString("utf8").trimStart().toLowerCase();
+    if (headTxt.startsWith("<!doctype") || headTxt.startsWith("<html") || headTxt.startsWith("#extm3u")) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+
+  const CHUNK_SIZE = 4 * 1024 * 1024;
+  const CONCURRENCY = 6;
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (let start = 0; start < totalBytes; start += CHUNK_SIZE) {
+    ranges.push({ start, end: Math.min(totalBytes - 1, start + CHUNK_SIZE - 1) });
+  }
+
+  const fh = await fs.promises.open(destPath, "w");
+  try {
+    let cursor = 0;
+    const downloadChunk = async (start: number, end: number) => {
+      const expected = end - start + 1;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const r = await fetch(finalUrl, {
+            headers: { ...headers, Range: `bytes=${start}-${end}` },
+            redirect: "follow",
+            signal: AbortSignal.timeout(90_000),
+          });
+          if (r.status !== 206 && r.status !== 200) {
+            throw new Error(`HTTP ${r.status}`);
+          }
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (buf.length !== expected && !(r.status === 200 && buf.length === totalBytes)) {
+            throw new Error(`short_chunk_${buf.length}_${expected}`);
+          }
+          await fh.write(buf, 0, buf.length, start);
+          return;
+        } catch (err) {
+          if (attempt === 2) throw err;
+          await new Promise((res) => setTimeout(res, 600 * (attempt + 1)));
+        }
+      }
+    };
+
+    const workers = Array.from({ length: Math.min(CONCURRENCY, ranges.length) }, async () => {
+      while (cursor < ranges.length) {
+        const idx = cursor++;
+        const rng = ranges[idx];
+        await downloadChunk(rng.start, rng.end);
+      }
+    });
+    await Promise.all(workers);
+    return true;
+  } catch {
+    try { fs.unlinkSync(destPath); } catch {}
+    return false;
+  } finally {
+    await fh.close().catch(() => {});
+  }
+}
+
 async function tryDirectHttpDownload(url: string, destPath: string, referer?: string, cookieHeader?: string): Promise<string | null> {
   const isGoogleMedia = /googlevideo\.com|googleusercontent\.com/i.test(url);
   const buildHeaders = (withRef: boolean): Record<string, string> => {
@@ -1183,11 +1266,13 @@ async function tryDirectHttpDownload(url: string, destPath: string, referer?: st
   };
 
   let resp: globalThis.Response;
+  let activeHeaders = buildHeaders(true);
   try {
-    resp = await fetch(url, { headers: buildHeaders(true), redirect: "follow", signal: AbortSignal.timeout(10 * 60 * 1000) });
+    resp = await fetch(url, { headers: activeHeaders, redirect: "follow", signal: AbortSignal.timeout(15 * 60 * 1000) });
     if (resp.status === 403 && referer && !isGoogleMedia) {
       await resp.body?.cancel().catch(() => {});
-      resp = await fetch(url, { headers: buildHeaders(false), redirect: "follow", signal: AbortSignal.timeout(10 * 60 * 1000) });
+      activeHeaders = buildHeaders(false);
+      resp = await fetch(url, { headers: activeHeaders, redirect: "follow", signal: AbortSignal.timeout(15 * 60 * 1000) });
     }
   } catch (err: any) {
     return err?.message || "network_timeout";
@@ -1209,6 +1294,20 @@ async function tryDirectHttpDownload(url: string, destPath: string, referer?: st
   const contentLen = Number(resp.headers.get("content-length") || 0);
   if (contentLen > MAX_UPLOAD_BYTES) {
     return "too_large_exceeds_2gb";
+  }
+
+  const acceptRanges = String(resp.headers.get("accept-ranges") || "").toLowerCase();
+  const finalMediaUrl = resp.url || url;
+  if (contentLen >= 8 * 1024 * 1024 && (acceptRanges.includes("bytes") || isGoogleMedia)) {
+    await resp.body?.cancel().catch(() => {});
+    const parallelOk = await tryParallelRangeDownload(finalMediaUrl, contentLen, destPath, activeHeaders);
+    if (parallelOk) return null;
+    try {
+      resp = await fetch(finalMediaUrl, { headers: activeHeaders, redirect: "follow", signal: AbortSignal.timeout(15 * 60 * 1000) });
+      if (!resp.ok) return `HTTP ${resp.status}`;
+    } catch (err: any) {
+      return err?.message || "network_timeout";
+    }
   }
 
   if (!resp.body) return "empty_body";
