@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import { ArrowLeft, BadgeCheck, Film, Loader2, Play, RefreshCw } from "lucide-react";
 import { API_BASE } from "@/lib/apiBase";
+import SEO from "@/components/SEO";
 import { catalogBadge, type StardimaCatalogTitle } from "@/lib/dubbedCatalogUtils.mjs";
 
 type CatalogEpisode = {
@@ -162,6 +163,7 @@ export default function StardimaTitlePage() {
 
   return (
     <main className="min-h-screen bg-[#09090b] text-white" dir="rtl">
+      <SEO title={titleText} path={`/stardima/title/${providerTitleId}`} noIndex />
       <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-white/10 bg-[#09090b]/95 px-4 py-3 backdrop-blur">
         <button onClick={() => navigate("/dubbed")} data-testid="button-stardima-title-back"
           className="grid h-10 w-10 place-items-center rounded-xl border border-white/10 bg-white/5"

@@ -44,7 +44,7 @@ export default function SEO({
       <title>{fullTitle}</title>
       <meta name="description" content={desc} />
       <meta name="robots" content={robots} />
-      <link rel="canonical" href={url} />
+      {!noIndex && <link rel="canonical" href={url} />}
       {!noIndex && <link rel="alternate" hrefLang="ar" href={url} />}
       {!noIndex && <link rel="alternate" hrefLang="x-default" href={url} />}
       <meta property="og:site_name" content={SITE_NAME} />

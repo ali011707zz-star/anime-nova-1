@@ -520,7 +520,8 @@ export async function createApp(): Promise<Express> {
   const resolveAnimeSeoMeta = async (animeId: number): Promise<ResolvedAnimeSeoMeta> => {
     const local = await getAnimeSeoEntryById(animeId);
     const cached = _animeSeoExtraCache.get(animeId);
-    if (cached && Date.now() - cached.ts < 6 * 3_600_000) {
+    const cacheTtl = (cached?.description || cached?.confirmedNotFound) ? 6 * 3_600_000 : 60_000;
+    if (cached && Date.now() - cached.ts < cacheTtl) {
       return {
         titleAr: cached.titleAr,
         titleEn: cached.titleEn,
@@ -725,9 +726,8 @@ export async function createApp(): Promise<Express> {
           if (meta.episodes) metaFacts.push(`<li>عدد الحلقات: ${meta.episodes} حلقة</li>`);
           if (meta.averageScore) metaFacts.push(`<li>التقييم العالمي: ${(meta.averageScore / 10).toFixed(1)} / 10</li>`);
           if (meta.genres.length > 0) metaFacts.push(`<li>التصنيفات: ${escHtmlAttr(meta.genres.join("، "))}</li>`);
-          const synopsisHtml = meta.description
-            ? `<section><h2>قصة ونبذة عن أنمي ${escHtmlAttr(mainTitle)}</h2><p>${escHtmlAttr(meta.description)}</p></section>`
-            : "";
+          const fallbackSummary = `يُعد أنمي ${mainTitle}${subTitle} من الأعمال المميزة المتوفرة للمشاهدة والتحميل على منصة انمي نوفا (Anime Nova) بالترجمة العربية الكاملة وبجودات متعددة تصل إلى 1080p FHD بدون إعلانات، مع دعم المشاهدة المباشرة عبر المتصفح أو تطبيق الأندرويد وشاشات التلفاز الذكي.`;
+          const synopsisHtml = `<section><h2>قصة ونبذة عن أنمي ${escHtmlAttr(mainTitle)}</h2><p>${escHtmlAttr(meta.description || fallbackSummary)}</p></section>`;
           const factsHtml = metaFacts.length > 0 ? `<ul>${metaFacts.join("")}</ul>` : "";
           rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
             <h1>مشاهدة وتحميل أنمي ${escHtmlAttr(mainTitle)}${escHtmlAttr(subTitle)} مترجم</h1>
@@ -766,8 +766,9 @@ export async function createApp(): Promise<Express> {
       const safeOgImg = escHtmlAttr(ogImage);
       const safeOgImgAlt = escHtmlAttr(ogImageAlt || title);
       const safeRobots = escHtmlAttr(robots);
+      const isNoIndex = status === 404 || robots.startsWith("noindex");
       const hreflangHtml =
-        status === 404
+        isNoIndex
           ? ""
           : buildHreflangTags(canonicalPathForHreflang, SITE_BASE)
               .map((h) => `<link data-rh="true" rel="alternate" hreflang="${h.hrefLang}" href="${escHtmlAttr(h.href)}" />`)
@@ -779,7 +780,7 @@ export async function createApp(): Promise<Express> {
         .replace(/<meta[^>]+name="robots"[^>]*>/i, () => `<meta data-rh="true" name="robots" content="${safeRobots}" />`)
         .replace(/<link[^>]+rel="alternate"[^>]+hreflang="[^"]+"[^>]*>\s*/gi, "")
         .replace(/<link[^>]+rel="canonical"[^>]*>/i, () =>
-          status === 404
+          isNoIndex
             ? ""
             : `<link data-rh="true" rel="canonical" href="${safeCanonical}" />\n    ${hreflangHtml}`
         )
@@ -890,6 +891,21 @@ export async function createApp(): Promise<Express> {
     next();
   });
 
+  // Permanent 301 canonical redirects for alias routes so crawlers never see duplicate alternate pages
+  app.get("/index.html", (_req, res) => {
+    res.redirect(301, "/");
+  });
+  app.get("/aw-dubbed", (req, res) => {
+    const tab = String(req.query.tab || "").toLowerCase();
+    if (tab === "cartoon") return res.redirect(301, "/cartoon");
+    if (tab === "spacetoon") return res.redirect(301, "/spacetoon");
+    if (tab === "animation") return res.redirect(301, "/animation");
+    res.redirect(301, "/dubbed");
+  });
+  app.use("/admin-control.html", (_req, res, next) => {
+    res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    next();
+  });
   // Serve static files except index.html so HTML routes go through renderSeoHtml
   app.use(express.static(frontendDist, { maxAge: "7d", etag: true, index: false }));
 

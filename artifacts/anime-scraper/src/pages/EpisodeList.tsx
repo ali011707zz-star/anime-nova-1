@@ -1,4 +1,5 @@
 import { API_BASE } from "@/lib/apiBase";
+import SEO from "@/components/SEO";
 import { useParams, useLocation } from "wouter";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { ChevronRight, ChevronLeft, Loader2, Search, Eye, EyeOff, Play, Star, MessageCircle, Send, X } from "lucide-react";
@@ -530,8 +531,10 @@ export default function EpisodeListPage() {
     </div>
   );
 
+  const seoTitle = anime?.title?.romaji || anime?.title?.english || "قائمة الحلقات";
   return (
     <main className="bg-[#09090B] min-h-screen text-white" dir="rtl">
+      <SEO title={`حلقات ${seoTitle}`} path={`/episodes/${params.id}`} noIndex />
 
       {/* ── HERO BANNER ── */}
       <div className="relative w-full overflow-hidden" style={{ height: 220 }}>

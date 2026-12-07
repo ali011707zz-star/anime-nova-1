@@ -163,6 +163,7 @@ export default function DubbedDetail() {
         description={`مشاهدة ${isMovie ? "فيلم" : "مسلسل"} ${title} مدبلج بالعربية على أنمي نوفا.`}
         image={posterSrc || undefined}
         path={`/dubbed/${key}`}
+        noIndex
       />
 
       {/* ── Sticky Header ── */}

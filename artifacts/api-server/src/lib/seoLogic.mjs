@@ -55,7 +55,6 @@ const INDEXABLE_EXACT = new Set([
   "/schedule",
   "/seasons",
   "/upcoming",
-  "/search",
 ]);
 
 const NOINDEX_EXACT = new Set([
@@ -75,6 +74,7 @@ const NOINDEX_EXACT = new Set([
   "/subscription",
   "/stats",
   "/download",
+  "/search",
 ]);
 
 export const ROBOTS_DISALLOW_PATHS = [
@@ -155,7 +155,8 @@ export function buildIndexNowPayload(base = SITE_BASE) {
       `${base}/latest`,
       `${base}/updates`,
       `${base}/schedule`,
-      `${base}/search`,
+      `${base}/seasons`,
+      `${base}/upcoming`,
     ],
   };
 }
@@ -494,41 +495,17 @@ export function classifySpaRoute(rawPath) {
       cleanPath,
     };
   }
-  if (/^\/manga\/[^/]+$/.test(cleanPath)) {
-    return {
-      kind: "indexable",
-      status: 200,
-      robots: "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
-      cleanPath,
-    };
-  }
+  // Dynamic scraper-backed pages & episode subviews: allow crawling to read noindex, follow
+  // while concentrating search indexing on canonical /anime/:id & main library pages
   if (
+    /^\/manga\/[^/]+$/.test(cleanPath) ||
     /^\/dubbed\/[^/]+$/.test(cleanPath) ||
     /^\/aw-dubbed\/[^/]+$/.test(cleanPath) ||
-    /^\/dubbed-anime(?:\/episodes)?\/[^/]+$/.test(cleanPath)
+    /^\/dubbed-anime(?:\/episodes)?\/[^/]+$/.test(cleanPath) ||
+    /^\/stardima\/title\/[^/]+$/.test(cleanPath) ||
+    /^\/episodes\/\d+$/.test(cleanPath)
   ) {
-    return {
-      kind: "indexable",
-      status: 200,
-      robots: "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
-      cleanPath,
-    };
-  }
-  if (/^\/stardima\/title\/[^/]+$/.test(cleanPath)) {
-    return {
-      kind: "indexable",
-      status: 200,
-      robots: "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
-      cleanPath,
-    };
-  }
-  if (/^\/episodes\/\d+$/.test(cleanPath)) {
-    return {
-      kind: "indexable",
-      status: 200,
-      robots: "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1",
-      cleanPath,
-    };
+    return { kind: "noindex_ok", status: 200, robots: "noindex, follow", cleanPath };
   }
   // Dynamic non-indexable player routes
   if (/^\/watch\/\d+$/.test(cleanPath)) {
@@ -556,9 +533,9 @@ export function buildPageJsonLd({
     name: SITE_DISPLAY_NAME,
     alternateName: [
       "انمي نوفا",
-      "Anime Nova",
       "أنمي نوفا",
-      "anime-nova.top",
+      "Anime Nova",
+      "AnimeNOVA",
     ],
     url: `${base}/`,
     inLanguage: "ar",
@@ -575,7 +552,7 @@ export function buildPageJsonLd({
     "@type": "Organization",
     "@id": `${base}/#organization`,
     name: SITE_DISPLAY_NAME,
-    alternateName: ["انمي نوفا", "Anime Nova", "أنمي نوفا", "anime-nova.top"],
+    alternateName: ["انمي نوفا", "أنمي نوفا", "Anime Nova", "AnimeNOVA"],
     url: `${base}/`,
     sameAs: [OFFICIAL_TELEGRAM_URL],
     image: [`${base}/og-square.jpg`, `${base}/opengraph.jpg`],

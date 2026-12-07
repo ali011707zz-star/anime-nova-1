@@ -55,17 +55,18 @@ test("buildIndexNowPayload includes primary brand pages and valid keyLocation", 
   assert.ok(payload.urlList.includes("https://anime-nova.top/"));
   assert.ok(payload.urlList.includes("https://anime-nova.top/app"));
   assert.ok(payload.urlList.includes("https://anime-nova.top/updates"));
-  assert.ok(payload.urlList.includes("https://anime-nova.top/search"));
+  assert.ok(payload.urlList.includes("https://anime-nova.top/seasons"));
+  assert.ok(!payload.urlList.includes("https://anime-nova.top/search"));
 });
 
-test("classifySpaRoute returns 200 indexable for valid routes including /search, 200 noindex for private/player routes, and 404 noindex for unknown routes", () => {
-  for (const p of ["/", "/app", "/browse", "/manga", "/dubbed", "/spacetoon", "/cartoon", "/animation", "/latest", "/updates", "/schedule", "/seasons", "/upcoming", "/search", "/anime/21", "/dubbed/conan"]) {
+test("classifySpaRoute returns 200 indexable for canonical routes, 200 noindex for utility/scraper/player routes, and 404 noindex for unknown routes", () => {
+  for (const p of ["/", "/app", "/browse", "/manga", "/dubbed", "/spacetoon", "/cartoon", "/animation", "/latest", "/updates", "/schedule", "/seasons", "/upcoming", "/anime/21"]) {
     const r = classifySpaRoute(p);
     assert.equal(r.status, 200, p);
     assert.equal(r.kind, "indexable", p);
     assert.match(r.robots, /^index, follow/);
   }
-  for (const p of ["/watch", "/watch/21", "/dubbed/watch", "/aw-dubbed/watch", "/stardima/watch", "/auth", "/profile", "/settings", "/library", "/stats", "/download"]) {
+  for (const p of ["/search", "/episodes/21", "/manga/test", "/dubbed/conan", "/watch", "/watch/21", "/dubbed/watch", "/aw-dubbed/watch", "/stardima/watch", "/auth", "/profile", "/settings", "/library", "/stats", "/download"]) {
     const r = classifySpaRoute(p);
     assert.equal(r.status, 200, p);
     assert.equal(r.kind, "noindex_ok", p);

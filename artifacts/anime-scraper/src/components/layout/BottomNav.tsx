@@ -4,7 +4,7 @@ import { Home, Compass, Tv, BookOpen, Bookmark } from "lucide-react";
 const navItems = [
   { icon: Home,     label: "الرئيسية",  href: "/" },
   { icon: Compass,  label: "تصفح",      href: "/browse" },
-  { icon: Tv,       label: "مدبلج",     href: "/aw-dubbed" },
+  { icon: Tv,       label: "مدبلج",     href: "/dubbed" },
   { icon: BookOpen, label: "المانجا",   href: "/manga" },
   { icon: Bookmark, label: "قائمتي",    href: "/library" },
 ];
@@ -29,7 +29,7 @@ export function BottomNav() {
           const isActive =
             item.href === "/"
               ? location === "/" || location === ""
-              : item.href === "/aw-dubbed"
+              : item.href === "/dubbed"
                 ? location.startsWith("/aw-dubbed") || location.startsWith("/dubbed") || location.startsWith("/stardima")
                 : item.href === "/browse"
                   ? location.startsWith("/browse") || location.startsWith("/search")

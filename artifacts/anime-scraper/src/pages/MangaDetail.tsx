@@ -1,4 +1,5 @@
 import { API_BASE } from "@/lib/apiBase";
+import SEO from "@/components/SEO";
 import { useState, useEffect } from "react";
 import { useRoute, useLocation, useSearch } from "wouter";
 import { ChevronRight, BookOpen, Star, Loader2, X, ChevronLeft, Tv, Download } from "lucide-react";
@@ -88,6 +89,7 @@ export default function MangaDetail() {
       }}
       dir="rtl"
     >
+      <SEO title={title} description={description || `قراءة مانجا ${title} مترجمة بالعربية`} image={cover || undefined} path={`/manga/${mangaId}`} noIndex />
       {/* Top Bar */}
       <div
         className="sticky top-0 z-20 backdrop-blur-xl border-b px-4 py-3 flex items-center gap-3"

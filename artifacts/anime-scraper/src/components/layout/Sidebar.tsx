@@ -43,7 +43,7 @@ const MAIN_ITEMS: NavItem[] = [
   { icon: BookOpen,  label: "المانجا",               route: "/manga",                   color: "#10b981" },
   { icon: BarChart2, label: "الإحصائيات العالمية",   route: "/stats",                   color: "#0ea5e9" },
   { icon: Clock,     label: "قادم قريباً",            route: "/upcoming",                color: "#ec4899" },
-  { icon: Tv,        label: "كرتون مدبلج ومترجم",    route: "/aw-dubbed?tab=cartoon",   color: "#10b981" },
+  { icon: Tv,        label: "كرتون مدبلج ومترجم",    route: "/cartoon",   color: "#10b981" },
   { icon: Calendar,  label: "جدول البث الأسبوعي",    route: "/schedule",                color: "#10b981" },
 ];
 

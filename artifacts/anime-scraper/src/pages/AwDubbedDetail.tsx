@@ -101,7 +101,7 @@ export default function AwDubbedDetail() {
     <main className="bg-[#09090B] min-h-screen text-white pb-28" dir="rtl">
       <SEO title={`${displayTitle} مدبلج`}
         description={`مشاهدة ${displayTitle} مدبلج بالعربية مجاناً.`}
-        image={poster || undefined} path={`/aw-dubbed/${key}`} />
+        image={poster || undefined} path={`/aw-dubbed/${key}`} noIndex />
 
       {/* ── Sticky Header ── */}
       <div className="sticky top-0 z-20 bg-[#09090B]/97 backdrop-blur-xl border-b border-white/5">

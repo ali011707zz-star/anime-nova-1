@@ -93,7 +93,8 @@ function buildSitemapXml(trendingAnime: Array<{ id: number; updatedAt?: number }
     url(`${BASE}/latest`,    "0.9", "hourly", today),
     url(`${BASE}/updates`,   "0.8", "daily",  today),
     url(`${BASE}/schedule`,  "0.8", "daily",  today),
-    url(`${BASE}/search`,    "0.7", "weekly", today),
+    url(`${BASE}/seasons`,   "0.8", "weekly", today),
+    url(`${BASE}/upcoming`,  "0.8", "weekly", today),
   ];
 
   const seenAnimeIds = new Set<number>();
@@ -106,7 +107,14 @@ function buildSitemapXml(trendingAnime: Array<{ id: number; updatedAt?: number }
     animeUrls.push(url(`${BASE}/anime/${a.id}`, "0.8", "weekly", lastmod));
   }
 
-  // Keep sitemap focused on top 150 high-demand anime so Google prioritizes / and /app crawl budget
+  // Prioritize flagship high-demand anime first, then trending & curated Arabic-titled catalog (up to 150)
+  const flagshipIds = [21, 151807, 16498, 101922, 113415, 11061, 20, 1735, 1535, 5114, 145064, 166617, 154587, 170732, 302];
+  for (const id of flagshipIds) {
+    if (seenAnimeIds.size >= 150) break;
+    if (seenAnimeIds.has(id)) continue;
+    seenAnimeIds.add(id);
+    animeUrls.push(url(`${BASE}/anime/${id}`, "0.85", "weekly", today));
+  }
   const curatedList = Array.isArray(curatedTitlesRaw) ? (curatedTitlesRaw as any[]) : [];
   for (const entry of curatedList) {
     if (seenAnimeIds.size >= 150) break;
@@ -132,7 +140,7 @@ async function fetchAnilistTrending(page = 1): Promise<Array<{ id: number; updat
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ query, variables: { page } }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) return [];
     const d = (await r.json()) as any;
@@ -173,11 +181,18 @@ async function fetchAnilistTrending(page = 1): Promise<Array<{ id: number; updat
 function refreshSitemapInBackground(): void {
   if (_refreshInFlight) return;
   _refreshInFlight = true;
-  Promise.all([fetchAnilistTrending(1), fetchAnilistTrending(2)])
-    .then(([p1, p2]) => {
-      _cachedXml = buildSitemapXml([...p1, ...p2]);
+  (async () => {
+    const p1 = await fetchAnilistTrending(1);
+    const p2 = p1.length > 0 ? await fetchAnilistTrending(2) : [];
+    const combined = [...p1, ...p2];
+    if (combined.length > 0) {
+      _cachedXml = buildSitemapXml(combined);
       _lastRefreshedAt = Date.now();
-    })
+    } else {
+      // Retry once if AniList was busy during boot
+      setTimeout(() => refreshSitemapInBackground(), 15_000).unref?.();
+    }
+  })()
     .catch(() => {
       // Keep existing instant sitemap cached
     })

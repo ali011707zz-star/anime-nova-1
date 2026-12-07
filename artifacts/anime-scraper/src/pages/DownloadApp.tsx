@@ -234,19 +234,7 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
   const [screenFilter, setScreenFilter] = useState<ScreenCategory>("all");
   const [lightboxShot, setLightboxShot] = useState<AppScreenItem | null>(null);
 
-  useEffect(() => {
-    const prevTitle = document.title;
-    document.title = "تحميل تطبيق انمي نوفا الرسمي | انمي نوفا - Anime Nova";
-    const canonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
-    const prevCanonical = canonical?.href;
-    if (canonical) {
-      canonical.href = `${window.location.origin}/app`;
-    }
-    return () => {
-      document.title = prevTitle;
-      if (canonical && prevCanonical) canonical.href = prevCanonical;
-    };
-  }, []);
+
 
   const getScreenById = (id: string) =>
     REAL_SCREENSHOTS.find((item) => item.id === id) || REAL_SCREENSHOTS[0];

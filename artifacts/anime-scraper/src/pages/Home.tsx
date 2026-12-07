@@ -1036,7 +1036,7 @@ export default function Home() {
           const activeSource = isManhwaView ? "manhwa" : "manga";
           return (
             <div>
-              <SectionHeader title="المانجا والمانهوا" href={`/manga?source=${activeSource}`} />
+              <SectionHeader title="المانجا والمانهوا" href="/manga" />
               <div className="flex items-center gap-2 px-3.5 mb-3">
                 <button
                   type="button"
