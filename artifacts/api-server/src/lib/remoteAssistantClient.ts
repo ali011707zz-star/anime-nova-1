@@ -121,6 +121,7 @@ export async function askRemoteAi(params: {
   prompt: string;
   model?: string;
   sessionId?: string | null;
+  contextSummary?: string | null;
 }): Promise<RemoteAiAskResult> {
   const cfg = await getWorkerConfig();
   if (!cfg) return { ok: false, error: "assistant_not_configured" };
@@ -135,6 +136,7 @@ export async function askRemoteAi(params: {
         prompt: params.prompt,
         ...(params.model ? { model: params.model } : {}),
         ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+        ...(params.contextSummary ? { contextSummary: params.contextSummary } : {}),
       }),
       signal: AbortSignal.timeout(115000),
     });

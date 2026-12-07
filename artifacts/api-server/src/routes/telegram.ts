@@ -2865,7 +2865,7 @@ function formatAiModelShort(modelId: string): string {
 function getAdminAiPref(chatId: string | number) {
   const key = String(chatId);
   let cur = adminAiPrefs.get(key);
-  if (!cur || cur.model.startsWith("opencode/")) {
+  if (!cur || (!cur.model.startsWith("gemini:") && !cur.model.startsWith("groq:"))) {
     cur = { model: "gemini:gemini-3.5-flash-lite", sessionId: null, activeChat: false };
     adminAiPrefs.set(key, cur);
   }
@@ -2881,13 +2881,43 @@ function buildAiChatKeyboard() {
     ],
   };
 }
+async function buildLiveBotAiContext(): Promise<string> {
+  try {
+    const [qSummary, missingPosters] = await Promise.all([
+      getQueueStatusSummary().then((s) => s.replace(/<[^>]+>/g, "")).catch(() => ""),
+      listTelegramSeriesMissingPoster(5).catch(() => []),
+    ]);
+    const parts: string[] = [];
+    if (qSummary) parts.push(qSummary);
+    if (missingPosters.length > 0) {
+      parts.push(
+        `أعمال بلا بوستر حالياً (${missingPosters.length}): ` +
+        missingPosters.map((s) => `${s.title} (#${s.id}, ${s.section})`).join(" | ")
+      );
+    } else {
+      parts.push("كل الأعمال المرفوعة حالياً لديها بوسترات.");
+    }
+    return parts.join("\n");
+  } catch {
+    return "";
+  }
+}
+
 async function handleAiChatTurn(chatId: number | string, promptBody: string) {
   const pref = getAdminAiPref(chatId);
-  await sendMessage(chatId, `🤖 <i>جاري التفكير عبر ${escapeTelegramHtml(formatAiModelShort(pref.model))}...</i>`);
+  const hasUrl = /https?:\/\//i.test(promptBody);
+  await sendMessage(
+    chatId,
+    hasUrl
+      ? `🤖 <i>جاري فحص الرابط وتحليله عبر ${escapeTelegramHtml(formatAiModelShort(pref.model))}...</i>`
+      : `🤖 <i>جاري التفكير عبر ${escapeTelegramHtml(formatAiModelShort(pref.model))}...</i>`
+  );
+  const contextSummary = await buildLiveBotAiContext();
   const aiRes = await askRemoteAi({
     prompt: promptBody,
     model: pref.model,
     sessionId: pref.sessionId,
+    contextSummary,
   });
   if (!aiRes.ok || !aiRes.reply) {
     await sendMessage(
@@ -3534,7 +3564,7 @@ async function handleUpdate(update: any) {
         chatId,
         `🤖 <b>تم تفعيل وضع الدردشة الذكية (Gemini / Groq)!</b>\n` +
         `النموذج النشط: <code>${escapeTelegramHtml(formatAiModelShort(pref.model))}</code>\n\n` +
-        `💬 اكتب أي رسالة أو الصق روابطك هنا مباشرة (بدون كتابة /ai كل مرة).\n` +
+        `💬 اكتب سؤالك، اطلب ترتيب روابط، أو الصق رابط موقع/حلقة وسأفتحه تلقائياً بالمتصفح الخفيف وأرتب لك أمر السحب أو الاستيراد.\n` +
         `🛑 للخروج أرسل /exit أو اضغط الزر بالأسفل.`,
         { reply_markup: buildAiChatKeyboard() }
       );
