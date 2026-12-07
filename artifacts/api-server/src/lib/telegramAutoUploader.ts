@@ -510,15 +510,16 @@ export async function resolveAndEnqueueImport(
 
     let candidates = extractCandidateEpisodeLinksFromHtml(html, basePageUrl);
     if (candidates.length === 0 && !triedRemoteWorker) {
-      await tryRemoteFetch();
-      if (remoteFallbackRes?.ok && remoteFallbackRes.html) {
-        candidates = extractCandidateEpisodeLinksFromHtml(remoteFallbackRes.html, basePageUrl);
+      const rf = await tryRemoteFetch();
+      if (rf?.ok && rf.html) {
+        candidates = extractCandidateEpisodeLinksFromHtml(rf.html, basePageUrl);
       }
     }
-    if (candidates.length === 0 && remoteFallbackRes?.episodeLinks?.length) {
-      candidates = remoteFallbackRes.episodeLinks
-        .filter((e) => e?.url && isSafePublicMediaUrl(e.url))
-        .map((e) => {
+    const finalRemoteRes = await (triedRemoteWorker ? Promise.resolve(remoteFallbackRes) : Promise.resolve(null)) as Awaited<ReturnType<typeof fetchViaRemoteWorker>>;
+    if (candidates.length === 0 && finalRemoteRes?.episodeLinks?.length) {
+      candidates = finalRemoteRes.episodeLinks
+        .filter((e: { text: string; url: string }) => e?.url && isSafePublicMediaUrl(e.url))
+        .map((e: { text: string; url: string }) => {
           const m = (e.text + " " + e.url).match(/(?:حلقة|episode|ep|e)\s*[-_:]*(\d{1,4})/i);
           return {
             url: e.url,
