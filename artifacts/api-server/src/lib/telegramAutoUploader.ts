@@ -524,6 +524,7 @@ export async function resolveAndEnqueueImport(
           return {
             url: e.url,
             episodeNumber: m ? Number.parseInt(m[1], 10) : null,
+            kind: (/\.(mp4|mkv|webm|m3u8)(\?|$|#)/i.test(e.url) ? "direct" : "episode_page") as "direct" | "episode_page",
           };
         });
     }
