@@ -45,6 +45,8 @@ module.exports = {
         SCRAPINGANT_KEY: _e("SCRAPINGANT_KEY"),
         NOPECHA_KEY: _e("NOPECHA_KEY"),
         OPENSHIFT_CF_URL: "https://nova-cf-bypass-lly581758-dev.apps.rm1.0a51.p1.openshiftapps.com",
+        NOVA_ASSISTANT_WORKER_URL: _e("NOVA_ASSISTANT_WORKER_URL"),
+        NOVA_ASSISTANT_WORKER_KEY: _e("NOVA_ASSISTANT_WORKER_KEY"),
         MXP_SERVICE_PORT: "8002",
         CF_PROXY_PORT: "8000",   // cf-proxy (curl_cffi + primp) — hopx حُذف 2026-08-03
       },

@@ -12,6 +12,7 @@ import { getEmailUser } from "../auth/emailAuth.js";
 import { isWebAdmin } from "./webAdmin.js";
 import { sbDelete, sbInsert, sbSelect, sbUpsert } from "../lib/supabaseClient.js";
 import { getEnvOrDb } from "../lib/dbConfig.js";
+import { askRemoteAi, fetchRemoteAiModels, fetchViaRemoteWorker } from "../lib/remoteAssistantClient.js";
 import { hasAnyAnimeEpisodeNotificationRecord, hasEpisodeNotificationRecord, saveNotification } from "./notifications.js";
 import { sendNewDubbedEpisodePushDetailed, sendNewEpisodePushDetailed, sendNewMangaChapterPushDetailed, sendNewsPushDetailed, sendSubscribedAlertPush } from "./push.js";
 import { detectNewEpisodesByWatermark, parseCartoonAlertKey } from "../lib/pushAlertsLogic.mjs";
@@ -2755,6 +2756,26 @@ async function dispatchIngestResultToAdmin(
   }
 }
 
+const adminAiPrefs = new Map<string, { model: string; sessionId: string | null }>();
+function getAdminAiPref(chatId: string | number) {
+  const key = String(chatId);
+  let cur = adminAiPrefs.get(key);
+  if (!cur) {
+    cur = { model: "opencode/deepseek-v4.1-flash-free", sessionId: null };
+    adminAiPrefs.set(key, cur);
+  }
+  return cur;
+}
+async function sendTelegramTextChunks(chatId: number | string, plainText: string, extra: Record<string, any> = {}) {
+  const clean = String(plainText || "").trim() || "—";
+  const step = 3300;
+  for (let i = 0; i < clean.length; i += step) {
+    const part = escapeTelegramHtml(clean.slice(i, i + step));
+    const isLast = i + step >= clean.length;
+    await sendMessage(chatId, part, isLast ? extra : {});
+  }
+}
+
 async function handleUpdate(update: any) {
   // ── 1. Handle admin callback buttons (strictly owner + channel human admins only) ──
   if (update.callback_query) {
@@ -2786,6 +2807,18 @@ async function handleUpdate(update: any) {
         return;
       }
     }
+    if (data.startsWith("tg_ai_model:")) {
+      const chosen = data.slice("tg_ai_model:".length).trim();
+      if (chosen && cq.message?.chat?.id) {
+        const pref = getAdminAiPref(cq.message.chat.id);
+        pref.model = chosen;
+        pref.sessionId = null;
+        await answerCallbackQuery(cq.id, `✅ تم التبديل إلى ${chosen}`);
+        await sendMessage(cq.message.chat.id, `🤖 تم اختيار نموذج OpenCode: <code>${escapeTelegramHtml(chosen)}</code>`);
+        return;
+      }
+    }
+
     if (data.startsWith("tg_q_") || data === "tg_batch_stop") {
       try {
         const qRes = await handleQueueCallback(data, cq.message?.chat?.id);
@@ -2867,7 +2900,13 @@ async function handleUpdate(update: any) {
       `• /معلق أو /pending — الحلقات التي تنتظر إكمال بياناتها\n` +
       `• /الغاء أو /cancel — إلغاء آخر حلقة معلّقة\n` +
       `• /الادمن أو /admins — قائمة الأدمن المصرّح لهم\n` +
-      `• /today — حلقات اليوم`
+      `• /today — حلقات اليوم\n\n` +
+      `🤖 <b>مساعد OpenCode والمتصفح الخفيف (على الخادم الجديد):</b>\n` +
+      `• /ai &lt;سؤالك&gt; — اسأل OpenCode للمساعدة في جلب المصادر والترتيب\n` +
+      `• /models — عرض وتبديل النماذج المجانية بالأزرار\n` +
+      `• /model &lt;اسم النموذج&gt; — تغيير النموذج مباشرة\n` +
+      `• /ai_new — بدء محادثة جديدة\n` +
+      `• /grab &lt;رابط&gt; — فحص رابط محمي بـ Cloudflare بدون صور أو إعلانات`
     );
     return;
   }
@@ -3048,6 +3087,119 @@ async function handleUpdate(update: any) {
     return;
   }
 
+  /* /models أو /النماذج — عرض وتبديل نماذج OpenCode على الخادم الجديد */
+  if (/^\/(models|النماذج)(\s|$)/i.test(text)) {
+    await sendMessage(chatId, "⏳ جارٍ جلب قائمة النماذج المجانية من الخادم المساعد...");
+    const res = await fetchRemoteAiModels(true);
+    if (!res.ok || res.models.length === 0) {
+      await sendMessage(chatId, `⚠️ تعذر جلب النماذج من الخادم الجديد: <code>${escapeTelegramHtml(res.error || "غير متصل")}</code>`);
+      return;
+    }
+    const pref = getAdminAiPref(chatId);
+    const rows: any[] = [];
+    const list = res.models.slice(0, 16);
+    for (let i = 0; i < list.length; i += 2) {
+      rows.push(
+        list.slice(i, i + 2).map((m) => ({
+          text: (m === pref.model ? "✅ " : "") + m.replace(/^opencode\//, ""),
+          callback_data: `tg_ai_model:${m}`,
+        }))
+      );
+    }
+    await sendMessage(
+      chatId,
+      `🤖 <b>اختر نموذج OpenCode المجاني</b> (النشط حالياً: <code>${escapeTelegramHtml(pref.model)}</code>):`,
+      { reply_markup: { inline_keyboard: rows } }
+    );
+    return;
+  }
+
+  /* /model أو /نموذج <اسم> */
+  if (/^\/(model|نموذج)(\s+|$)/i.test(text)) {
+    const chosen = text.replace(/^\/(model|نموذج)\s*/i, "").trim();
+    const pref = getAdminAiPref(chatId);
+    if (!chosen) {
+      await sendMessage(chatId, `🤖 النموذج الحالي: <code>${escapeTelegramHtml(pref.model)}</code>\nأرسل /models للتبديل بالأزرار.`);
+      return;
+    }
+    pref.model = chosen;
+    pref.sessionId = null;
+    await sendMessage(chatId, `✅ تم التبديل إلى النموذج: <code>${escapeTelegramHtml(chosen)}</code>`);
+    return;
+  }
+
+  /* /ai_new أو /محادثة_جديدة */
+  if (/^\/(ai_new|محادثة_جديدة)(\s|$)/i.test(text)) {
+    const pref = getAdminAiPref(chatId);
+    pref.sessionId = null;
+    await sendMessage(chatId, "🔄 تم بدء جلسة جديدة مع OpenCode على الخادم المساعد.");
+    return;
+  }
+
+  /* /grab أو /فحص <الرابط> — فحص رابط محمي عبر المتصفح الخفيف في الخادم الجديد */
+  if (/^\/(grab|فحص|كشف)(\s+|$)/i.test(text)) {
+    const rawUrl = text.replace(/^\/(grab|فحص|كشف)\s*/i, "").trim().split(/\s+/)[0] || "";
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+      await sendMessage(chatId, "🌐 أرسل الرابط بعد الأمر، مثال:\n<code>/grab https://example.com/anime</code>");
+      return;
+    }
+    await sendMessage(chatId, "🌐 <b>جارٍ فتح الرابط بالمتصفح الخفيف (بدون إعلانات أو صور) على الخادم الجديد...</b>");
+    const res = await fetchViaRemoteWorker(rawUrl, { includeHtml: false, waitMs: 2200 });
+    if (!res?.ok) {
+      await sendMessage(chatId, `❌ تعذر فحص الرابط: <code>${escapeTelegramHtml(res?.error || "فشل الاتصال")}</code>`);
+      return;
+    }
+    const lines: string[] = [
+      `📄 العنوان: ${res.title || "بدون عنوان"}`,
+      `🔗 الرابط: ${res.finalUrl || rawUrl}`,
+    ];
+    if (res.mediaUrls?.length) {
+      lines.push("", "🎬 روابط فيديو مباشرة:");
+      res.mediaUrls.slice(0, 10).forEach((u) => lines.push("• " + u));
+    }
+    if (res.iframes?.length) {
+      lines.push("", "📺 المشغلات (iframes):");
+      res.iframes.slice(0, 10).forEach((u) => lines.push("• " + u));
+    }
+    if (res.episodeLinks?.length) {
+      lines.push("", `📚 روابط مستخرجة (${res.episodeLinks.length}):`);
+      res.episodeLinks.slice(0, 20).forEach((e, idx) => lines.push(`${idx + 1}. ${e.text || "رابط"} -> ${e.url}`));
+    }
+    if (!res.mediaUrls?.length && !res.iframes?.length && !res.episodeLinks?.length && res.textSample) {
+      lines.push("", "📝 مقتطف:", res.textSample.slice(0, 800));
+    }
+    await sendTelegramTextChunks(chatId, lines.join("\n"));
+    return;
+  }
+
+  /* /ai أو /اسال أو /ذكاء <سؤال> */
+  if (/^\/(ai|اسال|اسأل|ذكاء)(\s+|$)/i.test(text)) {
+    const promptBody = text.replace(/^\/(ai|اسال|اسأل|ذكاء)\s*/i, "").trim();
+    if (!promptBody) {
+      await sendMessage(
+        chatId,
+        "🤖 اكتب سؤالك أو روابطك لترتيبها بعد الأمر، مثال:\n" +
+        "<code>/ai رتب هذه الروابط لصيغة أمر /سحب</code>\n" +
+        "أو أرسل /models لاختيار النموذج."
+      );
+      return;
+    }
+    const pref = getAdminAiPref(chatId);
+    await sendMessage(chatId, `🤖 <i>جاري التفكير عبر ${escapeTelegramHtml(pref.model)}...</i>`);
+    const aiRes = await askRemoteAi({
+      prompt: promptBody,
+      model: pref.model,
+      sessionId: pref.sessionId,
+    });
+    if (!aiRes.ok || !aiRes.reply) {
+      await sendMessage(chatId, `❌ تعذر الرد من OpenCode: <code>${escapeTelegramHtml(aiRes.error || "خطأ غير معروف")}</code>`);
+      return;
+    }
+    if (aiRes.sessionId) pref.sessionId = aiRes.sessionId;
+    await sendTelegramTextChunks(chatId, aiRes.reply);
+    return;
+  }
+
   /* /ايقاف_الطابور أو /stopqueue */
   if (/^\/(stopqueue|ايقاف_الطابور|إيقاف_الطابور)(\s|$)/i.test(text)) {
     const qRes = await handleQueueCallback("tg_q_stop", chatId);
@@ -3195,7 +3347,8 @@ async function handleUpdate(update: any) {
     `• أرسل /تلقائي لشرح الرفع السريع (دفعة + سحب + استيراد)\n` +
     `• أرسل /الطابور لمتابعة حالة السحب والرفع\n` +
     `• أرسل /صيغ لعرض صيغ رفع الحلقات اليدوية\n` +
-    `• أرسل /معلق للتحقق من الحلقات المعلّقة`
+    `• أرسل /معلق للتحقق من الحلقات المعلّقة\n` +
+    `• أرسل /ai ثم سؤالك لاستخدام OpenCode أو /grab لفحص رابط محمي`
   );
 }
 

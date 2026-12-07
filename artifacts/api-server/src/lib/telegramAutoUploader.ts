@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { pool } from "./db.js";
 import { getEnvOrDb } from "./dbConfig.js";
+import { fetchViaRemoteWorker } from "./remoteAssistantClient.js";
 import {
   getSectionDisplayInfo,
   normalizeQuality,
@@ -447,6 +448,22 @@ export async function resolveAndEnqueueImport(
   // Mode A: External Series Page URL
   if (reqSpec.sourceUrl) {
     let html = "";
+    let basePageUrl = reqSpec.sourceUrl;
+    let fetchErrorReason: string | null = null;
+    let remoteFallbackRes: Awaited<ReturnType<typeof fetchViaRemoteWorker>> = null;
+    let triedRemoteWorker = false;
+
+    const tryRemoteFetch = async () => {
+      if (triedRemoteWorker) return remoteFallbackRes;
+      triedRemoteWorker = true;
+      remoteFallbackRes = await fetchViaRemoteWorker(reqSpec.sourceUrl!, { includeHtml: true, waitMs: 2200 });
+      if (remoteFallbackRes?.ok && remoteFallbackRes.html) {
+        html = remoteFallbackRes.html;
+        if (remoteFallbackRes.finalUrl) basePageUrl = remoteFallbackRes.finalUrl;
+      }
+      return remoteFallbackRes;
+    };
+
     try {
       const resp = await fetch(reqSpec.sourceUrl, {
         headers: {
@@ -457,35 +474,30 @@ export async function resolveAndEnqueueImport(
         signal: AbortSignal.timeout(20000),
       });
       if (!resp.ok) {
-        const reason = classifyPullErrorArabic(`HTTP ${resp.status}`);
-        return {
-          ok: false,
-          messageAr:
-            `⚠️ <b>فشل السحب التلقائي من هذا الموقع!</b>\n` +
-            `🌐 الرابط: <code>${escapeHtml(reqSpec.sourceUrl.slice(0, 140))}</code>\n` +
-            `❌ السبب: <b>${escapeHtml(reason)}</b>\n\n` +
-            `💡 أرسل رابطاً من موقع آخر، أو استخدم أمر /سحب مع روابط الحلقات المباشرة.`,
-        };
+        fetchErrorReason = classifyPullErrorArabic(`HTTP ${resp.status}`);
+      } else {
+        html = await resp.text();
       }
-      html = await resp.text();
     } catch (err: any) {
-      const reason = classifyPullErrorArabic(err?.message || err);
-      return {
-        ok: false,
-        messageAr:
-          `⚠️ <b>فشل الاتصال بهذا الموقع!</b>\n` +
-          `❌ السبب: <b>${escapeHtml(reason)}</b>\n\n` +
-          `💡 أرسل رابطاً من موقع آخر.`,
-      };
+      fetchErrorReason = classifyPullErrorArabic(err?.message || err);
     }
 
-    if (/just a moment|cf-browser-verification|attention required! \| cloudflare/i.test(html)) {
+    const isCfHtml = /just a moment|cf-browser-verification|attention required! \| cloudflare/i.test(html);
+    if (fetchErrorReason || isCfHtml || !html) {
+      await tryRemoteFetch();
+    }
+
+    if (!html || /just a moment|cf-browser-verification|attention required! \| cloudflare/i.test(html)) {
+      const reason = isCfHtml
+        ? "الموقع محمي بـ Cloudflare ولم تنجح المحاولة"
+        : fetchErrorReason || "تعذر جلب صفحة الموقع";
       return {
         ok: false,
         messageAr:
-          `⚠️ <b>فشل السحب من هذا الموقع!</b>\n` +
-          `❌ السبب: <b>الموقع محمي بـ Cloudflare ولا يسمح بالسحب التلقائي</b>\n\n` +
-          `💡 أرسل رابطاً من موقع آخر، أو انسخ روابط المشغّل/التحميل المباشرة وأرسلها عبر أمر /سحب.`,
+          `⚠️ <b>فشل السحب التلقائي من هذا الموقع!</b>\n` +
+          `🌐 الرابط: <code>${escapeHtml(reqSpec.sourceUrl.slice(0, 140))}</code>\n` +
+          `❌ السبب: <b>${escapeHtml(reason)}</b>\n\n` +
+          `💡 يمكنك تجربة /grab لفحص الصفحة، أو إرسال الروابط عبر /سحب.`,
       };
     }
 
@@ -496,7 +508,24 @@ export async function resolveAndEnqueueImport(
       if (ogImg && isSafePublicMediaUrl(ogImg)) posterUrl = ogImg;
     }
 
-    let candidates = extractCandidateEpisodeLinksFromHtml(html, reqSpec.sourceUrl);
+    let candidates = extractCandidateEpisodeLinksFromHtml(html, basePageUrl);
+    if (candidates.length === 0 && !triedRemoteWorker) {
+      await tryRemoteFetch();
+      if (remoteFallbackRes?.ok && remoteFallbackRes.html) {
+        candidates = extractCandidateEpisodeLinksFromHtml(remoteFallbackRes.html, basePageUrl);
+      }
+    }
+    if (candidates.length === 0 && remoteFallbackRes?.episodeLinks?.length) {
+      candidates = remoteFallbackRes.episodeLinks
+        .filter((e) => e?.url && isSafePublicMediaUrl(e.url))
+        .map((e) => {
+          const m = (e.text + " " + e.url).match(/(?:حلقة|episode|ep|e)\s*[-_:]*(\d{1,4})/i);
+          return {
+            url: e.url,
+            episodeNumber: m ? Number.parseInt(m[1], 10) : null,
+          };
+        });
+    }
     if (candidates.length === 0) {
       // Try yt-dlp flat-playlist (handles YouTube playlists, OK.ru playlists, VK, etc.)
       candidates = await extractPlaylistWithYtDlp(reqSpec.sourceUrl);
@@ -508,7 +537,7 @@ export async function resolveAndEnqueueImport(
         messageAr:
           `⚠️ <b>لم أجد روابط حلقات قابلة للسحب في هذه الصفحة!</b>\n` +
           `🌐 <code>${escapeHtml(reqSpec.sourceUrl.slice(0, 140))}</code>\n\n` +
-          `💡 أرسل رابط صفحة من موقع آخر، أو استخدم /سحب مع روابط الحلقات المباشرة.`,
+          `💡 أرسل رابط صفحة من موقع آخر، أو استخدم /grab لفحص الصفحة.`,
       };
     }
 
@@ -1017,6 +1046,9 @@ async function downloadSourceToMp4(
   // Strategy B.5: If URL returned an HTML watch page (e.g. arabic-toons.com), extract direct MP4 / HLS / host / iframe
   let ytTargetUrl = sourceUrl.startsWith("nova-internal://") ? resolved.url : sourceUrl;
   if (/not_video_html_page/i.test(directErr) && !sourceUrl.startsWith("nova-internal://")) {
+    let pageHtml = "";
+    let pageBaseUrl = resolved.url;
+    let needsRemoteBrowser = false;
     try {
       const pageRes = await fetch(resolved.url, {
         headers: {
@@ -1028,37 +1060,66 @@ async function downloadSourceToMp4(
         signal: AbortSignal.timeout(20000),
       });
       if (pageRes.ok) {
-        const pageHtml = await pageRes.text();
+        pageHtml = await pageRes.text();
         if (/just a moment|cf-browser-verification|attention required! \| cloudflare/i.test(pageHtml)) {
-          throw new Error("cloudflare_403");
+          needsRemoteBrowser = true;
+          pageHtml = "";
         }
-        const extracted = extractDirectMediaFromEpisodeHtml(pageHtml, resolved.url);
-        if (extracted) {
-          if (extracted.kind === "hls") {
-            await runFfmpegHlsToMp4(extracted.url, outMp4, resolved.url);
-            return { filePath: outMp4 };
-          }
-          if (extracted.kind === "mp4") {
-            const subErr = await tryDirectHttpDownload(extracted.url, outMp4, resolved.url);
-            if (subErr === null) return { filePath: outMp4 };
-          }
-          if (extracted.kind === "host") {
-            const hostRes = await resolveInternalOrHostUrl(extracted.url);
-            if (hostRes.isHls) {
-              await runFfmpegHlsToMp4(hostRes.url, outMp4, hostRes.referer || resolved.url);
+      } else {
+        needsRemoteBrowser = true;
+      }
+    } catch {
+      needsRemoteBrowser = true;
+    }
+
+    if (needsRemoteBrowser || !pageHtml) {
+      const remoteRes = await fetchViaRemoteWorker(resolved.url, { includeHtml: true, waitMs: 2200 });
+      if (remoteRes?.ok) {
+        if (remoteRes.finalUrl) pageBaseUrl = remoteRes.finalUrl;
+        if (remoteRes.mediaUrls?.length) {
+          for (const mUrl of remoteRes.mediaUrls) {
+            if (/\.m3u8(\?|$|#)/i.test(mUrl)) {
+              await runFfmpegHlsToMp4(mUrl, outMp4, pageBaseUrl);
               return { filePath: outMp4 };
             }
-            const hostErr = await tryDirectHttpDownload(hostRes.url, outMp4, hostRes.referer || resolved.url);
-            if (hostErr === null) return { filePath: outMp4 };
-          }
-          if (extracted.kind === "iframe") {
-            ytTargetUrl = extracted.url;
+            const subErr = await tryDirectHttpDownload(mUrl, outMp4, pageBaseUrl);
+            if (subErr === null) return { filePath: outMp4 };
           }
         }
+        if (remoteRes.html && !/just a moment|cf-browser-verification/i.test(remoteRes.html)) {
+          pageHtml = remoteRes.html;
+        }
+        if (!pageHtml && remoteRes.iframes?.length) {
+          ytTargetUrl = remoteRes.iframes[0];
+        }
+      } else if (needsRemoteBrowser) {
+        throw new Error("cloudflare_403");
       }
-    } catch (htmlErr: any) {
-      if (/cloudflare/i.test(String(htmlErr?.message || ""))) {
-        throw htmlErr;
+    }
+
+    if (pageHtml) {
+      const extracted = extractDirectMediaFromEpisodeHtml(pageHtml, pageBaseUrl);
+      if (extracted) {
+        if (extracted.kind === "hls") {
+          await runFfmpegHlsToMp4(extracted.url, outMp4, pageBaseUrl);
+          return { filePath: outMp4 };
+        }
+        if (extracted.kind === "mp4") {
+          const subErr = await tryDirectHttpDownload(extracted.url, outMp4, pageBaseUrl);
+          if (subErr === null) return { filePath: outMp4 };
+        }
+        if (extracted.kind === "host") {
+          const hostRes = await resolveInternalOrHostUrl(extracted.url);
+          if (hostRes.isHls) {
+            await runFfmpegHlsToMp4(hostRes.url, outMp4, hostRes.referer || pageBaseUrl);
+            return { filePath: outMp4 };
+          }
+          const hostErr = await tryDirectHttpDownload(hostRes.url, outMp4, hostRes.referer || pageBaseUrl);
+          if (hostErr === null) return { filePath: outMp4 };
+        }
+        if (extracted.kind === "iframe") {
+          ytTargetUrl = extracted.url;
+        }
       }
     }
   }
