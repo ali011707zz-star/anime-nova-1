@@ -47,8 +47,14 @@ import {
   getLatestPendingSummary,
   cancelLatestPendingUpload,
   registerBatchHooks,
+  getTelegramSeriesById,
+  updateTelegramSeriesPoster,
+  listTelegramSeriesMissingPoster,
+  searchTelegramSeriesByTitle,
+  autoFillMissingPostersBatch,
   type ChannelIngestResult,
 } from "../lib/telegramStorage.js";
+import { invalidateTelegramPosterCache } from "./telegramStorage.js";
 import {
   parseBatchCommand,
   parseLeechCommand,
@@ -2445,6 +2451,7 @@ export async function syncAdminTelegramCommands(targetChatIds?: (string | number
     { command: "done",      description: "إنهاء وضع الدفعة ✅" },
     { command: "leech",     description: "سحب ورفع حلقات من روابط 🚀" },
     { command: "import",    description: "استيراد مسلسل كامل تلقائياً 📥" },
+    { command: "poster",    description: "إضافة أو تغيير بوستر عمل 🖼️" },
     { command: "queue",     description: "حالة طابور السحب والرفع 📊" },
     { command: "ai",        description: "تفعيل الدردشة المباشرة مع OpenCode 🤖" },
     { command: "models",    description: "عرض وتبديل النماذج المجانية 🎛️" },
@@ -2590,21 +2597,32 @@ async function dispatchIngestResultToAdmin(
   if (result.kind !== "needs_fix" && (result.remainingPendingCount || 0) > 0) {
     text += `\n\n📌 لديك ${result.remainingPendingCount} حلقة أخرى بانتظار الإكمال — أرسل /معلق لعرضها.`;
   }
-  const extra: Record<string, any> = result.replyMarkup
-    ? { reply_markup: result.replyMarkup }
-    : result.episodeId
-      ? {
-          reply_markup: {
-            inline_keyboard: [[{ text: "🗑️ حذف الحلقة من التطبيق", callback_data: `tg_del_ep:${result.episodeId}` }]],
-          },
-        }
-      : result.chapterId
-        ? {
-            reply_markup: {
-              inline_keyboard: [[{ text: "🗑️ حذف الفصل من التطبيق", callback_data: `tg_del_ch:${result.chapterId}` }]],
-            },
-          }
-        : {};
+  const seriesForPoster = result.series;
+  const seriesHasPoster = seriesForPoster ? Boolean(seriesForPoster.poster_url || seriesForPoster.poster_file_id) : true;
+  if (seriesForPoster && (result.kind === "episode" || result.kind === "chapter" || result.kind === "series_card")) {
+    if (!seriesHasPoster) {
+      text += `\n\n⚠️ <b>تذكير: هذا العمل ما زال بدون بوستر!</b> اضغط «🖼️ إضافة بوستر الآن» لإرساله فوراً.`;
+    }
+  }
+
+  let extra: Record<string, any> = {};
+  if (result.replyMarkup) {
+    extra = { reply_markup: result.replyMarkup };
+  } else {
+    const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+    if (seriesForPoster?.id && (result.kind === "episode" || result.kind === "chapter" || result.kind === "series_card")) {
+      rows.push([{
+        text: seriesHasPoster ? "🖼️ تغيير البوستر" : "🖼️ إضافة بوستر الآن",
+        callback_data: `tg_set_poster:${seriesForPoster.id}`,
+      }]);
+    }
+    if (result.episodeId) {
+      rows.push([{ text: "🗑️ حذف الحلقة من التطبيق", callback_data: `tg_del_ep:${result.episodeId}` }]);
+    } else if (result.chapterId) {
+      rows.push([{ text: "🗑️ حذف الفصل من التطبيق", callback_data: `tg_del_ch:${result.chapterId}` }]);
+    }
+    if (rows.length > 0) extra = { reply_markup: { inline_keyboard: rows } };
+  }
 
   const sent = await sendMessageDetailed(targetChatId, text, extra);
   if (result.kind === "needs_fix" && result.pendingId && sent.messageId) {
@@ -2777,6 +2795,67 @@ async function dispatchIngestResultToAdmin(
   }
 }
 
+const awaitingPosterByChat = new Map<string, { seriesId: number; seriesTitle: string; expiresAt: number }>();
+const pendingPhotoByChat = new Map<string, { fileId: string; messageId: number; expiresAt: number }>();
+
+function setAwaitingPosterForChat(chatId: number | string, seriesId: number, seriesTitle: string) {
+  awaitingPosterByChat.set(String(chatId), {
+    seriesId,
+    seriesTitle,
+    expiresAt: Date.now() + 20 * 60_000,
+  });
+}
+
+function getAwaitingPosterForChat(chatId: number | string) {
+  const key = String(chatId);
+  const entry = awaitingPosterByChat.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    awaitingPosterByChat.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+async function sendPosterPickerMessage(chatId: number | string, mode: "set" | "bind_photo") {
+  const missing = await listTelegramSeriesMissingPoster(8);
+  if (missing.length === 0) {
+    const recent = await searchTelegramSeriesByTitle("", 8);
+    if (recent.length === 0) {
+      await sendMessage(chatId, "ℹ️ لا توجد أعمال مضافة حالياً.");
+      return;
+    }
+    const rows = recent.map((s) => ([{
+      text: `🖼️ ${s.title.slice(0, 42)}`,
+      callback_data: `${mode === "bind_photo" ? "tg_bind_photo" : "tg_set_poster"}:${s.id}`,
+    }]));
+    await sendMessage(
+      chatId,
+      mode === "bind_photo"
+        ? "✅ كل الأعمال لديها بوسترات حالياً! اختر أي عمل لتغيير بوستره بهذه الصورة:"
+        : "✅ كل الأعمال لديها بوسترات حالياً! اختر عملاً لتغيير بوستره أو أرسل <code>/بوستر اسم العمل</code>:",
+      { reply_markup: { inline_keyboard: rows } }
+    );
+    return;
+  }
+
+  const rows = missing.map((s) => ([{
+    text: `${mode === "bind_photo" ? "📌 ربط بـ" : "🖼️"} ${s.title.slice(0, 40)}`,
+    callback_data: `${mode === "bind_photo" ? "tg_bind_photo" : "tg_set_poster"}:${s.id}`,
+  }]));
+  if (mode === "set") {
+    rows.push([{ text: "🔍 بحث تلقائي عن كل البوسترات الناقصة", callback_data: "tg_poster_autofill" }]);
+  }
+  await sendMessage(
+    chatId,
+    mode === "bind_photo"
+      ? "🖼️ <b>اختر العمل الذي تريد ربط هذه الصورة كبوستر له:</b>"
+      : `🖼️ <b>أعمال بدون بوستر (${missing.length}):</b>
+اختر أي عمل لإرسال بوستره، أو اضغط البحث التلقائي:`,
+    { reply_markup: { inline_keyboard: rows } }
+  );
+}
+
 const adminAiPrefs = new Map<string, { model: string; sessionId: string | null; activeChat: boolean }>();
 function getAdminAiPref(chatId: string | number) {
   const key = String(chatId);
@@ -2915,6 +2994,74 @@ async function handleUpdate(update: any) {
       return;
     }
 
+    if (data.startsWith("tg_set_poster:") && cq.message?.chat?.id) {
+      const seriesId = Number.parseInt(data.slice("tg_set_poster:".length), 10);
+      if (Number.isFinite(seriesId) && seriesId > 0) {
+        const s = await getTelegramSeriesById(seriesId);
+        if (!s) {
+          await answerCallbackQuery(cq.id, "العمل غير موجود");
+          return;
+        }
+        setAwaitingPosterForChat(cq.message.chat.id, s.id, s.title);
+        await answerCallbackQuery(cq.id, "🖼️ أرسل صورة البوستر الآن");
+        await sendMessage(
+          cq.message.chat.id,
+          `🖼️ <b>أرسل الآن صورة البوستر</b> (أو رابط الصورة) للعمل:\n🎬 <b>${escapeTelegramHtml(s.title)}</b>\n\n<i>(للالغاء أرسل /cancel)</i>`
+        );
+        return;
+      }
+    }
+
+    if (data.startsWith("tg_bind_photo:") && cq.message?.chat?.id) {
+      const seriesId = Number.parseInt(data.slice("tg_bind_photo:".length), 10);
+      const pendingPhoto = pendingPhotoByChat.get(String(cq.message.chat.id));
+      if (!pendingPhoto || Date.now() > pendingPhoto.expiresAt) {
+        await answerCallbackQuery(cq.id, "انتهت صلاحية الصورة — أرسل الصورة مجدداً");
+        return;
+      }
+      const updated = await updateTelegramSeriesPoster(seriesId, {
+        posterFileId: pendingPhoto.fileId,
+        posterMessageId: pendingPhoto.messageId,
+      });
+      if (updated) {
+        invalidateTelegramPosterCache(updated.id);
+        pendingPhotoByChat.delete(String(cq.message.chat.id));
+        awaitingPosterByChat.delete(String(cq.message.chat.id));
+        await answerCallbackQuery(cq.id, "✅ تم حفظ البوستر!");
+        await sendMessage(
+          cq.message.chat.id,
+          `✅ <b>تم ربط البوستر بالعمل بنجاح!</b>\n🎬 <b>${escapeTelegramHtml(updated.title)}</b>`
+        );
+      } else {
+        await answerCallbackQuery(cq.id, "تعذر العثور على العمل");
+      }
+      return;
+    }
+
+    if (data === "tg_poster_autofill" && cq.message?.chat?.id) {
+      await answerCallbackQuery(cq.id, "🔍 جارٍ البحث عن البوسترات...");
+      const cId = cq.message.chat.id;
+      await sendMessage(cId, "🔍 <b>جارٍ البحث التلقائي عن البوسترات الناقصة في المصادر...</b>");
+      const batchRes = await autoFillMissingPostersBatch(15);
+      for (const s of await searchTelegramSeriesByTitle("", 20)) {
+        invalidateTelegramPosterCache(s.id);
+      }
+      if (batchRes.updated > 0) {
+        await sendMessage(
+          cId,
+          `✅ <b>تم العثور على ${batchRes.updated} بوستر وربطه تلقائياً!</b>\n` +
+          batchRes.updatedTitles.map((x) => `• ${escapeTelegramHtml(x)}`).join("\n") +
+          (batchRes.stillMissing.length > 0 ? `\n\n⚠️ متبقٍ ${batchRes.stillMissing.length} عمل يحتاج بوستر يدوياً:` : "")
+        );
+      } else {
+        await sendMessage(cId, "ℹ️ لم يُعثر على بوسترات إضافية تلقائياً للأعمال المتبقية.");
+      }
+      if (batchRes.stillMissing.length > 0) {
+        await sendPosterPickerMessage(cId, "set");
+      }
+      return;
+    }
+
     if (data.startsWith("tg_pend_")) {
       try {
         const cbRes = await applyAdminCallbackToPending(data);
@@ -2985,7 +3132,8 @@ async function handleUpdate(update: any) {
       `📌 <b>أوامر عامة:</b>\n` +
       `• /صيغ أو /templates — صيغ رفع الحلقات اليدوية\n` +
       `• /معلق أو /pending — الحلقات التي تنتظر إكمال بياناتها\n` +
-      `• /الغاء أو /cancel — إلغاء آخر حلقة معلّقة\n` +
+      `• /الغاء أو /cancel — إلغاء آخر حلقة معلّقة
+• /بوستر أو /poster — إضافة أو تغيير بوستر عمل 🖼️\n` +
       `• /الادمن أو /admins — قائمة الأدمن المصرّح لهم\n` +
       `• /today — حلقات اليوم\n\n` +
       `🤖 <b>مساعد OpenCode والمتصفح الخفيف (على الخادم الجديد):</b>\n` +
@@ -3028,8 +3176,13 @@ async function handleUpdate(update: any) {
     return;
   }
 
-  /* /الغاء أو /cancel — إلغاء آخر حلقة معلّقة */
+  /* /الغاء أو /cancel — إلغاء آخر حلقة معلّقة أو انتظار بوستر */
   if (isAdminSender && (text === "/cancel" || text === "/الغاء" || text === "/إلغاء")) {
+    if (getAwaitingPosterForChat(chatId)) {
+      awaitingPosterByChat.delete(String(chatId));
+      await sendMessage(chatId, "✅ تم إلغاء وضع إرسال البوستر.");
+      return;
+    }
     const cancelled = await cancelLatestPendingUpload();
     await sendMessage(
       chatId,
@@ -3094,7 +3247,7 @@ async function handleUpdate(update: any) {
       await sendMessage(chatId, parsed.errorAr || "❌ صيغة أمر /سحب غير مكتملة.");
       return;
     }
-    const { queuedCount, skippedDupCount } = await enqueueLeechJob(chatId, parsed.job);
+    const { queuedCount, skippedDupCount, seriesId, hasPoster } = await enqueueLeechJob(chatId, parsed.job);
     const secInfo = getSectionDisplayInfo(parsed.job.section, parsed.job.audioLang);
     if (queuedCount === 0) {
       await sendMessage(
@@ -3103,19 +3256,27 @@ async function handleUpdate(update: any) {
       );
       return;
     }
+    const leechPosterLine = hasPoster
+      ? `🖼️ البوستر: <b>تم العثور عليه تلقائياً ✅</b>\n`
+      : `⚠️ <b>تنبيه: هذا العمل بدون بوستر!</b> اضغط «🖼️ إضافة بوستر الآن» لإرسال صورة البوستر فوراً.\n`;
+    const leechRows: Array<Array<{ text: string; callback_data: string }>> = [];
+    if (seriesId) {
+      leechRows.push([{
+        text: hasPoster ? "🖼️ تغيير البوستر" : "🖼️ إضافة بوستر الآن",
+        callback_data: `tg_set_poster:${seriesId}`,
+      }]);
+    }
+    leechRows.push([{ text: "🛑 إيقاف الطابور بالكامل", callback_data: "tg_q_stop" }]);
     await sendMessage(
       chatId,
       `🚀 <b>تمت إضافة ${queuedCount} حلقة إلى طابور السحب والرفع (NOVA VIP)!</b>\n` +
         `🎬 <b>${escapeTelegramHtml(parsed.job.title)}</b>\n` +
         `📂 القسم: <b>${secInfo.labelAr}</b> · الموسم ${parsed.job.season} · الجودة: <b>${parsed.job.quality}</b>\n` +
+        leechPosterLine +
         (skippedDupCount > 0 ? `⏭️ تم تخطّي ${skippedDupCount} حلقة مكررة مسبقاً.\n` : "") +
         `⚙️ السيرفر سيسحبها ويرفعها <b>حلقة تلو الأخرى</b> تلقائياً، وإذا فشل أي رابط سيصلك تنبيه فوري لإرسال رابط بديل.\n` +
         `📊 لمتابعة التقدم أرسل /الطابور`,
-      {
-        reply_markup: {
-          inline_keyboard: [[{ text: "🛑 إيقاف الطابور بالكامل", callback_data: "tg_q_stop" }]],
-        },
-      }
+      { reply_markup: { inline_keyboard: leechRows } }
     );
   };
 
@@ -3131,16 +3292,20 @@ async function handleUpdate(update: any) {
     );
     try {
       const res = await resolveAndEnqueueImport(chatId, parsed.request);
+      const importRows: Array<Array<{ text: string; callback_data: string }>> = [];
+      if (res.ok && res.seriesId) {
+        importRows.push([{
+          text: res.hasPoster ? "🖼️ تغيير البوستر" : "🖼️ إضافة بوستر الآن",
+          callback_data: `tg_set_poster:${res.seriesId}`,
+        }]);
+      }
+      if (res.ok) {
+        importRows.push([{ text: "🛑 إيقاف الطابور بالكامل", callback_data: "tg_q_stop" }]);
+      }
       await sendMessage(
         chatId,
         res.messageAr,
-        res.ok
-          ? {
-              reply_markup: {
-                inline_keyboard: [[{ text: "🛑 إيقاف الطابور بالكامل", callback_data: "tg_q_stop" }]],
-              },
-            }
-          : {}
+        res.ok ? { reply_markup: { inline_keyboard: importRows } } : {}
       );
     } catch (err: any) {
       console.error("[tg-auto] /import error:", err?.message || err);
@@ -3221,6 +3386,93 @@ async function handleUpdate(update: any) {
     pref.sessionId = null;
     await sendMessage(chatId, "🔄 تم بدء جلسة جديدة مع OpenCode على الخادم المساعد.");
     return;
+  }
+
+  /* /poster أو /بوستر — عرض الأعمال بدون بوستر أو اختيار عمل لإرسال بوستره */
+  if (/^\/(poster|بوستر|البوستر)(\s|$)/i.test(text)) {
+    const q = text.replace(/^\/(poster|بوستر|البوستر)\s*/i, "").trim();
+    if (!q) {
+      await sendPosterPickerMessage(chatId, "set");
+      return;
+    }
+    const matches = await searchTelegramSeriesByTitle(q, 8);
+    if (matches.length === 0) {
+      await sendMessage(chatId, `⚠️ لم أجد عملاً باسم «${escapeTelegramHtml(q)}». أرسل /بوستر لعرض القائمة.`);
+      return;
+    }
+    if (matches.length === 1) {
+      setAwaitingPosterForChat(chatId, matches[0].id, matches[0].title);
+      await sendMessage(
+        chatId,
+        `🖼️ <b>أرسل الآن صورة البوستر</b> (أو رابط الصورة) للعمل:\n🎬 <b>${escapeTelegramHtml(matches[0].title)}</b>\n\n<i>(للالغاء أرسل /cancel)</i>`
+      );
+      return;
+    }
+    await sendMessage(
+      chatId,
+      `🖼️ اختر العمل المقصود لـ «${escapeTelegramHtml(q)}»:`,
+      {
+        reply_markup: {
+          inline_keyboard: matches.map((s) => ([{
+            text: `${s.poster_url || s.poster_file_id ? "🖼️" : "⚠️"} ${s.title.slice(0, 42)}`,
+            callback_data: `tg_set_poster:${s.id}`,
+          }])),
+        },
+      }
+    );
+    return;
+  }
+
+  /* إذا أرسل الأدمن صورة بوستر في المحادثة الخاصة بالبوت */
+  if (Array.isArray(msg.photo) && msg.photo.length > 0) {
+    const bestPhoto = msg.photo[msg.photo.length - 1];
+    const fileId = String(bestPhoto.file_id || "");
+    const photoMsgId = Number(msg.message_id || 0) || null;
+    const awaitingPoster = getAwaitingPosterForChat(chatId);
+    if (awaitingPoster && fileId) {
+      const updated = await updateTelegramSeriesPoster(awaitingPoster.seriesId, {
+        posterFileId: fileId,
+        posterMessageId: photoMsgId,
+      });
+      awaitingPosterByChat.delete(String(chatId));
+      if (updated) {
+        invalidateTelegramPosterCache(updated.id);
+        await sendMessage(
+          chatId,
+          `✅ <b>تم حفظ البوستر وتحديث التطبيق بنجاح!</b>\n🎬 <b>${escapeTelegramHtml(updated.title)}</b>`
+        );
+      } else {
+        await sendMessage(chatId, "⚠️ تعذر حفظ البوستر لهذا العمل.");
+      }
+      return;
+    }
+    const photoCaption = String(msg.caption || "").trim();
+    if (photoCaption && fileId) {
+      const matches = await searchTelegramSeriesByTitle(photoCaption, 5);
+      if (matches.length === 1) {
+        const updated = await updateTelegramSeriesPoster(matches[0].id, {
+          posterFileId: fileId,
+          posterMessageId: photoMsgId,
+        });
+        if (updated) {
+          invalidateTelegramPosterCache(updated.id);
+          await sendMessage(
+            chatId,
+            `✅ <b>تم ربط البوستر بـ «${escapeTelegramHtml(updated.title)}» بنجاح!</b>`
+          );
+          return;
+        }
+      }
+    }
+    if (fileId) {
+      pendingPhotoByChat.set(String(chatId), {
+        fileId,
+        messageId: photoMsgId || 0,
+        expiresAt: Date.now() + 10 * 60_000,
+      });
+      await sendPosterPickerMessage(chatId, "bind_photo");
+      return;
+    }
   }
 
   /* /grab أو /فحص <الرابط> — فحص رابط محمي عبر المتصفح الخفيف في الخادم الجديد */
@@ -3380,6 +3632,27 @@ async function handleUpdate(update: any) {
       );
     }
     return;
+  }
+
+  /* إذا كان الأدمن في وضع انتظار البوستر وأرسل رابط صورة مباشر */
+  if (isAdminSender && text && /^https?:\/\/\S+$/i.test(text)) {
+    const awaitingPoster = getAwaitingPosterForChat(chatId);
+    if (awaitingPoster) {
+      const updated = await updateTelegramSeriesPoster(awaitingPoster.seriesId, {
+        posterUrl: text.trim(),
+      });
+      awaitingPosterByChat.delete(String(chatId));
+      if (updated) {
+        invalidateTelegramPosterCache(updated.id);
+        await sendMessage(
+          chatId,
+          `✅ <b>تم حفظ رابط البوستر للعمل بنجاح!</b>\n🎬 <b>${escapeTelegramHtml(updated.title)}</b>`
+        );
+      } else {
+        await sendMessage(chatId, "⚠️ تعذر حفظ رابط البوستر.");
+      }
+      return;
+    }
   }
 
   /* لو هناك حلقة في طابور السحب تنتظر رابطاً بديلاً وأرسل الأدمن رابطاً → أعد السحب فوراً */

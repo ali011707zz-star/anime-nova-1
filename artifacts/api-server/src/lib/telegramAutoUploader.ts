@@ -30,7 +30,14 @@ import {
   attachPosterToBatchSeries,
   markRemoteUploadInFlight,
   markSelfUploadedMessage,
+  findOrUpsertSeries,
+  autoResolvePosterMetadata,
 } from "./telegramStorage.js";
+import {
+  extractBestPosterFromHtml,
+  extractParentShowUrlFromHtml,
+  normalizeResolvedPosterUrl,
+} from "./telegramPosterLogic.mjs";
 
 const _req = createRequire(import.meta.url);
 const TMP_ROOT = "/tmp/tg-leech";
@@ -241,8 +248,37 @@ export interface QueueRow {
   uploaded_episode_id: number | null;
 }
 
-export async function enqueueLeechJob(adminChatId: string | number, job: LeechJobSpec): Promise<{ queuedCount: number; skippedDupCount: number }> {
+export async function enqueueLeechJob(
+  adminChatId: string | number,
+  job: LeechJobSpec
+): Promise<{ queuedCount: number; skippedDupCount: number; seriesId: number | null; hasPoster: boolean; posterUrl: string | null }> {
   await ensureAutoUploaderSchema();
+  let resolvedPoster = job.posterUrl ? (normalizeResolvedPosterUrl(job.posterUrl) || job.posterUrl) : null;
+  let seriesId: number | null = null;
+  let hasPoster = Boolean(resolvedPoster);
+
+  try {
+    const series = await findOrUpsertSeries({
+      section: job.section,
+      title: job.title,
+      posterUrl: resolvedPoster,
+    });
+    seriesId = series.id;
+    resolvedPoster = series.poster_url || resolvedPoster || null;
+    hasPoster = Boolean(series.poster_file_id || series.poster_url || resolvedPoster);
+  } catch {
+    if (!resolvedPoster) {
+      const autoMeta = await autoResolvePosterMetadata({
+        title: job.title,
+        section: job.section,
+      }).catch(() => null);
+      if (autoMeta?.posterUrl) {
+        resolvedPoster = autoMeta.posterUrl;
+        hasPoster = true;
+      }
+    }
+  }
+
   let queuedCount = 0;
   let skippedDupCount = 0;
 
@@ -272,7 +308,7 @@ export async function enqueueLeechJob(adminChatId: string | number, job: LeechJo
         job.quality,
         job.explicitQuality,
         job.audioLang,
-        job.posterUrl || null,
+        resolvedPoster || null,
         item.url,
       ]
     );
@@ -283,7 +319,7 @@ export async function enqueueLeechJob(adminChatId: string | number, job: LeechJo
     _stopRequested = false;
     void kickQueueWorker();
   }
-  return { queuedCount, skippedDupCount };
+  return { queuedCount, skippedDupCount, seriesId, hasPoster, posterUrl: resolvedPoster };
 }
 
 export async function hasAwaitingReplacementItem(): Promise<QueueRow | null> {
@@ -441,7 +477,7 @@ export async function getQueueStatusSummary(): Promise<string> {
 export async function resolveAndEnqueueImport(
   adminChatId: string | number,
   reqSpec: ImportRequestSpec
-): Promise<{ ok: boolean; messageAr: string }> {
+): Promise<{ ok: boolean; messageAr: string; seriesId?: number | null; hasPoster?: boolean }> {
   await ensureAutoUploaderSchema();
   const secInfo = getSectionDisplayInfo(reqSpec.section, reqSpec.audioLang);
 
@@ -501,18 +537,52 @@ export async function resolveAndEnqueueImport(
       };
     }
 
-    // Grab og:image poster if user didn't pass one
+    // Grab best poster from HTML (.poster img, og:image:secure_url, og:image, twitter:image)
     let posterUrl = reqSpec.posterUrl;
-    if (!posterUrl) {
-      const ogImg = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1];
-      if (ogImg && isSafePublicMediaUrl(ogImg)) posterUrl = ogImg;
-    }
+    const tryPickPosterFromHtml = (docHtml: string, docBase: string) => {
+      if (posterUrl || !docHtml) return;
+      const found = extractBestPosterFromHtml(docHtml, docBase);
+      if (found && isSafePublicMediaUrl(found)) {
+        posterUrl = normalizeResolvedPosterUrl(found) || found;
+      }
+    };
+    tryPickPosterFromHtml(html, basePageUrl);
 
     let candidates = extractCandidateEpisodeLinksFromHtml(html, basePageUrl);
     if (candidates.length === 0 && !triedRemoteWorker) {
       const rf = await tryRemoteFetch();
       if (rf?.ok && rf.html) {
+        tryPickPosterFromHtml(rf.html, basePageUrl);
         candidates = extractCandidateEpisodeLinksFromHtml(rf.html, basePageUrl);
+      }
+    }
+
+    // If imported URL was an episode page (no show poster on page), check parent show page (e.g. DooPlay ALL button)
+    if (!posterUrl) {
+      const parentUrl = extractParentShowUrlFromHtml(html, basePageUrl);
+      if (parentUrl && isSafePublicMediaUrl(parentUrl) && parentUrl !== basePageUrl) {
+        try {
+          const pr = await fetch(parentUrl, {
+            headers: {
+              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+              Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+              "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
+            },
+            signal: AbortSignal.timeout(7000),
+          });
+          if (pr.ok) {
+            const pHtml = await pr.text();
+            if (!/just a moment|cf-browser-verification/i.test(pHtml)) {
+              tryPickPosterFromHtml(pHtml, parentUrl);
+            }
+          }
+        } catch {}
+        if (!posterUrl) {
+          const rfParent = await fetchViaRemoteWorker(parentUrl, { includeHtml: true, waitMs: 1200 }).catch(() => null);
+          if (rfParent?.ok && rfParent.html) {
+            tryPickPosterFromHtml(rfParent.html, rfParent.finalUrl || parentUrl);
+          }
+        }
       }
     }
     const finalRemoteRes = await (triedRemoteWorker ? Promise.resolve(remoteFallbackRes) : Promise.resolve(null)) as Awaited<ReturnType<typeof fetchViaRemoteWorker>>;
@@ -569,13 +639,19 @@ export async function resolveAndEnqueueImport(
       skippedInvalidCount: 0,
     });
 
+    const posterNoteA = enq.hasPoster
+      ? `🖼️ البوستر: <b>تم العثور عليه تلقائياً ✅</b>`
+      : `⚠️ <b>تنبيه: هذا العمل بدون بوستر!</b> اضغط «🖼️ إضافة بوستر الآن» لإرساله أو تغييره فوراً.`;
     return {
       ok: true,
+      seriesId: enq.seriesId,
+      hasPoster: enq.hasPoster,
       messageAr:
         `🚀 <b>تم بدء استيراد المسلسل تلقائياً!</b>\n` +
         `🎬 العمل: <b>${escapeHtml(reqSpec.title)}</b> (${secInfo.labelAr})\n` +
         `📋 الحلقات المضافة للطابور: <b>${enq.queuedCount}</b>` +
         (enq.skippedDupCount > 0 ? ` · تم تخطّي <b>${enq.skippedDupCount}</b> مكررة` : "") +
+        `\n${posterNoteA}` +
         `\n\n🔔 سيُرفع السيرفر الحلقات واحدة تلو الأخرى بالترتيب، وإذا فشل أي رابط سأنبهك فوراً لإرسال بديل.`,
     };
   }
@@ -605,13 +681,19 @@ export async function resolveAndEnqueueImport(
     };
   }
 
+  const posterNoteB = enq.hasPoster
+    ? `🖼️ البوستر: <b>تم العثور عليه تلقائياً ✅</b>`
+    : `⚠️ <b>تنبيه: هذا العمل بدون بوستر!</b> اضغط «🖼️ إضافة بوستر الآن» لإرساله فوراً.`;
   return {
     ok: true,
+    seriesId: enq.seriesId,
+    hasPoster: enq.hasPoster,
     messageAr:
       `🚀 <b>تم العثور على المسلسل في مصادر التطبيق وبدء الرفع التلقائي!</b>\n` +
       `🎬 العمل: <b>${escapeHtml(reqSpec.title)}</b> (${secInfo.labelAr})\n` +
       `📋 الحلقات في الطابور: <b>${enq.queuedCount}</b> (${enq.queuedCount > 0 ? `من ح${resolved.items[0]?.episodeNumber} إلى ح${resolved.items[resolved.items.length - 1]?.episodeNumber}` : ""})` +
       (enq.skippedDupCount > 0 ? `\n⏭️ تم تخطّي <b>${enq.skippedDupCount}</b> حلقة موجودة مسبقاً` : "") +
+      `\n${posterNoteB}` +
       `\n\n🔔 سأرفعها واحدة تلو الأخرى عبر السيرفر وأرسل لك تنبيهاً فورياً إذا فشل أي مصدر.`,
   };
 }
@@ -877,15 +959,28 @@ async function processSingleQueueItem(item: QueueRow): Promise<void> {
     const secInfo = getSectionDisplayInfo(item.section, item.audio_lang);
     const sizeMb = (stat.size / (1024 * 1024)).toFixed(1);
 
+    const seriesHasPoster = Boolean(indexed.series.poster_url || indexed.series.poster_file_id);
+    const posterLine = seriesHasPoster
+      ? `\n🖼️ البوستر: <b>متوفر ✅</b>`
+      : `\n⚠️ <b>تذكير: هذا العمل ما زال بدون بوستر!</b> اضغط «🖼️ إضافة بوستر الآن» لإرساله فوراً.`;
+    const posterBtn = {
+      text: seriesHasPoster ? "🖼️ تغيير البوستر" : "🖼️ إضافة بوستر الآن",
+      callback_data: `tg_set_poster:${indexed.series.id}`,
+    };
+
     await notifyAdmin(
       item.admin_chat_id,
       `✅ <b>تم السحب والرفع بنجاح (NOVA VIP)!</b>\n` +
         `🎬 <b>${escapeHtml(indexed.series.title)}</b>\n` +
         `📂 القسم: <b>${secInfo.labelAr}</b> · الموسم ${item.season_number} · الحلقة <b>${item.episode_number}</b>\n` +
         `🎞️ الجودة: <b>${resolvedQuality}</b> · الحجم: ${sizeMb} MB` +
+        posterLine +
         (remaining > 0 ? `\n⏳ متبقٍ في الطابور: <b>${remaining}</b> حلقة` : `\n🎉 <b>اكتمل الطابور بالكامل!</b>`),
       {
-        inline_keyboard: [[{ text: "🗑️ حذف الحلقة من التطبيق", callback_data: `tg_del_ep:${indexed.episode.id}` }]],
+        inline_keyboard: [
+          [posterBtn],
+          [{ text: "🗑️ حذف الحلقة من التطبيق", callback_data: `tg_del_ep:${indexed.episode.id}` }],
+        ],
       }
     );
   } catch (err: any) {

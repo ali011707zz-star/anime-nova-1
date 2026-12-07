@@ -31,6 +31,17 @@ import {
   type TitleSuggestion,
   type TgUploadKind,
 } from "./telegramStorageLogic.mjs";
+import {
+  buildPosterSearchQueries,
+  normalizePosterSearchKey,
+  scorePosterTitleMatch,
+  stripSeasonAndNoiseForPoster,
+  normalizeResolvedPosterUrl,
+} from "./telegramPosterLogic.mjs";
+import { findArabicAnimeTitles } from "./arabicAnimeTitles.js";
+import { getStardimaV2Catalog } from "./stardimaV2Source.js";
+import { getCarateenCatalog } from "./carateenSource.js";
+import { getAnimeZidCatalog } from "./animezidSource.js";
 
 const _req = createRequire(import.meta.url);
 
@@ -475,7 +486,384 @@ async function searchExistingSeriesCandidates(section: TgMediaSection): Promise<
 
 /* ── Upsert Series & Validation / Pending Workflow ─────────────────────── */
 
-async function findOrUpsertSeries(input: {
+export interface AutoResolvedPosterMeta {
+  posterUrl: string | null;
+  posterFileId?: string | null;
+  posterMessageId?: number | null;
+  anilistId?: number | null;
+  tmdbId?: number | null;
+  titleEn?: string | null;
+  synopsis?: string | null;
+  genres?: string[];
+  year?: number | null;
+  source?: string | null;
+}
+
+const _autoPosterCache = new Map<string, { value: AutoResolvedPosterMeta | null; ts: number }>();
+const AUTO_POSTER_CACHE_TTL_MS = 15 * 60_000;
+const TMDB_API_KEY_FALLBACK = process.env.TMDB_API_KEY || "8265bd1679663a7ea12ac168da84d2e8";
+
+async function searchCatalogsAndDbForPoster(
+  queries: string[],
+  section: TgMediaSection,
+  excludeSeriesId?: number | null
+): Promise<AutoResolvedPosterMeta | null> {
+  const pubBase = getPublicApiBase();
+
+  // 1. Check existing telegram_media_series (any section) that already has a poster
+  try {
+    const existingRes = await pool.query<TgSeriesRow>(
+      `SELECT id, title, title_ar, title_en, poster_url, poster_file_id, poster_message_id, anilist_id, tmdb_id, year, synopsis
+         FROM telegram_media_series
+        WHERE (poster_url IS NOT NULL OR poster_file_id IS NOT NULL)
+          AND ($1::int IS NULL OR id <> $1)
+        ORDER BY updated_at DESC
+        LIMIT 250`,
+      [excludeSeriesId ?? null]
+    );
+    let bestRow: TgSeriesRow | null = null;
+    let bestScore = 0;
+    for (const row of existingRes.rows) {
+      for (const q of queries) {
+        const s = Math.max(
+          scorePosterTitleMatch(q, row.title || ""),
+          row.title_ar ? scorePosterTitleMatch(q, row.title_ar) : 0,
+          row.title_en ? scorePosterTitleMatch(q, row.title_en) : 0
+        );
+        if (s > bestScore) {
+          bestScore = s;
+          bestRow = row;
+        }
+      }
+    }
+    if (bestRow && bestScore >= 85) {
+      const resolvedUrl = bestRow.poster_url ? normalizeResolvedPosterUrl(bestRow.poster_url, pubBase) : null;
+      if (resolvedUrl || bestRow.poster_file_id) {
+        return {
+          posterUrl: resolvedUrl,
+          posterFileId: bestRow.poster_file_id || null,
+          posterMessageId: bestRow.poster_message_id || null,
+          anilistId: bestRow.anilist_id || null,
+          tmdbId: bestRow.tmdb_id || null,
+          titleEn: bestRow.title_en || null,
+          year: bestRow.year || null,
+          synopsis: bestRow.synopsis || null,
+          source: "existing-tg",
+        };
+      }
+    }
+  } catch {}
+
+  // 2. Check in-memory app catalogs (StarDima V2 & Carateen/Spacetoon) — zero network latency once warm
+  try {
+    const [sd2Items, carateenItems] = await Promise.all([
+      getStardimaV2Catalog(false).catch(() => [] as any[]),
+      getCarateenCatalog(false).catch(() => [] as any[]),
+    ]);
+    const poolItems = [...(sd2Items || []), ...(carateenItems || [])];
+    let bestItem: any = null;
+    let bestScore = 0;
+    for (const item of poolItems) {
+      const img = normalizeResolvedPosterUrl(item?.image || item?.poster || "", pubBase);
+      if (!img) continue;
+      for (const q of queries) {
+        const s = scorePosterTitleMatch(q, String(item?.title || ""));
+        if (s > bestScore) {
+          bestScore = s;
+          bestItem = { ...item, _img: img };
+        }
+      }
+    }
+    if (bestItem && bestScore >= 78) {
+      const yr = bestItem.year ? Number.parseInt(String(bestItem.year), 10) : NaN;
+      return {
+        posterUrl: bestItem._img,
+        year: Number.isFinite(yr) && yr > 1950 ? yr : null,
+        source: `catalog:${bestItem.provider || "dubbed"}`,
+      };
+    }
+  } catch {}
+
+  // 3. Check PostgreSQL source_catalog_titles & film_vault_titles
+  try {
+    const likeTerms = queries
+      .slice(0, 3)
+      .map((q) => `%${stripSeasonAndNoiseForPoster(q).slice(0, 40)}%`)
+      .filter((x) => x.length > 3);
+    if (likeTerms.length > 0) {
+      const [scRes, fvRes] = await Promise.all([
+        pool.query<{ title: string; title_en: string | null; title_ar: string | null; poster_url: string; release_year: number | null }>(
+          `SELECT title, title_en, title_ar, poster_url, release_year
+             FROM source_catalog_titles
+            WHERE poster_url IS NOT NULL AND poster_url <> ''
+              AND (title ILIKE ANY($1) OR title_ar ILIKE ANY($1) OR title_en ILIKE ANY($1))
+            LIMIT 40`,
+          [likeTerms]
+        ).catch(() => ({ rows: [] as any[] })),
+        pool.query<{ title: string; title_ar: string | null; poster_url: string; release_year: number | null; tmdb_id: number | null }>(
+          `SELECT title, title_ar, poster_url, release_year, tmdb_id
+             FROM film_vault_titles
+            WHERE poster_url IS NOT NULL AND poster_url <> ''
+              AND (title ILIKE ANY($1) OR title_ar ILIKE ANY($1))
+            LIMIT 40`,
+          [likeTerms]
+        ).catch(() => ({ rows: [] as any[] })),
+      ]);
+      let bestRow: any = null;
+      let bestScore = 0;
+      for (const row of [...fvRes.rows, ...scRes.rows]) {
+        const img = normalizeResolvedPosterUrl(row.poster_url, pubBase);
+        if (!img) continue;
+        for (const q of queries) {
+          const s = Math.max(
+            scorePosterTitleMatch(q, String(row.title || "")),
+            row.title_ar ? scorePosterTitleMatch(q, String(row.title_ar)) : 0,
+            row.title_en ? scorePosterTitleMatch(q, String(row.title_en)) : 0
+          );
+          if (s > bestScore) {
+            bestScore = s;
+            bestRow = { ...row, _img: img };
+          }
+        }
+      }
+      if (bestRow && bestScore >= 78) {
+        return {
+          posterUrl: bestRow._img,
+          tmdbId: bestRow.tmdb_id || null,
+          year: bestRow.release_year || null,
+          source: "db-catalog",
+        };
+      }
+    }
+  } catch {}
+
+  // 4. AnimeZid quick query for dubbed anime / anime
+  if (section === "dubbed" || section === "anime" || section === "cartoon2" || section === "cartoon") {
+    try {
+      const q0 = queries[0] || "";
+      if (q0.length >= 2) {
+        const az: any = await getAnimeZidCatalog({ page: 1, sort: "newest", q: q0 }).catch(() => null);
+        const list = Array.isArray(az?.results) ? az.results : [];
+        let bestAz: any = null;
+        let bestScore = 0;
+        for (const it of list) {
+          const rawP = String(it?.poster || "").trim();
+          if (!rawP || !/^https?:\/\//i.test(rawP)) continue;
+          const img = rawP.includes("animezid.")
+            ? `${pubBase}/api/dubbed/animezid/poster?url=${encodeURIComponent(rawP)}`
+            : normalizeResolvedPosterUrl(rawP, pubBase);
+          if (!img) continue;
+          for (const q of queries) {
+            const s = scorePosterTitleMatch(q, String(it?.title || ""));
+            if (s > bestScore) {
+              bestScore = s;
+              bestAz = { ...it, _img: img };
+            }
+          }
+        }
+        if (bestAz && bestScore >= 78) {
+          return { posterUrl: bestAz._img, source: "catalog:animezid" };
+        }
+      }
+    } catch {}
+  }
+
+  return null;
+}
+
+async function searchExternalApisForPoster(
+  queries: string[],
+  section: TgMediaSection,
+  anilistIdHint?: number | null
+): Promise<AutoResolvedPosterMeta | null> {
+  const pubBase = getPublicApiBase();
+  const isManga = isMangaSection(section);
+  const alType: "ANIME" | "MANGA" = isManga ? "MANGA" : "ANIME";
+
+  // 1. Reverse Arabic -> AniList ID from offline Wikidata/curated title maps
+  let discoveredAnilistId = anilistIdHint || null;
+  let englishHint: string | null = null;
+  if (!discoveredAnilistId && !isManga) {
+    for (const q of queries) {
+      if (!/[\u0600-\u06FF]/.test(q)) continue;
+      try {
+        const arMatches = await findArabicAnimeTitles(q);
+        if (arMatches.length > 0) {
+          let bestM: (typeof arMatches)[0] | null = null;
+          let bestS = 0;
+          for (const m of arMatches.slice(0, 15)) {
+            const s = scorePosterTitleMatch(q, m.title_ar);
+            if (s > bestS) {
+              bestS = s;
+              bestM = m;
+            }
+          }
+          if (bestM && bestS >= 78) {
+            discoveredAnilistId = bestM.id;
+            if (bestM.title_english) englishHint = bestM.title_english;
+            break;
+          }
+        }
+      } catch {}
+    }
+  }
+
+  // 2. AniList lookup (by discovered ID or Latin title)
+  const latinQuery = englishHint || queries.find((q) => /[a-z]/i.test(q));
+  if (discoveredAnilistId || latinQuery) {
+    try {
+      const meta = await lookupAniListMetadata(latinQuery || "", discoveredAnilistId, alType);
+      if (meta?.posterUrl) {
+        return {
+          posterUrl: meta.posterUrl,
+          anilistId: meta.id,
+          titleEn: meta.titleEnglish || meta.titleRomaji,
+          synopsis: meta.synopsis,
+          genres: meta.genres,
+          year: meta.year,
+          source: "anilist",
+        };
+      }
+    } catch {}
+  }
+
+  // 3. TMDB Search (Arabic + English) — covers cartoons, films, animation, & dubbed shows
+  if (!isManga && TMDB_API_KEY_FALLBACK) {
+    const tmdbKey = TMDB_API_KEY_FALLBACK;
+    for (const q of queries.slice(0, 2)) {
+      if (q.length < 2) continue;
+      const langs = /[\u0600-\u06FF]/.test(q) ? ["ar-SA", "en-US"] : ["en-US", "ar-SA"];
+      for (const lang of langs) {
+        try {
+          const r = await fetch(
+            `https://api.themoviedb.org/3/search/multi?api_key=${tmdbKey}&query=${encodeURIComponent(q)}&language=${lang}&include_adult=false&page=1`,
+            { signal: AbortSignal.timeout(4000) }
+          );
+          if (!r.ok) continue;
+          const j = (await r.json()) as any;
+          const results = (Array.isArray(j?.results) ? j.results : []).filter(
+            (it: any) => it && (it.media_type === "tv" || it.media_type === "movie") && it.poster_path && !it.adult
+          );
+          let bestItem: any = null;
+          let bestWeighted = 0;
+          for (const it of results) {
+            const titleScore = Math.max(
+              scorePosterTitleMatch(q, String(it.name || it.title || "")),
+              scorePosterTitleMatch(q, String(it.original_name || it.original_title || ""))
+            );
+            if (titleScore < 75) continue;
+            const genres = Array.isArray(it.genre_ids) ? it.genre_ids : [];
+            let bonus = genres.includes(16) ? 18 : 0;
+            if (section === "film" && it.media_type === "movie") bonus += 8;
+            if (section !== "film" && it.media_type === "tv") bonus += 6;
+            const total = titleScore + bonus;
+            if (total > bestWeighted) {
+              bestWeighted = total;
+              bestItem = it;
+            }
+          }
+          if (bestItem?.poster_path) {
+            const posterUrl = normalizeResolvedPosterUrl(`https://image.tmdb.org/t/p/w342${bestItem.poster_path}`, pubBase);
+            if (posterUrl) {
+              const dateStr = String(bestItem.first_air_date || bestItem.release_date || "");
+              const yr = Number.parseInt(dateStr.slice(0, 4), 10);
+              return {
+                posterUrl,
+                tmdbId: Number(bestItem.id) || null,
+                titleEn: bestItem.original_name || bestItem.original_title || null,
+                synopsis: bestItem.overview || null,
+                year: Number.isFinite(yr) && yr > 1940 ? yr : null,
+                source: "tmdb",
+              };
+            }
+          }
+        } catch {}
+      }
+    }
+  }
+
+  // 4. Jikan (MyAnimeList) fallback for Latin titles
+  if (latinQuery) {
+    try {
+      const epType = isManga ? "manga" : "anime";
+      const r = await fetch(
+        `https://api.jikan.moe/v4/${epType}?q=${encodeURIComponent(latinQuery)}&limit=3&sfw=true`,
+        { signal: AbortSignal.timeout(4000) }
+      );
+      if (r.ok) {
+        const j = (await r.json()) as any;
+        const rows = Array.isArray(j?.data) ? j.data : [];
+        let bestRow: any = null;
+        let bestScore = 0;
+        for (const it of rows) {
+          const img = it?.images?.jpg?.large_image_url || it?.images?.jpg?.image_url || it?.images?.webp?.large_image_url;
+          if (!img) continue;
+          const s = Math.max(
+            scorePosterTitleMatch(latinQuery, String(it.title || "")),
+            scorePosterTitleMatch(latinQuery, String(it.title_english || ""))
+          );
+          if (s > bestScore) {
+            bestScore = s;
+            bestRow = { ...it, _img: img };
+          }
+        }
+        if (bestRow && bestScore >= 75) {
+          return {
+            posterUrl: normalizeResolvedPosterUrl(bestRow._img, pubBase),
+            titleEn: bestRow.title_english || bestRow.title || null,
+            year: typeof bestRow.year === "number" ? bestRow.year : null,
+            source: "jikan",
+          };
+        }
+      }
+    } catch {}
+  }
+
+  return null;
+}
+
+export async function autoResolvePosterMetadata(input: {
+  title: string;
+  titleEn?: string | null;
+  section: TgMediaSection;
+  anilistId?: number | null;
+  excludeSeriesId?: number | null;
+  bypassCache?: boolean;
+}): Promise<AutoResolvedPosterMeta | null> {
+  const queries = buildPosterSearchQueries(input.title, input.titleEn);
+  if (queries.length === 0 && !input.anilistId) return null;
+
+  const cacheKey = `${input.section}:${normalizePosterSearchKey(queries[0] || input.title)}:${input.anilistId || ""}`;
+  if (!input.bypassCache) {
+    const cached = _autoPosterCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < AUTO_POSTER_CACHE_TTL_MS) {
+      return cached.value;
+    }
+  }
+
+  const run = async (): Promise<AutoResolvedPosterMeta | null> => {
+    const localHit = await searchCatalogsAndDbForPoster(queries, input.section, input.excludeSeriesId);
+    if (localHit && (localHit.posterUrl || localHit.posterFileId)) return localHit;
+    const extHit = await searchExternalApisForPoster(queries, input.section, input.anilistId);
+    if (extHit && extHit.posterUrl) return extHit;
+    return null;
+  };
+
+  let resolved: AutoResolvedPosterMeta | null = null;
+  try {
+    resolved = await Promise.race([
+      run(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 6500)),
+    ]);
+  } catch {
+    resolved = null;
+  }
+
+  _autoPosterCache.set(cacheKey, { value: resolved, ts: Date.now() });
+  return resolved;
+}
+
+export async function findOrUpsertSeries(input: {
   section: TgMediaSection;
   title: string;
   titleEn?: string | null;
@@ -517,7 +905,7 @@ async function findOrUpsertSeries(input: {
   }
 
   let aniMeta: AniListMeta | null = null;
-  if (!input.skipAniListLookup && (input.section === "anime" || isMangaSection(input.section) || input.anilistId) && (!existing || !existing.anilist_id || !existing.poster_url)) {
+  if (!input.skipAniListLookup && (input.section === "anime" || isMangaSection(input.section) || input.anilistId) && (!existing || !existing.anilist_id || (!existing.poster_url && !existing.poster_file_id))) {
     const searchName = input.titleEn || input.title;
     if (input.anilistId || (searchName && /[a-z]/i.test(searchName))) {
       const alType = isMangaSection(input.section) ? "MANGA" : "ANIME";
@@ -525,20 +913,41 @@ async function findOrUpsertSeries(input: {
     }
   }
 
-  const finalAnilistId = input.anilistId || existing?.anilist_id || aniMeta?.id || null;
-  const finalTmdbId = input.tmdbId || existing?.tmdb_id || null;
+  const hasExplicitOrExistingPoster = Boolean(
+    input.posterUrl || input.posterFileId || existing?.poster_url || existing?.poster_file_id || aniMeta?.posterUrl
+  );
+  let autoPosterMeta: AutoResolvedPosterMeta | null = null;
+  if (!input.skipAniListLookup && !hasExplicitOrExistingPoster) {
+    autoPosterMeta = await autoResolvePosterMetadata({
+      title: input.title,
+      titleEn: input.titleEn || existing?.title_en || null,
+      section: input.section,
+      anilistId: input.anilistId || existing?.anilist_id || null,
+      excludeSeriesId: existing?.id || null,
+    });
+  }
+
+  const finalAnilistId = input.anilistId || existing?.anilist_id || aniMeta?.id || autoPosterMeta?.anilistId || null;
+  const finalTmdbId = input.tmdbId || existing?.tmdb_id || autoPosterMeta?.tmdbId || null;
   const isArabicTitle = /[\u0600-\u06FF]/.test(input.title);
   const finalTitle = existing?.title || input.title || aniMeta?.titleEnglish || aniMeta?.titleRomaji || "Untitled";
   const finalTitleAr = isArabicTitle ? input.title : (existing?.title_ar || null);
-  const finalTitleEn = input.titleEn || (!isArabicTitle ? input.title : null) || aniMeta?.titleEnglish || aniMeta?.titleRomaji || existing?.title_en || null;
-  const finalPosterUrl = input.posterUrl || existing?.poster_url || aniMeta?.posterUrl || null;
-  const finalPosterFileId = input.posterFileId || existing?.poster_file_id || null;
-  const finalPosterMsgId = input.posterMessageId || existing?.poster_message_id || null;
-  const finalSynopsis = input.synopsis || existing?.synopsis || aniMeta?.synopsis || null;
+  const finalTitleEn = input.titleEn || (!isArabicTitle ? input.title : null) || aniMeta?.titleEnglish || aniMeta?.titleRomaji || autoPosterMeta?.titleEn || existing?.title_en || null;
+  const finalPosterUrl =
+    (input.posterUrl ? normalizeResolvedPosterUrl(input.posterUrl, getPublicApiBase()) || input.posterUrl : null) ||
+    existing?.poster_url ||
+    aniMeta?.posterUrl ||
+    autoPosterMeta?.posterUrl ||
+    null;
+  const finalPosterFileId = input.posterFileId || existing?.poster_file_id || autoPosterMeta?.posterFileId || null;
+  const finalPosterMsgId = input.posterMessageId || existing?.poster_message_id || autoPosterMeta?.posterMessageId || null;
+  const finalSynopsis = input.synopsis || existing?.synopsis || aniMeta?.synopsis || autoPosterMeta?.synopsis || null;
   const finalGenres = (input.genres && input.genres.length > 0)
     ? JSON.stringify(input.genres)
-    : (existing?.genres_json && existing.genres_json !== "[]" ? existing.genres_json : JSON.stringify(aniMeta?.genres || []));
-  const finalYear = input.year || existing?.year || aniMeta?.year || null;
+    : (existing?.genres_json && existing.genres_json !== "[]"
+      ? existing.genres_json
+      : JSON.stringify(aniMeta?.genres || autoPosterMeta?.genres || []));
+  const finalYear = input.year || existing?.year || aniMeta?.year || autoPosterMeta?.year || null;
 
   if (existing) {
     const upd = await pool.query<TgSeriesRow>(
@@ -2414,6 +2823,122 @@ export async function getTelegramSeriesById(seriesId: number): Promise<TgSeriesR
   return r.rows[0] || null;
 }
 
+export async function updateTelegramSeriesPoster(
+  seriesId: number,
+  update: {
+    posterFileId?: string | null;
+    posterMessageId?: number | null;
+    posterUrl?: string | null;
+    tmdbId?: number | null;
+    anilistId?: number | null;
+    year?: number | null;
+  }
+): Promise<TgSeriesRow | null> {
+  await ensureTelegramStorageSchema();
+  const normalizedUrl = update.posterUrl ? (normalizeResolvedPosterUrl(update.posterUrl, getPublicApiBase()) || update.posterUrl) : null;
+  const r = await pool.query<TgSeriesRow>(
+    `UPDATE telegram_media_series
+        SET poster_file_id = CASE WHEN $2::text IS NOT NULL THEN $2 ELSE CASE WHEN $4::text IS NOT NULL THEN NULL ELSE poster_file_id END END,
+            poster_message_id = COALESCE($3::int, poster_message_id),
+            poster_url = COALESCE($4::text, poster_url),
+            tmdb_id = COALESCE($5::int, tmdb_id),
+            anilist_id = COALESCE($6::int, anilist_id),
+            year = COALESCE($7::int, year),
+            updated_at = NOW()
+      WHERE id = $1
+      RETURNING *`,
+    [
+      seriesId,
+      update.posterFileId ?? null,
+      update.posterMessageId ?? null,
+      normalizedUrl,
+      update.tmdbId ?? null,
+      update.anilistId ?? null,
+      update.year ?? null,
+    ]
+  );
+  const row = r.rows[0] || null;
+  if (row) {
+    const key = `${row.section}:${normalizePosterSearchKey(stripSeasonAndNoiseForPoster(row.title) || row.title)}:${row.anilist_id || ""}`;
+    _autoPosterCache.delete(key);
+  }
+  return row;
+}
+
+export async function listTelegramSeriesMissingPoster(limit = 15): Promise<TgSeriesRow[]> {
+  await ensureTelegramStorageSchema();
+  const r = await pool.query<TgSeriesRow>(
+    `SELECT s.*
+       FROM telegram_media_series s
+      WHERE (s.poster_url IS NULL OR s.poster_url = '')
+        AND (s.poster_file_id IS NULL OR s.poster_file_id = '')
+      ORDER BY s.updated_at DESC
+      LIMIT $1`,
+    [Math.max(1, Math.min(50, limit))]
+  );
+  return r.rows;
+}
+
+export async function searchTelegramSeriesByTitle(query: string, limit = 10): Promise<TgSeriesRow[]> {
+  await ensureTelegramStorageSchema();
+  const qNorm = normalizePosterSearchKey(stripSeasonAndNoiseForPoster(query) || query);
+  const r = await pool.query<TgSeriesRow>(
+    `SELECT * FROM telegram_media_series ORDER BY updated_at DESC LIMIT 200`
+  );
+  if (!qNorm) return r.rows.slice(0, limit);
+  const scored = r.rows
+    .map((s) => ({
+      s,
+      score: Math.max(
+        scorePosterTitleMatch(query, s.title || ""),
+        s.title_ar ? scorePosterTitleMatch(query, s.title_ar) : 0,
+        s.title_en ? scorePosterTitleMatch(query, s.title_en) : 0
+      ),
+    }))
+    .filter((x) => x.score >= 55)
+    .sort((a, b) => b.score - a.score || b.s.id - a.s.id);
+  return scored.slice(0, limit).map((x) => x.s);
+}
+
+export async function autoFillMissingPostersBatch(limit = 15): Promise<{
+  updated: number;
+  totalMissing: number;
+  stillMissing: TgSeriesRow[];
+  updatedTitles: string[];
+}> {
+  const missing = await listTelegramSeriesMissingPoster(limit);
+  let updated = 0;
+  const stillMissing: TgSeriesRow[] = [];
+  const updatedTitles: string[] = [];
+
+  for (const s of missing) {
+    const found = await autoResolvePosterMetadata({
+      title: s.title,
+      titleEn: s.title_en,
+      section: s.section,
+      anilistId: s.anilist_id,
+      excludeSeriesId: s.id,
+      bypassCache: true,
+    });
+    if (found && (found.posterUrl || found.posterFileId)) {
+      await updateTelegramSeriesPoster(s.id, {
+        posterUrl: found.posterUrl || null,
+        posterFileId: found.posterFileId || null,
+        posterMessageId: found.posterMessageId || null,
+        tmdbId: found.tmdbId || null,
+        anilistId: found.anilistId || null,
+        year: found.year || null,
+      });
+      updated += 1;
+      updatedTitles.push(s.title);
+    } else {
+      stillMissing.push(s);
+    }
+  }
+
+  return { updated, totalMissing: missing.length, stillMissing, updatedTitles };
+}
+
 /* ── Seamless Query Helpers for Anime / Dubbed / Film ─────────────────── */
 export async function getTelegramAnimeSources(params: {
   anilistId?: number;
@@ -2628,7 +3153,7 @@ export async function getTelegramSd2CatalogItems(searchQuery?: string): Promise<
 }
 
 export async function getTelegramSd2Detail(slugParam: string): Promise<any | null> {
-  const m = String(slugParam || "").match(/^tg-sd2-(d+)$/i);
+  const m = String(slugParam || "").match(/^tg-sd2-(\d+)$/i);
   if (!m) return null;
   await ensureTelegramStorageSchema();
   const seriesId = Number.parseInt(m[1], 10);
@@ -2715,7 +3240,7 @@ export async function getTelegramAnimeZidCatalogItems(searchQuery?: string): Pro
 }
 
 export async function getTelegramAnimeZidDetail(slugParam: string, requestedSeason?: number): Promise<any | null> {
-  const m = String(slugParam || "").match(/^tg-az-(d+)$/i);
+  const m = String(slugParam || "").match(/^tg-az-(\d+)$/i);
   if (!m) return null;
   await ensureTelegramStorageSchema();
   const seriesId = Number.parseInt(m[1], 10);

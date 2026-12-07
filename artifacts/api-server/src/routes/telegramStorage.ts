@@ -18,6 +18,7 @@ import {
   softDeleteTelegramEpisode,
   softDeleteTelegramChapter,
   getTelegramChapterPageBuffer,
+  autoFillMissingPostersBatch,
 } from "../lib/telegramStorage.js";
 
 const router = Router();
@@ -131,6 +132,10 @@ router.get("/api/tg-media/subtitle/:epId", async (req: Request, res: Response) =
 /* ── GET /api/tg-media/poster/:seriesId ───────────────────────────────── */
 const _posterCache = new Map<number, { buf: Buffer; mime: string; ts: number }>();
 
+export function invalidateTelegramPosterCache(seriesId: number): void {
+  _posterCache.delete(seriesId);
+}
+
 router.get("/api/tg-media/poster/:seriesId", async (req: Request, res: Response) => {
   const seriesId = Number.parseInt(String(req.params.seriesId || "0"), 10);
   if (!Number.isFinite(seriesId) || seriesId <= 0) { res.status(400).end(); return; }
@@ -171,6 +176,24 @@ router.get("/api/tg-media/admin/list", async (req: Request, res: Response) => {
   try {
     const data = await listTelegramMediaAdmin();
     res.json({ ok: true, ...data });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, error: err?.message || "failed" });
+  }
+});
+
+router.post("/api/tg-media/admin/autofill-posters", async (req: Request, res: Response) => {
+  if (!(await hasAdminAccess(req))) { res.status(401).json({ ok: false, error: "unauthorized" }); return; }
+  try {
+    const limit = Math.max(1, Math.min(50, Number.parseInt(String(req.query.limit || "20"), 10) || 20));
+    const batch = await autoFillMissingPostersBatch(limit);
+    _posterCache.clear();
+    res.json({
+      ok: true,
+      updated: batch.updated,
+      totalMissing: batch.totalMissing,
+      updatedTitles: batch.updatedTitles,
+      stillMissing: batch.stillMissing.map((s) => ({ id: s.id, section: s.section, title: s.title })),
+    });
   } catch (err: any) {
     res.status(500).json({ ok: false, error: err?.message || "failed" });
   }
