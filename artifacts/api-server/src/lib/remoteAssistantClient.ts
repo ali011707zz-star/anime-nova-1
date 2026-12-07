@@ -78,11 +78,17 @@ export async function fetchViaRemoteWorker(
   }
 }
 
+export interface RemoteAiModelItem {
+  id: string;
+  label: string;
+  provider: string;
+}
+
 export async function fetchRemoteAiModels(
   refresh = false,
-): Promise<{ ok: boolean; defaultModel: string; models: string[]; error?: string }> {
+): Promise<{ ok: boolean; defaultModel: string; models: string[]; items: RemoteAiModelItem[]; error?: string }> {
   const cfg = await getWorkerConfig();
-  if (!cfg) return { ok: false, defaultModel: "", models: [], error: "assistant_not_configured" };
+  if (!cfg) return { ok: false, defaultModel: "", models: [], items: [], error: "assistant_not_configured" };
   try {
     const res = await fetch(`${cfg.baseUrl}/ai/models${refresh ? "?refresh=1" : ""}`, {
       headers: { "X-Worker-Key": cfg.secret },
@@ -90,15 +96,24 @@ export async function fetchRemoteAiModels(
     });
     const data = (await res.json().catch(() => null)) as any;
     if (!res.ok || !data?.ok) {
-      return { ok: false, defaultModel: "", models: [], error: data?.error || `HTTP ${res.status}` };
+      return { ok: false, defaultModel: "", models: [], items: [], error: data?.error || `HTTP ${res.status}` };
     }
+    const models = Array.isArray(data.models) ? data.models.map(String) : [];
+    const items: RemoteAiModelItem[] = Array.isArray(data.items)
+      ? data.items.map((x: any) => ({
+          id: String(x?.id || ""),
+          label: String(x?.label || x?.id || ""),
+          provider: String(x?.provider || ""),
+        })).filter((x: RemoteAiModelItem) => x.id)
+      : models.map((id: string) => ({ id, label: id.replace(/^(?:gemini|groq):/, ""), provider: id.split(":")[0] || "" }));
     return {
       ok: true,
-      defaultModel: String(data.defaultModel || "opencode/deepseek-v4.1-flash-free"),
-      models: Array.isArray(data.models) ? data.models.map(String) : [],
+      defaultModel: String(data.defaultModel || "gemini:gemini-3.5-flash-lite"),
+      models,
+      items,
     };
   } catch (err: any) {
-    return { ok: false, defaultModel: "", models: [], error: String(err?.message || err) };
+    return { ok: false, defaultModel: "", models: [], items: [], error: String(err?.message || err) };
   }
 }
 

@@ -2453,11 +2453,11 @@ export async function syncAdminTelegramCommands(targetChatIds?: (string | number
     { command: "import",    description: "استيراد مسلسل كامل تلقائياً 📥" },
     { command: "poster",    description: "إضافة أو تغيير بوستر عمل 🖼️" },
     { command: "queue",     description: "حالة طابور السحب والرفع 📊" },
-    { command: "ai",        description: "تفعيل الدردشة المباشرة مع OpenCode 🤖" },
-    { command: "models",    description: "عرض وتبديل النماذج المجانية 🎛️" },
+    { command: "ai",        description: "تفعيل الدردشة الذكية (Gemini / Groq) 🤖" },
+    { command: "models",    description: "التبديل بين نماذج Gemini و Groq 🎛️" },
     { command: "grab",      description: "فحص رابط محمي بدون إعلانات 🌐" },
-    { command: "exit",      description: "إنهاء الدردشة مع OpenCode 🛑" },
-    { command: "ai_new",    description: "بدء محادثة جديدة مع OpenCode 🔄" },
+    { command: "exit",      description: "إنهاء الدردشة الذكية 🛑" },
+    { command: "ai_new",    description: "بدء محادثة ذكية جديدة 🔄" },
     { command: "templates", description: "صيغ رفع الحلقات 📋" },
     { command: "pending",   description: "الحلقات المعلّقة ⏳" },
     { command: "cancel",    description: "إلغاء آخر حلقة معلّقة ❌" },
@@ -2857,11 +2857,16 @@ async function sendPosterPickerMessage(chatId: number | string, mode: "set" | "b
 }
 
 const adminAiPrefs = new Map<string, { model: string; sessionId: string | null; activeChat: boolean }>();
+function formatAiModelShort(modelId: string): string {
+  return String(modelId || "gemini:gemini-3.5-flash-lite")
+    .replace(/^gemini:/, "Gemini ")
+    .replace(/^groq:/, "Groq ");
+}
 function getAdminAiPref(chatId: string | number) {
   const key = String(chatId);
   let cur = adminAiPrefs.get(key);
-  if (!cur) {
-    cur = { model: "opencode/mimo-v2.6-flash-free", sessionId: null, activeChat: false };
+  if (!cur || cur.model.startsWith("opencode/")) {
+    cur = { model: "gemini:gemini-3.5-flash-lite", sessionId: null, activeChat: false };
     adminAiPrefs.set(key, cur);
   }
   return cur;
@@ -2870,15 +2875,15 @@ function buildAiChatKeyboard() {
   return {
     inline_keyboard: [
       [
-        { text: "🎛️ تغيير النموذج", callback_data: "tg_ai_open_models" },
+        { text: "🎛️ تبديل النموذج (Gemini / Groq)", callback_data: "tg_ai_open_models" },
         { text: "🛑 إنهاء الدردشة", callback_data: "tg_ai_exit" },
       ],
     ],
   };
 }
-async function handleOpenCodeChatTurn(chatId: number | string, promptBody: string) {
+async function handleAiChatTurn(chatId: number | string, promptBody: string) {
   const pref = getAdminAiPref(chatId);
-  await sendMessage(chatId, `🤖 <i>جاري التفكير عبر ${escapeTelegramHtml(pref.model.replace(/^opencode\//, ""))}...</i>`);
+  await sendMessage(chatId, `🤖 <i>جاري التفكير عبر ${escapeTelegramHtml(formatAiModelShort(pref.model))}...</i>`);
   const aiRes = await askRemoteAi({
     prompt: promptBody,
     model: pref.model,
@@ -2887,7 +2892,7 @@ async function handleOpenCodeChatTurn(chatId: number | string, promptBody: strin
   if (!aiRes.ok || !aiRes.reply) {
     await sendMessage(
       chatId,
-      `⚠️ تعذر الرد حالياً (${escapeTelegramHtml(aiRes.error || "ضغط في الخادم")}). جرّب مرة ثانية أو بدّل النموذج من /models.`,
+      `⚠️ تعذر الرد حالياً (${escapeTelegramHtml(aiRes.error || "ضغط مؤقت")}). جرّب مرة ثانية أو بدّل النموذج من /models.`,
       { reply_markup: buildAiChatKeyboard() }
     );
     return;
@@ -2940,27 +2945,27 @@ async function handleUpdate(update: any) {
     if (data === "tg_ai_exit" && cq.message?.chat?.id) {
       const pref = getAdminAiPref(cq.message.chat.id);
       pref.activeChat = false;
-      await answerCallbackQuery(cq.id, "🛑 تم إنهاء دردشة OpenCode");
-      await sendMessage(cq.message.chat.id, "🛑 تم إغلاق وضع الدردشة مع OpenCode. أرسل /ai في أي وقت للعودة.");
+      await answerCallbackQuery(cq.id, "🛑 تم إنهاء الدردشة الذكية");
+      await sendMessage(cq.message.chat.id, "🛑 تم إغلاق وضع الدردشة الذكية. أرسل /ai في أي وقت للعودة.");
       return;
     }
     if (data === "tg_ai_open_models" && cq.message?.chat?.id) {
       await answerCallbackQuery(cq.id, "⏳ جارٍ جلب النماذج...");
       const cId = cq.message.chat.id;
       const res = await fetchRemoteAiModels(false);
-      if (res.ok && res.models.length > 0) {
+      if (res.ok && res.items.length > 0) {
         const pref = getAdminAiPref(cId);
         const rows: any[] = [];
-        const list = res.models.slice(0, 16);
+        const list = res.items.slice(0, 12);
         for (let i = 0; i < list.length; i += 2) {
           rows.push(
             list.slice(i, i + 2).map((m) => ({
-              text: (m === pref.model ? "✅ " : "") + m.replace(/^opencode\//, ""),
-              callback_data: `tg_ai_model:${m}`,
+              text: (m.id === pref.model ? "✅ " : "") + m.label,
+              callback_data: `tg_ai_model:${m.id}`,
             }))
           );
         }
-        await sendMessage(cId, `🤖 <b>اختر نموذج OpenCode المجاني</b> (النشط: <code>${escapeTelegramHtml(pref.model)}</code>):`, {
+        await sendMessage(cId, `🤖 <b>اختر نموذج Gemini أو Groq</b> (النشط: <code>${escapeTelegramHtml(formatAiModelShort(pref.model))}</code>):`, {
           reply_markup: { inline_keyboard: rows },
         });
       }
@@ -2972,8 +2977,8 @@ async function handleUpdate(update: any) {
         const pref = getAdminAiPref(cq.message.chat.id);
         pref.model = chosen;
         pref.sessionId = null;
-        await answerCallbackQuery(cq.id, `✅ تم التبديل إلى ${chosen}`);
-        await sendMessage(cq.message.chat.id, `🤖 تم اختيار نموذج OpenCode: <code>${escapeTelegramHtml(chosen)}</code>`, {
+        await answerCallbackQuery(cq.id, `✅ تم التبديل إلى ${formatAiModelShort(chosen)}`);
+        await sendMessage(cq.message.chat.id, `🤖 تم اختيار النموذج: <code>${escapeTelegramHtml(formatAiModelShort(chosen))}</code>`, {
           reply_markup: pref.activeChat ? buildAiChatKeyboard() : undefined,
         });
         return;
@@ -3136,9 +3141,9 @@ async function handleUpdate(update: any) {
 • /بوستر أو /poster — إضافة أو تغيير بوستر عمل 🖼️\n` +
       `• /الادمن أو /admins — قائمة الأدمن المصرّح لهم\n` +
       `• /today — حلقات اليوم\n\n` +
-      `🤖 <b>مساعد OpenCode والمتصفح الخفيف (على الخادم الجديد):</b>\n` +
-      `• /ai &lt;سؤالك&gt; — اسأل OpenCode للمساعدة في جلب المصادر والترتيب\n` +
-      `• /models — عرض وتبديل النماذج المجانية بالأزرار\n` +
+      `🤖 <b>المساعد الذكي (Gemini + Groq) والمتصفح الخفيف (على الخادم الجديد):</b>\n` +
+      `• /ai &lt;سؤالك&gt; — الدردشة مع Gemini أو Groq للمساعدة في جلب المصادر والترتيب\n` +
+      `• /models — عرض وتبديل نماذج Gemini و Groq بالأزرار\n` +
       `• /model &lt;اسم النموذج&gt; — تغيير النموذج مباشرة\n` +
       `• /ai_new — بدء محادثة جديدة\n` +
       `• /grab &lt;رابط&gt; — فحص رابط محمي بـ Cloudflare بدون صور أو إعلانات`
@@ -3339,28 +3344,28 @@ async function handleUpdate(update: any) {
     return;
   }
 
-  /* /models أو /النماذج — عرض وتبديل نماذج OpenCode على الخادم الجديد */
+  /* /models أو /النماذج — عرض وتبديل نماذج Gemini و Groq على الخادم الجديد */
   if (/^\/(models|النماذج)(\s|$)/i.test(text)) {
-    await sendMessage(chatId, "⏳ جارٍ جلب قائمة النماذج المجانية من الخادم المساعد...");
+    await sendMessage(chatId, "⏳ جارٍ جلب قائمة نماذج Gemini و Groq...");
     const res = await fetchRemoteAiModels(true);
-    if (!res.ok || res.models.length === 0) {
+    if (!res.ok || res.items.length === 0) {
       await sendMessage(chatId, `⚠️ تعذر جلب النماذج من الخادم الجديد: <code>${escapeTelegramHtml(res.error || "غير متصل")}</code>`);
       return;
     }
     const pref = getAdminAiPref(chatId);
     const rows: any[] = [];
-    const list = res.models.slice(0, 16);
+    const list = res.items.slice(0, 12);
     for (let i = 0; i < list.length; i += 2) {
       rows.push(
         list.slice(i, i + 2).map((m) => ({
-          text: (m === pref.model ? "✅ " : "") + m.replace(/^opencode\//, ""),
-          callback_data: `tg_ai_model:${m}`,
+          text: (m.id === pref.model ? "✅ " : "") + m.label,
+          callback_data: `tg_ai_model:${m.id}`,
         }))
       );
     }
     await sendMessage(
       chatId,
-      `🤖 <b>اختر نموذج OpenCode المجاني</b> (النشط حالياً: <code>${escapeTelegramHtml(pref.model)}</code>):`,
+      `🤖 <b>اختر نموذج Gemini أو Groq</b> (النشط حالياً: <code>${escapeTelegramHtml(formatAiModelShort(pref.model))}</code>):`,
       { reply_markup: { inline_keyboard: rows } }
     );
     return;
@@ -3371,12 +3376,12 @@ async function handleUpdate(update: any) {
     const chosen = text.replace(/^\/(model|نموذج)\s*/i, "").trim();
     const pref = getAdminAiPref(chatId);
     if (!chosen) {
-      await sendMessage(chatId, `🤖 النموذج الحالي: <code>${escapeTelegramHtml(pref.model)}</code>\nأرسل /models للتبديل بالأزرار.`);
+      await sendMessage(chatId, `🤖 النموذج الحالي: <code>${escapeTelegramHtml(formatAiModelShort(pref.model))}</code>\nأرسل /models للتبديل بالأزرار.`);
       return;
     }
     pref.model = chosen;
     pref.sessionId = null;
-    await sendMessage(chatId, `✅ تم التبديل إلى النموذج: <code>${escapeTelegramHtml(chosen)}</code>`);
+    await sendMessage(chatId, `✅ تم التبديل إلى النموذج: <code>${escapeTelegramHtml(formatAiModelShort(chosen))}</code>`);
     return;
   }
 
@@ -3384,7 +3389,7 @@ async function handleUpdate(update: any) {
   if (/^\/(ai_new|محادثة_جديدة)(\s|$)/i.test(text)) {
     const pref = getAdminAiPref(chatId);
     pref.sessionId = null;
-    await sendMessage(chatId, "🔄 تم بدء جلسة جديدة مع OpenCode على الخادم المساعد.");
+    await sendMessage(chatId, "🔄 تم بدء محادثة جديدة مع المساعد الذكي (Gemini / Groq).");
     return;
   }
 
@@ -3511,11 +3516,11 @@ async function handleUpdate(update: any) {
     return;
   }
 
-  /* /exit أو /خروج — إنهاء وضع الدردشة مع OpenCode */
+  /* /exit أو /خروج — إنهاء وضع الدردشة الذكية */
   if (/^\/(exit|خروج|ai_exit)(\s|$)/i.test(text)) {
     const pref = getAdminAiPref(chatId);
     pref.activeChat = false;
-    await sendMessage(chatId, "🛑 تم إنهاء وضع الدردشة مع OpenCode. أرسل /ai في أي وقت لتفعيله مجدداً.");
+    await sendMessage(chatId, "🛑 تم إنهاء وضع الدردشة الذكية. أرسل /ai في أي وقت لتفعيله مجدداً.");
     return;
   }
 
@@ -3527,15 +3532,15 @@ async function handleUpdate(update: any) {
     if (!promptBody) {
       await sendMessage(
         chatId,
-        `🤖 <b>تم تفعيل وضع الدردشة مع OpenCode!</b>\n` +
-        `النموذج النشط: <code>${escapeTelegramHtml(pref.model.replace(/^opencode\//, ""))}</code>\n\n` +
+        `🤖 <b>تم تفعيل وضع الدردشة الذكية (Gemini / Groq)!</b>\n` +
+        `النموذج النشط: <code>${escapeTelegramHtml(formatAiModelShort(pref.model))}</code>\n\n` +
         `💬 اكتب أي رسالة أو الصق روابطك هنا مباشرة (بدون كتابة /ai كل مرة).\n` +
         `🛑 للخروج أرسل /exit أو اضغط الزر بالأسفل.`,
         { reply_markup: buildAiChatKeyboard() }
       );
       return;
     }
-    await handleOpenCodeChatTurn(chatId, promptBody);
+    await handleAiChatTurn(chatId, promptBody);
     return;
   }
 
@@ -3700,9 +3705,9 @@ async function handleUpdate(update: any) {
     }
   }
 
-  /* إذا كان وضع الدردشة مع OpenCode مفعّلاً لهذا الأدمن → أرسل الرسالة مباشرة إلى OpenCode */
+  /* إذا كان وضع الدردشة الذكية مفعّلاً لهذا الأدمن → أرسل الرسالة مباشرة إلى Gemini / Groq */
   if (text && !text.startsWith("/") && getAdminAiPref(chatId).activeChat) {
-    await handleOpenCodeChatTurn(chatId, text);
+    await handleAiChatTurn(chatId, text);
     return;
   }
 
@@ -3712,7 +3717,7 @@ async function handleUpdate(update: any) {
     `ℹ️ لا توجد حلقة معلّقة أو رابط بديل مطلوب حالياً.\n\n` +
     `• أرسل /تلقائي لشرح الرفع السريع (دفعة + سحب + استيراد)\n` +
     `• أرسل /الطابور لمتابعة حالة السحب والرفع\n` +
-    `• أرسل /ai لتفعيل الدردشة المباشرة مع OpenCode\n` +
+    `• أرسل /ai لتفعيل الدردشة الذكية (Gemini / Groq)\n` +
     `• أرسل /grab متبوعاً بالرابط لفحص رابط محمي بدون إعلانات`
   );
 }
