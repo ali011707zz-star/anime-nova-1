@@ -2434,8 +2434,11 @@ export async function registerTelegramWebhook(domain: string) {
     signal: AbortSignal.timeout(8_000),
   }).catch(() => {});
 
-  // Register admin-only commands exclusively for authorized admin private chats
-  const { ids: adminIds } = await getAuthorizedTelegramAdmins(true);
+  await syncAdminTelegramCommands();
+}
+
+const syncedCommandChats = new Set<string>();
+export async function syncAdminTelegramCommands(targetChatIds?: (string | number)[]): Promise<void> {
   const adminCommands = [
     { command: "auto",      description: "دليل الرفع التلقائي السريع ⚡" },
     { command: "batch",     description: "بدء وضع الدفعة السريع 📦" },
@@ -2443,22 +2446,39 @@ export async function registerTelegramWebhook(domain: string) {
     { command: "leech",     description: "سحب ورفع حلقات من روابط 🚀" },
     { command: "import",    description: "استيراد مسلسل كامل تلقائياً 📥" },
     { command: "queue",     description: "حالة طابور السحب والرفع 📊" },
+    { command: "ai",        description: "اسأل OpenCode للمصادر والترتيب 🤖" },
+    { command: "models",    description: "عرض وتبديل النماذج المجانية 🎛️" },
+    { command: "grab",      description: "فحص رابط محمي بدون إعلانات 🌐" },
+    { command: "ai_new",    description: "بدء محادثة جديدة مع OpenCode 🔄" },
     { command: "templates", description: "صيغ رفع الحلقات 📋" },
     { command: "pending",   description: "الحلقات المعلّقة ⏳" },
     { command: "cancel",    description: "إلغاء آخر حلقة معلّقة ❌" },
     { command: "admins",    description: "قائمة الأدمن المصرّح لهم 🛡️" },
     { command: "today",     description: "حلقات اليوم 📅" },
   ];
-  for (const uid of adminIds) {
-    await fetch(`${API()}/setMyCommands`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        scope: { type: "chat", chat_id: Number(uid) },
-        commands: adminCommands,
-      }),
-      signal: AbortSignal.timeout(8_000),
-    }).catch(() => {});
+  const ids = targetChatIds?.length
+    ? targetChatIds.map((x) => String(x))
+    : Array.from((await getAuthorizedTelegramAdmins(true)).ids);
+  for (const uid of ids) {
+    try {
+      const r = await fetch(`${API()}/setMyCommands`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scope: { type: "chat", chat_id: Number(uid) },
+          commands: adminCommands,
+        }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      const d = (await r.json().catch(() => ({}))) as any;
+      if (!r.ok || !d?.ok) {
+        console.warn(`[telegram] setMyCommands failed for ${uid}:`, d?.description || r.status);
+      } else {
+        syncedCommandChats.add(uid);
+      }
+    } catch (err: any) {
+      console.warn(`[telegram] setMyCommands error for ${uid}:`, err?.message || err);
+    }
   }
 }
 
@@ -2884,8 +2904,13 @@ async function handleUpdate(update: any) {
   const adminId  = await getAdminChatId();
   const isAdminSender = true;
 
+  if (!syncedCommandChats.has(String(chatId))) {
+    void syncAdminTelegramCommands([chatId]);
+  }
+
   /* /start */
   if (text === "/start" || text.startsWith("/start ")) {
+    void syncAdminTelegramCommands([chatId]);
     await sendMessage(chatId,
       `🛡️ أهلاً <b>${escapeTelegramHtml(userName)}</b> — لوحة إدارة <b>Anime NOVA</b> (خاصة بالأدمن فقط)\n\n` +
       `⚡ <b>أوامر الرفع السريع والتلقائي:</b>\n` +
@@ -3154,8 +3179,8 @@ async function handleUpdate(update: any) {
       `🔗 الرابط: ${res.finalUrl || rawUrl}`,
     ];
     if (res.mediaUrls?.length) {
-      lines.push("", "🎬 روابط فيديو مباشرة:");
-      res.mediaUrls.slice(0, 10).forEach((u) => lines.push("• " + u));
+      lines.push("", "🎬 روابط فيديو مباشرة (جاهزة للسحب):");
+      res.mediaUrls.slice(0, 8).forEach((u) => lines.push("• " + u));
     }
     if (res.iframes?.length) {
       lines.push("", "📺 المشغلات (iframes):");

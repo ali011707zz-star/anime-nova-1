@@ -149,3 +149,17 @@ test("supports mobile newline format without /import prefix and 'الي' spellin
   assert.equal(media?.kind, "mp4");
   assert.equal(media?.url, "https://stream.foupix.com:8443/animeios_4/1437356611/driland_05.mp4?tkn=abc&ua=123");
 });
+
+test("parseImportCommand preserves #gsc.tab=0 inside URL without polluting title", () => {
+  const res = parseImportCommand(
+    "/استيراد #كرتون_مدبلج1 | المنقذ والاليات الموسم الاول | https://watch-web1.stardima.de/watch/tvshows/martial-mecha-sega-cartoon-arabic-mbc3/#gsc.tab=0 | من 1 الى 33"
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.request.title, "المنقذ والاليات الموسم الاول");
+  assert.equal(
+    res.request.sourceUrl,
+    "https://watch-web1.stardima.de/watch/tvshows/martial-mecha-sega-cartoon-arabic-mbc3/#gsc.tab=0"
+  );
+  assert.equal(res.request.fromEp, 1);
+  assert.equal(res.request.toEp, 33);
+});

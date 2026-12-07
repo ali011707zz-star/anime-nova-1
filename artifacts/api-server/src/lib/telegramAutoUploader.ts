@@ -1045,83 +1045,113 @@ async function downloadSourceToMp4(
     throw new Error(directErr);
   }
 
-  // Strategy B.5: If URL returned an HTML watch page (e.g. arabic-toons.com), extract direct MP4 / HLS / host / iframe
+  // Strategy B.5: HTML/JS/Protected watch page extraction (direct HTML + anime0 ad-free browser fallback)
   let ytTargetUrl = sourceUrl.startsWith("nova-internal://") ? resolved.url : sourceUrl;
-  if (/not_video_html_page/i.test(directErr) && !sourceUrl.startsWith("nova-internal://")) {
+  if (/not_video_html_page|403/i.test(directErr) && !sourceUrl.startsWith("nova-internal://")) {
     let pageHtml = "";
     let pageBaseUrl = resolved.url;
-    let needsRemoteBrowser = false;
-    try {
-      const pageRes = await fetch(resolved.url, {
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
-          ...(resolved.referer ? { Referer: resolved.referer } : {}),
-        },
-        signal: AbortSignal.timeout(20000),
-      });
-      if (pageRes.ok) {
-        pageHtml = await pageRes.text();
-        if (/just a moment|cf-browser-verification|attention required! \| cloudflare/i.test(pageHtml)) {
-          needsRemoteBrowser = true;
-          pageHtml = "";
+    let needsRemoteBrowser = /403/i.test(directErr);
+
+    const tryDownloadExtracted = async (
+      extracted: ReturnType<typeof extractDirectMediaFromEpisodeHtml>,
+      baseRef: string,
+      cookieStr?: string
+    ): Promise<boolean> => {
+      if (!extracted) return false;
+      if (extracted.kind === "hls") {
+        await runFfmpegHlsToMp4(extracted.url, outMp4, baseRef);
+        return true;
+      }
+      if (extracted.kind === "mp4") {
+        const subErr = await tryDirectHttpDownload(extracted.url, outMp4, baseRef, cookieStr);
+        if (subErr === null) return true;
+      }
+      if (extracted.kind === "host") {
+        const hostRes = await resolveInternalOrHostUrl(extracted.url);
+        if (hostRes.isHls) {
+          await runFfmpegHlsToMp4(hostRes.url, outMp4, hostRes.referer || baseRef);
+          return true;
         }
-      } else {
+        const hostErr = await tryDirectHttpDownload(hostRes.url, outMp4, hostRes.referer || baseRef, cookieStr);
+        if (hostErr === null) return true;
+      }
+      if (extracted.kind === "iframe") {
+        ytTargetUrl = extracted.url;
+      }
+      return false;
+    };
+
+    const tryRemoteBrowserForUrl = async (targetUrl: string): Promise<boolean> => {
+      const remoteRes = await fetchViaRemoteWorker(targetUrl, { includeHtml: true, waitMs: 2200 });
+      if (!remoteRes?.ok) return false;
+      const baseRef = remoteRes.finalUrl || targetUrl;
+      pageBaseUrl = baseRef;
+      const cookieStr = remoteRes.cookies || undefined;
+      if (remoteRes.mediaUrls?.length) {
+        for (const mUrl of remoteRes.mediaUrls) {
+          if (/\.m3u8(\?|$|#)/i.test(mUrl)) {
+            try {
+              await runFfmpegHlsToMp4(mUrl, outMp4, baseRef);
+              return true;
+            } catch {}
+          }
+          const subErr = await tryDirectHttpDownload(mUrl, outMp4, baseRef, cookieStr);
+          if (subErr === null) return true;
+        }
+      }
+      if (remoteRes.html && !/just a moment|cf-browser-verification/i.test(remoteRes.html)) {
+        const ext = extractDirectMediaFromEpisodeHtml(remoteRes.html, baseRef);
+        if (await tryDownloadExtracted(ext, baseRef, cookieStr)) return true;
+      }
+      if (remoteRes.iframes?.length) {
+        ytTargetUrl = remoteRes.iframes[0];
+      }
+      return false;
+    };
+
+    if (!needsRemoteBrowser) {
+      try {
+        const pageRes = await fetch(resolved.url, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
+            ...(resolved.referer ? { Referer: resolved.referer } : {}),
+          },
+          signal: AbortSignal.timeout(20000),
+        });
+        if (pageRes.ok) {
+          pageHtml = await pageRes.text();
+          if (/just a moment|cf-browser-verification|attention required! \| cloudflare/i.test(pageHtml)) {
+            needsRemoteBrowser = true;
+            pageHtml = "";
+          }
+        } else {
+          needsRemoteBrowser = true;
+        }
+      } catch {
         needsRemoteBrowser = true;
       }
-    } catch {
-      needsRemoteBrowser = true;
     }
 
-    if (needsRemoteBrowser || !pageHtml) {
-      const remoteRes = await fetchViaRemoteWorker(resolved.url, { includeHtml: true, waitMs: 2200 });
-      if (remoteRes?.ok) {
-        if (remoteRes.finalUrl) pageBaseUrl = remoteRes.finalUrl;
-        if (remoteRes.mediaUrls?.length) {
-          for (const mUrl of remoteRes.mediaUrls) {
-            if (/\.m3u8(\?|$|#)/i.test(mUrl)) {
-              await runFfmpegHlsToMp4(mUrl, outMp4, pageBaseUrl);
-              return { filePath: outMp4 };
-            }
-            const subErr = await tryDirectHttpDownload(mUrl, outMp4, pageBaseUrl);
-            if (subErr === null) return { filePath: outMp4 };
-          }
-        }
-        if (remoteRes.html && !/just a moment|cf-browser-verification/i.test(remoteRes.html)) {
-          pageHtml = remoteRes.html;
-        }
-        if (!pageHtml && remoteRes.iframes?.length) {
-          ytTargetUrl = remoteRes.iframes[0];
-        }
+    let downloaded = false;
+    let initialExtracted: ReturnType<typeof extractDirectMediaFromEpisodeHtml> = null;
+    if (pageHtml) {
+      initialExtracted = extractDirectMediaFromEpisodeHtml(pageHtml, pageBaseUrl);
+      downloaded = await tryDownloadExtracted(initialExtracted, pageBaseUrl);
+      if (downloaded) return { filePath: outMp4 };
+    }
+
+    // If raw HTML had Cloudflare/403 OR yielded no direct video (e.g. DooPlay JS tabs / protected embeds), run via anime0 ad-free browser
+    if (needsRemoteBrowser || !pageHtml || !initialExtracted || initialExtracted.kind === "iframe") {
+      const targetForBrowser = initialExtracted?.kind === "iframe" ? initialExtracted.url : resolved.url;
+      downloaded = await tryRemoteBrowserForUrl(targetForBrowser);
+      if (downloaded) return { filePath: outMp4 };
+      if (targetForBrowser !== resolved.url) {
+        downloaded = await tryRemoteBrowserForUrl(resolved.url);
+        if (downloaded) return { filePath: outMp4 };
       } else if (needsRemoteBrowser) {
         throw new Error("cloudflare_403");
-      }
-    }
-
-    if (pageHtml) {
-      const extracted = extractDirectMediaFromEpisodeHtml(pageHtml, pageBaseUrl);
-      if (extracted) {
-        if (extracted.kind === "hls") {
-          await runFfmpegHlsToMp4(extracted.url, outMp4, pageBaseUrl);
-          return { filePath: outMp4 };
-        }
-        if (extracted.kind === "mp4") {
-          const subErr = await tryDirectHttpDownload(extracted.url, outMp4, pageBaseUrl);
-          if (subErr === null) return { filePath: outMp4 };
-        }
-        if (extracted.kind === "host") {
-          const hostRes = await resolveInternalOrHostUrl(extracted.url);
-          if (hostRes.isHls) {
-            await runFfmpegHlsToMp4(hostRes.url, outMp4, hostRes.referer || pageBaseUrl);
-            return { filePath: outMp4 };
-          }
-          const hostErr = await tryDirectHttpDownload(hostRes.url, outMp4, hostRes.referer || pageBaseUrl);
-          if (hostErr === null) return { filePath: outMp4 };
-        }
-        if (extracted.kind === "iframe") {
-          ytTargetUrl = extracted.url;
-        }
       }
     }
   }
@@ -1139,17 +1169,26 @@ async function downloadSourceToMp4(
   throw new Error(directErr || "unsupported_url");
 }
 
-async function tryDirectHttpDownload(url: string, destPath: string, referer?: string): Promise<string | null> {
-  const headers: Record<string, string> = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-    Accept: "*/*",
+async function tryDirectHttpDownload(url: string, destPath: string, referer?: string, cookieHeader?: string): Promise<string | null> {
+  const isGoogleMedia = /googlevideo\.com|googleusercontent\.com/i.test(url);
+  const buildHeaders = (withRef: boolean): Record<string, string> => {
+    const h: Record<string, string> = {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+      Accept: "*/*",
+    };
+    if (withRef && referer && !isGoogleMedia) h.Referer = referer;
+    if (cookieHeader && !isGoogleMedia) h.Cookie = cookieHeader;
+    if (url.startsWith(INTERNAL_API_BASE)) h["x-internal"] = "1";
+    return h;
   };
-  if (referer) headers.Referer = referer;
-  if (url.startsWith(INTERNAL_API_BASE)) headers["x-internal"] = "1";
 
   let resp: globalThis.Response;
   try {
-    resp = await fetch(url, { headers, redirect: "follow", signal: AbortSignal.timeout(10 * 60 * 1000) });
+    resp = await fetch(url, { headers: buildHeaders(true), redirect: "follow", signal: AbortSignal.timeout(10 * 60 * 1000) });
+    if (resp.status === 403 && referer && !isGoogleMedia) {
+      await resp.body?.cancel().catch(() => {});
+      resp = await fetch(url, { headers: buildHeaders(false), redirect: "follow", signal: AbortSignal.timeout(10 * 60 * 1000) });
+    }
   } catch (err: any) {
     return err?.message || "network_timeout";
   }

@@ -65,6 +65,14 @@ function parseHeaderMetadata(headerText) {
     cleaned = cleaned.replace(posterMatch[0], " ");
   }
 
+  // Protect bare URLs (including #fragments like #gsc.tab=0) before hashtag extraction
+  const protectedUrls = [];
+  cleaned = cleaned.replace(/https?:\/\/\S+/gi, (m) => {
+    const idx = protectedUrls.length;
+    protectedUrls.push(m);
+    return ` __PROTECTED_URL_${idx}__ `;
+  });
+
   // Extract hashtags
   const tags = cleaned.match(/#[\p{L}\p{N}_-]+/gu) || [];
   for (const tag of tags) {
@@ -80,6 +88,9 @@ function parseHeaderMetadata(headerText) {
     }
     cleaned = cleaned.replace(tag, " ");
   }
+
+  // Restore protected URLs before segment splitting
+  cleaned = cleaned.replace(/__PROTECTED_URL_(\d+)__/g, (_, i) => protectedUrls[Number(i)] || "");
 
   // Extract range "من 1 الى 10" or "1-10" or "من 5"
   const rangeAr = cleaned.match(/(?:من|from)\s*(?:الحلقة|الحلقه|حلقة|حلقه|الفصل|فصل)?\s*(\d{1,4})\s*(?:الى|إلى|الي|إلي|ل|حتى|to|-)\s*(\d{1,4})/i);
@@ -557,8 +568,11 @@ export function extractDirectMediaFromEpisodeHtml(html, baseUrl) {
     }
   };
 
-  // 1. Prefer direct MP4/WebM/MKV streams (fast direct HTTP pull)
-  const mp4Matches = rawHtml.match(/https?:\/\/[^\s"'<>\\]+\.(?:mp4|webm|mkv)(?:\?[^\s"'<>\\]*)?/gi) || [];
+  // 1. Prefer direct MP4/WebM/MKV streams (including GoogleUserContent =m18/=m22 streams)
+  const mp4Matches = [
+    ...(rawHtml.match(/https?:\/\/[^\s"'<>\\]+\.(?:mp4|webm|mkv)(?:\?[^\s"'<>\\]*)?/gi) || []),
+    ...(rawHtml.match(/https?:\/\/lh3\.googleusercontent\.com\/[^\s"'<>\\]+=m\d+[^\s"'<>\\]*/gi) || []),
+  ];
   for (const m of mp4Matches) {
     const u = normalizeCandidate(m);
     if (u && !/(?:preview|trailer|thumb|logo|banner|ads?|intro_ad)\./i.test(u)) {
@@ -573,8 +587,8 @@ export function extractDirectMediaFromEpisodeHtml(html, baseUrl) {
     if (u) return { url: u, kind: "hls" };
   }
 
-  // 3. <source src="..."> or <video src="..."> tags (including relative paths)
-  const srcTagMatches = [...rawHtml.matchAll(/<(?:source|video)\b[^>]*\bsrc=["']([^"']+)["']/gi)];
+  // 3. <source src|data-src="..."> or <video src|data-src="..."> tags
+  const srcTagMatches = [...rawHtml.matchAll(/<(?:source|video)\b[^>]*\b(?:src|data-src)=["']([^"']+)["']/gi)];
   for (const m of srcTagMatches) {
     const u = normalizeCandidate(m[1]);
     if (u) {
