@@ -223,6 +223,52 @@ class NovaDownloadModule : Module() {
     AsyncFunction("getAppIntegrity") {
       collectAppIntegrity()
     }
+
+    AsyncFunction("startHlsDownload") {
+      appId: String,
+      title: String,
+      description: String,
+      destLocalPath: String,
+      quality: String,
+      candidatesJson: String,
+      vpsBaseUrl: String,
+      vpsHeadersJson: String,
+      metadataJson: String,
+      ->
+      val started = NovaHlsEngine.startOrEnqueue(
+        appContext(),
+        appId,
+        title,
+        description,
+        destLocalPath,
+        quality,
+        candidatesJson,
+        vpsBaseUrl,
+        vpsHeadersJson,
+        metadataJson,
+      )
+      mapOf("started" to started)
+    }
+
+    AsyncFunction("pauseHlsDownload") { appId: String ->
+      NovaHlsEngine.pause(appContext(), appId)
+    }
+
+    AsyncFunction("resumeHlsDownload") { appId: String ->
+      NovaHlsEngine.resume(appContext(), appId)
+    }
+
+    AsyncFunction("cancelHlsDownload") { appId: String ->
+      NovaHlsEngine.cancel(appContext(), appId, deleteFinal = true)
+    }
+
+    AsyncFunction("forgetHlsDownload") { appId: String ->
+      NovaHlsEngine.forget(appContext(), appId)
+    }
+
+    AsyncFunction("listHlsDownloads") {
+      NovaHlsEngine.list(appContext())
+    }
   }
 
   private fun collectAppIntegrity(): Map<String, Any> {

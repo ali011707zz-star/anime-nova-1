@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildHlsManifestCandidates,
+  buildRefererHeaders,
   canPhoneFetchHlsDirectly,
+  computeHlsSegmentConcurrency,
+  decodeBase64Utf8,
   parseMasterM3u8,
   parseMediaM3u8,
   selectBestHlsVariant,
@@ -65,15 +68,55 @@ test("canPhoneFetchHlsDirectly blocks VPS-IP-bound and VPS-only hosts", () => {
   );
 });
 
-test("buildHlsManifestCandidates unwraps safe direct CDN first and falls back to VPS hls-proxy", () => {
+test("buildHlsManifestCandidates prefers direct, then vps-direct-segs, then vps-hls-proxy", () => {
   const candidates = buildHlsManifestCandidates({
     manifestUrl:
       "https://anime-nova.top/api/anime/hls-proxy?url=https%3A%2F%2Ffetch8.flixcloud.cc%2Fmaster.m3u8&ref=https%3A%2F%2Fflixcloud.cc%2F",
     baseUrl: "https://anime-nova.top",
   });
-  assert.equal(candidates.length, 2);
+  assert.equal(candidates.length, 3);
   assert.equal(candidates[0].mode, "direct-unwrapped");
   assert.equal(candidates[0].url, "https://fetch8.flixcloud.cc/master.m3u8");
   assert.equal(candidates[0].headers?.Referer, "https://flixcloud.cc/");
+  assert.equal(candidates[1].mode, "vps-direct-segs");
+  assert.match(candidates[1].url, /directSegs=1/);
+  assert.equal(candidates[2].mode, "vps-hls-proxy");
+  assert.doesNotMatch(candidates[2].url, /directSegs=1/);
+});
+
+test("buildHlsManifestCandidates adds vps-direct-segs before vps-hls-proxy for encrypted proxy URLs", () => {
+  const candidates = buildHlsManifestCandidates({
+    manifestUrl: "https://anime-nova.top/api/anime/hls-proxy?url=enc_abc123&ref=enc_ref456",
+    baseUrl: "https://anime-nova.top",
+  });
+  assert.equal(candidates.length, 2);
+  assert.equal(candidates[0].mode, "vps-direct-segs");
+  assert.match(candidates[0].url, /directSegs=1/);
   assert.equal(candidates[1].mode, "vps-hls-proxy");
+  assert.doesNotMatch(candidates[1].url, /directSegs=1/);
+});
+
+test("buildHlsManifestCandidates skips directSegs for known VPS-only unwrapped URLs", () => {
+  const candidates = buildHlsManifestCandidates({
+    manifestUrl:
+      "https://anime-nova.top/api/anime/hls-proxy?url=https%3A%2F%2Fpegasus.5387692.xyz%2Fmaster.m3u8",
+    baseUrl: "https://anime-nova.top",
+  });
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].mode, "vps-hls-proxy");
+});
+
+test("computeHlsSegmentConcurrency & decodeBase64Utf8 work accurately", () => {
+  assert.equal(computeHlsSegmentConcurrency("direct"), 10);
+  assert.equal(computeHlsSegmentConcurrency("direct-unwrapped"), 10);
+  assert.equal(computeHlsSegmentConcurrency("vps-direct-segs", true), 10);
+  assert.equal(computeHlsSegmentConcurrency("vps-direct-segs", false), 6);
+  assert.equal(computeHlsSegmentConcurrency("vps-hls-proxy"), 6);
+
+  const encoded = Buffer.from("https://krussdomi.com/", "utf8").toString("base64");
+  assert.equal(decodeBase64Utf8(encoded), "https://krussdomi.com/");
+  assert.deepEqual(buildRefererHeaders("https://krussdomi.com/"), {
+    Referer: "https://krussdomi.com/",
+    Origin: "https://krussdomi.com",
+  });
 });

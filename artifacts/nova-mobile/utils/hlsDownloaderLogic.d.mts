@@ -21,10 +21,12 @@ export interface ParsedMediaM3u8 {
   totalDurationSec: number;
 }
 
+export type HlsCandidateMode = "direct" | "direct-unwrapped" | "vps-direct-segs" | "vps-hls-proxy";
+
 export interface HlsManifestCandidate {
   url: string;
   headers?: Record<string, string>;
-  mode: "direct" | "direct-unwrapped" | "vps-hls-proxy";
+  mode: HlsCandidateMode;
 }
 
 export function resolvePlaylistEntryUrl(value: string, baseUrl: string): string;
@@ -33,6 +35,9 @@ export function parseMasterM3u8(playlistText: string, baseUrl: string): { isMast
 export function selectBestHlsVariant(variants: HlsVariant[], preferredQuality?: string): HlsVariant | null;
 export function parseMediaM3u8(playlistText: string, baseUrl: string): ParsedMediaM3u8;
 export function canPhoneFetchHlsDirectly(url: string): boolean;
+export function decodeBase64Utf8(encoded: string): string;
+export function buildRefererHeaders(referer: string, existingHeaders?: Record<string, string>): Record<string, string>;
+export function computeHlsSegmentConcurrency(mode: HlsCandidateMode, directSegsHeaderConfirmed?: boolean): number;
 export function buildHlsManifestCandidates(input: {
   manifestUrl?: string;
   fallbackUrl?: string;

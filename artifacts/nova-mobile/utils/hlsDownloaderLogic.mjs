@@ -238,10 +238,64 @@ export function canPhoneFetchHlsDirectly(url) {
   return true;
 }
 
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+export function decodeBase64Utf8(encoded) {
+  const clean = String(encoded || "").replace(/\s+/g, "").replace(/=+$/, "");
+  if (!clean) return "";
+  const bytes = [];
+  let buffer = 0;
+  let bits = 0;
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i];
+    const idx = ch === "-" ? 62 : ch === "_" ? 63 : BASE64_ALPHABET.indexOf(ch);
+    if (idx < 0) return "";
+    buffer = (buffer << 6) | idx;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buffer >> bits) & 0xff);
+    }
+  }
+  try {
+    if (typeof TextDecoder !== "undefined") {
+      return new TextDecoder("utf-8").decode(new Uint8Array(bytes));
+    }
+  } catch {}
+  try {
+    let pct = "";
+    for (const b of bytes) pct += `%${b.toString(16).padStart(2, "0")}`;
+    return decodeURIComponent(pct);
+  } catch {
+    return bytes.map((b) => String.fromCharCode(b)).join("");
+  }
+}
+
+export function buildRefererHeaders(referer, existingHeaders) {
+  const cleanRef = String(referer || "").trim();
+  if (!cleanRef) return existingHeaders ? { ...existingHeaders } : {};
+  let origin = "";
+  try {
+    origin = new URL(cleanRef).origin;
+  } catch {}
+  return {
+    ...(existingHeaders || {}),
+    Referer: cleanRef,
+    ...(origin ? { Origin: origin } : {}),
+  };
+}
+
+export function computeHlsSegmentConcurrency(mode, directSegsHeaderConfirmed = true) {
+  if (mode === "direct" || mode === "direct-unwrapped") return 10;
+  if (mode === "vps-direct-segs" && directSegsHeaderConfirmed !== false) return 10;
+  return 6;
+}
+
 /**
  * Resolves candidate manifest sources in preference order for phone-side HLS download:
  * 1) Direct CDN manifest (0% VPS bandwidth) when URL is plain & not VPS-IP-bound.
- * 2) Own VPS `/api/anime/hls-proxy` manifest + `/api/anime/seg-proxy` segments (0% ffmpeg/disk).
+ * 2) VPS `/api/anime/hls-proxy?directSegs=1` (manifest via VPS, `.ts` segments direct from CDN).
+ * 3) Own VPS `/api/anime/hls-proxy` manifest + `/api/anime/seg-proxy` segments (full fallback).
  */
 export function buildHlsManifestCandidates({ manifestUrl, fallbackUrl, headers, baseUrl }) {
   const candidates = [];
@@ -253,44 +307,64 @@ export function buildHlsManifestCandidates({ manifestUrl, fallbackUrl, headers, 
     candidates.push({ url: clean, headers: hdrs, mode });
   };
 
-  const primary = String(manifestUrl || "").trim();
-  const fallback = String(fallbackUrl || "").trim();
+  const isHlsProxyPath = (pathname) =>
+    pathname.includes("/api/anime/hls-proxy") || pathname.includes("/api/animation/hls-proxy");
 
-  // Check if primary is an /api/anime/hls-proxy wrapper with an unencrypted URL inside
-  if (primary) {
+  const pushFromInput = (rawUrl, hdrs) => {
+    if (!rawUrl) return;
     try {
-      const parsed = new URL(primary, baseUrl || "https://anime-nova.top");
-      if (parsed.pathname.includes("/api/anime/hls-proxy")) {
-        const innerUrl = parsed.searchParams.get("url") || "";
-        const innerRef = parsed.searchParams.get("ref") || "";
-        if (innerUrl && /^https?:\/\//i.test(innerUrl) && canPhoneFetchHlsDirectly(innerUrl)) {
+      const parsed = new URL(rawUrl, baseUrl || "https://anime-nova.top");
+      if (isHlsProxyPath(parsed.pathname)) {
+        const innerUrl = (parsed.searchParams.get("url") || "").trim();
+        const innerRef = (parsed.searchParams.get("ref") || "").trim();
+        const hasPlainInnerUrl = Boolean(innerUrl && /^https?:\/\//i.test(innerUrl));
+        const innerDirectAllowed = hasPlainInnerUrl ? canPhoneFetchHlsDirectly(innerUrl) : true;
+
+        if (hasPlainInnerUrl && innerDirectAllowed) {
+          let innerOrigin = "";
+          try { if (innerRef) innerOrigin = new URL(innerRef).origin; } catch {}
           const directHdrs = {
-            ...(headers || {}),
-            ...(innerRef ? { Referer: innerRef, Origin: new URL(innerRef).origin } : {}),
+            ...(hdrs || {}),
+            ...(innerRef ? { Referer: innerRef, ...(innerOrigin ? { Origin: innerOrigin } : {}) } : {}),
           };
           pushCandidate(innerUrl, directHdrs, "direct-unwrapped");
         }
-        pushCandidate(parsed.toString(), headers, "vps-hls-proxy");
+
+        if (innerDirectAllowed && parsed.searchParams.get("directSegs") !== "0") {
+          const directSegUrl = new URL(parsed.toString());
+          directSegUrl.searchParams.set("directSegs", "1");
+          pushCandidate(directSegUrl.toString(), hdrs, "vps-direct-segs");
+        }
+
+        const proxyOnlyUrl = new URL(parsed.toString());
+        proxyOnlyUrl.searchParams.delete("directSegs");
+        pushCandidate(proxyOnlyUrl.toString(), hdrs, "vps-hls-proxy");
       } else if (canPhoneFetchHlsDirectly(parsed.toString())) {
-        pushCandidate(parsed.toString(), headers, "direct");
+        pushCandidate(parsed.toString(), hdrs, "direct");
         if (baseUrl) {
-          const ref = headers?.Referer || headers?.referer || "";
-          const proxied = ref
-            ? `${baseUrl.replace(/\/+$/, "")}/api/anime/hls-proxy?url=${encodeURIComponent(parsed.toString())}&ref=${encodeURIComponent(ref)}`
-            : `${baseUrl.replace(/\/+$/, "")}/api/anime/hls-proxy?url=${encodeURIComponent(parsed.toString())}`;
-          pushCandidate(proxied, undefined, "vps-hls-proxy");
+          const ref = hdrs?.Referer || hdrs?.referer || "";
+          const cleanBase = baseUrl.replace(/\/+$/, "");
+          const proxiedBase = ref
+            ? `${cleanBase}/api/anime/hls-proxy?url=${encodeURIComponent(parsed.toString())}&ref=${encodeURIComponent(ref)}`
+            : `${cleanBase}/api/anime/hls-proxy?url=${encodeURIComponent(parsed.toString())}`;
+          pushCandidate(`${proxiedBase}&directSegs=1`, undefined, "vps-direct-segs");
+          pushCandidate(proxiedBase, undefined, "vps-hls-proxy");
         }
       } else {
-        pushCandidate(parsed.toString(), headers, "vps-hls-proxy");
+        pushCandidate(parsed.toString(), hdrs, "vps-hls-proxy");
       }
     } catch {}
+  };
+
+  const primary = String(manifestUrl || "").trim();
+  const fallback = String(fallbackUrl || "").trim();
+
+  if (primary) {
+    pushFromInput(primary, headers);
   }
 
   if (fallback && !fallback.includes("/api/anime/download-mp4")) {
-    try {
-      const parsedFallback = new URL(fallback, baseUrl || "https://anime-nova.top").toString();
-      pushCandidate(parsedFallback, undefined, "vps-hls-proxy");
-    } catch {}
+    pushFromInput(fallback, undefined);
   }
 
   return candidates;

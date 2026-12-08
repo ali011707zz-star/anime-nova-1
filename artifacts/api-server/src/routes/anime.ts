@@ -18550,6 +18550,41 @@ function isClientRoutedFlixMedia(absUrl: string, ref = ""): boolean {
   }
 }
 
+const DIRECT_HLS_SEG_BLOCKED_HOSTS = [
+  "pegasus.5387692.xyz",
+  "foupix.com",
+  "sanime.net",
+  "carateen.tv",
+  "arabic-toons.com",
+  "stardima.com.im",
+  "hyperwatching.com",
+  "hyperwatching.net",
+  "hyperwatching.xyz",
+  "enc-dec.app",
+  "reanime.net",
+  "anivexa.com",
+];
+
+function canServeHlsSegmentsDirectly(absUrl: string, ref = ""): boolean {
+  if (isClientRoutedFlixMedia(absUrl, ref)) return false;
+  try {
+    const parsed = new URL(absUrl);
+    const host = parsed.hostname.toLowerCase();
+    for (const blocked of DIRECT_HLS_SEG_BLOCKED_HOSTS) {
+      if (host === blocked || host.endsWith(`.${blocked}`)) return false;
+    }
+    const ipParam = parsed.searchParams.get("i") || parsed.searchParams.get("ip") || "";
+    if (/^(?:\d{1,3}\.){1,3}\d{1,3}$/.test(ipParam)) return false;
+    const lowRef = String(ref || "").toLowerCase();
+    if (/flixcloud\.cc|enc-dec\.app|reanime|anivexa|hyperwatching|carateen|arabic-toons|stardima/.test(lowRef)) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function toVpsSegmentOrClient(absUrl: string, ref: string, trace = "", noRef = false): string {
   // Always start same-origin through the VPS. The segment route tries the
   // curl_cffi stream proxy and fails closed if server-side fetching is blocked.
@@ -18616,6 +18651,7 @@ function rewriteM3u8ForVPS(
 ): string {
   const qualityFiltered = preferredQuality ? selectHlsVariantForQuality(manifest, preferredQuality) : manifest;
   const normalizedManifest = preferredAudio ? selectHlsPreferredAudio(qualityFiltered, preferredAudio) : qualityFiltered;
+  const allowSegsDirect = Boolean(directSegments && canServeHlsSegmentsDirectly(baseUrl, ref));
   const lines = normalizedManifest.split("\n");
   const out: string[] = [];
   let nextIsPlaylist = false;
@@ -18634,11 +18670,12 @@ function rewriteM3u8ForVPS(
       const rewritten = t.replace(/URI="([^"]+)"/g, (_, uri) => {
         const abs = toAbsoluteUrl(uri, baseUrl);
         const targetRef = hlsRefererForTarget(abs, ref, baseUrl);
+        const segDirectOk = allowSegsDirect && canServeHlsSegmentsDirectly(abs, targetRef);
         // EXT-X-MEDIA قد تشير لـ playlist (صوت/ترجمة بديلة)
         if (t.startsWith("#EXT-X-MEDIA") && /\.m3u8/i.test(uri)) {
-            return `URI="${toVpsHlsProxy(abs, targetRef, manifestKey, trace, directSegments, noRef)}"`;
+            return `URI="${toVpsHlsProxy(abs, targetRef, manifestKey, trace, segDirectOk, noRef)}"`;
         }
-        if (directSegments && t.startsWith("#EXT-X-MAP")) {
+        if (segDirectOk && t.startsWith("#EXT-X-MAP")) {
           return `URI="${abs}"`;
         }
         return `URI="${toVpsSegmentOrClient(abs, targetRef, trace, noRef)}"`;
@@ -18651,9 +18688,10 @@ function rewriteM3u8ForVPS(
     // سطر URL: variant playlist أو segment
     const abs = toAbsoluteUrl(t, baseUrl);
     const targetRef = hlsRefererForTarget(abs, ref, baseUrl);
+    const segDirectOk = allowSegsDirect && canServeHlsSegmentsDirectly(abs, targetRef);
     if (nextIsPlaylist || /\.m3u8(\?|#|$)/i.test(t)) {
-      out.push(toVpsHlsProxy(abs, targetRef, manifestKey, trace, directSegments, noRef));
-    } else if (directSegments) {
+      out.push(toVpsHlsProxy(abs, targetRef, manifestKey, trace, segDirectOk, noRef));
+    } else if (segDirectOk) {
       out.push(abs);
     } else {
       out.push(toVpsSegmentOrClient(abs, targetRef, trace, noRef));
@@ -18710,6 +18748,7 @@ async function serveHlsVPS(
   directSegments = false,
   noRef = false,
   preferredQuality = "",
+  exposeSegReferer = false,
 ): Promise<void> {
   const requestStartedAt = Date.now();
   mediaMetrics.activeManifests++;
@@ -18724,12 +18763,19 @@ async function serveHlsVPS(
   }
   const key = hlsCacheKey(url, noRef ? "__noref__" : effectiveRef, manifestKey);
 
+  const allowDirectSegs = Boolean(directSegments && canServeHlsSegmentsDirectly(url, effectiveRef));
+
   // مساعد: إرسال manifest مُعاد كتابته للعميل
   function sendManifest(body: string): void {
     if (res.headersSent) return;
-    const rewritten = rewriteM3u8ForVPS(body, url, effectiveRef, manifestKey, trace, preferredAudio, directSegments, noRef, preferredQuality);
+    const rewritten = rewriteM3u8ForVPS(body, url, effectiveRef, manifestKey, trace, preferredAudio, allowDirectSegs, noRef, preferredQuality);
+    const hasVpsSegs = rewritten.includes("/api/anime/seg-proxy");
     res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
     res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("X-Nova-Direct-Segs", allowDirectSegs && !hasVpsSegs ? "1" : "0");
+    if (allowDirectSegs && exposeSegReferer && effectiveRef) {
+      res.setHeader("X-Nova-Seg-Referer", Buffer.from(effectiveRef, "utf8").toString("base64"));
+    }
     res.setHeader("Cache-Control", "public, max-age=2, stale-while-revalidate=2");
     res.send(rewritten);
   }
@@ -19269,14 +19315,15 @@ router.get("/anime/hls-proxy", async (req, res) => {
   traceProxyResponse(res, trace, traceRoute, safeHost(url), startedAt);
 
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type");
-  res.setHeader("Access-Control-Expose-Headers", "Accept-Ranges, Content-Length, Content-Range, Content-Type");
+  res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type, X-App-Token, X-Download-Token, X-Nova-Client, X-Nova-Package, X-Nova-Version");
+  res.setHeader("Access-Control-Expose-Headers", "Accept-Ranges, Content-Length, Content-Range, Content-Type, X-Nova-Direct-Segs, X-Nova-Seg-Referer");
 
   const preferredAudio = String(req.query.audio || "").trim().toLowerCase();
   const preferredQuality = normalizeTargetHlsQuality(req.query.q);
   const directSegments = String(req.query.directSegs || "").trim() === "1";
   const noRef = String(req.query.noref || "").trim() === "1";
-  await serveHlsVPS(url, noRef ? "" : ref, manifestKey, trace, traceRoute, res, preferredAudio, directSegments, noRef, preferredQuality);
+  const exposeSegReferer = Boolean(req.headers["x-app-token"] || req.headers["x-download-token"] || req.headers["x-nova-client"]);
+  await serveHlsVPS(url, noRef ? "" : ref, manifestKey, trace, traceRoute, res, preferredAudio, directSegments, noRef, preferredQuality, exposeSegReferer);
 });
 
 // ── video-proxy: VPS يبث الفيديو مع Referer الصحيح ─────────────────────────
