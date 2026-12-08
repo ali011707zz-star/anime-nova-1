@@ -54,14 +54,7 @@ type NovaDownloadModule = {
   getAppIntegrity?: () => Promise<AppIntegritySnapshot>;
   startHlsDownload?: (
     appId: string,
-    title: string,
-    description: string,
-    destLocalPath: string,
-    quality: string,
-    candidatesJson: string,
-    vpsBaseUrl: string,
-    vpsHeadersJson: string,
-    metadataJson: string,
+    payloadJson: string,
   ) => Promise<{ started: boolean }>;
   pauseHlsDownload?: (appId: string) => Promise<boolean>;
   resumeHlsDownload?: (appId: string) => Promise<boolean>;
@@ -141,14 +134,16 @@ export async function startNativeHlsDownload(input: {
   }
   return nativeModule.startHlsDownload(
     input.appId,
-    input.title,
-    input.description,
-    input.destLocalPath,
-    input.quality,
-    JSON.stringify(input.candidates),
-    input.vpsBaseUrl,
-    JSON.stringify(input.vpsHeaders),
-    JSON.stringify(input.metadata),
+    JSON.stringify({
+      title: input.title,
+      description: input.description,
+      destLocalPath: input.destLocalPath,
+      quality: input.quality,
+      candidates: input.candidates,
+      vpsBaseUrl: input.vpsBaseUrl,
+      vpsHeaders: input.vpsHeaders,
+      metadata: input.metadata,
+    }),
   );
 }
 

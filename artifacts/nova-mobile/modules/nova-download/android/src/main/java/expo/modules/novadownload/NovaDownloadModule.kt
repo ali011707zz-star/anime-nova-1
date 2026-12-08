@@ -224,28 +224,19 @@ class NovaDownloadModule : Module() {
       collectAppIntegrity()
     }
 
-    AsyncFunction("startHlsDownload") {
-      appId: String,
-      title: String,
-      description: String,
-      destLocalPath: String,
-      quality: String,
-      candidatesJson: String,
-      vpsBaseUrl: String,
-      vpsHeadersJson: String,
-      metadataJson: String,
-      ->
+    AsyncFunction("startHlsDownload") { appId: String, payloadJson: String ->
+      val payload = JSONObject(payloadJson)
       val started = NovaHlsEngine.startOrEnqueue(
         appContext(),
         appId,
-        title,
-        description,
-        destLocalPath,
-        quality,
-        candidatesJson,
-        vpsBaseUrl,
-        vpsHeadersJson,
-        metadataJson,
+        payload.optString("title", "جاري التنزيل"),
+        payload.optString("description", ""),
+        payload.optString("destLocalPath", ""),
+        payload.optString("quality", "auto"),
+        payload.optJSONArray("candidates")?.toString() ?: "[]",
+        payload.optString("vpsBaseUrl", "https://anime-nova.top"),
+        payload.optJSONObject("vpsHeaders")?.toString() ?: "{}",
+        payload.optJSONObject("metadata")?.toString() ?: "{}",
       )
       mapOf("started" to started)
     }

@@ -28,7 +28,7 @@ import java.io.FileOutputStream
 import java.net.URI
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -251,7 +251,6 @@ internal object NovaHlsEngine {
     val segmentsTotal = AtomicInteger(0)
 
     fun abortInflight() {
-      paused.set(paused.get())
       for (call in activeCalls) {
         runCatching { call.cancel() }
       }
@@ -651,56 +650,57 @@ internal object NovaHlsEngine {
 
     if (pendingIndices.isNotEmpty()) {
       val pool = Executors.newFixedThreadPool(concurrency)
-      val ecs = ExecutorCompletionService<Boolean>(pool)
+      val latch = CountDownLatch(concurrency)
       val nextPos = AtomicInteger(0)
       val workerFailed = AtomicBoolean(false)
       val hasInit = !media.initUri.isNullOrBlank()
 
       try {
         for (w in 0 until concurrency) {
-          ecs.submit {
-            while (!ctrl.cancelled.get() && !ctrl.paused.get() && !workerFailed.get()) {
-              val pos = nextPos.getAndIncrement()
-              if (pos >= pendingIndices.size) break
-              val segIdx = pendingIndices[pos]
-              val segUrl = media.segments[segIdx]
-              val rawBytes = fetchBytesWithRetry(ctrl, segUrl, segExtraHeaders, vpsBaseUrl, vpsHeaders)
-              if (rawBytes == null) {
-                if (!ctrl.cancelled.get() && !ctrl.paused.get()) {
-                  workerFailed.set(true)
-                  ctrl.abortInflight()
+          pool.execute {
+            try {
+              while (!ctrl.cancelled.get() && !ctrl.paused.get() && !workerFailed.get()) {
+                val pos = nextPos.getAndIncrement()
+                if (pos >= pendingIndices.size) break
+                val segIdx = pendingIndices[pos]
+                val segUrl = media.segments[segIdx]
+                val rawBytes = fetchBytesWithRetry(ctrl, segUrl, segExtraHeaders, vpsBaseUrl, vpsHeaders)
+                if (rawBytes == null) {
+                  if (!ctrl.cancelled.get() && !ctrl.paused.get()) {
+                    workerFailed.set(true)
+                    ctrl.abortInflight()
+                  }
+                  break
                 }
-                return@submit false
-              }
-              val stripped = if (hasInit) rawBytes else stripFakeImagePrefix(rawBytes)
-              val segOut = segmentFile(segsDir, segIdx)
-              val segTmp = File(segsDir, "${segOut.name}.tmp")
-              segTmp.writeBytes(stripped)
-              if (!segTmp.renameTo(segOut)) {
-                segOut.writeBytes(stripped)
-                segTmp.delete()
-              }
-              val doneNow = ctrl.segmentsDone.incrementAndGet()
-              val bytesNow = ctrl.bytesWritten.addAndGet(stripped.size.toLong())
-              val estTotal = if (doneNow in 1 until total) {
-                max(bytesNow, (bytesNow * total) / doneNow)
-              } else bytesNow
-              ctrl.totalBytes.set(estTotal)
-              if (doneNow % 4 == 0 || doneNow == total) {
-                updateRecord(ctx, appId) {
-                  it.put("segmentsDone", doneNow)
-                  it.put("bytesWritten", bytesNow)
-                  it.put("totalBytes", estTotal)
+                val stripped = if (hasInit) rawBytes else stripFakeImagePrefix(rawBytes)
+                val segOut = segmentFile(segsDir, segIdx)
+                val segTmp = File(segsDir, "${segOut.name}.tmp")
+                segTmp.writeBytes(stripped)
+                if (!segTmp.renameTo(segOut)) {
+                  segOut.writeBytes(stripped)
+                  segTmp.delete()
                 }
+                val doneNow = ctrl.segmentsDone.incrementAndGet()
+                val bytesNow = ctrl.bytesWritten.addAndGet(stripped.size.toLong())
+                val estTotal = if (doneNow in 1 until total) {
+                  max(bytesNow, (bytesNow * total) / doneNow)
+                } else bytesNow
+                ctrl.totalBytes.set(estTotal)
+                if (doneNow % 4 == 0 || doneNow == total) {
+                  updateRecord(ctx, appId) {
+                    it.put("segmentsDone", doneNow)
+                    it.put("bytesWritten", bytesNow)
+                    it.put("totalBytes", estTotal)
+                  }
+                }
+                NovaHlsForegroundService.onJobsChanged()
               }
-              NovaHlsForegroundService.onJobsChanged()
+            } finally {
+              latch.countDown()
             }
-            true
           }
         }
-        for (w in 0 until concurrency) {
-          runCatching { ecs.take().get() }
-        }
+        runCatching { latch.await() }
       } finally {
         pool.shutdownNow()
       }
@@ -940,7 +940,8 @@ internal object NovaHlsEngine {
   }
 
   private fun parseMasterM3u8(text: String, baseUrl: String): List<VariantInfo> {
-    val lines = text.replace("", "").split("
+    val lines = text.replace("
+", "").split("
 ").map { it.trim() }
     val variants = ArrayList<VariantInfo>()
     var i = 0
@@ -997,7 +998,8 @@ internal object NovaHlsEngine {
   }
 
   private fun parseMediaM3u8(text: String, baseUrl: String): MediaPlaylist {
-    val lines = text.replace("", "").split("
+    val lines = text.replace("
+", "").split("
 ").map { it.trim() }
     if (lines.none { it.startsWith("#EXTM3U") }) {
       return MediaPlaylist(false, "not_m3u8", null, emptyList())
