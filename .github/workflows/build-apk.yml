@@ -69,6 +69,15 @@ jobs:
       - name: 📦 Checkout
         uses: actions/checkout@v4
 
+      - name: 🧹 Free runner disk space
+        run: |
+          df -h
+          sudo rm -rf             /usr/share/dotnet             /opt/ghc             /usr/local/share/boost             /usr/share/swift             /usr/local/lib/android/sdk/emulator             /usr/local/lib/android/sdk/system-images || true
+          if [ -d /usr/local/lib/android/sdk/ndk ]; then
+            find /usr/local/lib/android/sdk/ndk -mindepth 1 -maxdepth 1 ! -name '27.0.12077973' -exec sudo rm -rf {} + || true
+          fi
+          df -h
+
       - name: ☕ Java 17
         uses: actions/setup-java@v4
         with:
@@ -339,7 +348,7 @@ jobs:
           PY
 
           sed -i \
-            's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.13-all.zip|' \
+            's|distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.13-bin.zip|' \
             gradle/wrapper/gradle-wrapper.properties
 
           grep -q '^ext.kotlinVersion' build.gradle || {
@@ -411,6 +420,7 @@ jobs:
           GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4096m -Dorg.gradle.warning.mode=none"
         run: |
           set -o pipefail
+          df -h
           chmod +x gradlew
           ./gradlew assembleRelease \
             --no-daemon \
