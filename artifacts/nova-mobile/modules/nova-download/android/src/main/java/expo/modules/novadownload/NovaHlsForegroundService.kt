@@ -799,7 +799,7 @@ internal object NovaHlsEngine {
   }
 
   private fun replaceExtension(path: String, ext: String): String {
-    val re = Regex("\.(?:mp4|ts|m4v|mkv|webm)$", RegexOption.IGNORE_CASE)
+    val re = Regex("""\.(?:mp4|ts|m4v|mkv|webm)$""", RegexOption.IGNORE_CASE)
     return if (re.containsMatchIn(path)) re.replace(path, ext) else "$path$ext"
   }
 
@@ -932,7 +932,7 @@ internal object NovaHlsEngine {
 
   private fun parseAttrList(attrString: String): Map<String, String> {
     val out = LinkedHashMap<String, String>()
-    val regex = Regex("([A-Z0-9-]+)=("[^"]*"|[^,]*)")
+    val regex = Regex("""([A-Z0-9-]+)=("[^"]*"|[^,]*)""")
     for (m in regex.findAll(attrString)) {
       out[m.groupValues[1]] = m.groupValues[2].trim('"')
     }
@@ -940,9 +940,7 @@ internal object NovaHlsEngine {
   }
 
   private fun parseMasterM3u8(text: String, baseUrl: String): List<VariantInfo> {
-    val lines = text.replace("
-", "").split("
-").map { it.trim() }
+    val lines = text.replace("\r", "").split("\n").map { it.trim() }
     val variants = ArrayList<VariantInfo>()
     var i = 0
     while (i < lines.size) {
@@ -966,7 +964,7 @@ internal object NovaHlsEngine {
       if (uri.isNotBlank()) {
         val bw = (attrs["BANDWIDTH"] ?: attrs["AVERAGE-BANDWIDTH"])?.toLongOrNull() ?: 0L
         val res = attrs["RESOLUTION"].orEmpty()
-        val rm = Regex("(\d+)x(\d+)", RegexOption.IGNORE_CASE).find(res)
+        val rm = Regex("""(\d+)x(\d+)""", RegexOption.IGNORE_CASE).find(res)
         val height = rm?.groupValues?.get(2)?.toIntOrNull() ?: 0
         variants.add(VariantInfo(uri, bw, height))
       }
@@ -998,9 +996,7 @@ internal object NovaHlsEngine {
   }
 
   private fun parseMediaM3u8(text: String, baseUrl: String): MediaPlaylist {
-    val lines = text.replace("
-", "").split("
-").map { it.trim() }
+    val lines = text.replace("\r", "").split("\n").map { it.trim() }
     if (lines.none { it.startsWith("#EXTM3U") }) {
       return MediaPlaylist(false, "not_m3u8", null, emptyList())
     }
@@ -1110,8 +1106,8 @@ internal object NovaHlsEngine {
       head.startsWith("<head") ||
       head.startsWith("<body") ||
       head.startsWith("<?xml") ||
-      head.startsWith("{"error"") ||
-      head.startsWith("{"message"") ||
+      head.startsWith("{\"error\"") ||
+      head.startsWith("{\"message\"") ||
       head.startsWith("403 forbidden") ||
       head.startsWith("404 not found") ||
       head.startsWith("access denied") ||

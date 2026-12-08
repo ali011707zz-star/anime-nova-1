@@ -72,7 +72,17 @@ jobs:
       - name: 🧹 Free runner disk space
         run: |
           df -h
-          sudo rm -rf             /usr/share/dotnet             /opt/ghc             /usr/local/share/boost             /usr/share/swift             /usr/local/lib/android/sdk/emulator             /usr/local/lib/android/sdk/system-images || true
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/.ghcup \
+            /usr/share/miniconda \
+            /opt/az \
+            /usr/local/lib/android/sdk/emulator \
+            /usr/local/lib/android/sdk/system-images || true
           if [ -d /usr/local/lib/android/sdk/ndk ]; then
             find /usr/local/lib/android/sdk/ndk -mindepth 1 -maxdepth 1 ! -name '27.0.12077973' -exec sudo rm -rf {} + || true
           fi
@@ -434,6 +444,15 @@ jobs:
               tail -200 build.log
               exit 1
             }
+
+      - name: 📤 Upload Gradle build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log-r${{ github.run_number }}
+          path: artifacts/nova-mobile/android/build.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: 🔎 Verify signed installable APK
         working-directory: artifacts/nova-mobile/android
