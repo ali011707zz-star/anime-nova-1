@@ -18,6 +18,7 @@ import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import {
+  DEFAULT_PUBLIC_PROFILE_PREFS,
   fetchAndSyncPublicPrefs,
   MAX_TOP5,
   PublicProfilePrefs,
@@ -33,11 +34,9 @@ export function Top5ShelfPanel() {
   const colors = useColors();
   const { tv: tvMode } = useTvMetrics();
   const { favorites, watchHistory } = useApp();
-  const [prefs, setPrefs] = useState<PublicProfilePrefs>({
-    isPublic: true,
-    top5Works: [],
-    top5Characters: [],
-  });
+  const [prefs, setPrefs] = useState<PublicProfilePrefs>(() => ({
+    ...DEFAULT_PUBLIC_PROFILE_PREFS,
+  }));
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 

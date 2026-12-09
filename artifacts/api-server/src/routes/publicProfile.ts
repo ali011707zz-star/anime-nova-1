@@ -1,8 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { sbSelect, sbUpsert } from "../lib/supabaseClient.js";
-import { checkRateLimit, getClientIp, getMobileUserId } from "../lib/security.js";
+import { checkRateLimit, getClientIp, getMobileUserId, isSafeImageDataUrl } from "../lib/security.js";
+import { persistAvatarToDiskIfDataUrl } from "../lib/avatarStorage.js";
 import {
   buildPublicProfilePayload,
+  mergePublicPrefs,
   sanitizePublicPrefs,
 } from "../lib/publicProfileLogic.mjs";
 
@@ -61,7 +63,8 @@ async function loadUserPublicPrefs(userId: string): Promise<any> {
 }
 
 async function saveUserPublicPrefs(userId: string, prefs: any): Promise<any> {
-  const sanitized = sanitizePublicPrefs(prefs);
+  const existing = await loadUserPublicPrefs(userId);
+  const sanitized = mergePublicPrefs(existing, prefs);
   await sbUpsert("app_config", { key: prefsStorageKey(userId), value: JSON.stringify(sanitized) }, "key");
   publicProfileCache.delete(userId);
   return sanitized;
@@ -115,7 +118,15 @@ router.put("/user/public-profile-prefs", async (req: Request, res: Response) => 
     return;
   }
   try {
-    const saved = await saveUserPublicPrefs(userId, req.body);
+    const body = req.body && typeof req.body === "object" ? { ...req.body } : {};
+    if (typeof body.bannerUrl === "string" && body.bannerUrl.trim().startsWith("data:")) {
+      if (!isSafeImageDataUrl(body.bannerUrl)) {
+        res.status(400).json({ error: "صيغة أو حجم صورة الخلفية غير مسموح به" });
+        return;
+      }
+      body.bannerUrl = persistAvatarToDiskIfDataUrl(body.bannerUrl.trim()) || "";
+    }
+    const saved = await saveUserPublicPrefs(userId, body);
     res.json({ prefs: saved });
   } catch (err) {
     console.error("[publicProfile] PUT prefs error:", err);

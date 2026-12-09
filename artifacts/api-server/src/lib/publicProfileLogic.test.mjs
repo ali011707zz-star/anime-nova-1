@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   NOVA_META_DELIMITER,
   buildPublicProfilePayload,
+  decomposeWatchMinutes,
+  mergePublicPrefs,
   sanitizePublicPrefs,
 } from "./publicProfileLogic.mjs";
 
@@ -19,11 +21,43 @@ test("sanitizePublicPrefs enforces max 5 works and characters and strips unsafe 
     name: `Char ${i + 1}`,
     image: `https://cdn.example.com/c${i}.jpg`,
   }));
-  const res = sanitizePublicPrefs({ isPublic: true, top5Works: works, top5Characters: chars });
+  const res = sanitizePublicPrefs({
+    isPublic: true,
+    bio: "  عاشق أنمي  ",
+    country: "السعودية",
+    birthDate: "2002",
+    bannerPreset: "eclipse",
+    top5Works: works,
+    top5Characters: chars,
+  });
   assert.equal(res.isPublic, true);
+  assert.equal(res.bio, "عاشق أنمي");
+  assert.equal(res.country, "السعودية");
+  assert.equal(res.birthDate, "2002");
+  assert.equal(res.bannerPreset, "eclipse");
   assert.equal(res.top5Works.length, 5);
   assert.equal(res.top5Works[0].cover, "");
   assert.equal(res.top5Characters.length, 5);
+});
+
+test("mergePublicPrefs preserves bio/banner/country when older partial payload updates top5Works", () => {
+  const existing = sanitizePublicPrefs({
+    isPublic: true,
+    bio: "نبذتي",
+    country: "كلوفر",
+    birthDate: "2002",
+    bannerPreset: "sakura-moon",
+  });
+  const merged = mergePublicPrefs(existing, {
+    isPublic: false,
+    top5Works: [{ id: "1", mediaType: "anime", title: "Naruto", cover: "https://cdn.example.com/n.jpg" }],
+  });
+  assert.equal(merged.isPublic, false);
+  assert.equal(merged.bio, "نبذتي");
+  assert.equal(merged.country, "كلوفر");
+  assert.equal(merged.birthDate, "2002");
+  assert.equal(merged.bannerPreset, "sakura-moon");
+  assert.equal(merged.top5Works.length, 1);
 });
 
 test("buildPublicProfilePayload never exposes email/secrets and respects isPublic=false", () => {
@@ -37,24 +71,32 @@ test("buildPublicProfilePayload never exposes email/secrets and respects isPubli
   };
   const hidden = buildPublicProfilePayload({
     user,
-    prefs: { isPublic: false },
+    prefs: { isPublic: false, bio: "سر", bannerPreset: "tokyo-rain" },
     favoritesRows: [{ anime_id: 21, anime_title: "One Piece" }],
     historyRows: [{ anime_id: 21, episode_number: 5, anime_title: "One Piece" }],
   });
   assert.equal(hidden.isPublic, false);
+  assert.equal(hidden.bannerPreset, "tokyo-rain");
   assert.equal("email" in hidden, false);
   assert.equal("password_hash" in hidden, false);
+  assert.equal("bio" in hidden, false);
   assert.equal("favorites" in hidden, false);
   assert.equal("watched" in hidden, false);
 });
 
-test("buildPublicProfilePayload deduplicates episodes, unpacks meta, and computes stats", () => {
+test("buildPublicProfilePayload deduplicates episodes, unpacks meta, and computes watchTime & movies", () => {
   const favMeta = encodeURIComponent(JSON.stringify({ animeType: "anime", titleAr: "ون بيس", watchStatus: "completed", score: 88 }));
   const histMeta = encodeURIComponent(JSON.stringify({ animeType: "anime", titleAr: "ون بيس", english: "One Piece", totalEps: 1100 }));
+  const filmMeta = encodeURIComponent(JSON.stringify({ animeType: "film", titleAr: "فيلم تجريبي", english: "Test Movie", totalEps: 1 }));
   const payload = buildPublicProfilePayload({
     user: { id: "u-1", display_name: "نوفا", username: "nova", email: "private@mail.com" },
     prefs: {
       isPublic: true,
+      bio: "شغف الأنمي",
+      country: "مصر",
+      birthDate: "2004",
+      showBirthDate: true,
+      bannerPreset: "eclipse",
       top5Works: [{ id: "21", mediaType: "anime", title: "One Piece", cover: "https://img/op.jpg" }],
       top5Characters: [{ id: "40", name: "Luffy", image: "https://img/luffy.jpg" }],
     },
@@ -66,17 +108,31 @@ test("buildPublicProfilePayload deduplicates episodes, unpacks meta, and compute
       { anime_id: "21", episode_number: 1, season_number: 1, anime_cover: `https://img/op.jpg${NOVA_META_DELIMITER}${histMeta}` },
       { anime_id: "21", episode_number: 2, season_number: 1, anime_cover: `https://img/op.jpg${NOVA_META_DELIMITER}${histMeta}` },
       { anime_id: "16498", episode_number: 5, season_number: 1, anime_title: "Attack on Titan", anime_cover: "https://img/aot.jpg" },
+      { anime_id: "999", episode_number: 1, season_number: 1, anime_cover: `https://img/film.jpg${NOVA_META_DELIMITER}${filmMeta}` },
     ],
   });
   assert.equal(payload.isPublic, true);
   assert.equal("email" in payload, false);
-  assert.equal(payload.stats.episodesWatched, 3);
-  assert.equal(payload.stats.animeCount, 2);
+  assert.equal(payload.bio, "شغف الأنمي");
+  assert.equal(payload.country, "مصر");
+  assert.equal(payload.birthDate, "2004");
+  assert.equal(payload.bannerPreset, "eclipse");
+  assert.equal(payload.stats.episodesWatched, 4);
+  assert.equal(payload.stats.moviesWatched, 1);
+  assert.equal(payload.stats.animeCount, 3);
   assert.equal(payload.stats.favoritesCount, 1);
   assert.equal(payload.stats.completedCount, 1);
+  assert.equal(payload.stats.watchTime.totalHours, 2); // 3*24 + 90 = 162 min -> 2h
   assert.equal(payload.watched[0].lastEpisode, 2);
   assert.equal(payload.watched[0].titleAr, "ون بيس");
   assert.equal(payload.favorites[0].watchStatus, "completed");
   assert.equal(payload.top5Works.length, 1);
   assert.equal(payload.top5Characters.length, 1);
+});
+
+test("decomposeWatchMinutes converts minutes into months, days, and hours", () => {
+  const res = decomposeWatchMinutes((6 * 30 * 24 + 3 * 24 + 13) * 60);
+  assert.equal(res.months, 6);
+  assert.equal(res.days, 3);
+  assert.equal(res.hours, 13);
 });

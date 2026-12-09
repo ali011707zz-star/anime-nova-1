@@ -18,6 +18,8 @@ import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
+import { resolveProfileBannerSource } from "@/utils/profileBannerPresets";
+import { ProfileShowcaseHeader } from "@/components/ProfileShowcaseHeader";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
@@ -45,13 +47,25 @@ interface PublicProfileData {
   username?: string | null;
   avatarUrl?: string | null;
   isPublic: boolean;
+  bio?: string;
+  country?: string;
+  birthDate?: string;
+  bannerPreset?: string;
+  bannerUrl?: string | null;
   rankBadge?: { title: string; icon?: string };
   stats?: {
     animeCount: number;
     episodesWatched: number;
+    moviesWatched?: number;
     favoritesCount: number;
     mangaCount: number;
     completedCount: number;
+    watchTime?: {
+      months: number;
+      days: number;
+      hours: number;
+      totalHours: number;
+    };
   };
   top5Works?: PublicWorkItem[];
   top5Characters?: PublicCharItem[];
@@ -89,28 +103,20 @@ export function PublicProfileModal({
     setLoading(true);
     setError(null);
     setProfile(null);
+    setActiveTab("favorites");
 
     secureFetch(`${getBaseUrl()}/api/users/${encodeURIComponent(userId)}/public-profile`)
       .then(async (r) => {
         if (!r.ok) throw new Error("load_failed");
-        return r.json();
-      })
-      .then((d: any) => {
-        if (!mounted) return;
-        const p: PublicProfileData | null = d?.profile || null;
-        setProfile(p);
-        // Smart default tab: open "watched" automatically if favorites are empty and watched has items
-        const favLen = p?.favorites?.length || 0;
-        const watchedLen = p?.watched?.length || 0;
-        setActiveTab(favLen === 0 && watchedLen > 0 ? "watched" : "favorites");
+        const d: any = await r.json();
+        if (mounted) setProfile(d?.profile || null);
       })
       .catch(() => {
-        if (mounted) setError("تعذّر تحميل الملف الشخصي");
+        if (mounted) setError("تعذّر تحميل الملف الشخصي حالياً");
       })
       .finally(() => {
         if (mounted) setLoading(false);
       });
-
     return () => {
       mounted = false;
     };
@@ -129,24 +135,39 @@ export function PublicProfileModal({
 
   const shownName = profile?.displayName || fallbackName || "مستخدم نوفا";
   const shownAvatar = profile?.avatarUrl || fallbackAvatar || null;
-  const shownHandle = profile?.username ? `@${profile.username.replace(/^@/, "")}` : null;
-  const bannerCover =
+  const fallbackCover =
     profile?.top5Works?.[0]?.cover ||
-    profile?.watched?.[0]?.cover ||
     profile?.favorites?.[0]?.cover ||
+    profile?.watched?.[0]?.cover ||
     null;
+
+  const bannerSource = resolveProfileBannerSource({
+    bannerPreset: profile?.bannerPreset,
+    bannerUrl: profile?.bannerUrl,
+    fallbackCover,
+  });
+
   const currentList = activeTab === "favorites" ? (profile?.favorites || []) : (profile?.watched || []);
+  const watchTime = profile?.stats?.watchTime || { months: 0, days: 0, hours: 0, totalHours: 0 };
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View testID="nova-tv-modal-root" nativeID="nova-tv-modal-root" style={[st.container, { backgroundColor: colors.background }]}>
+      <View
+        testID="nova-tv-modal-root"
+        nativeID="nova-tv-modal-root"
+        style={[st.container, { backgroundColor: colors.background }]}
+      >
         {loading ? (
           <View style={[st.center, { paddingTop: insets.top }]}>
             <Pressable
               focusable={tvMode}
               hasTVPreferredFocus={tvMode}
               onPress={onClose}
-              style={({ focused }) => [st.floatingClose, { top: Math.max(insets.top + 10, 20), backgroundColor: colors.surface, borderColor: colors.border }, tvMode && tvFocusStyle(focused)]}
+              style={({ focused }) => [
+                st.floatingClose,
+                { top: Math.max(insets.top + 10, 20), backgroundColor: colors.surface, borderColor: colors.border },
+                tvMode && tvFocusStyle(focused),
+              ]}
             >
               <Ionicons name="close" size={20} color={colors.textPrimary} />
             </Pressable>
@@ -161,7 +182,11 @@ export function PublicProfileModal({
               focusable={tvMode}
               hasTVPreferredFocus={tvMode}
               onPress={onClose}
-              style={({ focused }) => [st.floatingClose, { top: Math.max(insets.top + 10, 20), backgroundColor: colors.surface, borderColor: colors.border }, tvMode && tvFocusStyle(focused)]}
+              style={({ focused }) => [
+                st.floatingClose,
+                { top: Math.max(insets.top + 10, 20), backgroundColor: colors.surface, borderColor: colors.border },
+                tvMode && tvFocusStyle(focused),
+              ]}
             >
               <Ionicons name="close" size={20} color={colors.textPrimary} />
             </Pressable>
@@ -173,70 +198,29 @@ export function PublicProfileModal({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 36, 44) }}
           >
-            {/* ── Dynamic Ambient Cover Banner ── */}
-            <View style={[st.bannerWrap, { height: 158 + insets.top }]}>
-              {bannerCover ? (
-                <Image
-                  source={{ uri: bannerCover }}
-                  style={StyleSheet.absoluteFill}
-                  blurRadius={14}
-                />
-              ) : (
-                <LinearGradient
-                  colors={["#0c2240", "#1b143b", "#09090b"]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={StyleSheet.absoluteFill}
-                />
-              )}
-              <LinearGradient
-                colors={["rgba(9,9,11,0.22)", "rgba(9,9,11,0.62)", colors.background]}
-                style={StyleSheet.absoluteFill}
-              />
+            <ProfileShowcaseHeader
+              topInset={insets.top}
+              onBack={onClose}
+              backIcon="close"
+              bannerSource={bannerSource}
+              avatarUrl={shownAvatar}
+              displayName={shownName}
+              username={profile.username}
+              rankTitle={profile.isPublic ? profile.rankBadge?.title : null}
+              bio={profile.bio}
+              country={profile.country}
+              birthDate={profile.birthDate}
+              showPrivateStats={profile.isPublic}
+              watchTime={watchTime}
+              episodesWatched={profile.stats?.episodesWatched ?? 0}
+              moviesWatched={profile.stats?.moviesWatched ?? 0}
+              mangaCount={profile.stats?.mangaCount ?? 0}
+              tvMode={tvMode}
+            />
 
-              {/* Floating Top Bar over Banner */}
-              <View style={[st.bannerTopBar, { paddingTop: Math.max(insets.top + 8, 16) }]}>
-                <Pressable onPress={onClose} focusable={tvMode} hasTVPreferredFocus={tvMode} style={({ focused }) => [st.bannerCloseBtn, tvMode && tvFocusStyle(focused)]}>
-                  <Ionicons name="close" size={20} color="#ffffff" />
-                </Pressable>
-                <View style={st.bannerTagPill}>
-                  <Ionicons name="person-outline" size={12} color="#e2e8f0" />
-                  <Text style={st.bannerTagText}>الملف الشخصي</Text>
-                </View>
-                <View style={{ width: 38 }} />
-              </View>
-            </View>
-
-            {/* ── Overlapping Avatar & Identity ── */}
-            <View style={st.identityWrap}>
-              <View style={[st.avatarRing, { borderColor: colors.background, backgroundColor: colors.surface }]}>
-                {shownAvatar ? (
-                  <Image source={{ uri: shownAvatar }} style={st.heroAvatar} />
-                ) : (
-                  <LinearGradient colors={["#0ea5e9", "#6366f1"]} style={st.heroAvatar}>
-                    <Text style={st.heroAvatarLetter}>{shownName.charAt(0).toUpperCase()}</Text>
-                  </LinearGradient>
-                )}
-              </View>
-
-              <Text style={[st.heroName, { color: colors.textPrimary }]}>{shownName}</Text>
-              <View style={st.metaInlineRow}>
-                {shownHandle ? (
-                  <Text style={[st.heroHandle, { color: colors.textMuted }]}>{shownHandle}</Text>
-                ) : null}
-                {profile.isPublic && profile.rankBadge?.title ? (
-                  <View style={[st.rankPill, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}>
-                    <Ionicons name="ribbon" size={12} color={colors.accent} />
-                    <Text style={[st.rankPillText, { color: colors.accent }]}>{profile.rankBadge.title}</Text>
-                  </View>
-                ) : null}
-              </View>
-            </View>
-
-            <View style={{ paddingHorizontal: 16, gap: 16, marginTop: 14 }}>
-              {/* ── Private Profile State ── */}
+            <View style={{ paddingHorizontal: 16, gap: 16, marginTop: 18 }}>
               {!profile.isPublic ? (
-                <View style={[st.privateBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <View style={[st.privateBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
                   <View style={[st.privateIconWrap, { backgroundColor: colors.surfaceElevated }]}>
                     <Ionicons name="lock-closed-outline" size={28} color={colors.textMuted} />
                   </View>
@@ -244,49 +228,39 @@ export function PublicProfileModal({
                     هذا الملف الشخصي خاص
                   </Text>
                   <Text style={[st.privateSub, { color: colors.textSecondary }]}>
-                    فضّل هذا المستخدم إخفاء مشاهداته ومفضلاته عن الآخرين.
+                    فضّل هذا المستخدم إخفاء نبذته ومشاهداته ومفضلاته عن الآخرين.
                   </Text>
                 </View>
               ) : (
                 <>
-                  {/* ── Unified Glass Stat Strip ── */}
-                  {profile.stats ? (
-                    <View style={[st.glassStatBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                      {[
-                        { label: "حلقة", val: profile.stats.episodesWatched, icon: "play-circle" as const, col: "#38bdf8" },
-                        { label: "أنمي", val: profile.stats.animeCount, icon: "tv" as const, col: "#a855f7" },
-                        { label: "مفضلة", val: profile.stats.favoritesCount, icon: "heart" as const, col: "#fb7185" },
-                        { label: "مكتمل", val: profile.stats.completedCount, icon: "checkmark-done-circle" as const, col: "#34d399" },
-                      ].map((item, idx) => (
-                        <React.Fragment key={item.label}>
-                          {idx > 0 ? <View style={[st.statDivider, { backgroundColor: colors.border }]} /> : null}
-                          <View style={st.statCell}>
-                            <Ionicons name={item.icon} size={15} color={item.col} />
-                            <Text style={[st.statVal, { color: colors.textPrimary }]}>{item.val}</Text>
-                            <Text style={[st.statLbl, { color: colors.textMuted }]}>{item.label}</Text>
-                          </View>
-                        </React.Fragment>
-                      ))}
-                    </View>
-                  ) : null}
-
                   {/* ── Top 5 Works Shelf ── */}
                   {profile.top5Works && profile.top5Works.length > 0 ? (
-                    <View style={[st.sectionCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                    <View style={[st.sectionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                       <View style={st.sectionHeaderRow}>
                         <Ionicons name="star" size={14} color="#fbbf24" />
                         <Text style={[st.sectionTitle, { color: colors.textPrimary }]}>
-                          أفضل 5 أعمال لديه
+                          أفضل 5 أعمال
                         </Text>
                       </View>
                       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
                         {profile.top5Works.map((w, idx) => (
-                          <Pressable key={`t5w:${w.id}`} onPress={() => openWork(w)} focusable={tvMode} style={({ focused }) => [st.shelfWork, tvMode && { borderRadius: 12, padding: 2 }, tvMode && tvFocusStyle(focused)]}>
+                          <Pressable
+                            key={`t5w:${w.mediaType}:${w.id}`}
+                            onPress={() => openWork(w)}
+                            focusable={tvMode}
+                            style={({ focused }) => [st.shelfWork, tvMode && tvFocusStyle(focused)]}
+                          >
                             <View style={st.shelfPosterWrap}>
                               {w.cover ? (
-                                <Image source={{ uri: upgradePosterUrl(w.cover, { tvMode }) }} style={st.shelfPoster} resizeMethod={getPosterResizeMethod(tvMode)} />
+                                <Image
+                                  source={{ uri: upgradePosterUrl(w.cover, { tvMode }) }}
+                                  style={st.shelfPoster}
+                                  resizeMethod={getPosterResizeMethod(tvMode)}
+                                />
                               ) : (
-                                <View style={[st.shelfPoster, { backgroundColor: colors.surfaceElevated }]} />
+                                <View style={[st.shelfPoster, { backgroundColor: colors.surfaceElevated, alignItems: "center", justifyContent: "center" }]}>
+                                  <Ionicons name="film-outline" size={22} color={colors.textMuted} />
+                                </View>
                               )}
                               <LinearGradient
                                 colors={["transparent", "rgba(2,6,23,0.92)"]}
@@ -305,7 +279,7 @@ export function PublicProfileModal({
 
                   {/* ── Top 5 Characters Shelf ── */}
                   {profile.top5Characters && profile.top5Characters.length > 0 ? (
-                    <View style={[st.sectionCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                    <View style={[st.sectionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                       <View style={st.sectionHeaderRow}>
                         <Ionicons name="sparkles" size={14} color="#38bdf8" />
                         <Text style={[st.sectionTitle, { color: colors.textPrimary }]}>
@@ -332,32 +306,8 @@ export function PublicProfileModal({
                     </View>
                   ) : null}
 
-                  {/* ── Clean Underline Segmented Tabs ── */}
+                  {/* ── Clean Underline Tabs (Favorites first, matching reference) ── */}
                   <View style={[st.tabBar, { borderBottomColor: colors.border }]}>
-                    <Pressable
-                      onPress={() => setActiveTab("watched")}
-                      focusable={tvMode}
-                      style={({ focused }) => [
-                        st.tabBtn,
-                        activeTab === "watched" && { borderBottomColor: colors.accent, borderBottomWidth: 2.5 },
-                        tvMode && tvFocusStyle(focused),
-                      ]}
-                    >
-                      <Ionicons
-                        name="time-outline"
-                        size={15}
-                        color={activeTab === "watched" ? colors.accent : colors.textMuted}
-                      />
-                      <Text
-                        style={[
-                          st.tabText,
-                          { color: activeTab === "watched" ? colors.accent : colors.textSecondary },
-                        ]}
-                      >
-                        شاهدها مؤخراً ({profile.watched?.length || 0})
-                      </Text>
-                    </Pressable>
-
                     <Pressable
                       onPress={() => setActiveTab("favorites")}
                       focusable={tvMode}
@@ -381,11 +331,35 @@ export function PublicProfileModal({
                         المفضلة ({profile.favorites?.length || 0})
                       </Text>
                     </Pressable>
+
+                    <Pressable
+                      onPress={() => setActiveTab("watched")}
+                      focusable={tvMode}
+                      style={({ focused }) => [
+                        st.tabBtn,
+                        activeTab === "watched" && { borderBottomColor: colors.accent, borderBottomWidth: 2.5 },
+                        tvMode && tvFocusStyle(focused),
+                      ]}
+                    >
+                      <Ionicons
+                        name="time-outline"
+                        size={15}
+                        color={activeTab === "watched" ? colors.accent : colors.textMuted}
+                      />
+                      <Text
+                        style={[
+                          st.tabText,
+                          { color: activeTab === "watched" ? colors.accent : colors.textSecondary },
+                        ]}
+                      >
+                        شاهدها مؤخراً ({profile.watched?.length || 0})
+                      </Text>
+                    </Pressable>
                   </View>
 
                   {/* ── Works Grid ── */}
                   {currentList.length === 0 ? (
-                    <View style={[st.emptyBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                    <View style={[st.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
                       <Ionicons
                         name={activeTab === "favorites" ? "heart-dislike-outline" : "film-outline"}
                         size={28}
@@ -404,11 +378,19 @@ export function PublicProfileModal({
                           key={`${activeTab}:${item.mediaType}:${item.id}`}
                           onPress={() => openWork(item)}
                           focusable={tvMode}
-                          style={({ focused }) => [st.gridCard, tvMode && { width: "18.5%", borderRadius: 12, padding: 3 }, tvMode && tvFocusStyle(focused)]}
+                          style={({ focused }) => [
+                            st.gridCard,
+                            tvMode && { width: "18.5%", borderRadius: 12, padding: 3 },
+                            tvMode && tvFocusStyle(focused),
+                          ]}
                         >
                           <View style={st.gridPosterWrap}>
                             {item.cover ? (
-                              <Image source={{ uri: upgradePosterUrl(item.cover, { tvMode }) }} style={st.gridPoster} resizeMethod={getPosterResizeMethod(tvMode)} />
+                              <Image
+                                source={{ uri: upgradePosterUrl(item.cover, { tvMode }) }}
+                                style={st.gridPoster}
+                                resizeMethod={getPosterResizeMethod(tvMode)}
+                              />
                             ) : (
                               <View style={[st.gridPoster, { backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" }]}>
                                 <Ionicons name="film-outline" size={20} color={colors.textMuted} />
@@ -467,105 +449,8 @@ const st = StyleSheet.create({
     fontSize: 13.5,
     fontFamily: "Cairo_600SemiBold",
   },
-  bannerWrap: {
-    width: "100%",
-    overflow: "hidden",
-    justifyContent: "flex-start",
-  },
-  bannerTopBar: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-  },
-  bannerCloseBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: "rgba(9,9,11,0.58)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  bannerTagPill: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: "rgba(9,9,11,0.55)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.14)",
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-  },
-  bannerTagText: {
-    color: "#f1f5f9",
-    fontSize: 12,
-    fontFamily: "Cairo_700Bold",
-  },
-  identityWrap: {
-    alignItems: "center",
-    marginTop: -48,
-    paddingHorizontal: 16,
-    gap: 4,
-  },
-  avatarRing: {
-    width: 92,
-    height: 92,
-    borderRadius: 46,
-    borderWidth: 4,
-    padding: 2,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#0ea5e9",
-    shadowOpacity: 0.3,
-    shadowRadius: 12,
-    elevation: 6,
-  },
-  heroAvatar: {
-    width: "100%",
-    height: "100%",
-    borderRadius: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  heroAvatarLetter: {
-    color: "#ffffff",
-    fontSize: 32,
-    fontFamily: "Cairo_800ExtraBold",
-  },
-  heroName: {
-    fontSize: 20,
-    fontFamily: "Cairo_800ExtraBold",
-    marginTop: 4,
-  },
-  metaInlineRow: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 8,
-    flexWrap: "wrap",
-    justifyContent: "center",
-  },
-  heroHandle: {
-    fontSize: 12.5,
-    fontFamily: "Cairo_600SemiBold",
-  },
-  rankPill: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 4,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 2.5,
-  },
-  rankPillText: {
-    fontSize: 11,
-    fontFamily: "Cairo_700Bold",
-  },
   privateBox: {
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     padding: 28,
     alignItems: "center",
@@ -589,35 +474,10 @@ const st = StyleSheet.create({
     textAlign: "center",
     lineHeight: 20,
   },
-  glassStatBar: {
-    flexDirection: ROW_RTL,
-    borderRadius: 16,
-    borderWidth: 1,
-    paddingVertical: 12,
-    alignItems: "center",
-  },
-  statCell: {
-    flex: 1,
-    alignItems: "center",
-    gap: 2,
-  },
-  statDivider: {
-    width: 1,
-    height: 30,
-    opacity: 0.7,
-  },
-  statVal: {
-    fontSize: 17,
-    fontFamily: "Cairo_800ExtraBold",
-  },
-  statLbl: {
-    fontSize: 10.5,
-    fontFamily: "Cairo_600SemiBold",
-  },
   sectionCard: {
-    borderRadius: 16,
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 13,
+    padding: 14,
     gap: 10,
   },
   sectionHeaderRow: {
@@ -626,7 +486,7 @@ const st = StyleSheet.create({
     gap: 6,
   },
   sectionTitle: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontFamily: "Cairo_800ExtraBold",
   },
   shelfWork: {
@@ -709,7 +569,7 @@ const st = StyleSheet.create({
     fontFamily: "Cairo_700Bold",
   },
   emptyBox: {
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
     paddingVertical: 28,
     paddingHorizontal: 20,
@@ -733,7 +593,7 @@ const st = StyleSheet.create({
   gridPosterWrap: {
     width: "100%",
     aspectRatio: 0.68,
-    borderRadius: 12,
+    borderRadius: 14,
     overflow: "hidden",
     backgroundColor: "#1e293b",
   },

@@ -3,8 +3,18 @@
 
 export const NOVA_META_DELIMITER = "#novameta=";
 export const MAX_TOP5_ITEMS = 5;
-export const MAX_PUBLIC_FAVORITES = 16;
-export const MAX_PUBLIC_WATCHED = 16;
+export const MAX_PUBLIC_FAVORITES = 24;
+export const MAX_PUBLIC_WATCHED = 24;
+
+export const DEFAULT_BANNER_PRESET = "astral-shrine";
+export const ALLOWED_BANNER_PRESETS = [
+  "eclipse",
+  "tokyo-rain",
+  "sakura-moon",
+  "astral-shrine",
+  "auto",
+  "custom",
+];
 
 const RANK_LADDER = [
   { minTotal: 80, title: "أسطورة نوفا", icon: "crown" },
@@ -18,6 +28,16 @@ const RANK_LADDER = [
 function cleanStr(value, maxLen = 140) {
   if (typeof value !== "string") return "";
   return value.replace(/[\u0000-\u001F\u007F]/g, " ").trim().slice(0, maxLen);
+}
+
+function cleanBio(value, maxLen = 180) {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, " ")
+    .replace(/\r/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, maxLen);
 }
 
 function cleanUrl(value) {
@@ -95,12 +115,44 @@ export function sanitizeTop5Characters(raw) {
 export function sanitizePublicPrefs(raw) {
   const obj = raw && typeof raw === "object" ? raw : {};
   const isPublic = obj.isPublic === undefined ? true : Boolean(obj.isPublic);
+  const showBirthDate = obj.showBirthDate === undefined ? true : Boolean(obj.showBirthDate);
+  const bannerUrl = cleanUrl(obj.bannerUrl || "");
+  const rawPreset = cleanStr(String(obj.bannerPreset || ""), 32).toLowerCase();
+  let bannerPreset = ALLOWED_BANNER_PRESETS.includes(rawPreset) ? rawPreset : DEFAULT_BANNER_PRESET;
+  if (bannerPreset === "custom" && !bannerUrl) {
+    bannerPreset = DEFAULT_BANNER_PRESET;
+  } else if (!rawPreset && bannerUrl) {
+    bannerPreset = "custom";
+  }
+
   return {
     isPublic,
+    bio: cleanBio(obj.bio || "", 180),
+    country: cleanStr(obj.country || "", 48),
+    birthDate: cleanStr(obj.birthDate || "", 24),
+    showBirthDate,
+    bannerPreset,
+    bannerUrl,
     top5Works: sanitizeTop5Works(obj.top5Works),
     top5Characters: sanitizeTop5Characters(obj.top5Characters),
     updatedAt: Date.now(),
   };
+}
+
+export function mergePublicPrefs(existing, incoming) {
+  const base = sanitizePublicPrefs(existing);
+  if (!incoming || typeof incoming !== "object") return base;
+  const merged = { ...base };
+  if (incoming.isPublic !== undefined) merged.isPublic = Boolean(incoming.isPublic);
+  if (incoming.bio !== undefined) merged.bio = incoming.bio;
+  if (incoming.country !== undefined) merged.country = incoming.country;
+  if (incoming.birthDate !== undefined) merged.birthDate = incoming.birthDate;
+  if (incoming.showBirthDate !== undefined) merged.showBirthDate = Boolean(incoming.showBirthDate);
+  if (incoming.bannerUrl !== undefined) merged.bannerUrl = incoming.bannerUrl;
+  if (incoming.bannerPreset !== undefined) merged.bannerPreset = incoming.bannerPreset;
+  if (incoming.top5Works !== undefined) merged.top5Works = incoming.top5Works;
+  if (incoming.top5Characters !== undefined) merged.top5Characters = incoming.top5Characters;
+  return sanitizePublicPrefs(merged);
 }
 
 export function computePublicRankBadge(animeCount, mangaCount) {
@@ -109,6 +161,17 @@ export function computePublicRankBadge(animeCount, mangaCount) {
     if (total >= tier.minTotal) return tier;
   }
   return RANK_LADDER[RANK_LADDER.length - 1];
+}
+
+export function decomposeWatchMinutes(totalMinutes) {
+  const mins = Math.max(0, Math.floor(Number(totalMinutes) || 0));
+  const totalHours = Math.floor(mins / 60);
+  const hoursPerMonth = 24 * 30;
+  const months = Math.floor(totalHours / hoursPerMonth);
+  const remAfterMonths = totalHours % hoursPerMonth;
+  const days = Math.floor(remAfterMonths / 24);
+  const hours = remAfterMonths % 24;
+  return { months, days, hours, totalHours };
 }
 
 export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], historyRows = [] }) {
@@ -126,6 +189,8 @@ export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], his
       displayName,
       username,
       avatarUrl,
+      bannerPreset: safePrefs.bannerPreset,
+      bannerUrl: safePrefs.bannerUrl || null,
       isPublic: false,
     };
   }
@@ -133,7 +198,9 @@ export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], his
   // Deduplicate watch history by (anime_id, season_number, episode_number)
   const seenEpisodes = new Set();
   const uniqueAnimeMap = new Map();
+  const movieIdSet = new Set();
   let episodesWatched = 0;
+  let totalMinutes = 0;
 
   for (const row of Array.isArray(historyRows) ? historyRows : []) {
     if (!row || typeof row !== "object") continue;
@@ -141,14 +208,34 @@ export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], his
     if (!animeId) continue;
     const ep = Number(row.episode_number) || 1;
     const season = Number(row.season_number) || 1;
+    const { cleanCover, meta } = extractPackedMeta(row.anime_cover);
+    const resolvedType = cleanStr(meta.animeType || row.anime_type || "anime", 40).toLowerCase() || "anime";
+    const totalEps = Number.isFinite(Number(meta.totalEps)) ? Number(meta.totalEps) : null;
+    const durSec = Number(row.duration_seconds ?? row.duration ?? 0);
+    const posSec = Number(row.position_seconds ?? row.progress_seconds ?? row.position ?? 0);
+    const isMovie =
+      resolvedType === "film" ||
+      resolvedType === "movie" ||
+      (totalEps === 1 && durSec >= 2700);
+
+    if (isMovie) {
+      movieIdSet.add(animeId);
+    }
+
     const epKey = `${animeId}:${season}:${ep}`;
     if (!seenEpisodes.has(epKey)) {
       seenEpisodes.add(epKey);
       episodesWatched += 1;
+      if (posSec >= 120) {
+        const clampedSec = durSec > 0 ? Math.min(posSec, durSec) : posSec;
+        totalMinutes += Math.min(240, Math.round(clampedSec / 60));
+      } else if (durSec >= 180) {
+        totalMinutes += Math.min(240, Math.round(durSec / 60));
+      } else {
+        totalMinutes += isMovie ? 90 : 24;
+      }
     }
 
-    const { cleanCover, meta } = extractPackedMeta(row.anime_cover);
-    const resolvedType = cleanStr(meta.animeType || row.anime_type || "anime", 40) || "anime";
     const existing = uniqueAnimeMap.get(animeId);
     const watchedAt = row.watched_at || row.updated_at || null;
     if (!existing) {
@@ -159,7 +246,7 @@ export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], his
         cover: cleanUrl(cleanCover),
         mediaType: resolvedType.startsWith("manga") ? "manga" : resolvedType.includes("dub") ? "dubbed" : "anime",
         lastEpisode: ep,
-        totalEps: Number.isFinite(Number(meta.totalEps)) ? Number(meta.totalEps) : null,
+        totalEps,
         watchedAt,
       });
     } else if (ep > existing.lastEpisode) {
@@ -172,24 +259,18 @@ export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], his
   let mangaCount = 0;
   let completedCount = 0;
   const seenFavs = new Set();
-
   for (const row of Array.isArray(favoritesRows) ? favoritesRows : []) {
     if (!row || typeof row !== "object") continue;
     const rawId = String(row.anime_id ?? "").trim();
     if (!rawId || seenFavs.has(rawId)) continue;
     seenFavs.add(rawId);
-
     const { cleanCover, meta } = extractPackedMeta(row.anime_cover);
     const rawType = String(meta.animeType || row.anime_type || "anime").toLowerCase();
     const isManga = rawType.startsWith("manga") || rawType.includes("manhwa");
     if (isManga) mangaCount += 1;
-
     const watchStatus = cleanStr(meta.watchStatus || row.watch_status || "", 32);
     if (watchStatus === "completed") completedCount += 1;
-
-    // If anime_type has packed manga slug like "manga:solo-leveling", extract slug
     const mangaSlug = isManga && rawType.includes(":") ? rawType.slice(rawType.indexOf(":") + 1) : "";
-
     if (favorites.length < MAX_PUBLIC_FAVORITES) {
       favorites.push({
         id: mangaSlug || rawId,
@@ -207,6 +288,7 @@ export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], his
   const watched = Array.from(uniqueAnimeMap.values()).slice(0, MAX_PUBLIC_WATCHED);
   const animeCount = uniqueAnimeMap.size;
   const rankBadge = computePublicRankBadge(animeCount, mangaCount);
+  const watchTime = decomposeWatchMinutes(totalMinutes);
 
   return {
     id,
@@ -214,13 +296,21 @@ export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], his
     username,
     avatarUrl,
     isPublic: true,
+    bio: safePrefs.bio,
+    country: safePrefs.country,
+    birthDate: safePrefs.showBirthDate ? safePrefs.birthDate : "",
+    showBirthDate: safePrefs.showBirthDate,
+    bannerPreset: safePrefs.bannerPreset,
+    bannerUrl: safePrefs.bannerUrl || null,
     rankBadge,
     stats: {
       animeCount,
       episodesWatched,
+      moviesWatched: movieIdSet.size,
       favoritesCount: seenFavs.size,
       mangaCount,
       completedCount,
+      watchTime,
     },
     top5Works: safePrefs.top5Works,
     top5Characters: safePrefs.top5Characters,
