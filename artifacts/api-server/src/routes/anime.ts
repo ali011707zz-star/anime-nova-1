@@ -7408,10 +7408,10 @@ async function getAkoamSources(
 // KW أبقى نفس API على أكثر من نطاق أثناء تدوير الدومين؛ نحتفظ بها كـ
 // fallback حتى لا تفشل كل الحلقات إذا تعطل alias واحد أو أعاد 5xx.
 const KAWAII_BASE = "https://kawaiianime.cc";
+// kawaii-anime.com & www.kawaii-anime.com now 308-redirect back to kawaiianime.cc;
+// keep only distinct active origins here to avoid duplicate requests & false timeouts.
 const KAWAII_API_BASES = [
   KAWAII_BASE,
-  "https://www.kawaii-anime.com",
-  "https://kawaii-anime.com",
 ] as const;
 const kawaiiApiResolver = createKawaiiApiResolver();
 const KAWAII_CDN_HOSTS = new Set([
@@ -7428,6 +7428,7 @@ const KAWAII_CDN_HOSTS = new Set([
   "cdn.watching.onl",
   "cdn.kryntal.top",
   "fetch.nexabloom.top",
+  "fetch1.nexabloom.top",
 ]);
 
 type SkipInterval = { start: number; end: number };
@@ -7605,16 +7606,10 @@ async function fetchKawaiiSkipTimes(
   episode: number,
   needs: SkipNeeds,
 ): Promise<{ ok: boolean; value: SkipTimes }> {
-  const urls = KAWAII_API_BASES.flatMap(base => [
-    {
-      url: `${base}/api/miruro?anilistId=${anilistId}&ep=${episode}`,
-      referer: `${base}/`,
-    },
-    {
-      url: `${base}/api/watch?anilistId=${anilistId}&ep=${episode}`,
-      referer: `${base}/`,
-    },
-  ]);
+  const urls = KAWAII_API_BASES.map(base => ({
+    url: `${base}/api/miruro?anilistId=${anilistId}&ep=${episode}`,
+    referer: `${base}/`,
+  }));
   const responses = await Promise.all(urls.map(async ({ url, referer }) => {
     try {
       const response = await fetch(url, {
@@ -7901,7 +7896,12 @@ function isTrustedKawaiiCdnUrl(rawUrl: string): boolean {
       KAWAII_CDN_HOSTS.has(host) ||
       host.endsWith(".kawaii-anime.com") ||
       host.endsWith(".momentoai.dev") ||
+      host === "mewstream.buzz" ||
       host.endsWith(".mewstream.buzz") ||
+      host === "nexabloom.top" ||
+      host.endsWith(".nexabloom.top") ||
+      host === "krussdomi.com" ||
+      host.endsWith(".krussdomi.com") ||
       host.endsWith(".imgnex.top") ||
       host.endsWith(".watching.onl") ||
       host.endsWith(".kryntal.top")
@@ -7986,12 +7986,9 @@ async function getKawaiiAnimeSources(
       apiBase: string;
       trustedSources: NonNullable<KawaiiApiData["sources"]>;
     };
-    const endpoints = KAWAII_API_BASES.map((base, index) => ({
+    const endpoints = KAWAII_API_BASES.map((base) => ({
       base,
       url: `${base}/api/miruro?anilistId=${anilistId}&ep=${ep}`,
-      ...(index === 0
-        ? { fallbackUrl: `${base}/api/miruro?anilist_id=${anilistId}&episode=${ep}` }
-        : {}),
     }));
     const attemptEvents: Array<{ outcome: string; status: number | null; host?: string }> = [];
     const untrustedMediaHosts = new Set<string>();
@@ -8002,9 +7999,9 @@ async function getKawaiiAnimeSources(
       endpoints,
       headers: { ...BASE_HDRS, Accept: "application/json" },
       parentSignal,
-      timeoutMs: availabilityOnly ? 3_500 : 5_000,
-      budgetMs: availabilityOnly ? 6_500 : 14_000,
-      maxRequests: availabilityOnly ? 2 : 4,
+      timeoutMs: availabilityOnly ? 5_000 : 6_000,
+      budgetMs: availabilityOnly ? 7_500 : 14_000,
+      maxRequests: availabilityOnly ? 2 : 3,
       validate: (candidate, base) => {
         const data = candidate as (KawaiiApiData & {
           data?: KawaiiApiData & { sources?: KawaiiApiData["sources"] };
@@ -8109,10 +8106,25 @@ async function getKawaiiAnimeSources(
     const enEntry  = data.subtitles?.find(isEnglishSub);
     const rawSubUrl = arEntry?.url || enEntry?.url || data.subtitles?.find(s => !!s.url)?.url || undefined;
 
-    // Always proxy the subtitle first. This fixes CORS/referer failures for Kawaii
-    // and gives both clients one stable input for Arabic translation.
+    // Always proxy the subtitle first. Use the provider-specific Referer from API headers
+    // (or megaplay.buzz for mysubsplay/mewstream/nexabloom) so Cloudflare does not 403.
+    let subHost = "";
+    try { if (rawSubUrl) subHost = new URL(rawSubUrl, apiBase).hostname.toLowerCase(); } catch {}
+    const kawaiiSubRef =
+      data.headers?.Referer?.trim() ||
+      data.headers?.referer?.trim() ||
+      (subHost === "mysubsplay.com" ||
+        subHost.endsWith(".mysubsplay.com") ||
+        subHost === "mewstream.buzz" ||
+        subHost.endsWith(".mewstream.buzz") ||
+        subHost === "nexabloom.top" ||
+        subHost.endsWith(".nexabloom.top")
+        ? "https://megaplay.buzz/"
+        : subHost === "krussdomi.com" || subHost.endsWith(".krussdomi.com")
+          ? "https://krussdomi.com/"
+          : apiBase + "/");
     const proxiedSubUrl = rawSubUrl
-      ? `/api/anime/proxy-text?url=${encodeURIComponent(rawSubUrl)}&ref=${encodeURIComponent(apiBase + "/")}`
+      ? `/api/anime/proxy-text?url=${encodeURIComponent(rawSubUrl)}&ref=${encodeURIComponent(kawaiiSubRef)}`
       : undefined;
     const kawaiiSubUrl = proxiedSubUrl
       ? arEntry
@@ -8497,8 +8509,6 @@ router.get("/anime/kawaii-meta", async (req: Request, res: Response) => {
     for (const base of KAWAII_API_BASES) {
       for (const apiUrl of [
         `${base}/api/miruro?anilistId=${anilistId}&ep=${ep}`,
-        `${base}/api/miruro?anilist_id=${anilistId}&episode=${ep}`,
-        `${base}/api/watch?anilistId=${anilistId}&ep=${ep}`,
       ]) {
         const r = await fetchSourceWithRetry(apiUrl, {
           headers: { ...BASE_HDRS, Accept: "application/json", Referer: `${base}/` },
@@ -11490,38 +11500,51 @@ async function getKawaiiSubForSource(anilistId: number | undefined, ep: number):
     let payload: any = null;
     let apiBase = KAWAII_BASE;
     for (const base of KAWAII_API_BASES) {
-      for (const endpoint of [
-        `${base}/api/miruro?anilistId=${anilistId}&ep=${ep}`,
-        `${base}/api/miruro?anilist_id=${anilistId}&episode=${ep}`,
-        `${base}/api/watch?anilistId=${anilistId}&ep=${ep}`,
-      ]) {
-        const r = await fetch(endpoint, {
-          headers: { ...BASE_HDRS, Accept: "application/json", Referer: base + "/" },
-          signal: AbortSignal.timeout(6000),
-        });
-        if (!r.ok) continue;
-        const candidate = await r.json().catch(() => null);
-        payload = candidate?.data && typeof candidate.data === "object"
-          ? { ...candidate, ...candidate.data }
-          : candidate;
-        if (payload?.subtitles?.length) {
-          apiBase = base;
-          break;
-        }
+      const endpoint = `${base}/api/miruro?anilistId=${anilistId}&ep=${ep}`;
+      const r = await fetch(endpoint, {
+        headers: { ...BASE_HDRS, Accept: "application/json", Referer: base + "/" },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!r.ok) continue;
+      const candidate = await r.json().catch(() => null) as any;
+      payload = candidate?.data && typeof candidate.data === "object"
+        ? { ...candidate, ...candidate.data }
+        : candidate;
+      if (payload?.subtitles?.length) {
+        apiBase = base;
+        break;
       }
-      if (payload?.subtitles?.length) break;
     }
     const subs = payload?.subtitles ?? [];
+    const resolveSubRef = (subUrl: string): string => {
+      let subHost = "";
+      try { subHost = new URL(subUrl, apiBase).hostname.toLowerCase(); } catch {}
+      return (
+        payload?.headers?.Referer?.trim() ||
+        payload?.headers?.referer?.trim() ||
+        (subHost === "mysubsplay.com" ||
+          subHost.endsWith(".mysubsplay.com") ||
+          subHost === "mewstream.buzz" ||
+          subHost.endsWith(".mewstream.buzz") ||
+          subHost === "nexabloom.top" ||
+          subHost.endsWith(".nexabloom.top")
+          ? "https://megaplay.buzz/"
+          : subHost === "krussdomi.com" || subHost.endsWith(".krussdomi.com")
+            ? "https://krussdomi.com/"
+            : apiBase + "/")
+      );
+    };
     // الأولوية: عربي مباشر → إنجليزي مترجم
-    const arSub = subs.find(s => (s.lang || "").toLowerCase().includes("arabic") || (s.lang || "").toLowerCase() === "ar");
+    type KawaiiSubRow = { url?: string; lang?: string; label?: string };
+    const arSub = (subs as KawaiiSubRow[]).find(s => /(?:^|[\s_\-([])(?:ar|ara|arab|arabic|العربية|عربي)(?:$|[\s_\-])/.test(`${s.lang || ""} ${s.label || ""}`.toLowerCase().trim()));
     let result: string | undefined;
     if (arSub?.url) {
-      const proxied = `/api/anime/proxy-text?url=${encodeURIComponent(arSub.url)}&ref=${encodeURIComponent(apiBase + "/")}`;
+      const proxied = `/api/anime/proxy-text?url=${encodeURIComponent(arSub.url)}&ref=${encodeURIComponent(resolveSubRef(arSub.url))}`;
       result = proxied;
     } else {
-      const enSub = subs.find(s => (s.lang || "").toLowerCase().includes("english") || (s.lang || "").toLowerCase() === "en");
+      const enSub = (subs as KawaiiSubRow[]).find(s => /(?:^|[\s_\-([])(?:en|eng|english|الإنجليزية|انجليزي)(?:$|[\s_\-])/.test(`${s.lang || ""} ${s.label || ""}`.toLowerCase().trim()));
       if (enSub?.url) {
-        const proxied = `/api/anime/proxy-text?url=${encodeURIComponent(enSub.url)}&ref=${encodeURIComponent(apiBase + "/")}`;
+        const proxied = `/api/anime/proxy-text?url=${encodeURIComponent(enSub.url)}&ref=${encodeURIComponent(resolveSubRef(enSub.url))}`;
         result = `/api/anime/translate-vtt?url=${encodeURIComponent(proxied)}&from=en&to=ar`;
       }
     }
@@ -15847,8 +15870,15 @@ router.get("/anime/fetch-source", scraperQueueMiddleware, async (req, res) => {
         const raw = String((s as UnifiedSource & { rawUrl?: string }).rawUrl || "");
         let host = "";
         try { host = new URL(raw).hostname.toLowerCase(); } catch {}
-        if (!host.endsWith("mewstream.buzz")) return s;
-        const ref = "https://megaplay.buzz/";
+        const isMegaplayHost =
+          host === "mewstream.buzz" ||
+          host.endsWith(".mewstream.buzz") ||
+          host === "nexabloom.top" ||
+          host.endsWith(".nexabloom.top");
+        const isKrussHost = host === "krussdomi.com" || host.endsWith(".krussdomi.com");
+        if (!isMegaplayHost && !isKrussHost) return s;
+        const ref = isKrussHost ? "https://krussdomi.com/" : "https://megaplay.buzz/";
+        const origin = isKrussHost ? "https://krussdomi.com" : "https://megaplay.buzz";
         const isHls = s.directType === "hls" || /\.m3u8/i.test(raw) || String(s.directUrl || "").includes("/hls-proxy");
         const proxyPath = isHls
           ? `/api/anime/hls-proxy?url=${encodeURIComponent(raw)}&ref=${encodeURIComponent(ref)}`
@@ -15857,7 +15887,7 @@ router.get("/anime/fetch-source", scraperQueueMiddleware, async (req, res) => {
           ...s,
           url: proxyPath,
           directUrl: proxyPath,
-          headers: { ...(s.headers || {}), Referer: ref, Origin: "https://megaplay.buzz" },
+          headers: { ...(s.headers || {}), Referer: ref, Origin: origin },
         };
       })();
       /* استخراج headers (Referer/Origin) من رابط الـ proxy قبل التشفير.
@@ -19428,9 +19458,18 @@ function kawaiiMediaIsHls(url: string): boolean {
 function kawaiiReferrer(url: string): string {
   try {
     const host = new URL(url).hostname.toLowerCase();
-    return host.endsWith(".mewstream.buzz")
-      ? "https://megaplay.buzz/"
-      : KAWAII_BASE + "/";
+    if (host === "krussdomi.com" || host.endsWith(".krussdomi.com")) {
+      return "https://krussdomi.com/";
+    }
+    if (
+      host === "mewstream.buzz" ||
+      host.endsWith(".mewstream.buzz") ||
+      host === "nexabloom.top" ||
+      host.endsWith(".nexabloom.top")
+    ) {
+      return "https://megaplay.buzz/";
+    }
+    return KAWAII_BASE + "/";
   } catch {
     return KAWAII_BASE + "/";
   }

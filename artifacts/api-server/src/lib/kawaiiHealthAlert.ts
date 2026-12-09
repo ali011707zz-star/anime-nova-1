@@ -18,6 +18,7 @@ export type KawaiiIncidentContext = {
 
 let alertInFlight = false;
 let incidentActive = false;
+let consecutiveApiFailures = 0;
 
 /**
  * Notify the configured Telegram admin chat once per incident window.
@@ -29,6 +30,12 @@ export function notifyKawaiiIncident(
   context: KawaiiIncidentContext = {},
 ): void {
   if (incidentActive || alertInFlight) return;
+  if (kind === "api_unavailable") {
+    consecutiveApiFailures += 1;
+    // Ignore isolated single-episode 502/timeout noise (e.g. non-existent episode lookups);
+    // escalate as soon as two consecutive lookups fail without a healthy recovery in between.
+    if (consecutiveApiFailures < 2) return;
+  }
 
   incidentActive = true;
   alertInFlight = true;
@@ -66,7 +73,7 @@ export function notifyKawaiiIncident(
   const message = [
     "⚠️ تنبيه مصدر كواي أنمي",
     description,
-    `AniList ID: ${Number.isSafeInteger(context.anilistId) && Number(context.anilistId) > 0 ? context.anilistId : "غير متاح"}؛ الحلقة: ${Number.isSafeInteger(context.episode) && Number(context.episode) >= 0 ? context.episode : "غير متاحة"}`,
+    `AniList ID: \u2066${Number.isSafeInteger(context.anilistId) && Number(context.anilistId) > 0 ? context.anilistId : "غير متاح"}\u2069 | الحلقة: \u2066${Number.isSafeInteger(context.episode) && Number(context.episode) >= 0 ? context.episode : "غير متاحة"}\u2069`,
     hosts.size ? `المضيفون: ${[...hosts].slice(0, 8).join(", ")}` : "",
     `المحاولات: ${attempts.length}. الأسباب: ${summary}`,
     "لا يتضمن التنبيه عنوان الأنمي أو روابط/تواقيع فيديو. يُرسل تنبيه واحد لكل عطل، ويُعاد تفعيله بعد عودة المصدر للعمل.",
@@ -80,6 +87,7 @@ export function notifyKawaiiIncident(
 /** A successful trusted Kawaii response closes the incident so a later outage alerts again. */
 export function markKawaiiRecovered(): void {
   incidentActive = false;
+  consecutiveApiFailures = 0;
 }
 
 function sanitizeHostname(value: unknown): string | null {

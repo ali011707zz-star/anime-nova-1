@@ -296,9 +296,12 @@ export function buildWebPlaybackCandidates(src) {
     if (!fallbackRef && isKawaii) {
       let host = "";
       try { host = new URL(rawCandidate).hostname.toLowerCase(); } catch {}
-      fallbackRef = host.endsWith(".mewstream.buzz")
-        ? "https://megaplay.buzz/"
-        : "https://kawaiianime.cc/";
+      fallbackRef =
+        host === "krussdomi.com" || host.endsWith(".krussdomi.com")
+          ? "https://krussdomi.com/"
+          : host === "mewstream.buzz" || host.endsWith(".mewstream.buzz") || host === "nexabloom.top" || host.endsWith(".nexabloom.top")
+            ? "https://megaplay.buzz/"
+            : "https://kawaiianime.cc/";
     }
     const proxyBackup = buildProxyUrlForSource(rawCandidate, fallbackRef, isHls);
     const fallbackUrls = proxyBackup && proxyBackup !== rawCandidate ? [proxyBackup] : [];

@@ -248,23 +248,35 @@ test("signed Kawaii URLs expire through a persisted L2 cache row after a simulat
   assert.equal(isSourceCacheEntryStale([{ rawUrl: validTarget }], now + 90_000, now), false);
 });
 
-test("web, mobile, picker, and API Kawaii CDN allowlists stay aligned", () => {
+test("web, mobile, and API Kawaii CDN allowlists stay aligned", () => {
   const server = readProjectFile("artifacts/api-server/src/routes/anime.ts");
   const mobile = readProjectFile("artifacts/nova-mobile/app/watch.tsx");
-  const web = readProjectFile("artifacts/anime-scraper/src/components/player/RiftPlayer.tsx");
-  const picker = readProjectFile("artifacts/anime-scraper/src/pages/Watch.tsx");
+  const webRouting = readProjectFile("artifacts/anime-scraper/src/lib/webStreamRouting.mjs");
   const extractHosts = (text, constant) => {
-    const start = text.indexOf(`const ${constant} = new Set([`);
+    const isArray = text.includes(`const ${constant} = [`);
+    const marker = isArray ? `const ${constant} = [` : `const ${constant} = new Set([`;
+    const closeMarker = isArray ? "];" : "]);";
+    const start = text.indexOf(marker);
     assert.notEqual(start, -1, `${constant} must exist`);
-    const end = text.indexOf("]);", start);
+    const end = text.indexOf(closeMarker, start);
     assert.notEqual(end, -1, `${constant} must close`);
     return [...text.slice(start, end).matchAll(/"([^"]+)"/g)].map(match => match[1]).sort();
   };
   const serverHosts = extractHosts(server, "KAWAII_CDN_HOSTS");
   assert.deepEqual(serverHosts, extractHosts(mobile, "KAWAII_MOBILE_CDN_HOSTS"));
-  assert.deepEqual(serverHosts, extractHosts(web, "KAWAII_CDN_HOSTS"));
-  assert.deepEqual(serverHosts, extractHosts(picker, "KAWAII_CDN_HOSTS"));
+  const webDirectHosts = extractHosts(webRouting, "KAWAII_CDN_HOSTS");
+  for (const host of webDirectHosts) {
+    assert.ok(serverHosts.includes(host), `web direct host ${host} must exist in server KAWAII_CDN_HOSTS`);
+  }
+  const webVpsHlsHosts = extractHosts(webRouting, "VPS_HLS_HOSTS");
+  assert.ok(webVpsHlsHosts.includes("nexabloom.top"));
+  assert.ok(webVpsHlsHosts.includes("mewstream.buzz"));
+  assert.ok(webVpsHlsHosts.includes("krussdomi.com"));
   assert.ok(serverHosts.includes("fetch.nexabloom.top"));
+  assert.ok(serverHosts.includes("fetch1.nexabloom.top"));
+  assert.match(server, /host\.endsWith\("\.nexabloom\.top"\)/);
+  assert.match(mobile, /host\.endsWith\("\.nexabloom\.top"\)/);
+  assert.match(server, /subHost\.endsWith\("\.mysubsplay\.com"\)/);
 });
 
 test("failed picker lookups retain availability rows for retry", () => {

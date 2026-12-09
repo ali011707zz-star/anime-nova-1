@@ -192,8 +192,6 @@ export async function extractDirectShahiid(urlStr: string) {
  */
 const KAWAII_EXTRACTOR_API_BASES = [
   "https://kawaiianime.cc",
-  "https://www.kawaii-anime.com",
-  "https://kawaii-anime.com",
 ] as const;
 
 type KawaiiExtractorSource = {
@@ -243,28 +241,10 @@ export async function extractDirectKawaiiAnime(anilistId: number, ep: number) {
 
   let result: { base: string; sources: KawaiiExtractorSource[] } | null = null;
 
-  // Prefer the current public endpoint across all known aliases before
-  // falling back to the old app-key-protected endpoint.
   for (const base of KAWAII_EXTRACTOR_API_BASES) {
-    const urls = [
-      `${base}/api/miruro?anilistId=${anilistId}&ep=${ep}`,
-      `${base}/api/miruro?anilist_id=${anilistId}&episode=${ep}`,
-    ];
-    for (const apiUrl of urls) {
-      const sources = await fetchKawaiiExtractorSources(base, apiUrl);
-      if (sources) {
-        result = { base, sources };
-        break;
-      }
-    }
-    if (result) break;
-  }
-
-  if (!result) {
-    for (const base of KAWAII_EXTRACTOR_API_BASES) {
-      const apiUrl = `${base}/api/watch?anilistId=${anilistId}&ep=${ep}`;
-      const sources = await fetchKawaiiExtractorSources(base, apiUrl);
-      if (!sources) continue;
+    const apiUrl = `${base}/api/miruro?anilistId=${anilistId}&ep=${ep}`;
+    const sources = await fetchKawaiiExtractorSources(base, apiUrl);
+    if (sources) {
       result = { base, sources };
       break;
     }

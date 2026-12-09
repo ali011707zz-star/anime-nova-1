@@ -482,6 +482,7 @@ const KAWAII_MOBILE_CDN_HOSTS = new Set([
   "cdn.imgnex.top",
   "cdn.kryntal.top",
   "fetch.nexabloom.top",
+  "fetch1.nexabloom.top",
 ]);
 
 function isKawaiiMobileCdnUrl(value: string): boolean {
@@ -491,7 +492,12 @@ function isKawaiiMobileCdnUrl(value: string): boolean {
     const trusted = KAWAII_MOBILE_CDN_HOSTS.has(host) ||
       host.endsWith(".kawaii-anime.com") ||
       host.endsWith(".momentoai.dev") ||
+      host === "mewstream.buzz" ||
       host.endsWith(".mewstream.buzz") ||
+      host === "nexabloom.top" ||
+      host.endsWith(".nexabloom.top") ||
+      host === "krussdomi.com" ||
+      host.endsWith(".krussdomi.com") ||
       host.endsWith(".imgnex.top") ||
       host.endsWith(".watching.onl") ||
       host.endsWith(".kryntal.top");
@@ -547,9 +553,12 @@ function normalizeKawaiiMobileSource(source: Src, base: string): Src {
     /\.m3u8(?:[?#]|$)/i.test(rawUrl) ||
     /\/(?:hls|playlist)(?:\/|[?#]|$)/i.test(rawUrl)
   );
-  const referer = host === "cdn.mewstream.buzz" || host.endsWith(".mewstream.buzz")
-    ? "https://megaplay.buzz/"
-    : source.headers?.Referer || "https://kawaiianime.cc/";
+  const referer =
+    host === "krussdomi.com" || host.endsWith(".krussdomi.com")
+      ? "https://krussdomi.com/"
+      : host === "mewstream.buzz" || host.endsWith(".mewstream.buzz") || host === "nexabloom.top" || host.endsWith(".nexabloom.top")
+        ? "https://megaplay.buzz/"
+        : source.headers?.Referer || "https://kawaiianime.cc/";
   const proxyPath = isHls ? "/api/anime/hls-proxy" : "/api/anime/video-proxy";
   const proxyUrl = `${base}${proxyPath}?url=${encodeURIComponent(rawUrl)}&ref=${encodeURIComponent(referer)}`;
 
