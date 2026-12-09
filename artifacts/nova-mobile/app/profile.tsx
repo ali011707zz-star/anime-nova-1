@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   I18nManager,
   Image,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   ScrollView,
@@ -15,7 +16,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ImagePicker from "expo-image-picker";
 import { AchievementsPanel } from "@/components/AchievementsPanel";
@@ -29,14 +30,19 @@ import {
   type PublicProfilePrefs,
   savePublicPrefs,
 } from "@/utils/top5Store";
-import { loadAutoAchievementState } from "@/utils/achievements";
+import { loadAutoAchievementState, syncLocalMangaReadsToLeaderboard } from "@/utils/achievements";
 import {
   type BannerPresetId,
   DEFAULT_BANNER_PRESET,
   PROFILE_BANNER_PRESETS,
   resolveProfileBannerSource,
 } from "@/utils/profileBannerPresets";
-import { computeLocalProfileWatchStats } from "@/utils/profileWatchStats";
+import {
+  computeLocalProfileWatchStats,
+  extractLocalMangaReadSummary,
+  mergeProfileStats,
+  type ServerProfileStatsInput,
+} from "@/utils/profileWatchStats";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { resolveFavoriteRouteTarget, useApp } from "@/context/AppContext";
 import { getBaseUrl } from "@/utils/api";
@@ -47,6 +53,8 @@ const AUTH_KEY = "nova-mobile-user";
 const PROFILE_OVERRIDE_KEY = "nova-profile-override";
 const USER_COMMENTS_KEY = "nova-user-comments-log";
 const MANGA_WORKS_READ_KEY = "nova-manga-works-read-set-v1";
+const LEGACY_MANGA_CH_KEY = "nova-manga-chapters-read-set-v1";
+const MANGA_CHAPTERS_LOG_V2 = "nova-manga-chapters-read-v2";
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
 const AVATAR_COLORS: [string, string][] = [
@@ -129,7 +137,12 @@ export default function ProfileScreen() {
   const routeParams = useLocalSearchParams<{ tab?: string }>();
   const [activeTab, setActiveTab] = useState<ProfileTab>(() => resolveInitialTab(routeParams.tab));
   const [equippedBadge, setEquippedBadge] = useState<string | null>(null);
-  const [mangaWorksReadIds, setMangaWorksReadIds] = useState<string[]>([]);
+  const [localMangaSummary, setLocalMangaSummary] = useState<{ mangaWorksCount: number; mangaChaptersRead: number; workIds: string[] }>({
+    mangaWorksCount: 0,
+    mangaChaptersRead: 0,
+    workIds: [],
+  });
+  const [serverStats, setServerStats] = useState<ServerProfileStatsInput | null>(null);
 
   const [prefs, setPrefs] = useState<PublicProfilePrefs>({
     isPublic: true,
@@ -182,15 +195,58 @@ export default function ProfileScreen() {
       .catch(() => {});
   }, [watchHistory, favorites]);
 
+  const refreshFullWatchAndMangaStats = useCallback(async () => {
+    try {
+      const [rawWorks, rawLegacyCh, rawV2Ch] = await Promise.all([
+        AsyncStorage.getItem(MANGA_WORKS_READ_KEY),
+        AsyncStorage.getItem(LEGACY_MANGA_CH_KEY),
+        AsyncStorage.getItem(MANGA_CHAPTERS_LOG_V2),
+      ]);
+      const worksArr = rawWorks ? JSON.parse(rawWorks) : [];
+      const legacyArr = rawLegacyCh ? JSON.parse(rawLegacyCh) : [];
+      const v2Arr = rawV2Ch ? JSON.parse(rawV2Ch) : [];
+      const summary = extractLocalMangaReadSummary({
+        worksReadRaw: Array.isArray(worksArr) ? worksArr : [],
+        legacyChaptersRaw: Array.isArray(legacyArr) ? legacyArr : [],
+        v2ChaptersRaw: Array.isArray(v2Arr) ? v2Arr : [],
+        favorites,
+      });
+      setLocalMangaSummary({
+        mangaWorksCount: summary.mangaWorksCount,
+        mangaChaptersRead: summary.mangaChaptersRead,
+        workIds: Array.isArray(worksArr) ? worksArr.map(String) : [],
+      });
+    } catch {}
+
+    try {
+      const r = await secureFetch(base + "/api/user/profile-stats");
+      if (r.ok) {
+        const d: any = await r.json().catch(() => null);
+        if (d?.stats) {
+          setServerStats(d.stats);
+        }
+      }
+    } catch {}
+  }, [base, favorites]);
+
   useEffect(() => {
-    AsyncStorage.getItem(MANGA_WORKS_READ_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setMangaWorksReadIds(parsed.map(String));
+    void refreshFullWatchAndMangaStats();
+  }, [refreshFullWatchAndMangaStats, user?.id]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    syncLocalMangaReadsToLeaderboard()
+      .then((added) => {
+        if (added > 0) void refreshFullWatchAndMangaStats();
       })
       .catch(() => {});
-  }, []);
+  }, [user?.id, refreshFullWatchAndMangaStats]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshFullWatchAndMangaStats();
+    }, [refreshFullWatchAndMangaStats])
+  );
 
   useEffect(() => {
     let isMounted = true;
@@ -369,8 +425,8 @@ export default function ProfileScreen() {
       await persistUserUpdate(updatedUser);
       setUsernameInput(`@${cleanUsername}`);
 
-      try {
-        const resp = await secureFetch(`${base}/api/auth/profile`, {
+      const [profileRes, nextPrefs] = await Promise.all([
+        secureFetch(base + "/api/auth/profile", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
@@ -378,28 +434,28 @@ export default function ProfileScreen() {
             displayName: displayName.trim(),
             username: cleanUsername,
           }),
-        });
-        if (!resp.ok) {
-          const errJson: any = await resp.json().catch(() => null);
-          if (errJson?.error) {
-            showMsg(String(errJson.error), false);
-            setSaving(false);
-            return;
-          }
+        }).catch(() => null),
+        savePublicPrefs({
+          bio: bioInput.trim().slice(0, 180),
+          country: countryInput.trim().slice(0, 48),
+          birthDate: birthDateInput.trim().slice(0, 24),
+          showBirthDate: showBirthDateInput,
+          isPublic: isPublicInput,
+          bannerPreset: bannerPresetInput,
+          bannerUrl: bannerUrlInput.trim(),
+        }),
+      ]);
+      if (profileRes && !profileRes.ok) {
+        const errJson: any = await profileRes.json().catch(() => null);
+        if (errJson?.error) {
+          showMsg(String(errJson.error), false);
+          setSaving(false);
+          return;
         }
-      } catch {}
-
-      const nextPrefs = await savePublicPrefs({
-        bio: bioInput.trim().slice(0, 180),
-        country: countryInput.trim().slice(0, 48),
-        birthDate: birthDateInput.trim().slice(0, 24),
-        showBirthDate: showBirthDateInput,
-        isPublic: isPublicInput,
-        bannerPreset: bannerPresetInput,
-        bannerUrl: bannerUrlInput.trim(),
-      });
+      }
       applyPrefsToForm(nextPrefs);
-      showMsg("تم حفظ التعديلات بنجاح ✓", true);
+      showMsg("تم حفظ التعديلات ✓", true);
+      setTimeout(() => setEditOpen(false), 320);
     } catch {
       showMsg("حدث خطأ أثناء حفظ التعديلات", false);
     } finally {
@@ -475,21 +531,17 @@ export default function ProfileScreen() {
     }
   };
 
-  const handleSelectBannerPreset = async (presetId: BannerPresetId) => {
+  const handleSelectBannerPreset = (presetId: BannerPresetId) => {
     setBannerPresetInput(presetId);
-    setUploadingBanner(true);
-    try {
-      const nextPrefs = await savePublicPrefs({
-        bannerPreset: presetId,
-        bannerUrl: presetId === "custom" ? bannerUrlInput : prefs.bannerUrl,
-      });
-      applyPrefsToForm(nextPrefs);
-      showMsg("تم تغيير خلفية البروفايل ✓", true);
-    } catch {
-      showMsg("تعذّر تحديث الخلفية", false);
-    } finally {
-      setUploadingBanner(false);
-    }
+    setPrefs((prev) => ({
+      ...prev,
+      bannerPreset: presetId,
+      bannerUrl: presetId === "custom" ? bannerUrlInput : prev.bannerUrl,
+    }));
+    void savePublicPrefs({
+      bannerPreset: presetId,
+      bannerUrl: presetId === "custom" ? bannerUrlInput : prefs.bannerUrl,
+    }).catch(() => {});
   };
 
   const handlePickCustomBanner = async () => {
@@ -561,14 +613,22 @@ export default function ProfileScreen() {
     }
   };
 
-  const localStats = useMemo(
-    () =>
-      computeLocalProfileWatchStats({
-        watchHistory,
-        favorites,
-        mangaWorksReadIds,
-      }),
-    [watchHistory, favorites, mangaWorksReadIds]
+  const localStats = useMemo(() => {
+    const baseStats = computeLocalProfileWatchStats({
+      watchHistory,
+      favorites,
+      mangaWorksReadIds: localMangaSummary.workIds,
+      mangaChaptersReadCount: localMangaSummary.mangaChaptersRead,
+    });
+    return {
+      ...baseStats,
+      mangaCount: Math.max(baseStats.mangaCount, localMangaSummary.mangaWorksCount),
+    };
+  }, [watchHistory, favorites, localMangaSummary]);
+
+  const mergedStats = useMemo(
+    () => mergeProfileStats(localStats, serverStats),
+    [localStats, serverStats]
   );
 
   const realFavorites = useMemo(
@@ -659,10 +719,11 @@ export default function ProfileScreen() {
           birthDate={prefs.birthDate}
           isOwnProfile={Boolean(user)}
           showPrivateStats={true}
-          watchTime={localStats.watchTime}
-          episodesWatched={localStats.episodesWatched}
-          moviesWatched={localStats.moviesWatched}
-          mangaCount={localStats.mangaCount}
+          watchTime={mergedStats.watchTime}
+          episodesWatched={mergedStats.episodesWatched}
+          moviesWatched={mergedStats.moviesWatched}
+          mangaChaptersRead={mergedStats.mangaChaptersRead}
+          mangaCount={mergedStats.mangaCount}
           tvMode={tvMode}
         />
 
@@ -940,7 +1001,10 @@ export default function ProfileScreen() {
         animationType="slide"
         onRequestClose={() => setEditOpen(false)}
       >
-        <View style={[s.container, { backgroundColor: colors.background }]}>
+        <KeyboardAvoidingView
+          style={[s.container, { backgroundColor: colors.background }]}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
           <View
             style={[
               s.modalHeader,
@@ -953,61 +1017,90 @@ export default function ProfileScreen() {
           >
             <Pressable
               onPress={() => setEditOpen(false)}
+              hitSlop={8}
               style={[s.modalCloseBtn, { backgroundColor: colors.surfaceElevated }]}
             >
-              <Ionicons name="close" size={20} color={colors.textPrimary} />
+              <Ionicons name="close" size={18} color={colors.textPrimary} />
             </Pressable>
-            <Text style={[s.modalTitle, { color: colors.textPrimary }]}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+              maxFontSizeMultiplier={1.12}
+              style={[s.modalTitle, { color: colors.textPrimary }]}
+            >
               تعديل الملف الشخصي
             </Text>
             <Pressable
               onPress={handleSaveProfileChanges}
               disabled={saving}
-              style={[s.modalSavePill, { backgroundColor: colors.button }]}
+              hitSlop={8}
+              style={[s.modalSavePill, { backgroundColor: colors.button, opacity: saving ? 0.6 : 1 }]}
             >
               {saving ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color="#fff" />
               ) : (
-                <Text style={s.modalSaveText}>حفظ</Text>
+                <Text maxFontSizeMultiplier={1.12} style={s.modalSaveText}>
+                  حفظ
+                </Text>
               )}
             </Pressable>
           </View>
 
           <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ padding: 16, paddingBottom: Math.max(insets.bottom + 36, 48), gap: 16 }}
+            contentContainerStyle={{
+              paddingHorizontal: 14,
+              paddingTop: 14,
+              paddingBottom: Math.max(insets.bottom + 36, 48),
+              gap: 12,
+            }}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            showsVerticalScrollIndicator={false}
           >
             {!!error && (
               <View style={[s.msgBox, { backgroundColor: "rgba(239,68,68,0.12)", borderColor: "rgba(239,68,68,0.3)" }]}>
-                <Ionicons name="alert-circle" size={16} color="#f87171" />
-                <Text style={[s.msgText, { color: "#fca5a5" }]}>{error}</Text>
+                <Ionicons name="alert-circle" size={15} color="#f87171" />
+                <Text maxFontSizeMultiplier={1.15} style={[s.msgText, { color: "#fca5a5" }]}>
+                  {error}
+                </Text>
               </View>
             )}
             {!!success && (
               <View style={[s.msgBox, { backgroundColor: "rgba(16,185,129,0.12)", borderColor: "rgba(16,185,129,0.3)" }]}>
-                <Ionicons name="checkmark-circle" size={16} color="#34d399" />
-                <Text style={[s.msgText, { color: "#6ee7b7" }]}>{success}</Text>
+                <Ionicons name="checkmark-circle" size={15} color="#34d399" />
+                <Text maxFontSizeMultiplier={1.15} style={[s.msgText, { color: "#6ee7b7" }]}>
+                  {success}
+                </Text>
               </View>
             )}
 
             {/* ── 1. Cover Banner Customizer ── */}
             <View style={[s.panelCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <View style={s.sectionTopRow}>
-                <Text style={[s.sectionMainTitle, { color: colors.textPrimary }]}>
-                  صورة الخلفية (الغلاف)
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.82}
+                  maxFontSizeMultiplier={1.12}
+                  style={[s.sectionMainTitle, { color: colors.textPrimary, flex: 1 }]}
+                >
+                  صورة الغلاف (الخلفية)
                 </Text>
                 <Pressable
                   onPress={handlePickCustomBanner}
                   disabled={uploadingBanner}
+                  hitSlop={6}
                   style={s.uploadSmallBtn}
                 >
                   {uploadingBanner ? (
                     <ActivityIndicator size="small" color="#38bdf8" />
                   ) : (
                     <>
-                      <Ionicons name="cloud-upload-outline" size={15} color="#38bdf8" />
-                      <Text style={s.uploadSmallBtnText}>رفع من الجهاز</Text>
+                      <Ionicons name="cloud-upload-outline" size={14} color="#38bdf8" />
+                      <Text maxFontSizeMultiplier={1.12} style={s.uploadSmallBtnText}>
+                        من الجهاز
+                      </Text>
                     </>
                   )}
                 </Pressable>
@@ -1024,27 +1117,28 @@ export default function ProfileScreen() {
                   resizeMode="cover"
                 />
                 <LinearGradient
-                  colors={["transparent", "rgba(9,10,12,0.75)"]}
+                  colors={["transparent", "rgba(9,10,12,0.78)"]}
                   style={StyleSheet.absoluteFill}
                 />
-                <Text style={s.bannerPreviewBadge}>معاينة الخلفية الحالية</Text>
+                <Text maxFontSizeMultiplier={1.12} style={s.bannerPreviewBadge}>
+                  معاينة الغلاف
+                </Text>
               </View>
 
-              <Text style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 12 }]}>
-                اختر من تصاميم ANIME NOVA الجديدة أو تلقائياً من مفضلتك:
+              <Text maxFontSizeMultiplier={1.12} style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 10 }]}>
+                اختر خلفية جاهزة أو تلقائياً من مفضلتك:
               </Text>
-
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 10, flexDirection: ROW_RTL }}
+                contentContainerStyle={{ gap: 8, flexDirection: ROW_RTL }}
               >
                 {PROFILE_BANNER_PRESETS.map((preset) => {
                   const selected = bannerPresetInput === preset.id;
                   return (
                     <Pressable
                       key={preset.id}
-                      onPress={() => void handleSelectBannerPreset(preset.id)}
+                      onPress={() => handleSelectBannerPreset(preset.id)}
                       style={[
                         s.presetThumbWrap,
                         { borderColor: selected ? colors.accent : colors.border },
@@ -1052,23 +1146,22 @@ export default function ProfileScreen() {
                     >
                       <Image source={preset.source} style={s.presetThumbImg} resizeMode="cover" />
                       <LinearGradient
-                        colors={["transparent", "rgba(2,6,23,0.88)"]}
+                        colors={["transparent", "rgba(2,6,23,0.9)"]}
                         style={StyleSheet.absoluteFill}
                       />
                       {selected ? (
                         <View style={[s.presetCheck, { backgroundColor: colors.accent }]}>
-                          <Ionicons name="checkmark" size={12} color="#fff" />
+                          <Ionicons name="checkmark" size={11} color="#fff" />
                         </View>
                       ) : null}
-                      <Text numberOfLines={1} style={s.presetThumbLabel}>
+                      <Text maxFontSizeMultiplier={1.1} numberOfLines={1} style={s.presetThumbLabel}>
                         {preset.label}
                       </Text>
                     </Pressable>
                   );
                 })}
-
                 <Pressable
-                  onPress={() => void handleSelectBannerPreset("auto")}
+                  onPress={() => handleSelectBannerPreset("auto")}
                   style={[
                     s.presetThumbWrap,
                     {
@@ -1079,14 +1172,14 @@ export default function ProfileScreen() {
                     },
                   ]}
                 >
-                  <Ionicons name="sparkles-outline" size={22} color={colors.accent} />
+                  <Ionicons name="sparkles-outline" size={20} color={colors.accent} />
                   {bannerPresetInput === "auto" ? (
                     <View style={[s.presetCheck, { backgroundColor: colors.accent }]}>
-                      <Ionicons name="checkmark" size={12} color="#fff" />
+                      <Ionicons name="checkmark" size={11} color="#fff" />
                     </View>
                   ) : null}
-                  <Text numberOfLines={1} style={s.presetThumbLabel}>
-                    تلقائي من المفضلة
+                  <Text maxFontSizeMultiplier={1.1} numberOfLines={1} style={s.presetThumbLabel}>
+                    من المفضلة
                   </Text>
                 </Pressable>
               </ScrollView>
@@ -1094,7 +1187,7 @@ export default function ProfileScreen() {
 
             {/* ── 2. Avatar Picker & Colors ── */}
             <View style={[s.panelCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Text style={[s.sectionMainTitle, { color: colors.textPrimary, marginBottom: 12 }]}>
+              <Text maxFontSizeMultiplier={1.12} style={[s.sectionMainTitle, { color: colors.textPrimary, marginBottom: 10 }]}>
                 صورة البروفايل
               </Text>
               <View style={s.avatarCenterBox}>
@@ -1107,71 +1200,70 @@ export default function ProfileScreen() {
                     </LinearGradient>
                   )}
                 </View>
-
                 <View style={s.avatarActionBtnsRow}>
                   <Pressable
                     onPress={handlePickAvatar}
                     disabled={uploadingImg}
+                    hitSlop={6}
                     style={s.uploadDeviceBtn}
                   >
                     {uploadingImg ? (
                       <ActivityIndicator size="small" color="#38bdf8" />
                     ) : (
                       <>
-                        <Ionicons name="image-outline" size={16} color="#38bdf8" />
-                        <Text style={s.uploadDeviceBtnText}>رفع صورة من الجهاز</Text>
+                        <Ionicons name="image-outline" size={14} color="#38bdf8" />
+                        <Text maxFontSizeMultiplier={1.12} style={s.uploadDeviceBtnText}>
+                          رفع صورة
+                        </Text>
                       </>
                     )}
                   </Pressable>
-
                   {user?.profileImageUrl ? (
                     <Pressable
                       onPress={() => void handleSelectAvatar(null)}
                       disabled={uploadingImg}
+                      hitSlop={6}
                       style={s.removeAvatarBtn}
                     >
-                      <Ionicons name="trash-outline" size={15} color="#f87171" />
-                      <Text style={s.removeAvatarBtnText}>إزالة</Text>
+                      <Ionicons name="trash-outline" size={14} color="#fca5a5" />
+                      <Text maxFontSizeMultiplier={1.12} style={s.removeAvatarBtnText}>
+                        إزالة
+                      </Text>
                     </Pressable>
                   ) : null}
                 </View>
               </View>
-
-              <Text style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>
+              <Text maxFontSizeMultiplier={1.12} style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 12 }]}>
                 لون الأفاتار الافتراضي:
               </Text>
               <View style={s.colorSwatchesRow}>
-                {AVATAR_COLORS.map(([c1, c2], idx) => {
-                  const activeColor = colorIdx === idx && !user?.profileImageUrl;
-                  return (
-                    <Pressable
-                      key={idx}
-                      onPress={() => void handleSelectColor(idx)}
-                      style={[s.colorSwatchWrap, activeColor && { borderColor: colors.accent }]}
-                    >
-                      <LinearGradient colors={[c1, c2]} style={s.colorSwatchCircle}>
-                        {activeColor ? <Ionicons name="checkmark" size={16} color="#fff" /> : null}
-                      </LinearGradient>
-                    </Pressable>
-                  );
-                })}
+                {AVATAR_COLORS.map((grad, idx) => (
+                  <Pressable
+                    key={idx}
+                    onPress={() => void handleSelectColor(idx)}
+                    hitSlop={4}
+                    style={[
+                      s.colorSwatchWrap,
+                      colorIdx === idx && { borderColor: "#FFFFFF" },
+                    ]}
+                  >
+                    <LinearGradient colors={grad} style={s.colorSwatchCircle}>
+                      {colorIdx === idx && <Ionicons name="checkmark" size={14} color="#fff" />}
+                    </LinearGradient>
+                  </Pressable>
+                ))}
               </View>
             </View>
 
-            {/* ── 3. Identity, Bio, Country & Birth Date ── */}
+            {/* ── 3. Name, Handle, Bio, Country, BirthDate & Privacy ── */}
             <View style={[s.panelCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Text style={[s.sectionMainTitle, { color: colors.textPrimary, marginBottom: 12 }]}>
-                البيانات الشخصية والنبذة
+              <Text maxFontSizeMultiplier={1.15} style={[s.fieldLabel, { color: colors.textSecondary }]}>
+                الاسم الظاهر
               </Text>
-
-              <Text style={[s.fieldLabel, { color: colors.textSecondary }]}>الاسم الظاهر</Text>
               <View style={[s.fieldInputWrap, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                 <TextInput
                   value={displayName}
-                  onChangeText={(v) => {
-                    setDisplayName(v);
-                    setError("");
-                  }}
+                  onChangeText={setDisplayName}
                   placeholder="اسمك الظاهر للآخرين"
                   placeholderTextColor={colors.textMuted}
                   style={[s.fieldInput, { color: colors.textPrimary }]}
@@ -1179,7 +1271,7 @@ export default function ProfileScreen() {
                 />
               </View>
 
-              <Text style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>
+              <Text maxFontSizeMultiplier={1.15} style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 12 }]}>
                 معرّف الحساب (@username)
               </Text>
               <View style={[s.fieldInputWrap, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -1187,7 +1279,7 @@ export default function ProfileScreen() {
                   value={usernameInput}
                   onChangeText={(v) => {
                     const clean = v.replace(/\s+/g, "");
-                    setUsernameInput(clean.startsWith("@") ? clean : `@${clean}`);
+                    setUsernameInput(clean.startsWith("@") ? clean : "@" + clean);
                     setError("");
                   }}
                   placeholder="@username"
@@ -1196,23 +1288,23 @@ export default function ProfileScreen() {
                 />
               </View>
 
-              <Text style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>
+              <Text maxFontSizeMultiplier={1.15} style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 12 }]}>
                 نبذة تعريفية
               </Text>
               <View style={[s.fieldInputWrap, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                 <TextInput
                   value={bioInput}
                   onChangeText={(v) => setBioInput(v.slice(0, 180))}
-                  placeholder="اكتب عبارة أو نبذة قصيرة تعبر عن ذوقك في الأنمي..."
+                  placeholder="اكتب عبارة قصيرة تعبر عن ذوقك..."
                   placeholderTextColor={colors.textMuted}
                   multiline
                   numberOfLines={3}
-                  style={[s.fieldInput, { color: colors.textPrimary, minHeight: 74, textAlignVertical: "top" }]}
+                  style={[s.fieldInput, { color: colors.textPrimary, minHeight: 66, textAlignVertical: "top" }]}
                   textAlign="right"
                 />
               </View>
 
-              <Text style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>
+              <Text maxFontSizeMultiplier={1.15} style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 12 }]}>
                 البلد
               </Text>
               <View style={[s.fieldInputWrap, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -1225,11 +1317,7 @@ export default function ProfileScreen() {
                   textAlign="right"
                 />
               </View>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 6, flexDirection: ROW_RTL, marginTop: 8 }}
-              >
+              <View style={s.quickCountriesWrap}>
                 {QUICK_COUNTRIES.map((c) => {
                   const chosen = countryInput.trim() === c;
                   return (
@@ -1245,6 +1333,7 @@ export default function ProfileScreen() {
                       ]}
                     >
                       <Text
+                        maxFontSizeMultiplier={1.12}
                         style={[
                           s.quickChipText,
                           { color: chosen ? colors.accent : colors.textSecondary },
@@ -1255,9 +1344,9 @@ export default function ProfileScreen() {
                     </Pressable>
                   );
                 })}
-              </ScrollView>
+              </View>
 
-              <Text style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>
+              <Text maxFontSizeMultiplier={1.15} style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 12 }]}>
                 تاريخ الميلاد (السنة أو التاريخ)
               </Text>
               <View style={[s.fieldInputWrap, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -1273,10 +1362,10 @@ export default function ProfileScreen() {
 
               <View style={[s.switchRow, { borderTopColor: colors.border }]}>
                 <View style={{ flex: 1, alignItems: "flex-end" }}>
-                  <Text style={[s.switchTitle, { color: colors.textPrimary }]}>
+                  <Text maxFontSizeMultiplier={1.15} style={[s.switchTitle, { color: colors.textPrimary }]}>
                     إظهار تاريخ الميلاد في الملف العام
                   </Text>
-                  <Text style={[s.switchSub, { color: colors.textMuted }]}>
+                  <Text maxFontSizeMultiplier={1.15} style={[s.switchSub, { color: colors.textMuted }]}>
                     عند التعطيل يظهر «غير محدد» لباقي الأعضاء
                   </Text>
                 </View>
@@ -1290,11 +1379,11 @@ export default function ProfileScreen() {
 
               <View style={[s.switchRow, { borderTopColor: colors.border }]}>
                 <View style={{ flex: 1, alignItems: "flex-end" }}>
-                  <Text style={[s.switchTitle, { color: colors.textPrimary }]}>
+                  <Text maxFontSizeMultiplier={1.15} style={[s.switchTitle, { color: colors.textPrimary }]}>
                     إظهار ملفي الشخصي للآخرين
                   </Text>
-                  <Text style={[s.switchSub, { color: colors.textMuted }]}>
-                    يتيح للمستخدمين رؤية نبذتك ومفضلاتك ومشاهداتك عند الضغط على اسمك
+                  <Text maxFontSizeMultiplier={1.15} style={[s.switchSub, { color: colors.textMuted }]}>
+                    يتيح للأعضاء رؤية نبذتك ومفضلاتك ومشاهداتك
                   </Text>
                 </View>
                 <Switch
@@ -1317,17 +1406,17 @@ export default function ProfileScreen() {
                 style={[s.accountActionRow, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}
               >
                 <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 10, flex: 1 }}>
-                  <Ionicons name="tv-outline" size={20} color={colors.accent} />
+                  <Ionicons name="tv-outline" size={18} color={colors.accent} />
                   <View style={{ flex: 1, alignItems: "flex-end" }}>
-                    <Text style={[s.switchTitle, { color: colors.textPrimary }]}>
+                    <Text maxFontSizeMultiplier={1.15} style={[s.switchTitle, { color: colors.textPrimary }]}>
                       ربط جهاز جديد (تلفاز أو هاتف)
                     </Text>
-                    <Text style={[s.switchSub, { color: colors.textMuted }]}>
-                      امسح رمز QR من الشاشة الأخرى لتسجيل الدخول فوراً
+                    <Text maxFontSizeMultiplier={1.15} style={[s.switchSub, { color: colors.textMuted }]}>
+                      امسح رمز QR من الشاشة الأخرى لتسجيل الدخول
                     </Text>
                   </View>
                 </View>
-                <Ionicons name="chevron-back" size={18} color={colors.accent} />
+                <Ionicons name="chevron-back" size={16} color={colors.accent} />
               </Pressable>
 
               <Pressable
@@ -1335,16 +1424,16 @@ export default function ProfileScreen() {
                 style={[s.accountActionRow, { backgroundColor: colors.destructiveSurface, borderColor: colors.destructiveBorder }]}
               >
                 <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 10 }}>
-                  <Ionicons name="log-out-outline" size={19} color="#f87171" />
-                  <Text style={{ fontSize: 13.5, fontFamily: "Cairo_800ExtraBold", color: "#fca5a5" }}>
+                  <Ionicons name="log-out-outline" size={17} color="#f87171" />
+                  <Text maxFontSizeMultiplier={1.15} style={{ fontSize: 12.5, fontFamily: "Cairo_800ExtraBold", color: "#fca5a5" }}>
                     تسجيل الخروج من الحساب
                   </Text>
                 </View>
-                <Ionicons name="chevron-back" size={17} color="#f87171" />
+                <Ionicons name="chevron-back" size={16} color="#f87171" />
               </Pressable>
             </View>
           </ScrollView>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -1520,19 +1609,19 @@ const s = StyleSheet.create({
     color: "#CBD5E1",
   },
   panelCard: {
-    borderRadius: 20,
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 16,
+    padding: 13,
   },
   sectionTopRow: {
     flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 12,
+    marginBottom: 10,
     gap: 8,
   },
   sectionMainTitle: {
-    fontSize: 14,
+    fontSize: 12.5,
     fontFamily: "Cairo_800ExtraBold",
     textAlign: "right",
   },
@@ -1617,31 +1706,37 @@ const s = StyleSheet.create({
     flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingBottom: 12,
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+    gap: 8,
     borderBottomWidth: 1,
   },
   modalCloseBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
   modalTitle: {
-    fontSize: 16,
+    flex: 1,
+    fontSize: 14,
     fontFamily: "Cairo_800ExtraBold",
+    textAlign: "center",
   },
   modalSavePill: {
-    paddingHorizontal: 18,
-    paddingVertical: 8,
-    borderRadius: 16,
-    minWidth: 64,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 14,
+    minWidth: 56,
     alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
   },
   modalSaveText: {
     color: "#FFFFFF",
-    fontSize: 13,
+    fontSize: 12,
     fontFamily: "Cairo_800ExtraBold",
   },
   msgBox: {
@@ -1649,12 +1744,12 @@ const s = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     borderWidth: 1,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   msgText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontFamily: "Cairo_700Bold",
     flex: 1,
     textAlign: "right",
@@ -1662,72 +1757,73 @@ const s = StyleSheet.create({
   uploadSmallBtn: {
     flexDirection: ROW_RTL,
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 11,
+    gap: 5,
+    flexShrink: 0,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
     backgroundColor: "rgba(14,165,233,0.14)",
     borderWidth: 1,
     borderColor: "rgba(14,165,233,0.38)",
   },
   uploadSmallBtnText: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontFamily: "Cairo_700Bold",
     color: "#38bdf8",
   },
   bannerPreviewBox: {
     width: "100%",
-    height: 118,
-    borderRadius: 14,
+    height: 104,
+    borderRadius: 12,
     overflow: "hidden",
     justifyContent: "flex-end",
-    padding: 10,
+    padding: 8,
     backgroundColor: "#090A0C",
   },
   bannerPreviewBadge: {
     color: "#E2E8F0",
-    fontSize: 11,
+    fontSize: 10.5,
     fontFamily: "Cairo_700Bold",
     textAlign: "right",
   },
   presetThumbWrap: {
-    width: 118,
-    height: 70,
-    borderRadius: 12,
+    width: 104,
+    height: 62,
+    borderRadius: 11,
     borderWidth: 2,
     overflow: "hidden",
     justifyContent: "flex-end",
-    padding: 6,
+    padding: 5,
   },
   presetThumbImg: {
     ...StyleSheet.absoluteFillObject,
   },
   presetCheck: {
     position: "absolute",
-    top: 5,
-    left: 5,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    top: 4,
+    left: 4,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
   },
   presetThumbLabel: {
     color: "#FFFFFF",
-    fontSize: 10.5,
+    fontSize: 9.5,
     fontFamily: "Cairo_700Bold",
     textAlign: "right",
   },
   avatarCenterBox: {
     alignItems: "center",
-    gap: 12,
+    gap: 10,
   },
   largeAvatarPreview: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
+    width: 74,
+    height: 74,
+    borderRadius: 37,
     overflow: "hidden",
-    borderWidth: 3,
+    borderWidth: 2.5,
     borderColor: "#F8FAFC",
     backgroundColor: "#1e293b",
   },
@@ -1739,122 +1835,129 @@ const s = StyleSheet.create({
   },
   avatarLetterBig: {
     color: "#FFFFFF",
-    fontSize: 34,
+    fontSize: 28,
     fontFamily: "Cairo_800ExtraBold",
   },
   avatarActionBtnsRow: {
     flexDirection: ROW_RTL,
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "center",
-    gap: 10,
+    gap: 8,
   },
   uploadDeviceBtn: {
     flexDirection: ROW_RTL,
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 14,
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 12,
     backgroundColor: "rgba(14,165,233,0.16)",
     borderWidth: 1,
     borderColor: "rgba(14,165,233,0.45)",
   },
   uploadDeviceBtnText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontFamily: "Cairo_700Bold",
     color: "#38bdf8",
   },
   removeAvatarBtn: {
     flexDirection: ROW_RTL,
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 14,
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
     backgroundColor: "rgba(127,29,29,0.28)",
     borderWidth: 1,
     borderColor: "rgba(239,68,68,0.35)",
   },
   removeAvatarBtnText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontFamily: "Cairo_700Bold",
     color: "#fca5a5",
   },
   colorSwatchesRow: {
     flexDirection: ROW_RTL,
     flexWrap: "wrap",
-    gap: 10,
-    justifyContent: "flex-start",
+    gap: 8,
+    justifyContent: "center",
   },
   colorSwatchWrap: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
+    width: 34,
+    height: 34,
+    borderRadius: 11,
     padding: 2,
     borderWidth: 2,
     borderColor: "transparent",
   },
   colorSwatchCircle: {
     flex: 1,
-    borderRadius: 10,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
   },
   fieldLabel: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontFamily: "Cairo_700Bold",
     textAlign: "right",
-    marginBottom: 6,
+    marginBottom: 5,
   },
   fieldInputWrap: {
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
   },
   fieldInput: {
-    fontSize: 13.5,
+    fontSize: 12.5,
     fontFamily: "Cairo_700Bold",
-    paddingVertical: 11,
+    paddingVertical: 9,
+  },
+  quickCountriesWrap: {
+    flexDirection: ROW_RTL,
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 8,
   },
   quickChipBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 9,
     borderWidth: 1,
   },
   quickChipText: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontFamily: "Cairo_700Bold",
   },
   switchRow: {
-    marginTop: 16,
-    paddingTop: 14,
+    marginTop: 14,
+    paddingTop: 12,
     borderTopWidth: 1,
     flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
+    gap: 10,
   },
   switchTitle: {
-    fontSize: 13,
+    fontSize: 12,
     fontFamily: "Cairo_700Bold",
     textAlign: "right",
   },
   switchSub: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontFamily: "Cairo_600SemiBold",
     textAlign: "right",
     marginTop: 2,
-    lineHeight: 17,
+    lineHeight: 16,
   },
   accountActionRow: {
     flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "space-between",
-    borderRadius: 14,
+    borderRadius: 13,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
   },
 });

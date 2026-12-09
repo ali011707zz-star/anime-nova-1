@@ -40,6 +40,7 @@ interface Props {
   watchTime: WatchTimeBreakdown;
   episodesWatched: number;
   moviesWatched: number;
+  mangaChaptersRead?: number;
   mangaCount?: number;
   tvMode?: boolean;
 }
@@ -63,6 +64,7 @@ export function ProfileShowcaseHeader({
   watchTime,
   episodesWatched,
   moviesWatched,
+  mangaChaptersRead = 0,
   mangaCount = 0,
   tvMode = false,
 }: Props) {
@@ -343,7 +345,7 @@ export function ProfileShowcaseHeader({
               </Text>
             </View>
 
-            {/* Card 4: Manga Works */}
+            {/* Card 4: Manga Chapters Read */}
             <View
               style={[
                 st.statCard,
@@ -351,10 +353,39 @@ export function ProfileShowcaseHeader({
                 { backgroundColor: colors.card, borderColor: colors.border },
               ]}
             >
-              <Text numberOfLines={1} style={[st.statCardTitle, { color: colors.textSecondary }]}>
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.15}
+                style={[st.statCardTitle, { color: colors.textSecondary }]}
+              >
+                فصول المانجا
+              </Text>
+              <Text
+                maxFontSizeMultiplier={1.15}
+                style={[st.statBigNum, st.statSoloNum, { color: colors.textPrimary }]}
+              >
+                {mangaChaptersRead}
+              </Text>
+            </View>
+            {/* Card 5: Manga Works */}
+            <View
+              style={[
+                st.statCard,
+                st.statCardCompact,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.15}
+                style={[st.statCardTitle, { color: colors.textSecondary }]}
+              >
                 أعمال المانجا
               </Text>
-              <Text style={[st.statBigNum, st.statSoloNum, { color: colors.textPrimary }]}>
+              <Text
+                maxFontSizeMultiplier={1.15}
+                style={[st.statBigNum, st.statSoloNum, { color: colors.textPrimary }]}
+              >
                 {mangaCount}
               </Text>
             </View>

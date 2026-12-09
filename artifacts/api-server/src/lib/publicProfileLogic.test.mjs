@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   NOVA_META_DELIMITER,
   buildPublicProfilePayload,
+  computeServerProfileStats,
   decomposeWatchMinutes,
   mergePublicPrefs,
   sanitizePublicPrefs,
@@ -135,4 +136,29 @@ test("decomposeWatchMinutes converts minutes into months, days, and hours", () =
   assert.equal(res.months, 6);
   assert.equal(res.days, 3);
   assert.equal(res.hours, 13);
+});
+
+test("computeServerProfileStats counts >100 episodes and full manga chapters + works from user_manga_reads", () => {
+  const historyRows = Array.from({ length: 204 }, (_, i) => ({
+    anime_id: Math.floor(i / 12) + 1,
+    episode_number: (i % 12) + 1,
+    season_number: 1,
+    anime_type: "anime",
+  }));
+  const mangaReadsValue = JSON.stringify({
+    chapters: {
+      "solo-leveling::ch-1": 1700000000000,
+      "solo-leveling::ch-2": 1700000001000,
+      "one-piece::ch-1000": 1700000002000,
+    },
+  });
+  const res = computeServerProfileStats({
+    historyRows,
+    favoritesRows: [{ anime_id: 777, anime_type: "manga:berserk", anime_title: "Berserk" }],
+    mangaReadsValue,
+  });
+  assert.equal(res.stats.episodesWatched, 204);
+  assert.equal(res.stats.mangaChaptersRead, 3);
+  assert.equal(res.stats.mangaCount, 3);
+  assert.ok(res.stats.watchTime.totalHours >= 81);
 });

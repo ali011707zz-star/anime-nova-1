@@ -27,9 +27,39 @@ export declare function decomposeWatchMinutes(totalMinutes: number): {
   hours: number;
   totalHours: number;
 };
+export declare function parseMangaReadsValue(rawValue: any): {
+  chapterKeys: Set<string>;
+  workIds: Set<string>;
+  chaptersRead: number;
+  worksCount: number;
+};
+export declare function computeServerProfileStats(input: {
+  historyRows?: any[];
+  favoritesRows?: any[];
+  mangaReadsValue?: any;
+}): {
+  stats: {
+    animeCount: number;
+    episodesWatched: number;
+    moviesWatched: number;
+    favoritesCount: number;
+    mangaCount: number;
+    mangaChaptersRead: number;
+    completedCount: number;
+    watchTime: {
+      months: number;
+      days: number;
+      hours: number;
+      totalHours: number;
+    };
+  };
+  favorites: any[];
+  watched: any[];
+};
 export declare function buildPublicProfilePayload(input: {
   user: any;
   prefs: any;
   favoritesRows?: any[];
   historyRows?: any[];
+  mangaReadsValue?: any;
 }): any;

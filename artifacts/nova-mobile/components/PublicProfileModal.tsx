@@ -59,6 +59,7 @@ interface PublicProfileData {
     moviesWatched?: number;
     favoritesCount: number;
     mangaCount: number;
+    mangaChaptersRead?: number;
     completedCount: number;
     watchTime?: {
       months: number;

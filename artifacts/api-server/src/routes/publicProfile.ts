@@ -1,9 +1,10 @@
 import { Router, type Request, type Response } from "express";
-import { sbSelect, sbUpsert } from "../lib/supabaseClient.js";
+import { sbSelect, sbSelectAll, sbUpsert } from "../lib/supabaseClient.js";
 import { checkRateLimit, getClientIp, getMobileUserId, isSafeImageDataUrl } from "../lib/security.js";
 import { persistAvatarToDiskIfDataUrl } from "../lib/avatarStorage.js";
 import {
   buildPublicProfilePayload,
+  computeServerProfileStats,
   mergePublicPrefs,
   sanitizePublicPrefs,
 } from "../lib/publicProfileLogic.mjs";
@@ -134,6 +135,32 @@ router.put("/user/public-profile-prefs", async (req: Request, res: Response) => 
   }
 });
 
+// ── 1b. GET Authenticated User Full Stats (uncapped history + manga reads) ───
+router.get("/user/profile-stats", async (req: Request, res: Response) => {
+  const userId = getAuthUserId(req);
+  if (!userId) {
+    res.status(401).json({ error: "يجب تسجيل الدخول أولاً" });
+    return;
+  }
+  try {
+    const [favoritesRows, historyRows, mangaRows] = await Promise.all([
+      sbSelectAll("favorites", { user_id: `eq.${userId}`, order: "added_at.desc" }, { maxRows: 2000, pageSize: 1000 }).catch(() => []),
+      sbSelectAll("watch_history", { user_id: `eq.${userId}`, order: "watched_at.desc" }, { maxRows: 10000, pageSize: 1000 }).catch(() => []),
+      sbSelect("app_config", { key: `eq.user_manga_reads:${userId}` }, { select: "value", limit: 1 }).catch(() => []),
+    ]);
+    const mangaReadsValue = mangaRows?.[0]?.value ?? null;
+    const computed = computeServerProfileStats({
+      historyRows,
+      favoritesRows,
+      mangaReadsValue,
+    });
+    res.json({ stats: computed.stats });
+  } catch (err) {
+    console.error("[publicProfile] GET /user/profile-stats error:", err);
+    res.status(500).json({ error: "تعذّر تحميل الإحصائيات" });
+  }
+});
+
 // ── 2. Public User Profile (safe, cached 2 min) ───────────────────────────────
 router.get("/users/:userId/public-profile", async (req: Request, res: Response) => {
   const ip = getClientIp(req);
@@ -172,12 +199,13 @@ router.get("/users/:userId/public-profile", async (req: Request, res: Response) 
       return;
     }
 
-    const [favoritesRows, historyRows] = await Promise.all([
-      sbSelect("favorites", { user_id: `eq.${userId}`, order: "added_at.desc" }, { limit: 180 }).catch(() => []),
-      sbSelect("watch_history", { user_id: `eq.${userId}`, order: "watched_at.desc" }, { limit: 280 }).catch(() => []),
+    const [favoritesRows, historyRows, mangaRows] = await Promise.all([
+      sbSelectAll("favorites", { user_id: `eq.${userId}`, order: "added_at.desc" }, { maxRows: 2000, pageSize: 1000 }).catch(() => []),
+      sbSelectAll("watch_history", { user_id: `eq.${userId}`, order: "watched_at.desc" }, { maxRows: 10000, pageSize: 1000 }).catch(() => []),
+      sbSelect("app_config", { key: `eq.user_manga_reads:${userId}` }, { select: "value", limit: 1 }).catch(() => []),
     ]);
-
-    const profile = buildPublicProfilePayload({ user, prefs, favoritesRows, historyRows });
+    const mangaReadsValue = mangaRows?.[0]?.value ?? null;
+    const profile = buildPublicProfilePayload({ user, prefs, favoritesRows, historyRows, mangaReadsValue });
     cacheSet(publicProfileCache, userId, profile, PUBLIC_PROFILE_TTL_MS, 500);
     res.setHeader("Cache-Control", "public, max-age=60");
     res.json({ profile });

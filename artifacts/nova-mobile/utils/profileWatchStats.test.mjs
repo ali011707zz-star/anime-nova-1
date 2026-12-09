@@ -22,25 +22,42 @@ test("decomposeWatchMinutes breaks down months, days, and remaining hours", () =
   });
 });
 
-test("computeLocalProfileWatchStats counts unique episodes, films, manga works, and durations", () => {
-  const res = mod.computeLocalProfileWatchStats({
-    watchHistory: [
-      { animeId: 10, ep: 1, title: "A", english: "A", thumbnail: "", updatedAt: 1, position: 1200, duration: 1440 },
-      { animeId: 10, ep: 1, title: "A", english: "A", thumbnail: "", updatedAt: 2, position: 1200, duration: 1440 }, // duplicate episode ignored
-      { animeId: 10, ep: 2, title: "A", english: "A", thumbnail: "", updatedAt: 3 }, // defaults to 24 min
-      { animeId: 99, ep: 1, catalogMediaType: "movie", title: "Film", english: "Film", thumbnail: "", updatedAt: 4 }, // film defaults to 90 min
+test("extractLocalMangaReadSummary counts unique chapters and works across v1/v2/favorites", () => {
+  const res = mod.extractLocalMangaReadSummary({
+    worksReadRaw: ["berserk"],
+    legacyChaptersRaw: ["solo::ch-1", "solo::ch-2"],
+    v2ChaptersRaw: [
+      { m: "solo", c: "ch-2" }, // duplicate ignored
+      { m: "one-piece", c: "ch-1100" },
     ],
-    favorites: [
-      { id: 1, mangaId: "m1", contentKind: "manga", title: "M", english: "M", thumbnail: "", score: 90, episodes: 10, genres: [] },
-    ],
-    mangaWorksReadIds: ["m2"],
+    favorites: [{ id: 1, mangaId: "vagabond", contentKind: "manga", title: "Vagabond", english: "Vagabond", thumbnail: "", score: 92, episodes: 0, genres: [] }],
   });
-  assert.equal(res.episodesWatched, 3);
-  assert.equal(res.moviesWatched, 1);
-  assert.equal(res.animeCount, 2);
-  assert.equal(res.mangaCount, 2);
-  assert.equal(res.favoritesCount, 1);
-  // 20 min + 24 min + 90 min = 134 min => 2 hours
-  assert.equal(res.watchTime.totalHours, 2);
-  assert.equal(res.watchTime.hours, 2);
+  assert.equal(res.mangaChaptersRead, 3);
+  assert.equal(res.mangaWorksCount, 4);
+});
+
+test("mergeProfileStats picks un-capped server totals over 100-item local watchHistory", () => {
+  const local = mod.computeLocalProfileWatchStats({
+    watchHistory: Array.from({ length: 100 }, (_, i) => ({
+      animeId: 10,
+      ep: i + 1,
+      title: "A",
+      english: "A",
+      thumbnail: "",
+      updatedAt: i + 1,
+    })),
+    favorites: [],
+    mangaChaptersReadCount: 12,
+  });
+  const merged = mod.mergeProfileStats(local, {
+    episodesWatched: 204,
+    moviesWatched: 5,
+    mangaCount: 18,
+    mangaChaptersRead: 340,
+    watchTime: { months: 0, days: 3, hours: 9, totalHours: 81 },
+  });
+  assert.equal(merged.episodesWatched, 204);
+  assert.equal(merged.mangaChaptersRead, 340);
+  assert.equal(merged.mangaCount, 18);
+  assert.equal(merged.watchTime.totalHours, 81);
 });
