@@ -120,7 +120,7 @@ test("resolveAdmDirectMp4 strictly rejects VPS streams, HLS, IP-bound CDNs, cust
   assert.equal(
     resolveAdmDirectMp4({
       site: "dubbed_1",
-      rawUrl: "https://stream.foupix.com:8443/v/driland_05.mp4?tkn=abc&ips=95.182.93.105",
+      rawUrl: "https://stream.foupix.com:8443/v/driland_05.mp4?tkn=abc&ips=203.0.113.10",
       directType: "mp4",
     }).eligible,
     false,

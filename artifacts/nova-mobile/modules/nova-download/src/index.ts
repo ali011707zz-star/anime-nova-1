@@ -46,9 +46,6 @@ type NovaDownloadModule = {
   list(): Promise<NativeDownloadRecord[]>;
   remove(appId: string): Promise<boolean>;
   forget(appId: string): Promise<boolean>;
-  canInstallPackages(): Promise<boolean>;
-  openInstallPermissionSettings(): Promise<boolean>;
-  installApk(localPathOrUri: string): Promise<"launched" | "permission_required">;
   openInAdm?: (url: string, fileName: string) => Promise<boolean>;
   getAppIntegritySync?: () => AppIntegritySnapshot;
   getAppIntegrity?: () => Promise<AppIntegritySnapshot>;
@@ -172,22 +169,6 @@ export async function listNativeHlsDownloads(): Promise<NativeHlsRecord[]> {
   return nativeModule.listHlsDownloads();
 }
 
-export async function canInstallPackagesNative(): Promise<boolean> {
-  if (!nativeModule?.canInstallPackages) return true;
-  return nativeModule.canInstallPackages();
-}
-
-export async function openInstallPermissionSettingsNative(): Promise<boolean> {
-  if (!nativeModule?.openInstallPermissionSettings) return false;
-  return nativeModule.openInstallPermissionSettings();
-}
-
-export async function installApkNative(localPathOrUri: string): Promise<"launched" | "permission_required"> {
-  if (!nativeModule?.installApk) {
-    throw new Error("Native APK installer is unavailable");
-  }
-  return nativeModule.installApk(localPathOrUri);
-}
 
 export function hasNativeOpenInAdm(): boolean {
   return typeof nativeModule?.openInAdm === "function";

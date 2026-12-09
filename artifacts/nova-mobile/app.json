@@ -38,17 +38,16 @@
       "backgroundColor": "#09090B",
       "usesCleartextTraffic": false,
       "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.POST_NOTIFICATIONS",
-        "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
         "android.permission.WAKE_LOCK",
-        "android.permission.DOWNLOAD_WITHOUT_NOTIFICATION",
-        "android.permission.ACCESS_NETWORK_STATE",
-        "android.permission.REQUEST_INSTALL_PACKAGES"
+        "android.permission.DOWNLOAD_WITHOUT_NOTIFICATION"
       ],
       "intentFilters": [
         {
@@ -176,6 +175,19 @@
             "DEFAULT"
           ]
         }
+      ],
+      "blockedPermissions": [
+        "android.permission.REQUEST_INSTALL_PACKAGES",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.WRITE_SETTINGS",
+        "android.permission.DUMP"
       ]
     },
     "web": {
@@ -217,7 +229,7 @@
         "expo-image-picker",
         {
           "photosPermission": "تسمح هذه الأذونات للتطبيق بالوصول إلى صورك.",
-          "cameraPermission": "تسمح هذه الأذونات للتطبيق باستخدام الكاميرا."
+          "cameraPermission": false
         }
       ],
       [
@@ -227,7 +239,8 @@
           "project": "react-native"
         }
       ],
-      "expo-updates"
+      "expo-updates",
+      "./plugins/withStoreCleanPermissions"
     ],
     "experiments": {
       "typedRoutes": true,

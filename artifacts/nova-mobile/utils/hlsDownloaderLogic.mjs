@@ -232,7 +232,7 @@ export function canPhoneFetchHlsDirectly(url) {
   for (const blocked of VPS_ONLY_CDN_HOSTS) {
     if (hostMatches(host, blocked)) return false;
   }
-  // Signed CDN links carrying VPS IP bindings (e.g. ?i=95.182) return 403 from phone IPs.
+  // Signed CDN links carrying VPS IP bindings (e.g. ?i=<server-ip>) return 403 from phone IPs.
   const ipParam = parsed.searchParams.get("i") || parsed.searchParams.get("ip") || "";
   if (/^(?:\d{1,3}\.){1,3}\d{1,3}$/.test(ipParam)) return false;
   return true;

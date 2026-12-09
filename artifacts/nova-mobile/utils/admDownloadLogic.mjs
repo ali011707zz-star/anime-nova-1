@@ -171,7 +171,7 @@ function hostMatchesSuffix(hostname, suffix) {
 function isPrivateOrLocalHost(hostname) {
   const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
   if (!h || h === "localhost" || h === "::1" || h === "0.0.0.0") return true;
-  if (h === "95.182.93.105") return true;
+  if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(h)) return true;
   if (/^127\./.test(h)) return true;
   if (/^10\./.test(h)) return true;
   if (/^192\.168\./.test(h)) return true;
@@ -374,9 +374,9 @@ export function resolveAdmDirectMp4(input = {}) {
       continue;
     }
 
-    // Reject VPS IP-bound query tokens (e.g. ?ips=95.182.93.105)
-    const ipsParam = parsed.searchParams.get("ips") || parsed.searchParams.get("ip") || "";
-    if (ipsParam.includes("95.182.93.105")) {
+    // Reject server IP-bound query tokens (e.g. ?ips=<ipv4>)
+    const ipsParam = (parsed.searchParams.get("ips") || parsed.searchParams.get("ip") || "").trim();
+    if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ipsParam)) {
       lastReason = "ip_bound_url";
       lastMessage = "الرابط مربوط بعنوان الخادم ولن يعمل خارج التطبيق.";
       continue;

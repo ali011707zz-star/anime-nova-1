@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  AppState,
   BackHandler,
   Linking,
   Modal,
@@ -9,26 +8,15 @@ import {
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
-import * as FileSystem from "expo-file-system";
 import * as Updates from "expo-updates";
 import { Ionicons } from "@expo/vector-icons";
-import {
-  canInstallPackagesNative,
-  enqueueNativeDownload,
-  installApkNative,
-  isNativeDownloadAvailable,
-  listNativeDownloads,
-  openInstallPermissionSettingsNative,
-} from "expo-nova-download";
 import { useApp } from "@/context/AppContext";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 
 const DISMISSED_VERSION_KEY = "nova-dismissed-update-version";
-const UPDATE_JOB_ID = "nova-self-update-apk";
 
 export const CURRENT_APP_VERSION: string = Constants.expoConfig?.version || "1.0.10";
 export const CURRENT_VERSION_CODE: number = Number(Constants.expoConfig?.android?.versionCode || 11);
@@ -51,11 +39,6 @@ export function compareAppVersions(a: string, b: string): number {
   return 0;
 }
 
-function formatMb(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0.0";
-  return (bytes / (1024 * 1024)).toFixed(1);
-}
-
 type ManualOpenListener = () => void;
 const manualOpenListeners = new Set<ManualOpenListener>();
 
@@ -67,32 +50,23 @@ export function openAppUpdateModal(): void {
   }
 }
 
-type UpdateStep = "prompt" | "permission" | "downloading" | "ready_to_install" | "ota_updating" | "up_to_date";
+type UpdateStep = "prompt" | "ota_updating" | "up_to_date";
 
 const DEFAULT_CHANGELOG = [
   "تشغيل فوري وسيرفرات مرقّمة سريعة (1 و 2 و 3)",
-  "تحديث وتثبيت مباشر من داخل التطبيق مع عداد الحجم",
+  "تحديث الواجهات والملف الشخصي بشكل فوري",
   "تحسينات سرعة ظهور البوسترات والحلقات والثيم الفاتح",
 ];
 
 export function AppUpdateModal() {
   const { remoteConfig, refreshConfig } = useApp();
-  const { width, height } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
 
   const [visible, setVisible] = useState(false);
   const [manualCheckMode, setManualCheckMode] = useState(false);
   const [step, setStep] = useState<UpdateStep>("prompt");
-  const [progressPct, setProgressPct] = useState(0);
-  const [bytesWritten, setBytesWritten] = useState(0);
-  const [totalBytes, setTotalBytes] = useState(78.3 * 1024 * 1024);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
-  const [downloadedPath, setDownloadedPath] = useState<string | null>(null);
-
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const waitingPermissionRef = useRef(false);
-  const startDownloadRef = useRef<() => Promise<void>>(async () => {});
 
   const rawRemoteVersion = remoteConfig.latestVersion || remoteConfig.version || CURRENT_APP_VERSION;
   const latestVersionCode = Number(remoteConfig.latestVersionCode || CURRENT_VERSION_CODE);
@@ -101,7 +75,7 @@ export function AppUpdateModal() {
     (latestVersionCode > CURRENT_VERSION_CODE && compareAppVersions(CURRENT_APP_VERSION, rawRemoteVersion) <= 0);
 
   const displayVersion = hasNewerVersion ? rawRemoteVersion : CURRENT_APP_VERSION;
-  const apkUrl = remoteConfig.apkUrl || `https://anime-nova.top/nova.apk?v=${displayVersion}`;
+  const officialUpdateUrl = "https://anime-nova.top";
   const rawChangelog =
     Array.isArray(remoteConfig.updateChangelog) && remoteConfig.updateChangelog.length > 0
       ? remoteConfig.updateChangelog
@@ -155,50 +129,23 @@ export function AppUpdateModal() {
     return () => sub.remove();
   }, [visible, isMandatory]);
 
-  useEffect(() => {
-    return () => {
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-    };
-  }, []);
+  const handlePrimaryPress = useCallback(async () => {
+    if (step === "up_to_date") {
+      setVisible(false);
+      return;
+    }
+    if (step === "ota_updating") return;
 
-  const triggerInstall = useCallback(async (localUri: string) => {
-    setErrorMessage(null);
-    try {
-      if (isNativeDownloadAvailable()) {
-        const res = await installApkNative(localUri);
-        if (res === "permission_required") {
-          waitingPermissionRef.current = true;
-          setStep("permission");
-          return;
-        }
-        setStep("ready_to_install");
-        return;
+    if (hasNewerVersion) {
+      try {
+        await Linking.openURL(officialUpdateUrl);
+      } catch {
+        setErrorMessage("تعذّر فتح صفحة التحديث، افتح anime-nova.top من المتصفح.");
       }
-    } catch {}
-
-    // Fallback using FileSystem content:// URI directly inside Android without opening remote HTTP URL in browser
-    try {
-      const contentUri = await FileSystem.getContentUriAsync(localUri);
-      if (contentUri) {
-        await Linking.openURL(contentUri);
-        setStep("ready_to_install");
-        return;
-      }
-    } catch {}
-
-    setStep("ready_to_install");
-    setErrorMessage("تم حفظ ملف التحديث داخل جهازك. افتح ملفات الجهاز لتثبيته.");
-  }, []);
-
-  const beginDownload = useCallback(async () => {
-    if (Platform.OS !== "android") return;
-    if (downloadedPath) {
-      await triggerInstall(downloadedPath);
       return;
     }
 
-    // If user is already on the latest APK version (e.g. 1.0.10), check and apply in-app OTA update first!
-    if (!hasNewerVersion && Updates.isEnabled) {
+    if (Platform.OS === "android" && Updates.isEnabled) {
       setStep("ota_updating");
       setErrorMessage(null);
       setStatusNote("جارٍ فحص وتثبيت التحديث الداخلي الفوري...");
@@ -212,151 +159,16 @@ export function AppUpdateModal() {
         }
         setStep("up_to_date");
         setStatusNote("أنت على أحدث نسخة والتحديث الداخلي مطبّق بالكامل ✓");
-        return;
       } catch {
         setStep("up_to_date");
         setStatusNote("أنت تستخدم أحدث إصدار من التطبيق حالياً ✓");
-        return;
       }
-    }
-
-    setStep("downloading");
-    setProgressPct(1);
-    setBytesWritten(0);
-    setErrorMessage(null);
-    setStatusNote(null);
-
-    const fileName = `Anime-Nova-v${displayVersion}.apk`;
-
-    try {
-      if (isNativeDownloadAvailable()) {
-        const job = await enqueueNativeDownload({
-          appId: UPDATE_JOB_ID,
-          url: apkUrl,
-          fileName,
-          title: `تحديث Anime NOVA v${displayVersion}`,
-          description: "جارٍ تنزيل الإصدار الجديد…",
-          headers: {},
-          metadata: { version: displayVersion },
-        });
-
-        if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-        pollTimerRef.current = setInterval(async () => {
-          try {
-            const list = await listNativeDownloads();
-            const record = list.find((r) => r.appId === UPDATE_JOB_ID);
-            if (!record) return;
-            if (record.bytesWritten > 0) {
-              setBytesWritten(record.bytesWritten);
-            }
-            if (record.totalBytes > 0) {
-              setTotalBytes(record.totalBytes);
-              const pct = Math.min(99, Math.max(1, Math.round((record.bytesWritten / record.totalBytes) * 100)));
-              setProgressPct(pct);
-            }
-            if (record.status === "successful") {
-              if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-              pollTimerRef.current = null;
-              setProgressPct(100);
-              const finalPath = record.localPath || job.localPath;
-              setDownloadedPath(finalPath);
-              setStep("ready_to_install");
-              await triggerInstall(finalPath);
-            } else if (record.status === "failed") {
-              if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-              pollTimerRef.current = null;
-              setStep("prompt");
-              setErrorMessage(record.reasonMessage || "تعذر إكمال التنزيل الداخلي — أعد المحاولة");
-            }
-          } catch {}
-        }, 500);
-        return;
-      }
-
-      const targetUri = `${FileSystem.cacheDirectory || FileSystem.documentDirectory}${fileName}`;
-      const resumable = FileSystem.createDownloadResumable(
-        apkUrl,
-        targetUri,
-        {},
-        (prog) => {
-          if (prog.totalBytesWritten > 0) {
-            setBytesWritten(prog.totalBytesWritten);
-          }
-          if (prog.totalBytesExpectedToWrite > 0) {
-            setTotalBytes(prog.totalBytesExpectedToWrite);
-            const pct = Math.min(
-              99,
-              Math.max(1, Math.round((prog.totalBytesWritten / prog.totalBytesExpectedToWrite) * 100)),
-            );
-            setProgressPct(pct);
-          }
-        },
-      );
-      const res = await resumable.downloadAsync();
-      if (res?.uri) {
-        setProgressPct(100);
-        setDownloadedPath(res.uri);
-        setStep("ready_to_install");
-        await triggerInstall(res.uri);
-      } else {
-        setStep("prompt");
-        setErrorMessage("تعذر حفظ ملف التحديث — أعد المحاولة");
-      }
-    } catch {
-      setStep("prompt");
-      setErrorMessage("حدث خطأ أثناء التنزيل الداخلي — أعد المحاولة");
-    }
-  }, [apkUrl, displayVersion, downloadedPath, hasNewerVersion, triggerInstall]);
-
-  useEffect(() => {
-    startDownloadRef.current = beginDownload;
-  }, [beginDownload]);
-
-  useEffect(() => {
-    if (!visible || Platform.OS !== "android") return;
-    const sub = AppState.addEventListener("change", async (nextState) => {
-      if (nextState === "active" && (waitingPermissionRef.current || step === "permission")) {
-        try {
-          const allowed = await canInstallPackagesNative();
-          if (allowed) {
-            waitingPermissionRef.current = false;
-            if (downloadedPath) {
-              await triggerInstall(downloadedPath);
-            } else {
-              await startDownloadRef.current();
-            }
-          }
-        } catch {}
-      }
-    });
-    return () => sub.remove();
-  }, [visible, step, downloadedPath, triggerInstall]);
-
-  const handlePrimaryPress = useCallback(async () => {
-    if (step === "up_to_date") {
-      setVisible(false);
       return;
     }
-    if (step === "permission") {
-      waitingPermissionRef.current = true;
-      await openInstallPermissionSettingsNative();
-      return;
-    }
-    if (step === "downloading" || step === "ota_updating") return;
 
-    if (hasNewerVersion && isNativeDownloadAvailable()) {
-      try {
-        const allowed = await canInstallPackagesNative();
-        if (!allowed) {
-          waitingPermissionRef.current = true;
-          setStep("permission");
-          return;
-        }
-      } catch {}
-    }
-
-    await beginDownload();
-  }, [beginDownload, hasNewerVersion, step]);
+    setStep("up_to_date");
+    setStatusNote("أنت تستخدم أحدث إصدار من التطبيق حالياً ✓");
+  }, [hasNewerVersion, officialUpdateUrl, step]);
 
   const handleClose = useCallback(() => {
     if (isMandatory) return;
@@ -391,27 +203,16 @@ export function AppUpdateModal() {
           </View>
 
           <Text style={[styles.title, tvMode && styles.tvTitle]}>
-            {hasNewerVersion ? "التحديث مطلوب" : "تحديث التطبيق"}
+            {hasNewerVersion ? "يتوفر تحديث جديد" : "تحديث التطبيق"}
           </Text>
 
-          {step === "permission" ? (
+          {step === "ota_updating" || statusNote ? (
             <Text style={[styles.subtitle, tvMode && styles.tvSubtitle]}>
-              لتثبيت التحديث داخل التطبيق، فعّل «السماح من هذا المصدر» لـ ANIME NOVA ثم ارجع.
-            </Text>
-          ) : step === "downloading" ? (
-            <View style={styles.downloadingSubWrap}>
-              <Text style={[styles.subtitle, tvMode && styles.tvSubtitle]}>جارٍ تنزيل التحديث داخل التطبيق...</Text>
-              <Text style={styles.mbCounterText}>
-                {formatMb(bytesWritten)} / {formatMb(totalBytes)} MB ({progressPct}%)
-              </Text>
-            </View>
-          ) : step === "ota_updating" || statusNote ? (
-            <Text style={[styles.subtitle, tvMode && styles.tvSubtitle]}>
-              {statusNote || "جارٍ فحص وتثبيت التحديث الداخلي..."}
+              {statusNote || "جارٍ فحص وتطبيق التحديث الداخلي..."}
             </Text>
           ) : hasNewerVersion ? (
             <Text style={[styles.subtitle, tvMode && styles.tvSubtitle]}>
-              {`يتوفر الإصدار ${displayVersion} الجديد — سيتم التنزيل والتثبيت مباشرة داخل التطبيق.`}
+              {`يتوفر الإصدار ${displayVersion} الجديد — يمكنك التحديث من المتجر أو الموقع الرسمي.`}
             </Text>
           ) : (
             <Text style={[styles.subtitle, tvMode && styles.tvSubtitle]}>
@@ -442,7 +243,7 @@ export function AppUpdateModal() {
 
           <Pressable
             onPress={handlePrimaryPress}
-            disabled={step === "downloading" || step === "ota_updating"}
+            disabled={step === "ota_updating"}
             focusable={tvMode}
             hasTVPreferredFocus={tvMode}
             testID="nova-tv-preferred-focus"
@@ -451,36 +252,19 @@ export function AppUpdateModal() {
               tvMode && tvFocusStyle(focused),
             ]}
           >
-            {step === "permission" ? (
-              <>
-                <Text style={styles.primaryPillBtnText}>فتح الإعدادات</Text>
-                <Ionicons name="settings-outline" size={16} color="#FFFFFF" />
-              </>
-            ) : step === "downloading" ? (
-              <>
-                <Text style={styles.primaryPillBtnText}>{progressPct}%</Text>
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              </>
-            ) : step === "ota_updating" ? (
+            {step === "ota_updating" ? (
               <>
                 <Text style={styles.primaryPillBtnText}>جارٍ التحديث...</Text>
                 <ActivityIndicator size="small" color="#FFFFFF" />
               </>
             ) : step === "up_to_date" ? (
-              <>
-                <Text style={styles.primaryPillBtnText}>تم التحديث ✓</Text>
-              </>
-            ) : downloadedPath ? (
-              <>
-                <Text style={styles.primaryPillBtnText}>تثبيت التحديث الآن</Text>
-                <Ionicons name="checkmark-circle-outline" size={17} color="#FFFFFF" />
-              </>
+              <Text style={styles.primaryPillBtnText}>تم التحديث ✓</Text>
             ) : (
               <>
                 <Text style={styles.primaryPillBtnText}>
-                  {hasNewerVersion ? "تنزيل وتثبيت الآن" : "فحص وتحديث داخلي"}
+                  {hasNewerVersion ? "فتح صفحة التحديث" : "فحص وتحديث داخلي"}
                 </Text>
-                <Ionicons name="download-outline" size={17} color="#FFFFFF" />
+                <Ionicons name={hasNewerVersion ? "open-outline" : "download-outline"} size={17} color="#FFFFFF" />
               </>
             )}
           </Pressable>
@@ -570,17 +354,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 20,
   },
-  downloadingSubWrap: {
-    alignItems: "center",
-    gap: 2,
-  },
-  mbCounterText: {
-    color: "#E5E7EB",
-    fontSize: 12,
-    fontFamily: "Cairo_700Bold",
-    textAlign: "center",
-    writingDirection: "ltr",
-  },
   whatsNewBox: {
     width: "100%",
     backgroundColor: "#0E0F14",
@@ -600,58 +373,58 @@ const styles = StyleSheet.create({
     marginBottom: 1,
   },
   bulletRow: {
-    flexDirection: "row",
+    flexDirection: "row-reverse",
     alignItems: "center",
     gap: 8,
   },
   redDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
+    width: 6,
+    height: 6,
+    borderRadius: 3,
     backgroundColor: "#EF4444",
-    marginTop: 1,
+    flexShrink: 0,
   },
   bulletText: {
     flex: 1,
     color: "#D1D5DB",
     fontSize: 11.5,
-    lineHeight: 16.5,
+    lineHeight: 17,
     fontFamily: "Cairo_600SemiBold",
     textAlign: "right",
   },
   tvBulletText: {
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 13,
+    lineHeight: 20,
   },
   versionTagRow: {
-    flexDirection: "row",
+    flexDirection: "row-reverse",
     alignItems: "center",
-    justifyContent: "center",
     gap: 5,
     marginTop: 10,
-    marginBottom: 8,
   },
   versionTagText: {
     color: "#9CA3AF",
     fontSize: 11.5,
-    fontFamily: "Cairo_600SemiBold",
+    fontFamily: "Cairo_700Bold",
   },
   errorText: {
-    color: "#EF4444",
+    color: "#FCA5A5",
     fontSize: 11.5,
-    fontFamily: "Cairo_700Bold",
+    fontFamily: "Cairo_600SemiBold",
     textAlign: "center",
-    marginBottom: 6,
+    marginTop: 8,
   },
   primaryPillBtn: {
     width: "100%",
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: "#F04438",
-    flexDirection: "row",
+    minHeight: 44,
+    borderRadius: 14,
+    backgroundColor: "#EF4444",
+    flexDirection: "row-reverse",
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
+    gap: 8,
+    marginTop: 12,
+    paddingHorizontal: 14,
   },
   primaryPillBtnText: {
     color: "#FFFFFF",
@@ -660,14 +433,12 @@ const styles = StyleSheet.create({
   },
   browserLinkBtn: {
     marginTop: 8,
-    paddingVertical: 4,
+    paddingVertical: 6,
     paddingHorizontal: 14,
-    borderRadius: 8,
   },
   browserLinkText: {
     color: "#9CA3AF",
-    fontSize: 12,
+    fontSize: 12.5,
     fontFamily: "Cairo_700Bold",
-    textAlign: "center",
   },
 });

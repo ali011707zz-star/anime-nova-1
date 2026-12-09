@@ -59,7 +59,7 @@ test("canPhoneFetchHlsDirectly blocks VPS-IP-bound and VPS-only hosts", () => {
     true,
   );
   assert.equal(
-    canPhoneFetchHlsDirectly("https://strm11.uqload.vc/hls2/04/index.m3u8?i=95.182&e=14400"),
+    canPhoneFetchHlsDirectly("https://strm11.uqload.vc/hls2/04/index.m3u8?i=203.0.113&e=14400"),
     false,
   );
   assert.equal(

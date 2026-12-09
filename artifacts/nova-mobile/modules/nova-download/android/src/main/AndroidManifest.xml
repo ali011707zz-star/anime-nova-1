@@ -1,25 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <queries>
         <package android:name="com.dv.adm" />
         <package android:name="com.dv.adm.pay" />
     </queries>
+
     <application>
         <service
             android:name="expo.modules.novadownload.NovaHlsForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.novadownload.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/nova_update_file_paths" />
-        </provider>
     </application>
 </manifest>
