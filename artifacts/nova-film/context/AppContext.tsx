@@ -7,7 +7,7 @@ import { getAuthToken, secureFetch, setUserAuthToken } from "@/utils/secureApi";
 import Constants from "expo-constants";
 import { setActiveThemeIsWhite } from "@/utils/tv";
 
-export type Theme = "white" | "black";
+export type Theme = "white" | "black" | "amoled";
 
 export type WatchContentKind = "anime" | "dubbed" | "aw-dubbed" | "stardima";
 
@@ -547,7 +547,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     if (themeVal) {
       const nextTheme: Theme =
-        themeVal === "white" || themeVal === "light" ? "white" : "black";
+        themeVal === "white" || themeVal === "light"
+          ? "white"
+          : themeVal === "amoled"
+            ? "amoled"
+            : "black";
       setThemeState(nextTheme);
       setActiveThemeIsWhite(nextTheme === "white");
       if (themeVal !== nextTheme) {
@@ -578,10 +582,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setTheme = useCallback(async (t: Theme) => {
-    // Normalize stale callers and older persisted values to the two supported themes.
-    const nextTheme: Theme = (t as string) === "white" || (t as string) === "light"
-      ? "white"
-      : "black";
+    // Normalize stale callers and older persisted values to the supported themes.
+    const nextTheme: Theme =
+      (t as string) === "white" || (t as string) === "light"
+        ? "white"
+        : (t as string) === "amoled"
+          ? "amoled"
+          : "black";
     setThemeState(nextTheme);
     setActiveThemeIsWhite(nextTheme === "white");
     await AsyncStorage.setItem("nova-theme", nextTheme);

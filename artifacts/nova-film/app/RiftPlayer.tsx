@@ -895,21 +895,35 @@ export function RiftPlayer({
   // }, [currentSrc?.subtitleUrl]);
 
   /* ─── Screen brightness — حصري للمشغل فقط ─── */
-  const origBrightnessRef = useRef<number>(0.5);
+  const origBrightnessRef = useRef<number | null>(null);
+  const brightnessTouchedRef = useRef(false);
   useEffect(() => {
-    /* احفظ سطوع الشاشة الأصلي عند دخول المشغّل */
+    /* اقرأ سطوع الجهاز الحقيقي كنقطة بداية للإيماءة فقط — لا نفرض أي قيمة عند الدخول */
     Brightness.getBrightnessAsync()
-      .then(b => { origBrightnessRef.current = b; })
+      .then(b => {
+        const clamped = Math.max(0.05, Math.min(1, b));
+        origBrightnessRef.current = clamped;
+        brightnessRef.current = clamped;
+        setBrightness(clamped);
+      })
       .catch(() => {});
     return () => {
-      /* استعد السطوع الأصلي عند الخروج من المشغّل */
-      Brightness.setBrightnessAsync(origBrightnessRef.current).catch(() => {});
+      /* عند الخروج: أعد سطوع النظام فقط إن غيّره المستخدم بالإيماءة،
+         ولا تفرض قيمة افتراضية ترفع الإضاءة وحدها */
+      if (brightnessTouchedRef.current) {
+        brightnessTouchedRef.current = false;
+        Brightness.restoreSystemBrightnessAsync().catch(() => {
+          if (origBrightnessRef.current !== null) {
+            Brightness.setBrightnessAsync(origBrightnessRef.current).catch(() => {});
+          }
+        });
+      }
     };
   }, []);
 
   /* ─── Screen orientation lock to landscape ─── */
   useEffect(() => {
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT)
+    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE)
       .then(() => { orientLockRef.current = "right"; })
       .catch(() => {});
     return () => {
@@ -926,7 +940,7 @@ export function RiftPlayer({
   const togglePortrait = useCallback(async () => {
     try {
       if (isPortrait) {
-        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT);
+        await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);
       } else {
         await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP);
       }
@@ -1329,6 +1343,7 @@ export function RiftPlayer({
           const newBri = Math.max(0.05, Math.min(1, gestureStartVal.current - delta));
           brightnessRef.current = newBri;
           setBrightness(newBri);
+          brightnessTouchedRef.current = true;
           Brightness.setBrightnessAsync(newBri).catch(() => {});
           setFeedback({ type: "brightness", value: newBri });
         }

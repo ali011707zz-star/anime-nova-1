@@ -449,7 +449,7 @@ function toFileUri(path: string): string {
   return path;
 }
 
-function LocalPlayer({ item, onClose }: { item: DownloadItem; onClose: () => void }) {
+function LocalPlayer({ item, onClose, onCorrupt }: { item: DownloadItem; onClose: () => void; onCorrupt?: (item: DownloadItem) => void }) {
   const isOfflineHls = item.localPath.toLowerCase().endsWith(".m3u8");
   const src: PlayerSource = {
     url: toFileUri(item.localPath),
@@ -471,7 +471,10 @@ function LocalPlayer({ item, onClose }: { item: DownloadItem; onClose: () => voi
       title={item.title}
       episode={item.ep}
       onBack={onClose}
-      onError={onClose}
+      onError={() => {
+        onClose();
+        if (onCorrupt) onCorrupt(item);
+      }}
     />
   );
 }
@@ -670,11 +673,20 @@ export default function DownloadsScreen() {
       const size = (info as { size?: number }).size ?? 0;
       if (!info.exists || size <= 0) {
         Alert.alert(
-          "التنزيل غير مكتمل",
-          "لم يكتمل حفظ الحلقة على الجهاز، لذلك لن يتم فتح شاشة بيضاء.",
+          "ملف تالف أو غير مكتمل",
+          "لم يكتمل حفظ هذا العمل على الجهاز. هل تريد حذف التنزيل التالف؟",
+          [
+            { text: "إبقاؤه", style: "cancel" },
+            {
+              text: "حذف التنزيل",
+              style: "destructive",
+              onPress: async () => {
+                await deleteDownload(item);
+                await loadDownloads();
+              },
+            },
+          ],
         );
-        await deleteDownload(item);
-        await loadDownloads();
         return;
       }
       setPlayingItem({ ...item, localPath: info.uri || item.localPath });
@@ -734,6 +746,24 @@ export default function DownloadsScreen() {
 
   const handleClosePlayer = useCallback(() => setPlayingItem(null), []);
 
+  const handleCorruptDownload = useCallback((item: DownloadItem) => {
+    Alert.alert(
+      "تعذّر تشغيل الملف",
+      "يبدو أن ملف التنزيل تالف أو غير مكتمل. هل تريد حذفه من الجهاز؟",
+      [
+        { text: "إبقاؤه", style: "cancel" },
+        {
+          text: "حذف التنزيل",
+          style: "destructive",
+          onPress: async () => {
+            await deleteDownload(item);
+            await loadDownloads();
+          },
+        },
+      ],
+    );
+  }, [loadDownloads]);
+
   const handleHeaderBack = useCallback(() => {
     if (selectedGroupKey) {
       setSelectedGroupKey(null);
@@ -762,7 +792,7 @@ export default function DownloadsScreen() {
     {/* ── تشغيل محلي — Modal كاملة الشاشة حتى لا يظهر شريط التنقل السفلي ── */}
     {playingItem !== null && tvMode ? (
       <View style={[StyleSheet.absoluteFillObject, { zIndex: 9999, elevation: 9999, backgroundColor: "#000" }]} testID="nova-tv-modal-root">
-        <LocalPlayer item={playingItem} onClose={handleClosePlayer} />
+        <LocalPlayer item={playingItem} onClose={handleClosePlayer} onCorrupt={handleCorruptDownload} />
       </View>
     ) : (
       <Modal
@@ -772,7 +802,7 @@ export default function DownloadsScreen() {
         onRequestClose={handleClosePlayer}
         statusBarTranslucent
       >
-        {playingItem && <LocalPlayer item={playingItem} onClose={handleClosePlayer} />}
+        {playingItem && <LocalPlayer item={playingItem} onClose={handleClosePlayer} onCorrupt={handleCorruptDownload} />}
       </Modal>
     )}
 

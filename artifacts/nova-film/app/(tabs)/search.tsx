@@ -18,6 +18,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AnimeFilterSheet, type AnimeFilterOption } from "@/components/AnimeFilterSheet";
+import { openRequestContentModal } from "@/components/RequestContentModal";
 import { SafePosterImage } from "@/components/SafePosterImage";
 import type { ThemePalette } from "@/constants/colors";
 import { useColors } from "@/hooks/useColors";
@@ -395,6 +396,9 @@ export default function SearchScreen() {
               <Ionicons name="film-outline" size={28} color={colors.textMuted} />
             </View>
             <Text style={s.emptyText}>لم يُعثر على نتائج مطابقة لبحثك</Text>
+            <Pressable onPress={() => openRequestContentModal(query || "")} style={s.emptyBtn}>
+              <Text style={s.emptyBtnText}>طلب هذا العمل</Text>
+            </Pressable>
             {activeFilterCount > 0 && (
               <Pressable onPress={clearFilters} style={s.emptyBtn}>
                 <Text style={s.emptyBtnText}>إعادة ضبط الفلاتر</Text>

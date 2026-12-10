@@ -86,11 +86,12 @@ function SpinRing({ size = 48 }: { size?: number }) {
   );
 }
 
-function normalizeQualityBucket(src: FilmStreamSource): "1080p" | "720p" | "480p" {
+function normalizeQualityBucket(src: FilmStreamSource): "1080p" | "720p" | "480p" | "360p" {
   if ((src.site || "").toLowerCase() === "cb") return "1080p";
   const raw = `${src.tier || ""} ${src.quality || ""} ${src.label || ""}`.toLowerCase();
   if (/2160|4k|1080|fhd/.test(raw)) return "1080p";
-  if (/480|360|sd/.test(raw)) return "480p";
+  if (/480/.test(raw)) return "480p";
+  if (/360|sd/.test(raw)) return "360p";
   return "720p";
 }
 
@@ -695,10 +696,11 @@ export default function FilmWatchScreen() {
 
   // Group sources by quality bucket matching Anime NOVA watch.tsx
   const qualityGroups = useMemo(() => {
-    const map: Record<"1080p" | "720p" | "480p", Array<{ src: FilmStreamSource; index: number; tag: string }>> = {
+    const map: Record<"1080p" | "720p" | "480p" | "360p", Array<{ src: FilmStreamSource; index: number; tag: string }>> = {
       "1080p": [],
       "720p": [],
       "480p": [],
+      "360p": [],
     };
     sources.forEach((src, index) => {
       const q = normalizeQualityBucket(src);
@@ -822,6 +824,18 @@ export default function FilmWatchScreen() {
         </View>
 
         <View style={d.headerLeft}>
+          <Pressable
+            onPress={() =>
+              router.push(
+                `/comments?animeId=${filmId}&episode=${tmdbType === "tv" ? currentEpNum : ""}&title=${encodeURIComponent(displayTitle)}` as any,
+              )
+            }
+            focusable={tvMode}
+            accessibilityLabel="التعليقات"
+            style={({ focused }) => [d.headerBack, tvMode && d.tvHeaderActionBtn, tvMode && tvFocusStyle(focused)]}
+          >
+            <Ionicons name="chatbubble-outline" size={tvMode ? 22 : 17} color={colors.textPrimary} />
+          </Pressable>
           {tmdbType === "tv" && (
             <>
               <Pressable
@@ -975,7 +989,7 @@ export default function FilmWatchScreen() {
           ) : null}
 
           {/* ── Quality Groups (1080P / 720P / 480P matching Anime NOVA) ── */}
-          {(["1080p", "720p", "480p"] as const).map((qk) => {
+          {(["1080p", "720p", "480p", "360p"] as const).map((qk) => {
             const slots = qualityGroups[qk];
             if (!slots || slots.length === 0) return null;
             const dotColor =

@@ -49,7 +49,7 @@ const RECENTLY_AIRED_Q = `query {
 /* ═══════════════════════════════════════════════════════
    Types
 ═══════════════════════════════════════════════════════ */
-type Tab = "airing" | "upcoming" | "trending" | "latestnews";
+type Tab = "airing" | "upcoming" | "trending" | "latestnews" | "movies";
 
 interface NewsArticle {
   id: string;
@@ -97,10 +97,10 @@ async function gqlFetch(query: string, signal?: AbortSignal): Promise<any> {
   }
 }
 
-async function fetchNewsArticles(page = 1): Promise<{ articles: NewsArticle[]; total: number }> {
+async function fetchNewsArticles(page = 1, category?: string): Promise<{ articles: NewsArticle[]; total: number }> {
   try {
     const base = getBaseUrl();
-    const r = await fetch(`${base}/api/news?page=${page}&limit=20`);
+    const r = await fetch(`${base}/api/news?page=${page}&limit=20${category ? `&category=${encodeURIComponent(category)}` : ""}`);
     if (!r.ok) return { articles: [], total: 0 };
     return await r.json();
   } catch {
@@ -128,6 +128,9 @@ export default function NewsScreen() {
 
   /* News state */
   const [news, setNews]           = useState<NewsArticle[]>([]);
+  const [movieNews, setMovieNews] = useState<NewsArticle[]>([]);
+  const [movieNewsLoading, setMovieNewsLoading] = useState(false);
+  const [movieNewsLoaded, setMovieNewsLoaded] = useState(false);
   const [newsLoading, setNewsLoading] = useState(true);
   const [newsError, setNewsError]     = useState(false);
   const [newsPage, setNewsPage]       = useState(1);
@@ -145,6 +148,20 @@ export default function NewsScreen() {
 
   /* ── load AniList data only when switching to those tabs ── */
   useEffect(() => {
+    if (tab === "movies") {
+      if (!movieNewsLoaded && !movieNewsLoading) {
+        setMovieNewsLoading(true);
+        void fetchNewsArticles(1, "movies")
+          .then(({ articles }) => {
+            setMovieNews(articles);
+            setMovieNewsLoaded(true);
+            if (articles.length > 0) fetchCommentCountsBatch(articles);
+          })
+          .catch(() => {})
+          .finally(() => setMovieNewsLoading(false));
+      }
+      return;
+    }
     if (tab === "latestnews") return;
     if (aniLoaded || aniLoading) return;
     loadAniList();
@@ -234,6 +251,7 @@ export default function NewsScreen() {
   ═══════════════════════════════════════ */
   const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap; color: string }[] = [
     { id: "latestnews", label: "آخر الأخبار",      icon: "newspaper",    color: "#06b6d4" },
+    { id: "movies",     label: "أفلام الأنمي",      icon: "film",         color: "#a855f7" },
     { id: "airing",     label: "يُبث الآن",        icon: "radio",        color: "#22c55e" },
     { id: "upcoming",   label: "قريباً",            icon: "time",         color: "#f59e0b" },
     { id: "trending",   label: "تريندنج",           icon: "trending-up",  color: "#ef4444" },
@@ -585,8 +603,32 @@ export default function NewsScreen() {
         )
       )}
 
+      {/* ── Anime movies news tab ── */}
+      {tab === "movies" && (
+        movieNewsLoading ? (
+          <View style={s.loading}>
+            <ActivityIndicator size="large" color={colors.accent} />
+            <Text style={[s.loadingText, { color: colors.textSecondary }]}>جاري تحميل أخبار أفلام الأنمي...</Text>
+          </View>
+        ) : movieNews.length === 0 ? (
+          <View style={s.loading}>
+            <Ionicons name="film-outline" size={48} color="rgba(168,85,247,0.35)" />
+            <Text style={[s.loadingText, { color: colors.textSecondary }]}>لا أخبار أفلام أنمي حالياً</Text>
+          </View>
+        ) : (
+          <FlatList
+            data={movieNews}
+            removeClippedSubviews={false}
+            keyExtractor={item => item.id}
+            renderItem={renderNewsItem}
+            contentContainerStyle={s.list}
+            showsVerticalScrollIndicator={false}
+          />
+        )
+      )}
+
       {/* ── AniList tabs ── */}
-      {tab !== "latestnews" && (
+      {tab !== "latestnews" && tab !== "movies" && (
         aniLoading ? (
           <View style={s.loading}>
             <ActivityIndicator size="large" color={colors.accent} />

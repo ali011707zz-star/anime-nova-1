@@ -1073,6 +1073,7 @@ function ExpoRiftPlayer({
 
   /* ─── تهيئة السطوع والصوت من قيم النظام الحقيقية عند فتح المشغّل ─── */
   const originalBrightnessRef = useRef<number | null>(null);
+  const brightnessTouchedRef = useRef(false);
   useEffect(() => {
     /* اقرأ سطوع الشاشة الحقيقي ثم اضبطه كنقطة بداية */
     Brightness.getBrightnessAsync()
@@ -1200,9 +1201,16 @@ function ExpoRiftPlayer({
          loadedCues قد تكون مئات/آلاف من الـ cues المترجمة — تحريرها فوراً يُقلل ضغط GC */
       urlCueCacheRef.current.clear();
 
-      /* 7. استعِد السطوع الأصلي للشاشة عند مغادرة المشغّل */
-      if (originalBrightnessRef.current !== null) {
-        Brightness.setBrightnessAsync(originalBrightnessRef.current).catch(() => {});
+      /* 7. استعِد سطوع النظام عند مغادرة المشغّل — فقط إن غيّره المستخدم
+         بالإيماءة. restoreSystemBrightnessAsync يزيل تجاوز النشاط نهائياً
+         بدل فرض قيمة ثابتة تبقى بعد الخروج وتتراكم عبر الدخولات. */
+      if (brightnessTouchedRef.current) {
+        brightnessTouchedRef.current = false;
+        Brightness.restoreSystemBrightnessAsync().catch(() => {
+          if (originalBrightnessRef.current !== null) {
+            Brightness.setBrightnessAsync(originalBrightnessRef.current).catch(() => {});
+          }
+        });
       }
 
       console.log("[RiftPlayer] 🧹 unmounted — all resources released");
@@ -2179,7 +2187,7 @@ function ExpoRiftPlayer({
       requestOrientation(
         nextPortrait
           ? ScreenOrientation.OrientationLock.PORTRAIT_UP
-          : ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT,
+          : ScreenOrientation.OrientationLock.LANDSCAPE,
       );
     }
     schedHideRef.current?.();
@@ -3613,7 +3621,8 @@ function ExpoRiftPlayer({
           brightnessRef.current = newBri;
           setBrightness(newBri);
           setFeedback({ type: "brightness", value: newBri });
-          /* ضبط سطوع الشاشة الحقيقي عبر expo-brightness */
+          /* ضبط سطوع الشاشة الحقيقي عبر expo-brightness — بإيماءة المستخدم فقط */
+          brightnessTouchedRef.current = true;
           Brightness.setBrightnessAsync(newBri).catch(() => {});
         }
       },

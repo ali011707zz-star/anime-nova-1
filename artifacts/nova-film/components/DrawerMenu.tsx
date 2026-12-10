@@ -1,4 +1,5 @@
 import { CURRENT_APP_VERSION, openAppUpdateModal } from "@/components/AppUpdateModal";
+import { openRequestContentModal } from "@/components/RequestContentModal";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -474,6 +475,23 @@ export function DrawerMenu({ visible, onClose }: Props) {
             onPress={() => {
               animateAndClose(() => {
                 openAppUpdateModal();
+              });
+            }}
+          />
+          <DrawerItem
+            item={{
+              icon: "film-outline",
+              label: "طلب فيلم أو مسلسل",
+              sub: "أرسل لنا اسم العمل الذي تريد إضافته",
+              route: "",
+              showChevron: false,
+              color: "#06b6d4",
+            }}
+            tvMode={tvMode}
+            colors={colors}
+            onPress={() => {
+              animateAndClose(() => {
+                setTimeout(() => openRequestContentModal(), 180);
               });
             }}
           />

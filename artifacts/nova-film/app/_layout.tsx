@@ -18,6 +18,7 @@ import * as ScreenOrientation from "expo-screen-orientation";
 import * as Sentry from "@sentry/react-native";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppUpdateModal } from "@/components/AppUpdateModal";
+import { RequestContentModalHost } from "@/components/RequestContentModal";
 import { TelegramAnnouncementModal } from "@/components/TelegramAnnouncementModal";
 import { AppProvider, useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
@@ -352,8 +353,93 @@ function RootContent({
         />
       )}
       {!brandSplashVisible && <AppUpdateModal />}
+      {!brandSplashVisible && <RequestContentModalHost />}
+      <NotificationRoutingBridge />
     </GestureHandlerRootView>
   );
+}
+
+
+/* توجيه نقر الإشعار لصفحة المحتوى داخل Nova Film فقط.
+   لا يفعّل تسجيل الإشعارات؛ يستمع للنقر ويوجّه حسب بيانات الإشعار. */
+function NotificationRoutingBridge() {
+  const router = useRouter();
+  const handledRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    let disposed = false;
+    let removeSub: (() => void) | undefined;
+
+    const openPayload = (raw: Record<string, any> | undefined) => {
+      if (!raw || typeof raw !== "object") return;
+      const type = String(raw.type || raw.contentKind || raw.kind || "").trim().toLowerCase();
+      const title = String(raw.title || "").trim();
+      const poster = String(raw.poster || "").trim();
+      const ep = Number(raw.episode ?? raw.ep ?? 0) || 0;
+      const tmdbId = String(raw.tmdbId || raw.filmId || raw.id || "").trim().replace(/^(movie|tv):/i, "");
+      const mediaType = String(raw.mediaType || raw.tmdbType || "").toLowerCase() === "tv" ? "tv" : "movie";
+
+      if (type === "anime-news" || type === "news" || raw.category === "news") {
+        router.push("/(tabs)/news" as any);
+        return;
+      }
+      if (type === "comment-reply" || type === "comment-mention" || type === "comment") {
+        const animeId = Number(raw.animeId || 0);
+        router.push({
+          pathname: "/comments",
+          params: {
+            ...(animeId > 0 ? { animeId: String(animeId) } : {}),
+            ...(tmdbId ? { tmdbId } : {}),
+            ...(ep > 0 ? { ep: String(ep) } : {}),
+            ...(title ? { title } : {}),
+          },
+        } as any);
+        return;
+      }
+      if ((type === "animation" || raw.category === "animation") && tmdbId) {
+        router.push(
+          `/animation/watch?id=${encodeURIComponent(tmdbId)}&type=${mediaType}&ep=${ep > 0 ? ep : 1}&season=${Number(raw.season || 1) || 1}&title=${encodeURIComponent(title)}&poster=${encodeURIComponent(poster)}` as any,
+        );
+        return;
+      }
+      if (tmdbId && /^\d+$/.test(tmdbId)) {
+        if (ep > 0 && mediaType === "tv") {
+          router.push(
+            `/film/watch?id=${encodeURIComponent(tmdbId)}&type=tv&season=${Number(raw.season || 1) || 1}&episode=${ep}&title=${encodeURIComponent(title)}&poster=${encodeURIComponent(poster)}` as any,
+          );
+        } else {
+          router.push({ pathname: "/film/[id]", params: { id: tmdbId, ...(title ? { title } : {}) } } as any);
+        }
+        return;
+      }
+      const href = String(raw.href || raw.route || raw.path || "").trim();
+      if (href.startsWith("/") && !href.startsWith("//")) {
+        router.push(href as any);
+      }
+    };
+
+    void import("expo-notifications")
+      .then((Notifications) => {
+        if (disposed) return;
+        const handle = (response: any) => {
+          const id = response?.notification?.request?.identifier;
+          if (id && handledRef.current.has(id)) return;
+          if (id) handledRef.current.add(id);
+          openPayload(response?.notification?.request?.content?.data);
+        };
+        const sub = Notifications.addNotificationResponseReceivedListener(handle);
+        removeSub = () => sub.remove();
+        void Notifications.getLastNotificationResponseAsync()
+          .then((last) => { if (!disposed && last) handle(last); })
+          .catch(() => {});
+      })
+      .catch(() => {});
+
+    return () => { disposed = true; removeSub?.(); };
+  }, [router]);
+
+  return null;
 }
 
 function PushRegistrationBridge({ disabled }: { disabled: boolean }) {

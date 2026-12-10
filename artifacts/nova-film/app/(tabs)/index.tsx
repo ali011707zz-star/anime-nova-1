@@ -17,6 +17,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { DrawerMenu } from "@/components/DrawerMenu";
 import { FilmHeroSection } from "@/components/FilmHeroSection";
 import { FilmPosterCard, getFilmRailCardWidth } from "@/components/FilmPosterCard";
@@ -484,6 +485,9 @@ export default function NovaFilmHomeScreen() {
         ) : (
           <>
             <FilmHeroSection items={heroItems} tvFocusable={isTv} />
+            <View style={{ height: 10 }} />
+            <AnnouncementBanner />
+            <LatestNewsTicker />
 
             <View style={{ height: 10 }} />
 
@@ -637,6 +641,47 @@ export default function NovaFilmHomeScreen() {
 
       <DrawerMenu visible={drawerVisible} onClose={() => setDrawerVisible(false)} />
     </View>
+  );
+}
+
+
+/* شريط آخر الأخبار — عناوين خفيفة من نفس مصدر أخبار التطبيق، والنقر يفتح تبويب الأخبار */
+function LatestNewsTicker() {
+  const colors = useColors();
+  const router = useRouter();
+  const [titles, setTitles] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const { getBaseUrl } = await import("@/utils/baseUrl");
+        const r = await fetch(`${getBaseUrl()}/api/news?page=1&limit=5`);
+        if (!r.ok) return;
+        const d = await r.json();
+        const list = Array.isArray(d?.articles)
+          ? d.articles.map((a: any) => String(a?.title || "").trim()).filter(Boolean).slice(0, 5)
+          : [];
+        if (alive) setTitles(list);
+      } catch {}
+    })();
+    return () => { alive = false; };
+  }, []);
+  if (!titles.length) return null;
+  return (
+    <Pressable
+      onPress={() => router.push("/(tabs)/news" as any)}
+      accessibilityLabel="آخر الأخبار"
+      style={{
+        marginHorizontal: 16, marginBottom: 14, paddingHorizontal: 12, paddingVertical: 10,
+        borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
+        flexDirection: I18nManager.isRTL ? "row" : "row-reverse", alignItems: "center", gap: 8,
+      }}
+    >
+      <Ionicons name="newspaper-outline" size={16} color="#06b6d4" />
+      <Text numberOfLines={1} style={{ flex: 1, color: colors.textPrimary, fontSize: 12, fontFamily: "Cairo_600SemiBold", textAlign: "right" }}>
+        {titles.join("  •  ")}
+      </Text>
+    </Pressable>
   );
 }
 

@@ -5,7 +5,7 @@ import * as ScreenOrientation from "expo-screen-orientation";
 type OrientationLock = ScreenOrientation.OrientationLock;
 
 const PORTRAIT_LOCK = ScreenOrientation.OrientationLock.PORTRAIT_UP;
-const LANDSCAPE_LOCK = ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT;
+const LANDSCAPE_LOCK = ScreenOrientation.OrientationLock.LANDSCAPE; // حساس للجهتين: يدور 180°
 
 let nextSessionId = 0;
 let activeSessionId: number | null = null;

@@ -18,6 +18,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { PosterZoomModal } from "@/components/PosterZoomModal";
 import { SafePosterImage } from "@/components/SafePosterImage";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
 import { YoutubeTrailerModal } from "@/components/YoutubeTrailerModal";
@@ -131,6 +132,7 @@ export default function FilmDetailScreen() {
   const [showFull, setShowFull] = useState(false);
   const [tab, setTab] = useState<"chars" | "related" | "similar">("chars");
   const [showRating, setShowRating] = useState(false);
+  const [posterZoomVisible, setPosterZoomVisible] = useState(false);
   const [showTrailer, setShowTrailer] = useState(false);
 
   const [favorites, setFavorites] = useState<FilmSummary[]>([]);
@@ -504,11 +506,17 @@ export default function FilmDetailScreen() {
 
         {/* ── Cover + Main Info ── */}
         <View style={[d.infoRow, tvMode && d.tvInfoRow]}>
-          <SafePosterImage
-            uri={detail.posterUrl}
-            style={[d.cover, tvMode && d.tvCover]}
-            resizeMode="cover"
-          />
+          <Pressable
+            onPress={() => detail.posterUrl && setPosterZoomVisible(true)}
+            focusable={tvMode && Boolean(detail.posterUrl)}
+            accessibilityLabel="تكبير البوستر"
+          >
+            <SafePosterImage
+              uri={detail.posterUrl}
+              style={[d.cover, tvMode && d.tvCover]}
+              resizeMode="cover"
+            />
+          </Pressable>
           <View style={d.infoText}>
             <Text style={[d.titleMain, d.titleArabicMain, tvMode && d.tvTitleMain]} numberOfLines={2}>
               {detail.titleAr || detail.titleEn}
@@ -1203,6 +1211,13 @@ export default function FilmDetailScreen() {
           </View>
         </Modal>
       )}
+
+      <PosterZoomModal
+        visible={posterZoomVisible}
+        uri={detail.posterUrl || null}
+        title={detail.titleAr || detail.titleEn}
+        onClose={() => setPosterZoomVisible(false)}
+      />
 
       <WatchlistStatusModal
         visible={showWatchlist}

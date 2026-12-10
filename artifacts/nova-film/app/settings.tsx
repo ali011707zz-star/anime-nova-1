@@ -1,4 +1,5 @@
 import { CURRENT_APP_VERSION, CURRENT_VERSION_CODE, openAppUpdateModal } from "@/components/AppUpdateModal";
+import { openRequestContentModal } from "@/components/RequestContentModal";
 import { Ionicons } from "@expo/vector-icons";
 import * as Google from "expo-auth-session/providers/google";
 import { makeRedirectUri } from "expo-auth-session";
@@ -39,6 +40,7 @@ import {
 const THEMES: { label: string; value: string; dot: string; desc: string }[] = [
   { label: "أبيض", value: "white", dot: paletteColors.white.background, desc: "خلفيات عاجية مريحة ونصوص واضحة" },
   { label: "أسود", value: "black", dot: paletteColors.black.background, desc: "خلفيات داكنة وأزرار بنفسجية هادئة" },
+  { label: "AMOLED", value: "amoled", dot: paletteColors.amoled.background, desc: "أسود حقيقي يوفّر البطارية على شاشات OLED" },
 ];
 
 type SettingsPressableProps = React.ComponentProps<typeof TvPressable>;
@@ -2466,6 +2468,11 @@ export default function SettingsScreen() {
               label={`تحديث التطبيق (v${CURRENT_APP_VERSION} · بناء ${CURRENT_VERSION_CODE})`}
               sub="اضغط للتحقق من التحديثات وتثبيتها مباشرة داخل التطبيق"
               onPress={() => openAppUpdateModal()}
+            />
+            <NavRow
+              icon="film-outline" iconColor="#06b6d4" iconBg="rgba(6,182,212,0.12)"
+              label="طلب فيلم أو مسلسل" sub="أرسل لنا اسم العمل الذي تريد إضافته للتطبيق"
+              onPress={() => openRequestContentModal()}
             />
             {/* Report issue */}
             <NavRow
