@@ -18,7 +18,7 @@ export declare function unpackPackerBlocks(html: string): string[];
 export declare function extractMediaUrlFromHtml(
   html: string,
   baseUrl?: string,
-  hostKind?: "okru" | "standard",
+  hostKind?: "okru" | "standard" | "byse" | "fireplayer",
 ): { url: string; type: "hls" | "mp4" } | null;
 export function extractSingleHopRedirect(html: string, baseUrl?: string): string | null;
 export function extractMediaFireFileKey(rawUrl: string | null | undefined): string | null;

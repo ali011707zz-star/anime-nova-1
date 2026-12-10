@@ -1,3 +1,4 @@
+import { decryptBysePlaybackPayload } from "./byseDecryptLogic.mjs";
 import {
   extractMediaFireDirectUrlFromHtml,
   extractMediaFireFileKey,
@@ -14,7 +15,7 @@ export const DESKTOP_DIRECT_UA =
 export interface ClientExtractDescriptor {
   embedUrl: string;
   referer: string;
-  hostKind?: "okru" | "standard";
+  hostKind?: "okru" | "standard" | "byse" | "fireplayer";
 }
 
 export interface ExtractedPhoneStream {
@@ -52,6 +53,83 @@ function buildEmbedCandidates(embedUrl: string, referer: string): string[] {
     return ordered;
   }
   return [embedUrl];
+}
+
+async function resolveByseOnPhone(
+  embedUrl: string,
+  baseReferer: string,
+  signal: AbortSignal,
+): Promise<ExtractedPhoneStream | null> {
+  let origin = "";
+  let pathname = "";
+  try {
+    const u = new URL(embedUrl);
+    origin = u.origin;
+    pathname = u.pathname;
+  } catch {
+    return null;
+  }
+
+  const codeMatch = pathname.match(/\/(?:e|d|v|embed|w|tujl8)\/([a-z0-9_-]{6,32})/i)
+    || pathname.match(/\/([a-z0-9_-]{6,32})\/?$/i);
+  const code = codeMatch?.[1];
+  if (!code || !origin) return null;
+
+  const tryVideoApi = async (apiOrigin: string, refUrl: string): Promise<ExtractedPhoneStream | null> => {
+    try {
+      const res = await fetch(`${apiOrigin}/api/videos/${encodeURIComponent(code)}`, {
+        method: "GET",
+        headers: {
+          "User-Agent": MOBILE_DIRECT_UA,
+          Accept: "application/json, */*",
+          Referer: refUrl,
+        },
+        signal,
+      });
+      if (!res.ok) return null;
+      const json: any = await res.json();
+      const dec = decryptBysePlaybackPayload(json?.playback);
+      if (dec?.url) {
+        return {
+          url: dec.url,
+          type: dec.type,
+          headers: {
+            "User-Agent": MOBILE_DIRECT_UA,
+            Referer: `${apiOrigin}/`,
+            Origin: apiOrigin,
+          },
+        };
+      }
+    } catch {}
+    return null;
+  };
+
+  const directHit = await tryVideoApi(origin, embedUrl || baseReferer || `${origin}/`);
+  if (directHit) return directHit;
+
+  // Some Byse mirrors host the decrypted playback on embed_frame_url
+  try {
+    const detRes = await fetch(`${origin}/api/videos/${encodeURIComponent(code)}/embed/details`, {
+      method: "GET",
+      headers: {
+        "User-Agent": MOBILE_DIRECT_UA,
+        Accept: "application/json, */*",
+        Referer: embedUrl || `${origin}/`,
+      },
+      signal,
+    });
+    if (detRes.ok) {
+      const detJson: any = await detRes.json();
+      const frameUrl = String(detJson?.embed_frame_url || "").trim();
+      if (/^https?:\/\//i.test(frameUrl)) {
+        const frameOrigin = new URL(frameUrl).origin;
+        const frameHit = await tryVideoApi(frameOrigin, frameUrl);
+        if (frameHit) return frameHit;
+      }
+    }
+  } catch {}
+
+  return null;
 }
 
 export async function resolveMediaFireDirectOnPhone(
@@ -128,6 +206,14 @@ export async function extractDirectStreamOnPhone(
         continue;
       }
 
+      if (
+        descriptor.hostKind === "byse" ||
+        /(?:byse|filemoon|mfw09\.)/i.test(candidateUrl)
+      ) {
+        const byse = await resolveByseOnPhone(candidateUrl, baseReferer, ctrl.signal);
+        if (byse?.url) return byse;
+      }
+
       let origin = "";
       try { origin = new URL(candidateUrl).origin; } catch {}
       const referer = baseReferer || (origin ? `${origin}/` : "");
@@ -148,6 +234,7 @@ export async function extractDirectStreamOnPhone(
         let finalUrl = res.url || candidateUrl;
         let html = await res.text();
         let found = extractMediaUrlFromHtml(html, finalUrl, descriptor.hostKind || "standard");
+
         if (!found?.url) {
           const hopUrl = extractSingleHopRedirect(html, finalUrl);
           if (hopUrl) {
@@ -168,8 +255,8 @@ export async function extractDirectStreamOnPhone(
             }
           }
         }
-        if (!found?.url) continue;
 
+        if (!found?.url) continue;
         let finalOrigin = origin;
         try { finalOrigin = new URL(finalUrl).origin; } catch {}
         const playbackReferer = finalUrl || referer;

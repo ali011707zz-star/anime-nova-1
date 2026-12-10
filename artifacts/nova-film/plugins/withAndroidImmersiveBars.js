@@ -8,6 +8,7 @@ const KOTLIN_METHODS = `
   private var novaTvEngineInstalled = false
   private var novaLastKeyRepeatMs = 0L
   private var novaLastManualScrollMs = 0L
+  private var novaStickyColumnX = -1
   private var novaCenterConsumed = false
   private var novaCurrentFocusedView: android.view.View? = null
   private var novaFocusRecoveryPosted = false
@@ -162,11 +163,16 @@ const KOTLIN_METHODS = `
       if (newFocus == null || newFocus === window?.decorView) return
       if (!novaDpadMode && !novaIsTvDevice()) return
       val clsName = newFocus.javaClass.name
+      val focusDesc = newFocus.contentDescription?.toString() ?: ""
       if (
         newFocus is android.widget.ScrollView ||
         newFocus is android.widget.HorizontalScrollView ||
         clsName.contains("ScrollView") ||
-        clsName.contains("ReactRootView")
+        clsName.contains("ReactRootView") ||
+        focusDesc == "إظهار التحكم" ||
+        focusDesc == "إظهار أدوات المشغل" ||
+        focusDesc == "إظهار أدوات مشغل التلفاز" ||
+        focusDesc == "مشغل الفيديو النشط"
       ) {
         return
       }
@@ -176,31 +182,40 @@ const KOTLIN_METHODS = `
         novaFocusedForegroundView = newFocus
         novaPrevForeground = newFocus.foreground
         val radius = novaResolveCornerRadius(newFocus, d)
-        val isCompactControl = newFocus.height in 1..(54f * d).toInt()
+        val isCompactControl = newFocus.height in 1..(64f * d).toInt()
+        val glowStroke = (4.5f * d).toInt().coerceAtLeast(5)
         val outerStroke = (2.8f * d).toInt().coerceAtLeast(3)
-        val innerStroke = (1.8f * d).toInt().coerceAtLeast(2)
-        val insetPx = (1.2f * d).toInt().coerceAtLeast(1)
-        val outerRing = android.graphics.drawable.GradientDrawable().apply {
+        val innerStroke = (2.2f * d).toInt().coerceAtLeast(3)
+        val inset1 = (1.0f * d).toInt().coerceAtLeast(1)
+        val inset2 = (2.0f * d).toInt().coerceAtLeast(2)
+        val glowRing = android.graphics.drawable.GradientDrawable().apply {
           shape = android.graphics.drawable.GradientDrawable.RECTANGLE
           cornerRadius = radius
+          setStroke(glowStroke, android.graphics.Color.argb(115, 250, 204, 21))
+          setColor(android.graphics.Color.TRANSPARENT)
+        }
+        val outerRing = android.graphics.drawable.GradientDrawable().apply {
+          shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+          cornerRadius = (radius - inset1).coerceAtLeast(2f)
           setStroke(outerStroke, android.graphics.Color.parseColor("#0F172A"))
           setColor(android.graphics.Color.TRANSPARENT)
         }
         val innerRing = android.graphics.drawable.GradientDrawable().apply {
           shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-          cornerRadius = (radius - insetPx).coerceAtLeast(2f)
+          cornerRadius = (radius - inset2).coerceAtLeast(2f)
           setStroke(innerStroke, android.graphics.Color.parseColor("#FACC15"))
           setColor(
-            if (isCompactControl) android.graphics.Color.argb(26, 250, 204, 21)
-            else android.graphics.Color.TRANSPARENT
+            if (isCompactControl) android.graphics.Color.argb(38, 250, 204, 21)
+            else android.graphics.Color.argb(14, 250, 204, 21)
           )
         }
-        val ring = android.graphics.drawable.LayerDrawable(arrayOf(outerRing, innerRing)).apply {
-          setLayerInset(1, insetPx, insetPx, insetPx, insetPx)
+        val ring = android.graphics.drawable.LayerDrawable(arrayOf(glowRing, outerRing, innerRing)).apply {
+          setLayerInset(1, inset1, inset1, inset1, inset1)
+          setLayerInset(2, inset2, inset2, inset2, inset2)
         }
         newFocus.foreground = ring
         try {
-          android.animation.ObjectAnimator.ofInt(ring, "alpha", 95, 255).apply {
+          android.animation.ObjectAnimator.ofInt(ring, "alpha", 110, 255).apply {
             duration = 115L
             interpolator = android.view.animation.DecelerateInterpolator()
             start()
@@ -208,7 +223,15 @@ const KOTLIN_METHODS = `
         } catch (_: Throwable) {}
       }
       try {
-        newFocus.translationZ = 6f
+        val targetScale = if (newFocus.height in 1..(64f * d).toInt()) 1.035f else 1.02f
+        newFocus.translationZ = 10f
+        newFocus.animate().cancel()
+        newFocus.animate()
+          .scaleX(targetScale)
+          .scaleY(targetScale)
+          .setDuration(115L)
+          .setInterpolator(android.view.animation.DecelerateInterpolator())
+          .start()
       } catch (_: Throwable) {}
     } catch (_: Throwable) {}
   }
@@ -228,11 +251,13 @@ const KOTLIN_METHODS = `
           val childRect = android.graphics.Rect()
           focused.getDrawingRect(childRect)
           hScroll.offsetDescendantRectToMyCoords(focused, childRect)
-          val padX = (28 * d).toInt()
+          val padX = (56 * d).toInt()
           val visibleLeft = hScroll.scrollX + padX
           val visibleRight = hScroll.scrollX + hScroll.width - padX
           if (childRect.left < visibleLeft || childRect.right > visibleRight) {
-            childRect.inset(-padX, 0)
+            val contentWidth = hScroll.getChildAt(0)?.width ?: (childRect.right + padX)
+            childRect.left = (childRect.left - padX).coerceAtLeast(0)
+            childRect.right = (childRect.right + padX).coerceAtMost(contentWidth)
             hScroll.requestChildRectangleOnScreen(focused, childRect, false)
           }
         } else if (!handledV && current is android.widget.ScrollView) {
@@ -360,6 +385,116 @@ const KOTLIN_METHODS = `
     return null
   }
 
+  private fun novaHandleHorizontalRowDirectionalNavigation(keyCode: Int): Boolean {
+    if (
+      keyCode != android.view.KeyEvent.KEYCODE_DPAD_LEFT &&
+      keyCode != android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+    ) {
+      return false
+    }
+    val cur = currentFocus ?: return false
+    val hScroll = novaFindHorizontalScrollViewAncestor(cur) ?: return false
+    val d = resources.displayMetrics.density
+    val isLeft = keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT
+    val candidates = java.util.ArrayList<android.view.View>()
+    novaCollectFocusableViews(hScroll, candidates)
+
+    val curLoc = IntArray(2)
+    cur.getLocationOnScreen(curLoc)
+    val curCenterX = curLoc[0] + cur.width / 2
+    val curCenterY = curLoc[1] + cur.height / 2
+    val tolX = (6 * d).toInt()
+    val bandTolY = (96 * d).toInt()
+
+    var best: android.view.View? = null
+    var bestScore = Long.MAX_VALUE
+    val candLoc = IntArray(2)
+    for (cand in candidates) {
+      if (cand === cur || !cand.isShown) continue
+      cand.getLocationOnScreen(candLoc)
+      val candCenterX = candLoc[0] + cand.width / 2
+      val candCenterY = candLoc[1] + cand.height / 2
+      val dx = if (isLeft) curCenterX - candCenterX else candCenterX - curCenterX
+      if (dx <= tolX) continue
+      val dy = kotlin.math.abs(candCenterY - curCenterY)
+      if (dy > bandTolY) continue
+      val score = dx.toLong() * 10L + dy.toLong()
+      if (score < bestScore) {
+        bestScore = score
+        best = cand
+      }
+    }
+
+    val contentWidth = hScroll.getChildAt(0)?.width ?: 0
+    val maxScrollX = (contentWidth - hScroll.width).coerceAtLeast(0)
+    val peekPad = (76 * d).toInt()
+
+    if (best != null) {
+      try {
+        val targetRect = android.graphics.Rect()
+        best.getDrawingRect(targetRect)
+        hScroll.offsetDescendantRectToMyCoords(best, targetRect)
+        val desiredScrollX = if (isLeft) {
+          (targetRect.left - peekPad).coerceIn(0, maxScrollX)
+        } else {
+          (targetRect.right + peekPad - hScroll.width).coerceIn(0, maxScrollX)
+        }
+        val curScrollX = hScroll.scrollX
+        if ((isLeft && desiredScrollX < curScrollX) || (!isLeft && desiredScrollX > curScrollX)) {
+          hScroll.smoothScrollTo(desiredScrollX, 0)
+        }
+        if (best.requestFocus()) {
+          return true
+        }
+      } catch (_: Throwable) {}
+      return false
+    }
+
+    // No mounted card further in this direction: if the horizontal rail still has scrollable
+    // content off-screen (e.g., far-left RTL FlatList items waiting to mount), nudge scrollX
+    // so React Native materializes the next batch and move focus onto it cleanly.
+    val canScrollFurther = if (isLeft) hScroll.scrollX > 4 else hScroll.scrollX < maxScrollX - 4
+    if (canScrollFurther) {
+      val stepPx = (hScroll.width * 0.45f).toInt().coerceAtLeast((180 * d).toInt())
+      val nextScrollX = if (isLeft) {
+        (hScroll.scrollX - stepPx).coerceAtLeast(0)
+      } else {
+        (hScroll.scrollX + stepPx).coerceAtMost(maxScrollX)
+      }
+      try {
+        hScroll.smoothScrollTo(nextScrollX, 0)
+        hScroll.postDelayed({
+          try {
+            val lateCandidates = java.util.ArrayList<android.view.View>()
+            novaCollectFocusableViews(hScroll, lateCandidates)
+            val nowCur = currentFocus ?: cur
+            val nowLoc = IntArray(2)
+            nowCur.getLocationOnScreen(nowLoc)
+            val nowCenterX = nowLoc[0] + nowCur.width / 2
+            var nextBest: android.view.View? = null
+            var nextBestDx = Int.MAX_VALUE
+            val cLoc = IntArray(2)
+            for (cand in lateCandidates) {
+              if (cand === nowCur || !cand.isShown) continue
+              cand.getLocationOnScreen(cLoc)
+              val cX = cLoc[0] + cand.width / 2
+              val dx = if (isLeft) nowCenterX - cX else cX - nowCenterX
+              if (dx > tolX && dx < nextBestDx) {
+                nextBestDx = dx
+                nextBest = cand
+              }
+            }
+            nextBest?.requestFocus()
+          } catch (_: Throwable) {}
+        }, 70L)
+      } catch (_: Throwable) {}
+      return true
+    }
+
+    // Already at the true edge of this horizontal rail — consume left/right so focus doesn't jump wildly.
+    return true
+  }
+
   private fun novaHandleScrollViewDirectionalNavigation(keyCode: Int): Boolean {
     if (
       keyCode != android.view.KeyEvent.KEYCODE_DPAD_UP &&
@@ -423,17 +558,29 @@ const KOTLIN_METHODS = `
     val curRect = android.graphics.Rect()
     cur.getDrawingRect(curRect)
     scrollView.offsetDescendantRectToMyCoords(cur, curRect)
+    val curScreenLoc = IntArray(2)
+    cur.getLocationOnScreen(curScreenLoc)
+    val curScreenCenterX = curScreenLoc[0] + cur.width / 2
+    if (novaStickyColumnX < 0) {
+      novaStickyColumnX = curScreenCenterX
+    }
+    val anchorX = novaStickyColumnX
     val curHScroll = novaFindHorizontalScrollViewAncestor(cur)
     val d = resources.displayMetrics.density
 
-    var target: android.view.View? = null
     val candidates = java.util.ArrayList<android.view.View>()
     novaCollectFocusableViews(scrollView, candidates)
     val tol = (14 * d).toInt()
-    val rowTol = (28 * d).toInt()
+    val rowTol = (32 * d).toInt()
     val minRowSep = (18 * d).toInt()
-    var bestVDist = Int.MAX_VALUE
-    var bestHDist = Int.MAX_VALUE
+
+    // Two-Pass Row-then-Column Snap:
+    // Pass 1: collect strictly above/below candidates and find the nearest row's minimum vDist.
+    val validCands = java.util.ArrayList<android.view.View>()
+    val validVDists = java.util.ArrayList<Int>()
+    val validScreenX = java.util.ArrayList<Int>()
+    var minVDist = Int.MAX_VALUE
+
     for (cand in candidates) {
       if (cand === cur) continue
       if (novaIsDescendantOf(cand, cur) || novaIsDescendantOf(cur, cand)) continue
@@ -441,25 +588,33 @@ const KOTLIN_METHODS = `
       val candRect = android.graphics.Rect()
       cand.getDrawingRect(candRect)
       scrollView.offsetDescendantRectToMyCoords(cand, candRect)
-      if (isUp) {
+      val vDist = if (isUp) {
         val isAbove = candRect.bottom <= curRect.top + tol || (candRect.centerY() < curRect.centerY() - minRowSep && candRect.top < curRect.top - tol)
         if (!isAbove) continue
-        val vDist = (curRect.top - candRect.bottom).coerceAtLeast(0)
-        val hDist = kotlin.math.abs(candRect.centerX() - curRect.centerX())
-        if (vDist < bestVDist - rowTol || (kotlin.math.abs(vDist - bestVDist) <= rowTol && hDist < bestHDist)) {
-          target = cand
-          if (vDist < bestVDist) bestVDist = vDist
-          bestHDist = hDist
-        }
+        (curRect.top - candRect.bottom).coerceAtLeast(0)
       } else {
         val isBelow = candRect.top >= curRect.bottom - tol || (candRect.centerY() > curRect.centerY() + minRowSep && candRect.bottom > curRect.bottom + tol)
         if (!isBelow) continue
-        val vDist = (candRect.top - curRect.bottom).coerceAtLeast(0)
-        val hDist = kotlin.math.abs(candRect.centerX() - curRect.centerX())
-        if (vDist < bestVDist - rowTol || (kotlin.math.abs(vDist - bestVDist) <= rowTol && hDist < bestHDist)) {
-          target = cand
-          if (vDist < bestVDist) bestVDist = vDist
+        (candRect.top - curRect.bottom).coerceAtLeast(0)
+      }
+      val candScreenLoc = IntArray(2)
+      cand.getLocationOnScreen(candScreenLoc)
+      val candScreenCenterX = candScreenLoc[0] + cand.width / 2
+      validCands.add(cand)
+      validVDists.add(vDist)
+      validScreenX.add(candScreenCenterX)
+      if (vDist < minVDist) minVDist = vDist
+    }
+
+    // Pass 2: among candidates in the nearest row ONLY, pick the one closest horizontally to anchorX.
+    var target: android.view.View? = null
+    var bestHDist = Int.MAX_VALUE
+    for (i in 0 until validCands.size) {
+      if (validVDists[i] <= minVDist + rowTol) {
+        val hDist = kotlin.math.abs(validScreenX[i] - anchorX)
+        if (hDist < bestHDist) {
           bestHDist = hDist
+          target = validCands[i]
         }
       }
     }
@@ -620,23 +775,13 @@ const KOTLIN_METHODS = `
   private fun novaHookDecorView(rootView: android.view.View) {
     if (novaHookedDecorViews.contains(rootView)) return
     novaHookedDecorViews.add(rootView)
-    rootView.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
-      val prevFocused = novaCurrentFocusedView
-      if (oldFocus != null && oldFocus !== newFocus) {
-        novaDispatchRnFocusEvent(oldFocus, false)
-      }
-      if (prevFocused != null && prevFocused !== oldFocus && prevFocused !== newFocus) {
-        novaDispatchRnFocusEvent(prevFocused, false)
-      }
+    rootView.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
       novaCurrentFocusedView = newFocus
       if (newFocus != null && newFocus !== rootView && newFocus !== window?.decorView) {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
           try { newFocus.defaultFocusHighlightEnabled = false } catch (_: Throwable) {}
         }
         novaEmitFocusChangedToJs(newFocus.id)
-        if (newFocus !== oldFocus) {
-          novaDispatchRnFocusEvent(newFocus, true)
-        }
         novaApplyNativeFocusRing(newFocus)
         if (novaDpadMode || novaIsTvDevice()) {
           novaScrollFocusedIntoView(newFocus)
@@ -744,6 +889,11 @@ const KOTLIN_METHODS = `
         window?.decorView?.isFocusableInTouchMode = false
         novaEmitTvDetectedToJs()
       }
+      val isSeekActionKey =
+        keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
+        keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT ||
+        keyCode == android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ||
+        keyCode == android.view.KeyEvent.KEYCODE_MEDIA_REWIND
       if (event.action == android.view.KeyEvent.ACTION_DOWN) {
         val now = android.os.SystemClock.uptimeMillis()
         val isDirKey =
@@ -751,10 +901,22 @@ const KOTLIN_METHODS = `
           keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN ||
           keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
           keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT
-        if (isDirKey && event.repeatCount > 0 && now - novaLastKeyRepeatMs < 110L) {
+        val curDescForThrottle = currentFocus?.contentDescription?.toString() ?: ""
+        val isOnPlayerProgress =
+          curDescForThrottle == "شريط التقدم" ||
+          curDescForThrottle == "شريط تقدم الحلقة" ||
+          curDescForThrottle == "مشغل الفيديو النشط"
+        val repeatIntervalMs = if (isOnPlayerProgress && isSeekActionKey) 140L else 110L
+        if ((isDirKey || isSeekActionKey) && event.repeatCount > 0 && now - novaLastKeyRepeatMs < repeatIntervalMs) {
           return true
         }
+        if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT || keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+          novaStickyColumnX = -1
+        }
         novaLastKeyRepeatMs = now
+        novaEmitKeyEventToJs(keyCode, event.action, event.repeatCount)
+      } else if (event.action == android.view.KeyEvent.ACTION_UP && isSeekActionKey) {
+        novaEmitKeyEventToJs(keyCode, event.action, event.repeatCount)
       }
 
       val modalHandled = novaEnsureModalFocus()
@@ -792,10 +954,19 @@ const KOTLIN_METHODS = `
       val focused = currentFocus
       val desc = focused?.contentDescription?.toString() ?: ""
       if (
-        (desc == "شريط تقدم الحلقة" || desc == "مشغل الفيديو النشط" || desc == "إظهار أدوات المشغل") &&
+        (desc == "شريط التقدم" || desc == "شريط تقدم الحلقة" || desc == "مشغل الفيديو النشط" || desc == "إظهار التحكم" || desc == "إظهار أدوات المشغل" || desc == "إظهار أدوات مشغل التلفاز") &&
         (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT || keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
       ) {
         return true
+      }
+
+      if (
+        event.action == android.view.KeyEvent.ACTION_DOWN &&
+        (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT || keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+      ) {
+        if (novaHandleHorizontalRowDirectionalNavigation(keyCode)) {
+          return true
+        }
       }
 
       if (

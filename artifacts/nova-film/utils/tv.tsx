@@ -1,3 +1,4 @@
+import { computeTvFocusRingMetrics, computeTvRailScrollPlan, shouldRenderJsTvFocusRing } from "./tvNavigationLogic.mjs";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React from "react";
 import {
@@ -23,10 +24,23 @@ const TV_MODE_OVERRIDE_KEY = "nova-tv-mode-override";
 let currentTvOverride: TvModeOverride = "auto";
 let hydratedTvOverride = false;
 let hardwareDpadDetected = false;
+let nativeTvKeyBridgeDetected = false;
+let lastNativeFocusTag: number | null = null;
+let lastNativeRingAppliedTag: number | null = null;
+let lastNativeRingAppliedState: boolean | null = null;
+const tvFocusRecoveryListeners = new Set<() => void>();
 let cachedHardwareTv: boolean | null = null;
 const tvListeners = new Set<() => void>();
 let activeClearFocusFn: (() => void) | null = null;
 let activeFocusNodeTag: number | null = null;
+
+export function getLastNativeTvFocusTag(): number | null {
+  return lastNativeFocusTag;
+}
+
+export function hasNativeTvKeyBridge(): boolean {
+  return nativeTvKeyBridgeDetected;
+}
 
 export function claimTvFocus(clearFn: () => void, nodeTag?: number | null) {
   if (activeClearFocusFn && activeClearFocusFn !== clearFn) {
@@ -74,13 +88,19 @@ if (Platform.OS === "android") {
   try {
     DeviceEventEmitter.addListener("novaTvKeyEvent", (evt: any) => {
       const code = Number(evt?.keyCode ?? 0);
+      let changed = false;
+      if (!nativeTvKeyBridgeDetected) {
+        nativeTvKeyBridgeDetected = true;
+        changed = true;
+      }
       if (
         !hardwareDpadDetected &&
         (code === 19 || code === 20 || code === 21 || code === 22 || code === 23 || code === 66 || code === 85)
       ) {
         hardwareDpadDetected = true;
-        notifyTvListeners();
+        changed = true;
       }
+      if (changed) notifyTvListeners();
     });
     DeviceEventEmitter.addListener("novaTvDetected", (evt: any) => {
       if (evt?.isTv && !hardwareDpadDetected) {
@@ -90,7 +110,12 @@ if (Platform.OS === "android") {
       }
     });
     DeviceEventEmitter.addListener("novaTvFocusChanged", (evt: any) => {
-      const nextTag = typeof evt?.viewTag === "number" ? evt.viewTag : null;
+      const nextTag = typeof evt?.viewTag === "number" && evt.viewTag > 0 ? evt.viewTag : null;
+      lastNativeFocusTag = nextTag;
+      if (typeof evt?.ringApplied === "boolean") {
+        lastNativeRingAppliedTag = nextTag;
+        lastNativeRingAppliedState = evt.ringApplied;
+      }
       if (activeClearFocusFn && (nextTag === null || activeFocusNodeTag === null || nextTag !== activeFocusNodeTag)) {
         const fn = activeClearFocusFn;
         activeClearFocusFn = null;
@@ -213,7 +238,8 @@ let lastAnyTvFocusAt = 0;
 function getTvCombinedSnapshot(): number {
   const tvBit = isTvDevice() ? 1 : 0;
   const ringBit = isNativeTvRingActive() ? 2 : 0;
-  return tvBit | ringBit;
+  const keyBridgeBit = nativeTvKeyBridgeDetected ? 4 : 0;
+  return tvBit | ringBit | keyBridgeBit;
 }
 
 let activeFullScreenOverlay = false;
@@ -260,16 +286,32 @@ try {
  * Clean, sleek TV focus ring that preserves the element's own borderRadius
  * and background color without triggering Android elevation shadow artifacts.
  */
-export function tvFocusStyle(focused: boolean, isWhite?: boolean): ViewStyle {
-  if (!focused || isNativeTvRingActive()) return {};
+export function requestTvFocusRecovery(delayMs = 95) {
+  if (Platform.OS !== "android" || !isTvDevice()) return;
+  setTimeout(() => {
+    for (const fn of tvFocusRecoveryListeners) {
+      try {
+        fn();
+      } catch {}
+    }
+  }, Math.max(20, delayMs));
+}
+
+export function tvFocusStyle(focused: boolean, isWhite?: boolean, forceJsRing = false): ViewStyle {
+  if (!focused) return {};
+  if (!forceJsRing && isNativeTvRingActive()) return {};
   const white = typeof isWhite === "boolean" ? isWhite : activeThemeIsWhite;
-  if (white) {
-    return {
-      borderColor: "#EA580C",
-    };
-  }
+  const metrics = computeTvFocusRingMetrics({ isWhite: white });
   return {
-    borderColor: "#FACC15",
+    borderColor: metrics.borderColor,
+    borderWidth: metrics.borderWidth,
+    transform: [{ scale: metrics.scale }],
+    shadowColor: metrics.borderColor,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.55,
+    shadowRadius: metrics.shadowRadius,
+    elevation: metrics.elevation,
+    zIndex: 12,
   };
 }
 
@@ -321,28 +363,21 @@ export function useTvListFocusScroll<T>(
   }, []);
 
   const scrollToFocusedIndex = React.useCallback((index: number) => {
-    if (isNativeTvRingActive()) return;
     if (!listRef?.current || typeof index !== "number" || index < 0) return;
 
     const prevIndex = lastIndexRef.current;
     lastIndexRef.current = index;
-
-    // Never scroll horizontally if the focused card is already fully visible!
-    const viewable = viewableSetRef.current;
-    if (viewable.size > 0) {
-      if (viewable.has(index)) return;
-    } else if (index <= 3) {
-      return;
-    }
-
     if (prevIndex === index) return;
 
-    // Scroll minimally toward the revealed edge instead of violently re-centering
-    let edgePosition = viewPosition;
-    if (viewable.size > 0) {
-      if (index > maxViewableRef.current) edgePosition = 0.85;
-      else if (index < minViewableRef.current) edgePosition = 0.12;
-    }
+    const plan = computeTvRailScrollPlan({
+      index,
+      prevIndex,
+      viewableIndices: viewableSetRef.current,
+      minViewable: minViewableRef.current,
+      maxViewable: maxViewableRef.current,
+      defaultViewPosition: viewPosition,
+    });
+    if (!plan.shouldScroll) return;
 
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
@@ -355,7 +390,7 @@ export function useTvListFocusScroll<T>(
         listRef.current.scrollToIndex({
           index,
           animated: true,
-          viewPosition: edgePosition,
+          viewPosition: plan.viewPosition,
         });
       } catch {
         try {
@@ -440,29 +475,66 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
 
   React.useEffect(() => {
     if (!tv || !hasTVPreferredFocus || isDisabled) return;
-    const t1 = setTimeout(() => {
+    const tryFocus = (force = false) => {
       if (focusedRef.current) return;
-      // Do not hijack focus if user already navigated elsewhere after this component mounted.
-      if (lastAnyTvFocusAt > mountedAtRef.current) return;
+      if (!force && lastAnyTvFocusAt > mountedAtRef.current) return;
       try {
         (innerRef.current as any)?.focus?.();
       } catch {}
-    }, 45);
+    };
+    const t1 = setTimeout(() => tryFocus(false), 35);
+    const t2 = setTimeout(() => tryFocus(false), 150);
+    const recover = () => {
+      if (!activeFocusNodeTag && !focusedRef.current) {
+        tryFocus(true);
+      }
+    };
+    tvFocusRecoveryListeners.add(recover);
     return () => {
       clearTimeout(t1);
+      clearTimeout(t2);
+      tvFocusRecoveryListeners.delete(recover);
     };
   }, [tv, hasTVPreferredFocus, isDisabled]);
+
+  const hasTouchHandler = Boolean(
+    props.onPress || props.onLongPress || props.onPressIn || props.onPressOut
+  );
+
+  // On phones/tablets, non-interactive TV D-Pad wrappers must render as plain View
+  // so they never intercept ScrollView swipes or flash opacity on touch.
+  if (!tv && !hasTouchHandler) {
+    const resolvedStyle =
+      typeof style === "function"
+        ? style({ pressed: false, hovered: false, focused: false } as any)
+        : style;
+    const resolvedChildren =
+      typeof children === "function"
+        ? (children as any)({ pressed: false, hovered: false, focused: false })
+        : children;
+    return (
+      <View
+        ref={setCombinedRef}
+        style={resolvedStyle as any}
+        testID={props.testID}
+        accessibilityLabel={props.accessibilityLabel}
+        pointerEvents={(props as any).pointerEvents}
+      >
+        {resolvedChildren}
+      </View>
+    );
+  }
 
   return (
     <Pressable
       ref={setCombinedRef}
       {...props}
       testID={tv && hasTVPreferredFocus && !isDisabled && !props.testID ? "nova-tv-preferred-focus" : props.testID}
-      unstable_pressDelay={0}
+      unstable_pressDelay={tv ? 0 : (props.unstable_pressDelay ?? 95)}
       focusable={tv ? (isDisabled ? false : focusable !== false) : focusable}
       hasTVPreferredFocus={tv && !isDisabled && hasTVPreferredFocus}
-      hitSlop={props.hitSlop ?? 8}
-      pressRetentionOffset={props.pressRetentionOffset ?? 12}
+      hitSlop={tv ? (props.hitSlop ?? 8) : props.hitSlop}
+      pressRetentionOffset={tv ? (props.pressRetentionOffset ?? 12) : props.pressRetentionOffset}
       android_disableSound={false}
       android_ripple={tv ? null : props.android_ripple}
       onFocus={(event: any) => {
@@ -493,13 +565,25 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
         // Strictly use tracked focus state (never stale RN state.focused) to prevent duplicate rings
         const isFocused = needsJsFocusState ? focused : false;
         const baseStyle = typeof style === "function" ? style({ ...state, focused: isFocused }) : style;
-        if (nativeRing) {
+        const nativeAppliedForSelf =
+          lastNativeRingAppliedTag === null ||
+          nodeTagRef.current === null ||
+          lastNativeRingAppliedTag !== nodeTagRef.current
+            ? true
+            : lastNativeRingAppliedState !== false;
+        const renderJsRing = shouldRenderJsTvFocusRing({
+          tvMode: tv,
+          nativeRing,
+          focused: isFocused,
+          nativeRingAppliedForView: nativeAppliedForSelf,
+        });
+        if (nativeRing && !renderJsRing) {
           return state.pressed ? [baseStyle, { opacity: 0.85 }] : baseStyle;
         }
         return [
           { borderWidth: 1.5, borderColor: "transparent" },
           baseStyle,
-          isFocused && tvFocusStyle(true),
+          renderJsRing && tvFocusStyle(true, undefined, true),
           state.pressed && { opacity: 0.85 },
         ];
       }}
@@ -578,6 +662,7 @@ export function useTvMetrics() {
   const [overrideMode] = useTvModeOverride();
   const { width, height } = useWindowDimensions();
   const tv = overrideMode === "on" ? true : overrideMode === "off" ? false : isTvDevice(width, height);
+  const hasNativeKeyBridge = nativeTvKeyBridgeDetected;
   const isTablet = !tv && Math.min(width, height) >= 600;
   const deviceScale = React.useMemo(() => getDeviceScale(width, height), [width, height]);
   const size = React.useCallback(
@@ -591,13 +676,14 @@ export function useTvMetrics() {
       height,
       tv,
       isTv: tv,
+      hasNativeKeyBridge,
       isTablet,
       deviceScale,
       size,
       horizontalPadding: size(16, 28),
       controlTarget: size(40, 48),
     }),
-    [width, height, tv, isTablet, deviceScale, size],
+    [width, height, tv, hasNativeKeyBridge, isTablet, deviceScale, size],
   );
 }
 

@@ -106,11 +106,17 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="browse"
+        name="drama"
         options={{
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon name="grid" label="تصفح" color={color} focused={focused} tvMode={tvMode} iconSize={iconSize} fontSize={labelSize} />
+            <TabIcon family="mci" name="drama-masks" label="الدراما" color={color} focused={focused} tvMode={tvMode} iconSize={iconSize} fontSize={labelSize} />
           ),
+        }}
+      />
+      <Tabs.Screen
+        name="browse"
+        options={{
+          href: null,
         }}
       />
       <Tabs.Screen

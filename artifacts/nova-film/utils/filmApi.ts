@@ -850,6 +850,9 @@ export function scheduleBackgroundAnimWarm(): void {
       const tasks = [
         () => prefetchBrowseCategoryPage("movie", "الكل", "popularity", "", 1),
         () => prefetchBrowseCategoryPage("series", "الكل", "popularity", "", 1),
+        () => prefetchBrowseCategoryPage("kdrama", "الكل", "popularity", "", 1),
+        () => prefetchBrowseCategoryPage("turkish_series", "الكل", "popularity", "", 1),
+        () => prefetchBrowseCategoryPage("arabic_series", "الكل", "popularity", "", 1),
         () => prefetchAnimTabPage("animation_movies"),
         () => prefetchAnimTabPage("animation_series"),
       ];
@@ -988,8 +991,15 @@ export function getHomeSeedBrowseItems(category = "all"): FilmSummary[] {
     case "asian_movies":
       list = home.asianMovies || [];
       break;
+    case "kdrama":
     case "asian_series":
       list = home.asianSeries || [];
+      break;
+    case "turkish_series":
+      list = home.turkishSeries || [];
+      break;
+    case "arabic_series":
+      list = home.arabicSeries || [];
       break;
     case "animation_movies":
       list = home.animationMovies || [];
@@ -1060,3 +1070,5 @@ export async function prefetchBrowseCategoryPage(
   } catch {}
   return null;
 }
+
+export { resolveFilmImageUrl };

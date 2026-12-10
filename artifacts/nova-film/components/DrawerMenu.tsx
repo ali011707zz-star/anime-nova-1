@@ -57,11 +57,11 @@ type NavItem = {
 };
 
 const NAV_MAIN: NavItem[] = [
-  { icon: "home",     label: "الرئيسية",                  route: "/(tabs)",                    color: "#F59E0B" },
-  { icon: "film",     label: "الأفلام الأجنبية والآسيوية", route: "/(tabs)/browse?category=movie&sort=popularity&genre=&year=",  color: "#F97316" },
-  { icon: "albums",   label: "المسلسلات الأجنبية",         route: "/(tabs)/browse?category=series&sort=popularity&genre=&year=", color: "#10B981" },
-  { icon: "grid",     label: "التصفح والفلترة المتقدمة",  route: "/(tabs)/browse?category=all&sort=popularity&genre=&year=",             color: "#3B82F6" },
-  { icon: "download", label: "تنزيلاتي",                   route: "/(tabs)/downloads",          color: "#8B5CF6" },
+  { icon: "home",     label: "الرئيسية",                  route: "/(tabs)",                                                     color: "#F59E0B" },
+  { icon: "tv",       label: "الدراما (كوري • تركي • عربي)", route: "/(tabs)/drama",                                             color: "#EC4899" },
+  { icon: "sparkles", label: "الأنميشن والكرتون المدبلج",   route: "/(tabs)/animations",                                          color: "#06B6D4" },
+  { icon: "grid",     label: "التصفح والفلترة المتقدمة",    route: "/(tabs)/browse?category=all&sort=popularity&genre=&year=",     color: "#3B82F6" },
+  { icon: "download", label: "تنزيلاتي",                    route: "/(tabs)/downloads",                                         color: "#8B5CF6" },
 ];
 
 const NAV_LIBRARY: NavItem[] = [

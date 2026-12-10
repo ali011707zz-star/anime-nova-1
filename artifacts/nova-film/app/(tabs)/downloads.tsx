@@ -112,9 +112,12 @@ function ActiveDownloadCard({
 }) {
   const { colors, s } = useDownloadsTheme();
   const tvMode = isTvDevice();
-  const pct = Math.round(item.progress * 100);
+  const pct = Math.max(0, Math.min(100, Math.round(item.progress * 100)));
   const isPaused = item.status === "paused";
   const isError = item.status === "error";
+  const isQueued = !isError && !isPaused && Boolean(item.queued);
+  const hasRealProgress = pct > 0 && (item.totalBytes > 0 || (item.segmentsTotal ?? 0) > 0);
+  const isPreparing = !isError && !isPaused && !isQueued && !hasRealProgress;
   const canPause = item.pauseSupported !== false;
 
   return (
@@ -154,7 +157,17 @@ function ActiveDownloadCard({
           {/* Percentage badge */}
           <View style={[s.activePctBadge, isError && s.activePctBadgeError]}>
             <Text style={[s.activePctText, isError && { color: colors.destructive }]}>
-           {isError ? "خطأ" : isPaused ? "متوقف" : `${pct}%`}
+              {isError
+                ? "خطأ"
+                : isPaused
+                  ? "متوقف"
+                  : isQueued
+                    ? "انتظار"
+                    : hasRealProgress
+                      ? `${Math.max(1, pct)}%`
+                      : item.bytesWritten > 0
+                        ? formatFileSize(item.bytesWritten)
+                        : "تجهيز"}
             </Text>
           </View>
         </View>
@@ -163,18 +176,34 @@ function ActiveDownloadCard({
         <View style={s.progressTrack}>
           <View style={[
             s.progressFill,
-            { width: `${isError ? 100 : pct}%` as any },
+            { width: `${isError ? 100 : isPreparing ? 4 : Math.max(isPaused ? pct : 2, pct)}%` as any },
             isError && { backgroundColor: colors.destructive },
           ]} />
         </View>
 
         <View style={s.activeProgressMeta}>
-          <Text style={s.activeStatus}>
-            {item.totalBytes > 0
-              ? `${formatFileSize(item.bytesWritten)} من ${formatFileSize(item.totalBytes)}`
-              : "جارٍ حساب حجم الملف"}
+          <Text style={s.activeStatus} numberOfLines={1}>
+            {isQueued
+              ? "في قائمة الانتظار..."
+              : item.hlsDirect && item.segmentsTotal
+                ? `${item.bytesWritten > 0 ? `${formatFileSize(item.bytesWritten)}${item.totalBytes > 0 ? ` من ~${formatFileSize(item.totalBytes)}` : ""} · ` : ""}مقطع ${item.segmentsDone || 0}/${item.segmentsTotal}`
+                : item.totalBytes > 0
+                  ? `${formatFileSize(item.bytesWritten)} من ${formatFileSize(item.totalBytes)}`
+                  : item.bytesWritten > 0
+                    ? `تم تنزيل ${formatFileSize(item.bytesWritten)} · جارٍ التنزيل...`
+                    : "بانتظار بدء التحميل..."}
           </Text>
-          <Text style={s.activeStatus}>{isError ? "لم يكتمل" : `${pct}%`}</Text>
+          <Text style={s.activeStatus}>
+            {isError
+              ? "لم يكتمل"
+              : isQueued
+                ? "انتظار"
+                : hasRealProgress
+                  ? `${Math.max(1, pct)}%`
+                  : item.bytesWritten > 0
+                    ? "جارٍ..."
+                    : "تجهيز"}
+          </Text>
         </View>
 
         <Text style={[s.activeStatus, isError && { color: colors.destructive }]}>
