@@ -302,10 +302,16 @@ export default function Manga() {
                 const cover = item.coverImage?.large || item.cover || item.poster || "";
                 const score = item.averageScore ? (item.averageScore / 10).toFixed(1) : item.rating ? Number(item.rating).toFixed(1) : null;
                 const isManhwa = tab === "manhwa" || item.countryOfOrigin === "KR" || item.source === "manhwa";
-                const detailHref = `/manga/${encodeURIComponent(String(id))}?source=${isManhwa ? "manhwa" : "manga"}&title=${encodeURIComponent(title)}&cover=${encodeURIComponent(cover)}`;
+                const resolvedSource = isManhwa ? "manhwa" : "manga";
+                const detailHref = `/manga/${encodeURIComponent(String(id))}`;
+                const saveMangaPref = () => {
+                  try {
+                    sessionStorage.setItem(`nova_manga_pref_${id}`, JSON.stringify({ source: resolvedSource, title, cover }));
+                  } catch {}
+                };
 
                 return (
-                  <Link key={`${id}-${idx}`} href={detailHref}>
+                  <Link key={`${id}-${idx}`} href={detailHref} onClick={saveMangaPref}>
                     <motion.div whileTap={{ scale: 0.96 }} className="cursor-pointer group">
                       <div
                         className="relative aspect-[2/3] rounded-[14px] overflow-hidden border"

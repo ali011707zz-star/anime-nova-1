@@ -274,7 +274,7 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
       }`}
     >
       <SEO
-        title="تحميل تطبيق انمي نوفا الرسمي | انمي نوفا - Anime Nova"
+        title="تحميل تطبيق انمي نوفا APK للأندرويد و TV | Anime Nova"
         description="حمّل تطبيق انمي نوفا الرسمي (Anime Nova APK v1.0.10) للأندرويد وAndroid TV بكود Downloader 2576388 لمشاهدة الأنمي والمانجا وسبيستون مجاناً."
         imageAlt="تحميل تطبيق انمي نوفا Anime Nova APK الرسمي للأندرويد و Android TV"
         path="/app"

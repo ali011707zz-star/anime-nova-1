@@ -1,18 +1,18 @@
 export const SITE_BASE = "https://anime-nova.top";
-export const SITE_DISPLAY_NAME = "انمي نوفا - Anime Nova";
+export const SITE_DISPLAY_NAME = "انمي نوفا";
 export const APP_VERSION = "1.0.10";
 export const OFFICIAL_TELEGRAM_URL = "https://t.me/Anime_NOVA_0";
 export const INDEXNOW_KEY = "animenova2576388indexnowkey2026";
 
 export const SEO_DEFAULTS = {
   home: {
-    title: "انمي نوفا - Anime Nova | الأنمي والمانجا وسبيستون",
+    title: "انمي نوفا | الأنمي والمانجا وسبيستون — Anime Nova",
     description:
       "شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا للأندرويد وTV.",
     imageAlt: "شعار وبوستر انمي نوفا Anime Nova الرسمي للأنمي والمانجا",
   },
   app: {
-    title: "تحميل تطبيق انمي نوفا الرسمي | انمي نوفا - Anime Nova",
+    title: "تحميل تطبيق انمي نوفا APK للأندرويد و TV | Anime Nova",
     description: `حمّل تطبيق انمي نوفا الرسمي (Anime Nova APK v${APP_VERSION}) للأندرويد وAndroid TV بكود Downloader 2576388 لمشاهدة الأنمي والمانجا وسبيستون مجاناً.`,
     imageAlt: "تحميل تطبيق انمي نوفا Anime Nova APK الرسمي للأندرويد و Android TV",
   },
@@ -532,9 +532,9 @@ export function buildPageJsonLd({
     "@id": `${base}/#website`,
     name: SITE_DISPLAY_NAME,
     alternateName: [
-      "انمي نوفا",
-      "أنمي نوفا",
       "Anime Nova",
+      "أنمي نوفا",
+      "انمي نوفا - Anime Nova",
       "AnimeNOVA",
     ],
     url: `${base}/`,
@@ -552,7 +552,7 @@ export function buildPageJsonLd({
     "@type": "Organization",
     "@id": `${base}/#organization`,
     name: SITE_DISPLAY_NAME,
-    alternateName: ["انمي نوفا", "أنمي نوفا", "Anime Nova", "AnimeNOVA"],
+    alternateName: ["Anime Nova", "أنمي نوفا", "انمي نوفا - Anime Nova", "AnimeNOVA"],
     url: `${base}/`,
     sameAs: [OFFICIAL_TELEGRAM_URL],
     image: [`${base}/og-square.jpg`, `${base}/opengraph.jpg`],

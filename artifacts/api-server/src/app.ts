@@ -738,6 +738,23 @@ export async function createApp(): Promise<Express> {
             ${navFooter}
           </main>`;
         }
+      } else if (routeInfo.kind === "noindex_ok") {
+        const subHeading = cleanPath.startsWith("/manga")
+          ? "قراءة المانجا والمانهوا المترجمة | انمي نوفا"
+          : cleanPath.startsWith("/dubbed") || cleanPath.startsWith("/aw-dubbed") || cleanPath.startsWith("/stardima")
+            ? "مشاهدة الأعمال المدبلجة | انمي نوفا"
+            : cleanPath.startsWith("/watch")
+              ? "مشغل الحلقات | انمي نوفا"
+              : cleanPath === "/search"
+                ? "البحث في مكتبة انمي نوفا"
+                : "انمي نوفا";
+        title = subHeading;
+        desc = "صفحة تفاعلية على منصة انمي نوفا لمتابعة الأنمي والمانجا والأعمال المدبلجة مجاناً.";
+        rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
+          <h1>${escHtmlAttr(subHeading)}</h1>
+          <p>${escHtmlAttr(desc)}</p>
+          <p><a href="${SITE_BASE}/">العودة إلى الرئيسية — انمي نوفا</a></p>
+        </main>`;
       } else if (categoryPage) {
         title = categoryPage.title;
         desc = categoryPage.description;
@@ -794,7 +811,7 @@ export async function createApp(): Promise<Express> {
         .replace(/<meta[^>]+name="twitter:image"[^>]*>/i, () => `<meta data-rh="true" name="twitter:image" content="${safeOgImg}" />`)
         .replace(/<meta[^>]+name="twitter:image:alt"[^>]*>/i, () => `<meta data-rh="true" name="twitter:image:alt" content="${safeOgImgAlt}" />`);
 
-      if (status !== 404) {
+      if (status !== 404 && routeInfo.kind === "indexable") {
         const jsonLd = buildPageJsonLd({
           base: SITE_BASE,
           cleanPath,

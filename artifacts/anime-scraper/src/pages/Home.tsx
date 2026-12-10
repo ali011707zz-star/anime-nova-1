@@ -496,7 +496,7 @@ export default function Home() {
       dir="rtl"
     >
       <SEO
-        title="انمي نوفا - Anime Nova | الأنمي والمانجا وسبيستون"
+        title="انمي نوفا | الأنمي والمانجا وسبيستون — Anime Nova"
         description="شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا للأندرويد وTV."
         imageAlt="شعار وبوستر انمي نوفا Anime Nova الرسمي للأنمي والمانجا"
         path="/"
@@ -1074,9 +1074,14 @@ export default function Home() {
                     item.title ||
                     (isManhwaView ? "مانهوا" : "مانجا");
                   const cover = item.coverImage?.large || item.cover || item.poster || "";
-                  const href = `/manga/${encodeURIComponent(String(id))}?source=${activeSource}&title=${encodeURIComponent(title)}&cover=${encodeURIComponent(cover)}`;
+                  const href = `/manga/${encodeURIComponent(String(id))}`;
+                  const saveMangaPref = () => {
+                    try {
+                      sessionStorage.setItem(`nova_manga_pref_${id}`, JSON.stringify({ source: activeSource, title, cover }));
+                    } catch {}
+                  };
                   return (
-                    <Link key={`${activeSource}-${id}-${idx}`} href={href}>
+                    <Link key={`${activeSource}-${id}-${idx}`} href={href} onClick={saveMangaPref}>
                       <motion.div
                         whileTap={{ scale: 0.95 }}
                         className="shrink-0 w-[120px] sm:w-[136px] cursor-pointer"

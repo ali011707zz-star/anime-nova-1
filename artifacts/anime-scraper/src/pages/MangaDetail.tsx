@@ -10,9 +10,17 @@ export default function MangaDetail() {
   const searchStr = useSearch();
   const sp = new URLSearchParams(searchStr);
   const mangaId = params?.id ? decodeURIComponent(params.id) : "";
-  const source = sp.get("source") || "manga";
-  const fallbackTitle = sp.get("title") || "المانجا";
-  const fallbackCover = sp.get("cover") || "";
+  let cachedPref: { source?: string; title?: string; cover?: string } = {};
+  if (mangaId && typeof window !== "undefined") {
+    try {
+      const raw = sessionStorage.getItem(`nova_manga_pref_${mangaId}`);
+      if (raw) cachedPref = JSON.parse(raw) || {};
+    } catch {}
+  }
+  const inferredSource = mangaId.startsWith("az--") || mangaId.startsWith("tg-mw-") ? "manhwa" : "manga";
+  const source = sp.get("source") || cachedPref.source || inferredSource;
+  const fallbackTitle = sp.get("title") || cachedPref.title || "المانجا";
+  const fallbackCover = sp.get("cover") || cachedPref.cover || "";
 
   const [details, setDetails] = useState<any>(null);
   const [chapters, setChapters] = useState<any[]>([]);

@@ -286,6 +286,7 @@ export function parseBatchCommand(rawText) {
       quality: meta.quality,
       explicitQuality: meta.explicitQuality,
       audioLang: meta.audioLang,
+      posterUrl: meta.posterUrl && isSafePublicMediaUrl(meta.posterUrl) ? meta.posterUrl : null,
       isManga: isMangaSection(meta.section),
     },
   };

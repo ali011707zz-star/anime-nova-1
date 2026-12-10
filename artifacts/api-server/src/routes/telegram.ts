@@ -49,11 +49,22 @@ import {
   registerBatchHooks,
   getTelegramSeriesById,
   updateTelegramSeriesPoster,
+  findOrUpsertSeries,
   listTelegramSeriesMissingPoster,
   searchTelegramSeriesByTitle,
   autoFillMissingPostersBatch,
   type ChannelIngestResult,
 } from "../lib/telegramStorage.js";
+import {
+  extractAiSearchIntents,
+  buildNovaBotAiContext,
+  formatAiReplyAsTelegramHtml,
+  parseDirectPosterCommand,
+  extractAiCommandProposals,
+  sanitizeAiReplyUrls,
+  type AiCommandProposal,
+} from "../lib/telegramAiAssistantLogic.mjs";
+import { inspectUrlsForBotAi, runGroundedBotCatalogSearch } from "../lib/telegramAiSearch.js";
 import { invalidateTelegramPosterCache } from "./telegramStorage.js";
 import {
   parseBatchCommand,
@@ -2856,7 +2867,27 @@ async function sendPosterPickerMessage(chatId: number | string, mode: "set" | "b
   );
 }
 
-const adminAiPrefs = new Map<string, { model: string; sessionId: string | null; activeChat: boolean }>();
+const adminAiPrefs = new Map<string, { model: string; sessionId: string | null; activeChat: boolean; explicitlyExited?: boolean }>();
+const aiActionStore = new Map<string, { chatId: string; proposal: AiCommandProposal; expiresAt: number }>();
+let aiActionCounter = 0;
+
+function registerAiActionProposal(chatId: number | string, proposal: AiCommandProposal): string {
+  const now = Date.now();
+  if (aiActionStore.size > 400) {
+    for (const [k, v] of aiActionStore.entries()) {
+      if (v.expiresAt < now) aiActionStore.delete(k);
+    }
+  }
+  aiActionCounter = (aiActionCounter + 1) % 1_000_000;
+  const id = `a${aiActionCounter.toString(36)}${(now % 1296).toString(36)}`;
+  aiActionStore.set(id, {
+    chatId: String(chatId),
+    proposal,
+    expiresAt: now + 60 * 60_000,
+  });
+  return id;
+}
+
 function formatAiModelShort(modelId: string): string {
   return String(modelId || "gemini:gemini-3.5-flash-lite")
     .replace(/^gemini:/, "Gemini ")
@@ -2866,71 +2897,287 @@ function getAdminAiPref(chatId: string | number) {
   const key = String(chatId);
   let cur = adminAiPrefs.get(key);
   if (!cur || (!cur.model.startsWith("gemini:") && !cur.model.startsWith("groq:"))) {
-    cur = { model: "gemini:gemini-3.5-flash-lite", sessionId: null, activeChat: false };
+    cur = { model: "gemini:gemini-3.5-flash-lite", sessionId: null, activeChat: false, explicitlyExited: false };
     adminAiPrefs.set(key, cur);
   }
   return cur;
 }
-function buildAiChatKeyboard() {
-  return {
-    inline_keyboard: [
-      [
-        { text: "🎛️ تبديل النموذج (Gemini / Groq)", callback_data: "tg_ai_open_models" },
-        { text: "🛑 إنهاء الدردشة", callback_data: "tg_ai_exit" },
-      ],
-    ],
-  };
-}
-async function buildLiveBotAiContext(): Promise<string> {
-  try {
-    const [qSummary, missingPosters] = await Promise.all([
-      getQueueStatusSummary().then((s) => s.replace(/<[^>]+>/g, "")).catch(() => ""),
-      listTelegramSeriesMissingPoster(5).catch(() => []),
-    ]);
-    const parts: string[] = [];
-    if (qSummary) parts.push(qSummary);
-    if (missingPosters.length > 0) {
-      parts.push(
-        `أعمال بلا بوستر حالياً (${missingPosters.length}): ` +
-        missingPosters.map((s) => `${s.title} (#${s.id}, ${s.section})`).join(" | ")
-      );
-    } else {
-      parts.push("كل الأعمال المرفوعة حالياً لديها بوسترات.");
+function buildAiChatKeyboard(chatId?: number | string, proposals: AiCommandProposal[] = []) {
+  const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+  if (chatId != null && proposals.length > 0) {
+    for (const prop of proposals.slice(0, 4)) {
+      const actionId = registerAiActionProposal(chatId, prop);
+      rows.push([{ text: prop.buttonLabel.slice(0, 58), callback_data: `tg_ai_exec:${actionId}` }]);
     }
-    return parts.join("\n");
-  } catch {
-    return "";
+  }
+  rows.push([
+    { text: "🎛️ تبديل النموذج (Gemini / Groq)", callback_data: "tg_ai_open_models" },
+    { text: "🛑 إنهاء الدردشة", callback_data: "tg_ai_exit" },
+  ]);
+  return { inline_keyboard: rows };
+}
+
+async function executeBatchCommand(chatId: number | string, rawCmdText: string, startedBy: string) {
+  const parsed = parseBatchCommand(rawCmdText);
+  if (!parsed.ok) {
+    await sendMessage(chatId, parsed.errorAr || "❌ صيغة أمر /دفعة غير مكتملة.");
+    return;
+  }
+  const row = await startBatchSession(parsed.session, startedBy);
+  const secInfo = getSectionDisplayInfo(row.section, row.audio_lang);
+  const posterLine = row.posterBound
+    ? `🖼️ البوستر: <b>تم حفظه وربطه بالعمل تلقائياً ✅</b>\n`
+    : "";
+  await sendMessage(
+    chatId,
+    `📦 <b>تم تفعيل وضع الدفعة السريع بنجاح!</b>\n\n` +
+      `🎬 العمل: <b>${escapeTelegramHtml(row.title)}</b>\n` +
+      `📂 القسم: <b>${secInfo.labelAr}</b> · الموسم ${row.season_number}\n` +
+      `🔢 يبدأ الترقيم التلقائي من: <b>الحلقة ${row.next_episode}</b>\n` +
+      `🎞️ الجودة الافتراضية: <b>${row.quality}</b>\n` +
+      posterLine +
+      `\n🚀 <b>الآن اذهب لقناة التخزين وأرسل أو حوّل الحلقات وراء بعضها بدون كتابة أي وصف</b>${row.posterBound ? "" : " (وأرسل صورة البوستر مرة واحدة فقط لو أردت)"}، وسيرقّمها البوت وينشرها تلقائياً على <b>NOVA VIP</b>.\n` +
+      `عند الانتهاء اضغط الزر بالأسفل أو أرسل /انهاء.`,
+    {
+      reply_markup: {
+        inline_keyboard: [
+          ...(row.seriesId ? [[{ text: row.posterBound ? "🖼️ تغيير البوستر" : "🖼️ إضافة بوستر الآن", callback_data: `tg_set_poster:${row.seriesId}` }]] : []),
+          [{ text: "🛑 إنهاء وضع الدفعة", callback_data: "tg_batch_stop" }],
+        ],
+      },
+    }
+  );
+}
+
+async function executeLeechCommand(chatId: number | string, rawCmdText: string) {
+  const parsed = parseLeechCommand(rawCmdText);
+  if (!parsed.ok) {
+    await sendMessage(chatId, parsed.errorAr || "❌ صيغة أمر /سحب غير مكتملة.");
+    return;
+  }
+  const { queuedCount, skippedDupCount, seriesId, hasPoster } = await enqueueLeechJob(chatId, parsed.job);
+  const secInfo = getSectionDisplayInfo(parsed.job.section, parsed.job.audioLang);
+  if (queuedCount === 0) {
+    await sendMessage(
+      chatId,
+      `ℹ️ لم تتم إضافة حلقات جديدة للطابور — جميع الحلقات (${skippedDupCount}) مرفوعة مسبقاً لـ <b>${escapeTelegramHtml(parsed.job.title)}</b>.`
+    );
+    return;
+  }
+  const leechPosterLine = hasPoster
+    ? `🖼️ البوستر: <b>تم العثور عليه وربطه تلقائياً ✅</b>\n`
+    : `⚠️ <b>تنبيه: هذا العمل بدون بوستر!</b> اضغط «🖼️ إضافة بوستر الآن» لإرسال صورة البوستر فوراً.\n`;
+  const leechRows: Array<Array<{ text: string; callback_data: string }>> = [];
+  if (seriesId) {
+    leechRows.push([{
+      text: hasPoster ? "🖼️ تغيير البوستر" : "🖼️ إضافة بوستر الآن",
+      callback_data: `tg_set_poster:${seriesId}`,
+    }]);
+  }
+  leechRows.push([{ text: "🛑 إيقاف الطابور بالكامل", callback_data: "tg_q_stop" }]);
+  await sendMessage(
+    chatId,
+    `🚀 <b>تمت إضافة ${queuedCount} حلقة إلى طابور السحب والرفع (NOVA VIP)!</b>\n` +
+      `🎬 <b>${escapeTelegramHtml(parsed.job.title)}</b>\n` +
+      `📂 القسم: <b>${secInfo.labelAr}</b> · الموسم ${parsed.job.season} · الجودة: <b>${parsed.job.quality}</b>\n` +
+      leechPosterLine +
+      (skippedDupCount > 0 ? `⏭️ تم تخطّي ${skippedDupCount} حلقة مكررة مسبقاً.\n` : "") +
+      `⚙️ السيرفر سيسحبها ويرفعها <b>حلقة تلو الأخرى</b> تلقائياً، وإذا فشل أي رابط سيصلك تنبيه فوري لإرسال رابط بديل.\n` +
+      `📊 لمتابعة التقدم أرسل /الطابور`,
+    { reply_markup: { inline_keyboard: leechRows } }
+  );
+}
+
+async function executeImportCommand(chatId: number | string, rawCmdText: string) {
+  const parsed = parseImportCommand(rawCmdText);
+  if (!parsed.ok) {
+    await sendMessage(chatId, parsed.errorAr || "❌ صيغة أمر /استيراد غير مكتملة.");
+    return;
+  }
+  await sendMessage(
+    chatId,
+    `⏳ <b>جارٍ فحص المصدر واستخراج الحلقات...</b>\nقد يستغرق هذا بضع ثوانٍ حسب سرعة المصدر.`
+  );
+  try {
+    const res = await resolveAndEnqueueImport(chatId, parsed.request);
+    const importRows: Array<Array<{ text: string; callback_data: string }>> = [];
+    if (res.ok && res.seriesId) {
+      importRows.push([{
+        text: res.hasPoster ? "🖼️ تغيير البوستر" : "🖼️ إضافة بوستر الآن",
+        callback_data: `tg_set_poster:${res.seriesId}`,
+      }]);
+    }
+    if (res.ok) {
+      importRows.push([{ text: "🛑 إيقاف الطابور بالكامل", callback_data: "tg_q_stop" }]);
+    }
+    await sendMessage(
+      chatId,
+      res.messageAr,
+      res.ok ? { reply_markup: { inline_keyboard: importRows } } : {}
+    );
+  } catch (err: any) {
+    console.error("[tg-auto] /import error:", err?.message || err);
+    await sendMessage(
+      chatId,
+      `⚠️ حدث خطأ أثناء فحص المصدر: <code>${escapeTelegramHtml(String(err?.message || err).slice(0, 180))}</code>\n💡 يمكنك استخدام أمر /سحب مع الروابط المباشرة أو إرسال رابط بديل.`
+    );
+  }
+}
+
+async function executeDirectPosterBind(
+  chatId: number | string,
+  spec: { section: any; title: string; posterUrl: string }
+) {
+  const matches = await searchTelegramSeriesByTitle(spec.title, 6).catch(() => [] as any[]);
+  const target = spec.section
+    ? matches.find((m) => m.section === spec.section) || matches[0]
+    : matches[0];
+  let updated: any = null;
+  if (target) {
+    updated = await updateTelegramSeriesPoster(target.id, { posterUrl: spec.posterUrl });
+  } else {
+    updated = await findOrUpsertSeries({
+      section: spec.section || "anime",
+      title: spec.title,
+      posterUrl: spec.posterUrl,
+    });
+    if (updated && !updated.poster_url) {
+      updated = (await updateTelegramSeriesPoster(updated.id, { posterUrl: spec.posterUrl })) || updated;
+    }
+  }
+  if (updated) {
+    invalidateTelegramPosterCache(updated.id);
+    await sendMessage(
+      chatId,
+      `✅ <b>تم حفظ وربط البوستر بنجاح!</b>\n🎬 <b>${escapeTelegramHtml(updated.title)}</b>\n🖼️ <code>${escapeTelegramHtml(spec.posterUrl)}</code>`
+    );
+  } else {
+    await sendMessage(chatId, "⚠️ تعذر حفظ البوستر للعمل حالياً.");
   }
 }
 
 async function handleAiChatTurn(chatId: number | string, promptBody: string) {
   const pref = getAdminAiPref(chatId);
-  const hasUrl = /https?:\/\//i.test(promptBody);
-  await sendMessage(
-    chatId,
-    hasUrl
-      ? `🤖 <i>جاري فحص الرابط وتحليله عبر ${escapeTelegramHtml(formatAiModelShort(pref.model))}...</i>`
-      : `🤖 <i>جاري التفكير عبر ${escapeTelegramHtml(formatAiModelShort(pref.model))}...</i>`
-  );
-  const contextSummary = await buildLiveBotAiContext();
+  pref.explicitlyExited = false;
+  const intents = extractAiSearchIntents(promptBody);
+  const statusMsg = intents.urls.length > 0 && intents.queries.length > 0
+    ? `🔍 <i>جارٍ فحص الرابط والبحث عن المصادر والبوستر عبر ${escapeTelegramHtml(formatAiModelShort(pref.model))}...</i>`
+    : intents.urls.length > 0
+      ? `🌐 <i>جارٍ فحص الرابط واستخراج الحلقات والبوستر عبر ${escapeTelegramHtml(formatAiModelShort(pref.model))}...</i>`
+      : intents.queries.length > 0
+        ? `🔍 <i>جارٍ البحث عن «${escapeTelegramHtml(intents.queries[0])}» في مكتبة الأنمي والكرتون وجلب البوستر...</i>`
+        : `🤖 <i>جاري التفكير عبر ${escapeTelegramHtml(formatAiModelShort(pref.model))}...</i>`;
+  await sendMessage(chatId, statusMsg);
+
+  const [qSummary, missingPosters, searchResults, inspectedPages] = await Promise.all([
+    getQueueStatusSummary().then((s) => s.replace(/<[^>]+>/g, "")).catch(() => ""),
+    listTelegramSeriesMissingPoster(5).catch(() => []),
+    runGroundedBotCatalogSearch(intents).catch(() => []),
+    inspectUrlsForBotAi(intents.urls).catch(() => []),
+  ]);
+
+  const contextSummary = buildNovaBotAiContext({
+    queueSummary: qSummary,
+    missingPosters: (missingPosters as Array<{ id: number; title: string; section: any }>).map((m) => ({ id: m.id, title: m.title, section: m.section })),
+    searchResults,
+    inspectedPages,
+    intents,
+  });
+
   const aiRes = await askRemoteAi({
     prompt: promptBody,
     model: pref.model,
     sessionId: pref.sessionId,
     contextSummary,
   });
-  if (!aiRes.ok || !aiRes.reply) {
-    await sendMessage(
-      chatId,
-      `⚠️ تعذر الرد حالياً (${escapeTelegramHtml(aiRes.error || "ضغط مؤقت")}). جرّب مرة ثانية أو بدّل النموذج من /models.`,
-      { reply_markup: buildAiChatKeyboard() }
-    );
+
+  if (aiRes.ok && aiRes.sessionId) pref.sessionId = aiRes.sessionId;
+  if (aiRes.ok && aiRes.model) pref.model = aiRes.model;
+
+  const proposals = extractAiCommandProposals({
+    aiReply: aiRes.reply || "",
+    searchResults,
+    inspectedPages,
+    rangeHint: intents.rangeHint,
+  });
+
+  let finalBodyText = aiRes.ok && aiRes.reply ? aiRes.reply.trim() : "";
+  if (!finalBodyText) {
+    if (searchResults.length === 0 && inspectedPages.length === 0) {
+      await sendMessage(
+        chatId,
+        `⚠️ تعذر الرد حالياً (${escapeTelegramHtml(aiRes.error || "ضغط مؤقت")}). جرّب مرة ثانية أو بدّل النموذج من /models.`,
+        { reply_markup: buildAiChatKeyboard(chatId, proposals) }
+      );
+      return;
+    }
+    const summaryLines = [
+      `🔎 **نتائج البحث الجاهزة لـ «${intents.queries[0] || "طلبك"}»:**`,
+      ...searchResults.slice(0, 4).map((h, i) =>
+        `${i + 1}. **${h.title}** (${h.sourceLabel}${h.episodesCount ? ` · ${h.episodesCount} ح` : ""})${h.posterUrl ? `\n   🖼️ البوستر: ${h.posterUrl}` : ""}`
+      ),
+    ];
+    finalBodyText = summaryLines.join("\n");
+  }
+
+  finalBodyText = sanitizeAiReplyUrls({
+    aiReply: finalBodyText,
+    searchResults,
+    inspectedPages,
+    proposals,
+  });
+
+  let htmlReply = formatAiReplyAsTelegramHtml(finalBodyText);
+  const hasExactProposalCmd = proposals.some((pr) => finalBodyText.includes(pr.commandText));
+  if (proposals.length > 0 && !hasExactProposalCmd) {
+    const cmdSnippets = proposals
+      .slice(0, 2)
+      .map((pr) => `<code>${escapeTelegramHtml(pr.commandText)}</code>`)
+      .join("\n\n");
+    htmlReply += `\n\n⚡ <b>أوامر جاهزة للنسخ أو التنفيذ الفوري بالأزرار:</b>\n${cmdSnippets}`;
+  } else if (searchResults[0]?.posterUrl && !htmlReply.includes(searchResults[0].posterUrl)) {
+    htmlReply += `\n\n🖼️ <b>البوستر الموثق:</b> <code>${escapeTelegramHtml(searchResults[0].posterUrl)}</code>`;
+  }
+
+  const keyboard = buildAiChatKeyboard(chatId, proposals);
+  await sendTelegramHtmlChunks(chatId, htmlReply, finalBodyText, { reply_markup: keyboard });
+}
+
+async function sendTelegramHtmlChunks(
+  chatId: number | string,
+  htmlText: string,
+  plainFallback: string,
+  extra: Record<string, any> = {}
+) {
+  const cleanHtml = String(htmlText || "").trim() || "—";
+  if (cleanHtml.length <= 3600) {
+    const ok = await sendMessage(chatId, cleanHtml, extra);
+    if (ok) return;
+    await sendTelegramTextChunks(chatId, plainFallback, extra);
     return;
   }
-  if (aiRes.sessionId) pref.sessionId = aiRes.sessionId;
-  if (aiRes.model) pref.model = aiRes.model;
-  await sendTelegramTextChunks(chatId, aiRes.reply, { reply_markup: buildAiChatKeyboard() });
+  const paragraphs = cleanHtml.split(/\n\n+/);
+  const chunks: string[] = [];
+  let current = "";
+  for (const para of paragraphs) {
+    if ((current + "\n\n" + para).length > 3200 && current) {
+      chunks.push(current);
+      current = para;
+    } else {
+      current = current ? `${current}\n\n${para}` : para;
+    }
+  }
+  if (current) chunks.push(current);
+  for (let i = 0; i < chunks.length; i++) {
+    const isLast = i === chunks.length - 1;
+    const ok = await sendMessage(chatId, chunks[i], isLast ? extra : {});
+    if (!ok) {
+      await sendTelegramTextChunks(chatId, plainFallback, extra);
+      return;
+    }
+  }
 }
+
 async function sendTelegramTextChunks(chatId: number | string, plainText: string, extra: Record<string, any> = {}) {
   const clean = String(plainText || "").trim() || "—";
   const step = 3300;
@@ -2972,9 +3219,40 @@ async function handleUpdate(update: any) {
         return;
       }
     }
+    if (data.startsWith("tg_ai_exec:") && cq.message?.chat?.id) {
+      const actionId = data.slice("tg_ai_exec:".length).trim();
+      const entry = aiActionStore.get(actionId);
+      const chatId = cq.message.chat.id;
+      if (!entry || Date.now() > entry.expiresAt || String(chatId) !== entry.chatId) {
+        await answerCallbackQuery(cq.id, "انتهت صلاحية هذا الزر — اطلب أمراً جديداً");
+        return;
+      }
+      const prop = entry.proposal;
+      await answerCallbackQuery(cq.id, "⏳ جارٍ تنفيذ الأمر...");
+      try {
+        if (prop.kind === "import") {
+          await executeImportCommand(chatId, prop.commandText);
+        } else if (prop.kind === "leech") {
+          await executeLeechCommand(chatId, prop.commandText);
+        } else if (prop.kind === "batch") {
+          await executeBatchCommand(chatId, prop.commandText, String(cq.from?.id || chatId));
+        } else if (prop.kind === "poster" && prop.posterUrl) {
+          await executeDirectPosterBind(chatId, {
+            section: prop.section,
+            title: prop.title,
+            posterUrl: prop.posterUrl,
+          });
+        }
+      } catch (err: any) {
+        console.error("[tg-ai] exec callback error:", err?.message || err);
+        await sendMessage(chatId, `⚠️ تعذر التنفيذ: <code>${escapeTelegramHtml(err?.message || "خطأ غير متوقع")}</code>`);
+      }
+      return;
+    }
     if (data === "tg_ai_exit" && cq.message?.chat?.id) {
       const pref = getAdminAiPref(cq.message.chat.id);
       pref.activeChat = false;
+      pref.explicitlyExited = true;
       await answerCallbackQuery(cq.id, "🛑 تم إنهاء الدردشة الذكية");
       await sendMessage(cq.message.chat.id, "🛑 تم إغلاق وضع الدردشة الذكية. أرسل /ai في أي وقت للعودة.");
       return;
@@ -3019,8 +3297,9 @@ async function handleUpdate(update: any) {
       try {
         const qRes = await handleQueueCallback(data, cq.message?.chat?.id);
         await answerCallbackQuery(cq.id, qRes.toast);
-        if (qRes.message && cq.message?.chat?.id) {
-          await sendMessage(cq.message.chat.id, qRes.message);
+        const qMsg = qRes.messageAr || (qRes as any).message;
+        if (qMsg && cq.message?.chat?.id) {
+          await sendMessage(cq.message.chat.id, qMsg);
         }
       } catch (err: any) {
         console.error("[tg-auto] queue callback error:", err?.message || err);
@@ -3236,28 +3515,7 @@ async function handleUpdate(update: any) {
 
   /* /دفعة أو /batch — تفعيل وضع الدفعة السريع */
   if (/^\/(batch|دفعة|دفعه)(\s|$)/i.test(text)) {
-    const parsed = parseBatchCommand(text);
-    if (!parsed.ok) {
-      await sendMessage(chatId, parsed.errorAr || "❌ صيغة أمر /دفعة غير مكتملة.");
-      return;
-    }
-    const row = await startBatchSession(parsed.session, String(from?.id || chatId));
-    const secInfo = getSectionDisplayInfo(row.section, row.audio_lang);
-    await sendMessage(
-      chatId,
-      `📦 <b>تم تفعيل وضع الدفعة السريع بنجاح!</b>\n\n` +
-        `🎬 العمل: <b>${escapeTelegramHtml(row.title)}</b>\n` +
-        `📂 القسم: <b>${secInfo.labelAr}</b> · الموسم ${row.season_number}\n` +
-        `🔢 يبدأ الترقيم التلقائي من: <b>الحلقة ${row.next_episode}</b>\n` +
-        `🎞️ الجودة الافتراضية: <b>${row.quality}</b>\n\n` +
-        `🚀 <b>الآن اذهب لقناة التخزين وأرسل أو حوّل الحلقات وراء بعضها بدون كتابة أي وصف</b> (وأرسل صورة البوستر مرة واحدة فقط لو أردت)، وسيرقّمها البوت وينشرها تلقائياً على <b>NOVA VIP</b>.\n` +
-        `عند الانتهاء اضغط الزر بالأسفل أو أرسل /انهاء.`,
-      {
-        reply_markup: {
-          inline_keyboard: [[{ text: "🛑 إنهاء وضع الدفعة", callback_data: "tg_batch_stop" }]],
-        },
-      }
-    );
+    await executeBatchCommand(chatId, text, String(from?.id || chatId));
     return;
   }
 
@@ -3276,90 +3534,15 @@ async function handleUpdate(update: any) {
     return;
   }
 
-  const runLeechCommand = async (rawCmdText: string) => {
-    const parsed = parseLeechCommand(rawCmdText);
-    if (!parsed.ok) {
-      await sendMessage(chatId, parsed.errorAr || "❌ صيغة أمر /سحب غير مكتملة.");
-      return;
-    }
-    const { queuedCount, skippedDupCount, seriesId, hasPoster } = await enqueueLeechJob(chatId, parsed.job);
-    const secInfo = getSectionDisplayInfo(parsed.job.section, parsed.job.audioLang);
-    if (queuedCount === 0) {
-      await sendMessage(
-        chatId,
-        `ℹ️ لم تتم إضافة حلقات جديدة للطابور — جميع الحلقات (${skippedDupCount}) مرفوعة مسبقاً لـ <b>${escapeTelegramHtml(parsed.job.title)}</b>.`
-      );
-      return;
-    }
-    const leechPosterLine = hasPoster
-      ? `🖼️ البوستر: <b>تم العثور عليه تلقائياً ✅</b>\n`
-      : `⚠️ <b>تنبيه: هذا العمل بدون بوستر!</b> اضغط «🖼️ إضافة بوستر الآن» لإرسال صورة البوستر فوراً.\n`;
-    const leechRows: Array<Array<{ text: string; callback_data: string }>> = [];
-    if (seriesId) {
-      leechRows.push([{
-        text: hasPoster ? "🖼️ تغيير البوستر" : "🖼️ إضافة بوستر الآن",
-        callback_data: `tg_set_poster:${seriesId}`,
-      }]);
-    }
-    leechRows.push([{ text: "🛑 إيقاف الطابور بالكامل", callback_data: "tg_q_stop" }]);
-    await sendMessage(
-      chatId,
-      `🚀 <b>تمت إضافة ${queuedCount} حلقة إلى طابور السحب والرفع (NOVA VIP)!</b>\n` +
-        `🎬 <b>${escapeTelegramHtml(parsed.job.title)}</b>\n` +
-        `📂 القسم: <b>${secInfo.labelAr}</b> · الموسم ${parsed.job.season} · الجودة: <b>${parsed.job.quality}</b>\n` +
-        leechPosterLine +
-        (skippedDupCount > 0 ? `⏭️ تم تخطّي ${skippedDupCount} حلقة مكررة مسبقاً.\n` : "") +
-        `⚙️ السيرفر سيسحبها ويرفعها <b>حلقة تلو الأخرى</b> تلقائياً، وإذا فشل أي رابط سيصلك تنبيه فوري لإرسال رابط بديل.\n` +
-        `📊 لمتابعة التقدم أرسل /الطابور`,
-      { reply_markup: { inline_keyboard: leechRows } }
-    );
-  };
-
-  const runImportCommand = async (rawCmdText: string) => {
-    const parsed = parseImportCommand(rawCmdText);
-    if (!parsed.ok) {
-      await sendMessage(chatId, parsed.errorAr || "❌ صيغة أمر /استيراد غير مكتملة.");
-      return;
-    }
-    await sendMessage(
-      chatId,
-      `⏳ <b>جارٍ فحص المصدر واستخراج الحلقات...</b>\nقد يستغرق هذا بضع ثوانٍ حسب سرعة المصدر.`
-    );
-    try {
-      const res = await resolveAndEnqueueImport(chatId, parsed.request);
-      const importRows: Array<Array<{ text: string; callback_data: string }>> = [];
-      if (res.ok && res.seriesId) {
-        importRows.push([{
-          text: res.hasPoster ? "🖼️ تغيير البوستر" : "🖼️ إضافة بوستر الآن",
-          callback_data: `tg_set_poster:${res.seriesId}`,
-        }]);
-      }
-      if (res.ok) {
-        importRows.push([{ text: "🛑 إيقاف الطابور بالكامل", callback_data: "tg_q_stop" }]);
-      }
-      await sendMessage(
-        chatId,
-        res.messageAr,
-        res.ok ? { reply_markup: { inline_keyboard: importRows } } : {}
-      );
-    } catch (err: any) {
-      console.error("[tg-auto] /import error:", err?.message || err);
-      await sendMessage(
-        chatId,
-        `⚠️ حدث خطأ أثناء فحص المصدر: <code>${escapeTelegramHtml(String(err?.message || err).slice(0, 180))}</code>\n💡 يمكنك استخدام أمر /سحب مع الروابط المباشرة أو إرسال رابط بديل.`
-      );
-    }
-  };
-
   /* /سحب أو /leech — سحب حلقات من روابط مباشرة أو مواقع فيديو ورفعها لتليجرام */
   if (/^\/(leech|سحب|رفع_رابط|رفع_روابط)(\s|\n|$)/i.test(text)) {
-    await runLeechCommand(text);
+    await executeLeechCommand(chatId, text);
     return;
   }
 
   /* /استيراد أو /import — سحب مسلسل كامل تلقائياً (من مصادر التطبيق أو رابط خارجي) */
   if (/^\/(import|استيراد|سحب_مسلسل)(\s|\n|$)/i.test(text)) {
-    await runImportCommand(text);
+    await executeImportCommand(chatId, text);
     return;
   }
 
@@ -3423,8 +3606,13 @@ async function handleUpdate(update: any) {
     return;
   }
 
-  /* /poster أو /بوستر — عرض الأعمال بدون بوستر أو اختيار عمل لإرسال بوستره */
+  /* /poster أو /بوستر — عرض الأعمال بدون بوستر أو ربط بوستر مباشرة */
   if (/^\/(poster|بوستر|البوستر)(\s|$)/i.test(text)) {
+    const directPoster = parseDirectPosterCommand(text);
+    if (directPoster) {
+      await executeDirectPosterBind(chatId, directPoster);
+      return;
+    }
     const q = text.replace(/^\/(poster|بوستر|البوستر)\s*/i, "").trim();
     if (!q) {
       await sendPosterPickerMessage(chatId, "set");
@@ -3550,6 +3738,7 @@ async function handleUpdate(update: any) {
   if (/^\/(exit|خروج|ai_exit)(\s|$)/i.test(text)) {
     const pref = getAdminAiPref(chatId);
     pref.activeChat = false;
+    pref.explicitlyExited = true;
     await sendMessage(chatId, "🛑 تم إنهاء وضع الدردشة الذكية. أرسل /ai في أي وقت لتفعيله مجدداً.");
     return;
   }
@@ -3559,6 +3748,7 @@ async function handleUpdate(update: any) {
     const promptBody = text.replace(/^\/(ai|اسال|اسأل|ذكاء)\s*/i, "").trim();
     const pref = getAdminAiPref(chatId);
     pref.activeChat = true;
+    pref.explicitlyExited = false;
     if (!promptBody) {
       await sendMessage(
         chatId,
@@ -3577,7 +3767,7 @@ async function handleUpdate(update: any) {
   /* /ايقاف_الطابور أو /stopqueue */
   if (/^\/(stopqueue|ايقاف_الطابور|إيقاف_الطابور)(\s|$)/i.test(text)) {
     const qRes = await handleQueueCallback("tg_q_stop", chatId);
-    await sendMessage(chatId, qRes.message || qRes.toast);
+    await sendMessage(chatId, qRes.messageAr || (qRes as any).message || qRes.toast);
     return;
   }
 
@@ -3696,8 +3886,9 @@ async function handleUpdate(update: any) {
     if (awaiting) {
       try {
         const rep = await applyReplacementLinkToQueue(chatId, text);
-        if (rep.handled && rep.message) {
-          await sendMessage(chatId, rep.message);
+        const repMsg = rep.messageAr || (rep as any).message;
+        if (rep.handled && repMsg) {
+          await sendMessage(chatId, repMsg);
           return;
         }
       } catch (err: any) {
@@ -3726,17 +3917,19 @@ async function handleUpdate(update: any) {
   if (isAdminSender && text && !text.startsWith("/")) {
     const implicitKind = detectImplicitAutoCommand(text);
     if (implicitKind === "import") {
-      await runImportCommand(`/استيراد ${text}`);
+      await executeImportCommand(chatId, `/استيراد ${text}`);
       return;
     }
     if (implicitKind === "leech") {
-      await runLeechCommand(`/سحب ${text}`);
+      await executeLeechCommand(chatId, `/سحب ${text}`);
       return;
     }
   }
 
-  /* إذا كان وضع الدردشة الذكية مفعّلاً لهذا الأدمن → أرسل الرسالة مباشرة إلى Gemini / Groq */
-  if (text && !text.startsWith("/") && getAdminAiPref(chatId).activeChat) {
+  /* تفعيل تلقائي للمساعد الذكي في رسائل الأدمن الطبيعية (إلا إذا أغلقها الأدمن عبر /exit) */
+  const aiPref = getAdminAiPref(chatId);
+  if (text && !text.startsWith("/") && (aiPref.activeChat || (!aiPref.explicitlyExited && text.length >= 2))) {
+    aiPref.activeChat = true;
     await handleAiChatTurn(chatId, text);
     return;
   }

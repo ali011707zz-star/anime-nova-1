@@ -128,9 +128,25 @@ export interface ActiveBatchRow {
   is_active: boolean;
 }
 
-export async function startBatchSession(spec: BatchSessionSpec, startedBy: string): Promise<ActiveBatchRow> {
+export async function startBatchSession(
+  spec: BatchSessionSpec,
+  startedBy: string
+): Promise<ActiveBatchRow & { seriesId?: number | null; posterBound?: boolean; resolvedPosterUrl?: string | null }> {
   await ensureAutoUploaderSchema();
   await pool.query(`UPDATE telegram_batch_sessions SET is_active = FALSE, updated_at = NOW() WHERE is_active = TRUE`);
+  let seriesId: number | null = null;
+  let posterBound = false;
+  let resolvedPosterUrl: string | null = spec.posterUrl ? (normalizeResolvedPosterUrl(spec.posterUrl) || spec.posterUrl) : null;
+  try {
+    const s = await findOrUpsertSeries({
+      section: spec.section,
+      title: spec.title,
+      posterUrl: resolvedPosterUrl,
+    });
+    seriesId = s.id;
+    resolvedPosterUrl = s.poster_url || resolvedPosterUrl;
+    posterBound = Boolean(s.poster_url || s.poster_file_id);
+  } catch {}
   const r = await pool.query<ActiveBatchRow>(
     `INSERT INTO telegram_batch_sessions
       (section, title, season_number, next_episode, quality, explicit_quality, audio_lang, uploaded_count, is_active, started_by)
@@ -147,7 +163,7 @@ export async function startBatchSession(spec: BatchSessionSpec, startedBy: strin
       startedBy,
     ]
   );
-  return r.rows[0];
+  return { ...r.rows[0], seriesId, posterBound, resolvedPosterUrl };
 }
 
 export async function getActiveBatchSession(): Promise<ActiveBatchRow | null> {

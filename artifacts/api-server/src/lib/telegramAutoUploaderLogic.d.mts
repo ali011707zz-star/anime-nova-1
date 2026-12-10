@@ -8,6 +8,7 @@ export interface BatchSessionSpec {
   quality: string;
   explicitQuality: boolean;
   audioLang: TgAudioLang;
+  posterUrl?: string | null;
   isManga: boolean;
 }
 
