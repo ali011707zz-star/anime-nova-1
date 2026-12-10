@@ -333,7 +333,9 @@ export function buildTmdbDiscoverSpec(category, opts = {}) {
       audioLabel: "مترجم",
       baseParams: {
         with_original_language: "ko",
-        without_genres: "16",
+        // 16 Animation, 10764 Reality, 10767 Talk, 10763 News: variety shows
+        // (Running Man etc.) have no Arabic-subbed drama servers anywhere.
+        without_genres: "16,10764,10767,10763",
         "vote_count.gte": "8",
       },
     },
@@ -344,7 +346,7 @@ export function buildTmdbDiscoverSpec(category, opts = {}) {
       audioLabel: "مترجم",
       baseParams: {
         with_original_language: "ko|ja|zh",
-        without_genres: "16",
+        without_genres: "16,10764,10767,10763",
         "vote_count.gte": "10",
       },
     },
@@ -527,7 +529,7 @@ export function buildTmdbDiscoverSpec(category, opts = {}) {
   };
 }
 
-export function mapTmdbItemToFilmSummary(raw, spec) {
+export function mapTmdbItemToFilmSummary(raw, spec, englishTitle) {
   if (!raw || !raw.id || !raw.poster_path) return null;
   const tmdbType = spec?.tmdbType || (raw.media_type === "tv" ? "tv" : "movie");
   const realTmdbId = Number(raw.id);
@@ -562,7 +564,12 @@ export function mapTmdbItemToFilmSummary(raw, spec) {
   const mediaType = spec?.mediaType || (isAnim ? "animation" : tmdbType === "tv" ? "series" : "movie");
 
   const titleAr = String(raw.title || raw.name || raw.original_title || raw.original_name || "").trim();
-  const titleEn = String(raw.original_title || raw.original_name || raw.title || raw.name || "").trim();
+  // Prefer the real English title (en-US) over the original-language title:
+  // source matching (EgyWatch/ArabSeed/external) keys on English, and the
+  // Korean/Turkish original never matches Arabic-site post titles.
+  const enTitle = String(englishTitle || "").trim();
+  const titleEn = (/[A-Za-z]{2,}/.test(enTitle) ? enTitle : "") ||
+    String(raw.original_title || raw.original_name || raw.title || raw.name || "").trim();
   if (!titleAr && !titleEn) return null;
 
   const posterUrl = `${TMDB_IMG_POSTER}${raw.poster_path}`;

@@ -42,6 +42,7 @@ export function buildTmdbDiscoverSpec(
 export function mapTmdbItemToFilmSummary(
   raw: any,
   spec?: Partial<Pick<TmdbDiscoverSpec, "tmdbType" | "mediaType" | "categoryLabel" | "audioLabel">>,
+  englishTitle?: string,
 ): ExternalFilmSummary | null;
 export function mergeTvSeasons(
   vaultSeasons: any[],

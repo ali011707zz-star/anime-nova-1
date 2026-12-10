@@ -224,6 +224,19 @@ test("kdrama discover spec targets Korean series and excludes animation", () => 
   assert.equal(kd.tmdbType, "tv");
   assert.ok(kd.path.includes("with_original_language=ko"));
   assert.ok(kd.path.includes("without_genres=16"));
+  // Variety/reality/talk/news are filtered out of the drama catalog.
+  assert.ok(kd.path.includes("10764") && kd.path.includes("10767"));
+});
+
+test("mapTmdbItemToFilmSummary prefers real English title over Korean original", () => {
+  const raw = {
+    id: 93405, name: "لعبة الحبّار", original_name: "오징어 게임",
+    original_language: "ko", poster_path: "/x.jpg", first_air_date: "2021-09-17",
+    genre_ids: [18], vote_average: 7.8, vote_count: 100, popularity: 50,
+  };
+  const item = mapTmdbItemToFilmSummary(raw, { tmdbType: "tv", mediaType: "series" }, "Squid Game");
+  assert.equal(item.titleEn, "Squid Game");
+  assert.equal(item.titleAr, "لعبة الحبّار");
 });
 
 test("CJK catalog guard hides untranslated titles but keeps Arabic/English ones", () => {

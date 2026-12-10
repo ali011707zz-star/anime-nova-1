@@ -18,6 +18,7 @@ import {
   getExternalFilmDetail,
   getExternalSeasonEpisodes,
   isExternalFilmId,
+  resolveArabSeedFilmStreams,
   resolveExternalFilmStreams,
   searchExternalCatalog,
   type ExternalFilmSummary,
@@ -348,13 +349,31 @@ async function fetchTmdbDiscoverCategory(
 ): Promise<{ items: ExternalFilmSummary[]; totalPages: number; totalResults: number }> {
   const spec = buildTmdbDiscoverSpec(category, opts);
   if (!spec) return { items: [], totalPages: 1, totalResults: 0 };
-  const data = await tmdbFetchOptional(spec.path, "ar");
+  // Regional/drama catalogs also fetch the en-US page in parallel so titleEn
+  // is the real English title (Squid Game), not the Korean/Turkish original
+  // that source matching can never find on Arabic sites. TMDB responses are
+  // cached 30min, so this is one extra cached request per category page.
+  const wantEnglishTitles = [
+    "kdrama", "asian_series", "asian_movies",
+    "turkish_series", "turkish_movies", "arabic_series", "arabic_movies",
+  ].includes(category);
+  const [data, enData] = await Promise.all([
+    tmdbFetchOptional(spec.path, "ar"),
+    wantEnglishTitles ? tmdbFetchOptional(spec.path, "en-US") : Promise.resolve(null),
+  ]);
   if (!data || !Array.isArray(data.results)) {
     return { items: [], totalPages: 1, totalResults: 0 };
   }
-  const items = filterDisplayableFilmSummaries(
+  const enTitleById = new Map<number, string>();
+  if (Array.isArray(enData?.results)) {
+    for (const r of enData.results) {
+      const t = String(r?.title || r?.name || "").trim();
+      if (r?.id && t) enTitleById.set(Number(r.id), t);
+    }
+  }
+  const items: ExternalFilmSummary[] = filterDisplayableFilmSummaries(
     data.results
-      .map((raw: any) => mapTmdbItemToFilmSummary(raw, spec))
+      .map((raw: any) => mapTmdbItemToFilmSummary(raw, spec, enTitleById.get(Number(raw?.id))))
       .filter((x: ExternalFilmSummary | null): x is ExternalFilmSummary => Boolean(x)),
   ).slice(0, limit);
   return {
@@ -2450,6 +2469,15 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
     }
 
     let emitted = 0;
+    const emittedKeys = new Set<string>();
+    const emitSourceOnce = (sObj: any) => {
+      const key = String(sObj?.clientExtract?.embedUrl || sObj?.directUrl || sObj?.url || "");
+      if (key && emittedKeys.has(key)) return false;
+      if (key) emittedKeys.add(key);
+      sendEvent("source", sObj);
+      emitted++;
+      return true;
+    };
     const parallelTasks: Array<Promise<unknown>> = [];
 
     // 1) Telegram cached film sources (fast DB lookup — runs in parallel)
@@ -2500,6 +2528,76 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
           }).catch(() => 0),
           new Promise((r) => setTimeout(r, 4800)),
         ]),
+      );
+    }
+
+    // 2b) Drama/regional/asian: external sources (TopCinema/EgyDead/Laroza)
+    // and ArabSeed run IN PARALLEL from the start, not in the tail after
+    // every other provider settles. ArabSeed covers kdrama/Turkish/Arabic
+    // where EgyWatch stock is thin; it only emits phone-extraction
+    // descriptors (no VPS video traffic). Matching uses the real English
+    // TMDB title when the client sent the original/Arabic title instead.
+    const isDramaRegional =
+      isRegionalEwOnly || ["ko", "ja", "zh", "th"].includes(origLangParam);
+    let dramaExternalStarted = false;
+    if (isDramaRegional) {
+      dramaExternalStarted = true;
+      parallelTasks.push(
+        (async () => {
+          let titleEnReal = effectiveTitleEn;
+          if (
+            effectiveRealTmdbId &&
+            origLangParam !== "ar" &&
+            (["ko", "tr", "ja", "zh", "th"].includes(origLangParam) ||
+              !/[A-Za-z]{2,}/.test(titleEnReal || ""))
+          ) {
+            const en = await resolveTmdbTitleEn(effectiveRealTmdbId, type).catch(() => "");
+            if (en) titleEnReal = en;
+          }
+          const hints: string[] = [];
+          for (const h of [titleEnReal, titleParam, titleArParam]) {
+            const cleanH = String(h || "").trim();
+            if (cleanH && !hints.some((x) => x.toLowerCase() === cleanH.toLowerCase())) hints.push(cleanH);
+          }
+          const arabSeedQueries = origLangParam === "ar"
+            ? [titleArParam, titleParam]
+            : origLangParam === "tr"
+              ? [titleArParam, titleEnReal, titleParam]
+              : [titleEnReal, titleArParam, titleParam];
+          await Promise.allSettled([
+            Promise.race([
+              resolveArabSeedFilmStreams({
+                queries: arabSeedQueries,
+                type,
+                season,
+                ep,
+                clientExtract,
+                onSource: (sObj) => {
+                  const direct = toDirectOnlySource(sObj);
+                  if (direct && !res.writableEnded) emitSourceOnce(direct);
+                },
+              }).catch(() => []),
+              new Promise((r) => setTimeout(r, 7000)),
+            ]),
+            ...hints.slice(0, 2).map((hint) =>
+              Promise.race([
+                resolveExternalFilmStreams({
+                  id: 0,
+                  type,
+                  season,
+                  ep,
+                  titleHint: hint,
+                  clientExtract,
+                  onSource: (sObj) => {
+                    const direct = toDirectOnlySource(sObj);
+                    if (direct && !res.writableEnded) emitSourceOnce(direct);
+                  },
+                }).catch(() => []),
+                new Promise((r) => setTimeout(r, 9000)),
+              ]),
+            ),
+          ]);
+        })(),
       );
     }
 
@@ -2617,11 +2715,10 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
         streamHints.push(cleanH);
       }
     }
-    if (emitted < 4 && streamHints.length > 0) {
-      for (const hint of streamHints) {
-        if (emitted >= 6) break;
-        try {
-          await resolveExternalFilmStreams({
+    if (!dramaExternalStarted && emitted < 4 && streamHints.length > 0) {
+      await Promise.allSettled(
+        streamHints.slice(0, 2).map((hint) =>
+          resolveExternalFilmStreams({
             id: 0,
             type,
             season,
@@ -2630,13 +2727,11 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
             clientExtract,
             onSource: (sObj) => {
               const direct = toDirectOnlySource(sObj);
-              if (!direct) return;
-              sendEvent("source", direct);
-              emitted++;
+              if (direct && emitted < 8) emitSourceOnce(direct);
             },
-          });
-        } catch {}
-      }
+          }).catch(() => []),
+        ),
+      );
     }
     sendEvent("done", { ok: true, count: emitted });
     res.end();

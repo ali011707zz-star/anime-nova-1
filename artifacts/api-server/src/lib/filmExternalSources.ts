@@ -14,6 +14,7 @@
  */
 
 import fs from "node:fs";
+import { decodeArabSeedTitle, matchArabSeedPost } from "./arabseedDramaLogic.mjs";
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -2447,4 +2448,165 @@ export async function resolveExternalFilmStreams(params: {
     streamCache.set(cacheKey, allSources, STREAM_CACHE_TTL_MS);
   }
   return allSources;
+}
+
+// ── ArabSeed drama sources (kdrama / Turkish / Arabic) ──────────────────────
+// Same WordPress + AJAX pattern already used for animation/anime
+// (arabseed.ink WP REST search -> episode page -> get__quality__servers /
+// get__watch__server), but for Nova Film the embed URLs are handed to the
+// phone as clientExtract descriptors only: extraction and playback happen
+// on-device, zero video traffic through the VPS.
+const ARABSEED_BASE = "https://arabseed.ink";
+const arabSeedPostCache = new BoundedCache<string>(300);
+
+async function arabSeedSearchPosts(
+  query: string,
+  perPage = 20,
+  oldestFirst = false,
+): Promise<Array<{ link: string; title: string }>> {
+  try {
+    const order = oldestFirst ? "&orderby=date&order=asc" : "";
+    const url = `${ARABSEED_BASE}/wp-json/wp/v2/posts?search=${encodeURIComponent(query)}&per_page=${perPage}${order}&_fields=id,link,title`;
+    const r = await fetch(url, {
+      headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
+      signal: AbortSignal.timeout(6_000),
+    });
+    if (!r.ok) return [];
+    const data = (await r.json()) as Array<{ link: string; title?: { rendered?: string } }>;
+    if (!Array.isArray(data)) return [];
+    return data
+      .filter((p) => p?.link)
+      .map((p) => ({ link: p.link, title: decodeArabSeedTitle(p.title?.rendered || "") }));
+  } catch {
+    return [];
+  }
+}
+
+export async function resolveArabSeedFilmStreams(params: {
+  queries: string[];
+  type: "movie" | "tv";
+  season: number;
+  ep: number;
+  clientExtract?: boolean;
+  onSource?: (src: ExternalResolvedSource) => void;
+}): Promise<ExternalResolvedSource[]> {
+  // Phone-extraction only: legacy clients without clientExtract get nothing
+  // rather than a descriptor they cannot use or a VPS-proxied stream.
+  if (!params.clientExtract) return [];
+  const queries = [...new Set(params.queries.map((q) => String(q || "").trim()))]
+    .filter((q) => q.length >= 3 && !/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/.test(q))
+    .slice(0, 3);
+  if (queries.length === 0) return [];
+
+  const cacheKey = `as:${params.type}:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
+  let epUrl = arabSeedPostCache.get(cacheKey);
+  if (epUrl === undefined) {
+    const searches = queries.map(async (q, qi) => {
+      const targeted = params.type === "tv" ? `${q} الحلقة ${params.ep}` : q;
+      // Targeted search surfaces the newest seasons first; an oldest-first
+      // sweep (same trick as the anime matcher) finds season-1 episode posts
+      // buried under later seasons. Only for the top-2 title variants.
+      const batches = await Promise.all([
+        arabSeedSearchPosts(targeted),
+        ...(params.type === "tv" && qi < 2 ? [arabSeedSearchPosts(q, 100, true)] : []),
+      ]);
+      const posts = batches.flat();
+      return posts.find((p) => matchArabSeedPost(p.title, queries, params.season, params.ep, params.type))?.link || "";
+    });
+    const results = await Promise.all(searches);
+    epUrl = results.find(Boolean) || "";
+    // Cache the post URL (not embed tokens): hits 6h, misses 15min.
+    arabSeedPostCache.set(cacheKey, epUrl, epUrl ? 6 * 3_600_000 : 15 * 60_000);
+  }
+  if (!epUrl) return [];
+
+  try {
+    const epHtml = await fetch(epUrl, {
+      headers: { "User-Agent": BROWSER_UA, Referer: `${ARABSEED_BASE}/` },
+      redirect: "follow",
+      signal: AbortSignal.timeout(7_000),
+    }).then((r) => (r.ok ? r.text() : "")).catch(() => "");
+    if (!epHtml) return [];
+    const psotId = epHtml.match(/psot_id['"]?\s*[:']\s*['"](\d+)['"]/i)?.[1]
+      || epHtml.match(/var\s+post_id\s*=\s*['"]?(\d+)/i)?.[1]
+      || epHtml.match(/data-post[_-]id=["'](\d+)/i)?.[1];
+    if (!psotId) return [];
+    const csrf = epHtml.match(/csrf[_]{1,2}token['"]?\s*[:']\s*["']([a-zA-Z0-9_/-]{4,80})["']/i)?.[1] || "";
+    const epOrigin = new URL(epUrl).origin;
+    const ajaxHdrs: Record<string, string> = {
+      "User-Agent": BROWSER_UA,
+      "Content-Type": "application/x-www-form-urlencoded",
+      "X-Requested-With": "XMLHttpRequest",
+      Referer: epUrl,
+      Origin: epOrigin,
+    };
+
+    let quality = "1080";
+    let serverIndices: number[] = [];
+    for (const q of ["1080", "720"]) {
+      quality = q;
+      try {
+        const qRes = await fetch(`${epOrigin}/get__quality__servers/`, {
+          method: "POST",
+          headers: ajaxHdrs,
+          body: new URLSearchParams({ post_id: psotId, quality: q, csrf_token: csrf }).toString(),
+          signal: AbortSignal.timeout(6_000),
+        });
+        if (!qRes.ok) continue;
+        const qData = (await qRes.json()) as { html?: string };
+        serverIndices = [...String(qData.html || "").matchAll(/data-server=["'](\d+)["']/gi)]
+          .map((m) => Number.parseInt(m[1], 10))
+          .filter((n, i, a) => a.indexOf(n) === i);
+        if (serverIndices.length > 0) break;
+      } catch { /* try next quality */ }
+    }
+    if (serverIndices.length === 0) return [];
+
+    const sources: ExternalResolvedSource[] = [];
+    const seen = new Set<string>();
+    await Promise.allSettled(serverIndices.slice(0, 5).map(async (serverIdx) => {
+      try {
+        const sRes = await fetch(`${epOrigin}/get__watch__server/`, {
+          method: "POST",
+          headers: ajaxHdrs,
+          body: new URLSearchParams({
+            post_id: psotId, quality, server: String(serverIdx), csrf_token: csrf,
+          }).toString(),
+          signal: AbortSignal.timeout(6_000),
+        });
+        if (!sRes.ok) return;
+        const sData = (await sRes.json()) as { server?: string };
+        const raw = String(sData.server || "").trim();
+        if (!raw) return;
+        // Server 0 is a relative /vids.php?t=... hop on the episode origin.
+        const embedUrl = new URL(raw, epOrigin).toString();
+        const host = new URL(embedUrl).hostname.toLowerCase();
+        if (isUnsupportedEmbedHost(host) || host.includes("watchadsontape") || host.includes("luluvid")) return;
+        if (seen.has(embedUrl)) return;
+        seen.add(embedUrl);
+        const tier = quality === "1080" ? "1080p FHD" : "720p HD";
+        const src: ExternalResolvedSource = {
+          site: "arabseed",
+          label: tier,
+          tier,
+          url: "",
+          directUrl: "",
+          isEmbed: false,
+          type: "hls",
+          hardsubbed: true,
+          clientExtract: {
+            embedUrl,
+            referer: epUrl,
+            tier,
+            hostKind: host.includes("ok.ru") ? "okru" : isByseHost(host) ? "byse" : "standard",
+          },
+        };
+        sources.push(src);
+        params.onSource?.(src);
+      } catch { /* skip failing server */ }
+    }));
+    return sources;
+  } catch {
+    return [];
+  }
 }
