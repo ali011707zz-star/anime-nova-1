@@ -8,6 +8,7 @@ import { secureFetch, secureStreamFetch } from "./secureApi";
 import {
   resolveFilmImageUrl,
   normalizeFilmSummary,
+  filterDisplayableFilms,
   type FilmDetail,
   type FilmEpisode,
   type FilmServerLink,
@@ -82,7 +83,8 @@ function prefetchHomePosters(feed: FilmHomeFeed) {
 let _memHomeFeed: FilmHomeFeed | undefined = undefined;
 
 function normalizeHomeFeed(raw: any): FilmHomeFeed {
-  const mapArr = (v: any) => (Array.isArray(v) ? v.map(normalizeFilmSummary) : []);
+  const mapArr = (v: any) =>
+    Array.isArray(v) ? filterDisplayableFilms(v.map(normalizeFilmSummary)) : [];
   return {
     hero: mapArr(raw?.hero),
     trendingMovies: mapArr(raw?.trendingMovies),
@@ -184,11 +186,12 @@ export async function fetchFilmBrowse(params: {
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as any;
-  const results = Array.isArray(data.results)
+  const mappedResults = Array.isArray(data.results)
     ? data.results.map(normalizeFilmSummary)
     : Array.isArray(data.items)
       ? data.items.map(normalizeFilmSummary)
       : [];
+  const results = searchVal ? mappedResults : filterDisplayableFilms(mappedResults);
   const page = Number(data.page || params.page || 1);
   const totalPages = Number(data.totalPages || 1);
   return {
@@ -227,9 +230,11 @@ export async function fetchFilmDetail(
   return {
     ...raw,
     ...summary,
-    relations: Array.isArray(raw?.relations) ? raw.relations.map(normalizeFilmSummary) : [],
+    relations: Array.isArray(raw?.relations)
+      ? filterDisplayableFilms(raw.relations.map(normalizeFilmSummary))
+      : [],
     recommendations: Array.isArray(raw?.recommendations)
-      ? raw.recommendations.map(normalizeFilmSummary)
+      ? filterDisplayableFilms(raw.recommendations.map(normalizeFilmSummary))
       : [],
   } as FilmDetail;
 }
@@ -258,7 +263,7 @@ export async function fetchFilmSchedule(): Promise<FilmSummary[]> {
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { items?: FilmSummary[] };
-  return (data.items || []).map(normalizeFilmSummary);
+  return filterDisplayableFilms((data.items || []).map(normalizeFilmSummary));
 }
 
 export async function fetchFilmSubtitleTracks(params: {
@@ -803,7 +808,8 @@ export function getMemoryAnimPage(tab: AnimTabKey, page = 1, q = ""): AnimPageCa
 
 export function setMemoryAnimPage(tab: AnimTabKey, page: number, q: string, items: FilmSummary[], totalPages: number): void {
   const key = animCacheKey(tab, page, q);
-  const normalized = items.map(normalizeAnimGridSummary);
+  const mapped = items.map(normalizeAnimGridSummary);
+  const normalized = q.trim() ? mapped : filterDisplayableFilms(mapped);
   if (ANIM_MEM_CACHE.size >= 40) {
     const oldest = ANIM_MEM_CACHE.keys().next().value;
     if (oldest) ANIM_MEM_CACHE.delete(oldest);
@@ -824,7 +830,9 @@ export async function loadDiskAnimPage(tab: AnimTabKey): Promise<AnimPageCacheEn
     const raw = await AsyncStorage.getItem(`nova_film_anim_p1_${tab}_v2`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    const items = Array.isArray(parsed?.items) ? parsed.items.map(normalizeAnimGridSummary).filter((x: FilmSummary) => x && x.id) : [];
+    const items = Array.isArray(parsed?.items)
+      ? filterDisplayableFilms<FilmSummary>(parsed.items.map(normalizeAnimGridSummary).filter((x: FilmSummary) => x && x.id))
+      : [];
     if (items.length === 0) return null;
     const totalPages = Number(parsed?.totalPages || 25);
     const entry: AnimPageCacheEntry = { items, page: 1, totalPages, ts: Date.now() - (ANIM_CACHE_TTL_MS - 60_000) };
@@ -957,7 +965,7 @@ export function setMemoryBrowsePage(
   totalPages: number,
   totalResults: number,
 ): void {
-  const normalized = items.map(normalizeAnimGridSummary);
+  const normalized = filterDisplayableFilms(items.map(normalizeAnimGridSummary));
   const key = browseCacheKey(category, genre, sort, year, page);
   if (BROWSE_MEM_CACHE.size >= 80) {
     const oldest = BROWSE_MEM_CACHE.keys().next().value;
@@ -996,7 +1004,7 @@ export async function loadDiskBrowsePage(category = "all"): Promise<BrowseMemEnt
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     const items = Array.isArray(parsed?.items)
-      ? parsed.items.map(normalizeAnimGridSummary).filter((x: FilmSummary) => x && x.id)
+      ? filterDisplayableFilms<FilmSummary>(parsed.items.map(normalizeAnimGridSummary).filter((x: FilmSummary) => x && x.id))
       : [];
     if (items.length === 0) return null;
     const entry: BrowseMemEntry = {

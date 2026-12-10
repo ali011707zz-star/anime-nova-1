@@ -149,19 +149,21 @@ export const FilmPosterCard = React.memo(function FilmPosterCard({
         {item.titleAr}
       </Text>
 
-      <Text
-        numberOfLines={1}
-        style={[
-          styles.subtitle,
-          {
-            color: colors.textSecondary,
-            fontSize: scaleSize(9.5, 12),
-            lineHeight: scaleSize(14, 18),
-          },
-        ]}
-      >
-        {item.titleEn}
-      </Text>
+      {item.titleEn && item.titleEn.trim() !== item.titleAr.trim() ? (
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.subtitle,
+            {
+              color: colors.textSecondary,
+              fontSize: scaleSize(9.5, 12),
+              lineHeight: scaleSize(14, 18),
+            },
+          ]}
+        >
+          {item.titleEn}
+        </Text>
+      ) : null}
 
       <Text
         numberOfLines={1}

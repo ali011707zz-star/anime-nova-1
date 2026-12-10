@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { DrawerMenu } from "@/components/DrawerMenu";
 import { FilmHeroSection } from "@/components/FilmHeroSection";
+import { FilmRandomPickerModal } from "@/components/FilmRandomPickerModal";
 import { FilmPosterCard, getFilmRailCardWidth } from "@/components/FilmPosterCard";
 import { SafePosterImage } from "@/components/SafePosterImage";
 import { FilmSectionHeader } from "@/components/FilmSectionHeader";
@@ -189,6 +190,8 @@ export default function NovaFilmHomeScreen() {
   const isTv = isTvDevice(width, height);
 
   const [drawerVisible, setDrawerVisible] = useState(false);
+  const [showRandomPicker, setShowRandomPicker] = useState(false);
+  const isNarrowPhone = !isTv && width < 430;
   const [watchedMap, setWatchedMap] = useState<Record<string, boolean>>({});
   const [playbackHistory, setPlaybackHistory] = useState<FilmPlaybackRecord[]>([]);
   const [diskCachedHome, setDiskCachedHome] = useState<FilmHomeFeed | undefined>(() => getMemoryFilmHome());
@@ -414,7 +417,11 @@ export default function NovaFilmHomeScreen() {
                 s.searchPill,
                 {
                   height: scaleSize(40, 48),
-                  width: Math.min(156, Math.max(118, Math.round(width * 0.34))),
+                  width: isNarrowPhone
+                    ? 40
+                    : Math.min(156, Math.max(118, Math.round(width * 0.34))),
+                  justifyContent: isNarrowPhone ? "center" : undefined,
+                  paddingHorizontal: isNarrowPhone ? 0 : 12,
                   borderRadius: scaleSize(13, 16),
                   backgroundColor: colors.input,
                   borderColor: colors.border,
@@ -424,12 +431,62 @@ export default function NovaFilmHomeScreen() {
               ]}
             >
               <Ionicons name="search" size={scaleSize(15, 18)} color={colors.textMuted} />
-              <Text style={[s.searchPillText, { color: colors.textMuted }]}>ابحث عن فيلم أو مسلسل...</Text>
+              {!isNarrowPhone ? (
+                <Text style={[s.searchPillText, { color: colors.textMuted }]} numberOfLines={1}>
+                  ابحث عن فيلم أو مسلسل...
+                </Text>
+              ) : null}
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="اقتراحات عشوائية"
+              onPress={() => setShowRandomPicker(true)}
+              focusable={isTv}
+              style={({ focused, pressed }) => [
+                {
+                  height: scaleSize(40, 48),
+                  paddingHorizontal: isNarrowPhone ? 9 : 11,
+                  borderRadius: scaleSize(13, 16),
+                  backgroundColor: colors.accentSurface,
+                  borderWidth: 1,
+                  borderColor: colors.accentBorder,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  flexShrink: 0,
+                  opacity: pressed ? 0.85 : 1,
+                },
+                isTv && tvFocusStyle(focused),
+              ]}
+            >
+              <Ionicons
+                name="sparkles-outline"
+                size={isNarrowPhone ? 14 : 15}
+                color={colors.accent}
+              />
+              <Text
+                style={{
+                  fontFamily: "Cairo_700Bold",
+                  fontSize: isNarrowPhone ? 11 : 11.5,
+                  lineHeight: 17,
+                  color: colors.accent,
+                }}
+                numberOfLines={1}
+              >
+                اقتراحات
+              </Text>
             </Pressable>
 
             <View style={s.logoRow}>
               <View style={[s.logoAccent, { height: scaleSize(22, 28), backgroundColor: "#0EA5E9" }]} />
-              <Text style={[s.logoText, { fontSize: scaleSize(16, 22), color: colors.textPrimary }]}>
+              <Text
+                style={[
+                  s.logoText,
+                  { fontSize: isNarrowPhone ? 13.5 : scaleSize(16, 22), color: colors.textPrimary },
+                ]}
+                numberOfLines={1}
+              >
                 NOVA <Text style={{ color: "#0EA5E9" }}>FILM</Text>
               </Text>
             </View>
@@ -605,6 +662,7 @@ export default function NovaFilmHomeScreen() {
       error,
       refetch,
       heroItems,
+      isNarrowPhone,
       continueItems,
       historyCardWidth,
       historyStride,
@@ -640,6 +698,10 @@ export default function NovaFilmHomeScreen() {
       />
 
       <DrawerMenu visible={drawerVisible} onClose={() => setDrawerVisible(false)} />
+      <FilmRandomPickerModal
+        visible={showRandomPicker}
+        onClose={() => setShowRandomPicker(false)}
+      />
     </View>
   );
 }

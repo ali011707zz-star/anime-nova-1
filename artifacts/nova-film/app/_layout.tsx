@@ -18,7 +18,6 @@ import * as ScreenOrientation from "expo-screen-orientation";
 import * as Sentry from "@sentry/react-native";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppUpdateModal } from "@/components/AppUpdateModal";
-import { RequestContentModalHost } from "@/components/RequestContentModal";
 import { TelegramAnnouncementModal } from "@/components/TelegramAnnouncementModal";
 import { AppProvider, useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
@@ -353,7 +352,6 @@ function RootContent({
         />
       )}
       {!brandSplashVisible && <AppUpdateModal />}
-      {!brandSplashVisible && <RequestContentModalHost />}
       <NotificationRoutingBridge />
     </GestureHandlerRootView>
   );

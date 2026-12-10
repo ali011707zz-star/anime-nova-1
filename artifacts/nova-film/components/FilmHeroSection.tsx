@@ -35,10 +35,11 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const { tv: tvMode, size: scaleSize } = useTvMetrics();
 
-  const slideWidth = Math.max(screenWidth - 24, 300);
+  const slideWidth = Math.max(240, screenWidth - 24);
+  const isNarrowPhone = !tvMode && slideWidth < 380;
   const heroHeight = tvMode
     ? Math.min(340, Math.round(screenHeight * 0.56))
-    : Math.min(315, Math.max(262, Math.round(slideWidth * 0.72)));
+    : Math.min(315, Math.max(isNarrowPhone ? 278 : 262, Math.round(slideWidth * 0.72)));
 
   const [idx, setIdx] = useState(0);
   const scrollRef = useRef<ScrollView>(null);
@@ -122,7 +123,12 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
                 style={StyleSheet.absoluteFill}
               />
 
-              <View style={styles.overlay}>
+              <View
+                style={[
+                  styles.overlay,
+                  { left: isNarrowPhone ? 12 : 16, right: isNarrowPhone ? 12 : 16 },
+                ]}
+              >
                 {/* Top badges row — generous padding so NO Arabic text ever clips */}
                 <View style={styles.badgeRow}>
                   <View style={styles.featuredBadge}>
@@ -151,8 +157,8 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
                   style={[
                     styles.title,
                     {
-                      fontSize: scaleSize(22, 28),
-                      lineHeight: scaleSize(33, 40),
+                      fontSize: isNarrowPhone ? 19 : scaleSize(22, 28),
+                      lineHeight: isNarrowPhone ? 28 : scaleSize(33, 40),
                     },
                   ]}
                   numberOfLines={2}
@@ -161,7 +167,15 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
                 </Text>
 
                 <Text style={styles.subtitleLine} numberOfLines={1}>
-                  {item.titleEn} · {item.year} · {item.categoryLabel}
+                  {[
+                    item.titleEn && item.titleEn.trim() !== item.titleAr.trim()
+                      ? item.titleEn
+                      : null,
+                    item.year,
+                    item.categoryLabel,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </Text>
 
                 {/* Genre pills */}
@@ -173,19 +187,32 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
                   ))}
                 </View>
 
-                {/* Buttons row matching Anime NOVA HeroSection */}
-                <View style={styles.btnRow}>
+                {/* Buttons row: flex shares of the slide width so neither
+                    button can overflow or clip on narrow phones. */}
+                <View style={[styles.btnRow, { gap: isNarrowPhone ? 8 : 10 }]}>
                   <Pressable
                     onPress={() => quickWatch(item)}
                     focusable={tvMode && tvFocusable && slideIdx === idx}
                     style={({ focused, pressed }) => [
                       styles.watchBtn,
-                      { opacity: pressed ? 0.88 : 1 },
+                      {
+                        opacity: pressed ? 0.88 : 1,
+                        paddingHorizontal: isNarrowPhone ? 10 : 18,
+                        paddingVertical: isNarrowPhone ? 8 : 9,
+                      },
                       tvMode && tvFocusStyle(focused),
                     ]}
                   >
-                    <Ionicons name="play" size={14} color="#FFFFFF" />
-                    <Text style={styles.watchBtnText}>مشاهدة الآن</Text>
+                    <Ionicons name="play" size={isNarrowPhone ? 13 : 14} color="#FFFFFF" />
+                    <Text
+                      style={[
+                        styles.watchBtnText,
+                        { fontSize: isNarrowPhone ? 11.5 : 12.5 },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      مشاهدة الآن
+                    </Text>
                   </Pressable>
 
                   <Pressable
@@ -193,12 +220,28 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
                     focusable={tvMode && tvFocusable && slideIdx === idx}
                     style={({ focused, pressed }) => [
                       styles.detailBtn,
-                      { opacity: pressed ? 0.85 : 1 },
+                      {
+                        opacity: pressed ? 0.85 : 1,
+                        paddingHorizontal: isNarrowPhone ? 10 : 15,
+                        paddingVertical: isNarrowPhone ? 8 : 9,
+                      },
                       tvMode && tvFocusStyle(focused),
                     ]}
                   >
-                    <Ionicons name="information-circle-outline" size={16} color="#FFFFFF" />
-                    <Text style={styles.detailBtnText}>التفاصيل والحلقات</Text>
+                    <Ionicons
+                      name="information-circle-outline"
+                      size={isNarrowPhone ? 15 : 16}
+                      color="#FFFFFF"
+                    />
+                    <Text
+                      style={[
+                        styles.detailBtnText,
+                        { fontSize: isNarrowPhone ? 11.5 : 12 },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      التفاصيل والحلقات
+                    </Text>
                   </Pressable>
                 </View>
               </View>
@@ -346,19 +389,21 @@ const styles = StyleSheet.create({
   btnRow: {
     flexDirection: ROW_RTL,
     alignItems: "center",
-    gap: 10,
+    width: "100%",
     marginTop: 6,
   },
   watchBtn: {
     flexDirection: ROW_RTL,
     alignItems: "center",
+    justifyContent: "center",
     gap: 6,
+    flex: 38,
+    minWidth: 0,
     backgroundColor: "#0EA5E9",
-    paddingHorizontal: 18,
-    paddingVertical: 9,
     borderRadius: 12,
   },
   watchBtnText: {
+    flexShrink: 1,
     color: "#FFFFFF",
     fontSize: 12.5,
     lineHeight: 19,
@@ -368,15 +413,17 @@ const styles = StyleSheet.create({
   detailBtn: {
     flexDirection: ROW_RTL,
     alignItems: "center",
+    justifyContent: "center",
     gap: 6,
+    flex: 58,
+    minWidth: 0,
     backgroundColor: "rgba(15, 23, 42, 0.84)",
     borderWidth: 1,
     borderColor: "rgba(255, 255, 255, 0.24)",
-    paddingHorizontal: 15,
-    paddingVertical: 9,
     borderRadius: 12,
   },
   detailBtnText: {
+    flexShrink: 1,
     color: "#FFFFFF",
     fontSize: 12,
     lineHeight: 19,

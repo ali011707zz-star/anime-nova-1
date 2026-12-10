@@ -1,6 +1,9 @@
 import { getBaseUrl } from "./baseUrl";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { type WatchlistStatus, normalizeWatchlistStatus } from "./watchlistStatus";
+import { resolveFilmDisplayTitles } from "./filmTitleLogic.mjs";
+
+export { filterDisplayableFilms, hasUntranslatedCjkTitle, isDisplayableFilmSummary } from "./filmTitleLogic.mjs";
 
 export type TmdbMediaType = "movie" | "tv";
 export type FilmMediaType = "movie" | "series" | "animation";
@@ -191,8 +194,9 @@ export function normalizeFilmSummary(raw: any): FilmSummary {
   const posterUrl = resolveFilmImageUrl(raw?.posterUrl || raw?.poster || null) || null;
   const backdropUrl = resolveFilmImageUrl(raw?.backdropUrl || raw?.backdrop || null) || posterUrl;
   const imdbRating = Number(raw?.imdbRating ?? raw?.rating ?? 0) || 0;
-  const titleAr = String(raw?.titleAr || raw?.title || raw?.titleEn || "").trim();
-  const titleEn = String(raw?.titleEn || raw?.englishTitle || titleAr).trim();
+  const rawTitleAr = String(raw?.titleAr || raw?.title || "").trim();
+  const rawTitleEn = String(raw?.titleEn || raw?.englishTitle || "").trim();
+  const { titleAr, titleEn } = resolveFilmDisplayTitles(rawTitleAr, rawTitleEn);
   const qualityBadge = String(raw?.qualityBadge || raw?.quality || "1080p FHD");
 
   return {

@@ -1,5 +1,4 @@
-import { CURRENT_APP_VERSION, CURRENT_VERSION_CODE, openAppUpdateModal } from "@/components/AppUpdateModal";
-import { openRequestContentModal } from "@/components/RequestContentModal";
+import { openAppUpdateModal } from "@/components/AppUpdateModal";
 import { Ionicons } from "@expo/vector-icons";
 import * as Google from "expo-auth-session/providers/google";
 import { makeRedirectUri } from "expo-auth-session";
@@ -2172,7 +2171,7 @@ export default function SettingsScreen() {
         </View>
         <View style={[ts.headerBadge, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
           <View style={ts.headerDot} />
-          <Text style={[ts.headerBadgeText, { color: colors.textMuted }]}>NOVA FILM · v{CURRENT_APP_VERSION}</Text>
+          <Text style={[ts.headerBadgeText, { color: colors.textMuted }]}>NOVA FILM</Text>
         </View>
       </View>
 
@@ -2462,17 +2461,10 @@ export default function SettingsScreen() {
         <SectionHeader title="عن التطبيق" icon="حول" />
         <View style={{ paddingHorizontal: 16 }}>
           <Card>
-            {/* Version & In-App Update */}
             <NavRow
               icon="cloud-download" iconColor="#0EA5E9" iconBg="rgba(14,165,233,0.12)"
-              label={`تحديث التطبيق (v${CURRENT_APP_VERSION} · بناء ${CURRENT_VERSION_CODE})`}
-              sub="اضغط للتحقق من التحديثات وتثبيتها مباشرة داخل التطبيق"
+              label="تحديث التطبيق"
               onPress={() => openAppUpdateModal()}
-            />
-            <NavRow
-              icon="film-outline" iconColor="#06b6d4" iconBg="rgba(6,182,212,0.12)"
-              label="طلب فيلم أو مسلسل" sub="أرسل لنا اسم العمل الذي تريد إضافته للتطبيق"
-              onPress={() => openRequestContentModal()}
             />
             {/* Report issue */}
             <NavRow
@@ -2560,7 +2552,7 @@ export default function SettingsScreen() {
             />
             <NavRow
               icon="information-circle" iconColor="#a78bfa" iconBg="rgba(139,92,246,0.10)"
-              label="عن التطبيق" sub={`NOVA FILM · إصدار v${CURRENT_APP_VERSION} (بناء ${CURRENT_VERSION_CODE})`}
+              label="عن التطبيق" sub="NOVA FILM"
               onPress={() => Alert.alert(
                 "عن NOVA FILM",
                 "منصة لمشاهدة الأفلام الأجنبية والآسيوية والمسلسلات والأنميشن بأعلى جودة.",
@@ -2575,7 +2567,7 @@ export default function SettingsScreen() {
             <Text style={[ts.footerLogoText, { color: colors.textPrimary }]}>NOVA </Text>
             <Text style={[ts.footerLogoText, { color: colors.accent }]}>FILM</Text>
           </View>
-          <Text style={[ts.footerSub, { color: colors.textMuted }]}>v{CURRENT_APP_VERSION} · مجاني للجميع · 2025</Text>
+          <Text style={[ts.footerSub, { color: colors.textMuted }]}>مجاني للجميع</Text>
         </View>
       </ScrollView>
 
