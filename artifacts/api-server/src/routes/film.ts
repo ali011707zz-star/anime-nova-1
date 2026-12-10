@@ -25,12 +25,14 @@ import {
 import {
   buildTmdbDiscoverSpec,
   decodeSyntheticTmdbId,
+  filterDisplayableFilmSummaries,
   formatMergedSeriesDuration,
   isOfficialAnimationCategory,
   mapTmdbItemToFilmSummary,
   mergeSeasonEpisodes,
   mergeTvSeasons,
   normalizeArabicSearchVariants,
+  sanitizeFilmSummaryTitles,
 } from "../lib/filmCatalogHelpers.mjs";
 import {
   getEgyWatchCatalogStatus,
@@ -350,10 +352,11 @@ async function fetchTmdbDiscoverCategory(
   if (!data || !Array.isArray(data.results)) {
     return { items: [], totalPages: 1, totalResults: 0 };
   }
-  const items = data.results
-    .map((raw: any) => mapTmdbItemToFilmSummary(raw, spec))
-    .filter((x: ExternalFilmSummary | null): x is ExternalFilmSummary => Boolean(x))
-    .slice(0, limit);
+  const items = filterDisplayableFilmSummaries(
+    data.results
+      .map((raw: any) => mapTmdbItemToFilmSummary(raw, spec))
+      .filter((x: ExternalFilmSummary | null): x is ExternalFilmSummary => Boolean(x)),
+  ).slice(0, limit);
   return {
     items,
     totalPages: Math.min(500, Math.max(1, Number(data.total_pages || 1))),
@@ -565,7 +568,7 @@ async function buildLiveTmdbFilmDetail(publicId: number, realTmdbId: number, typ
 
   const recOffset = isTv ? 1_800_000_000 : 1_500_000_000;
   const recsRaw: any[] = Array.isArray(data?.recommendations?.results) ? data.recommendations.results.slice(0, 10) : [];
-  const recs = recsRaw.map((r: any) => ({
+  const recs = filterDisplayableFilmSummaries(recsRaw.map((r: any) => ({
     id: recOffset + Number(r.id),
     tmdbType: type,
     mediaType: isAnim ? "animation" : isTv ? "series" : "movie",
@@ -583,9 +586,9 @@ async function buildLiveTmdbFilmDetail(publicId: number, realTmdbId: number, typ
     categoryLabel: isAnim ? "أنميشن" : isTv ? "مسلسلات أجنبية" : "أفلام أجنبية",
     genres,
     durationOrSeasons: isTv ? `${seasons.length || 1} مواسم` : "فيلم كامل",
-  }));
+  })));
 
-  return {
+  return sanitizeFilmSummaryTitles({
     id: publicId,
     realTmdbId,
     tmdbType: type,
@@ -620,7 +623,7 @@ async function buildLiveTmdbFilmDetail(publicId: number, realTmdbId: number, typ
     episodes,
     relations: recs.slice(0, 6),
     recommendations: recs,
-  };
+  });
 }
 
 // ── FirePlayer (vidhls.com / embed.hamml.com) real HLS extractor ────────────
@@ -1362,23 +1365,23 @@ async function buildFreshFilmHomePayload() {
     return { ...x, posterUrl: p, backdropUrl: b };
   };
 
-  const vHero = heroRes.rows.map(rowToFilmSummary).map(fastCard);
-  const vTrending = trendingRes.rows.map(rowToFilmSummary).map(fastCard);
-  const vLatest = latestRes.rows.map(rowToFilmSummary).map(fastCard);
-  const vAsian = asianRes.rows.map(rowToFilmSummary).map(fastCard);
-  const vSeries = seriesRes.rows.map(rowToFilmSummary).filter((x) => !isAsianSeriesSummary(x)).map(fastCard);
-  const vTopRated = topRatedRes.rows.map(rowToFilmSummary).map(fastCard);
+  const vHero = filterDisplayableFilmSummaries(heroRes.rows.map(rowToFilmSummary)).map(fastCard);
+  const vTrending = filterDisplayableFilmSummaries(trendingRes.rows.map(rowToFilmSummary)).map(fastCard);
+  const vLatest = filterDisplayableFilmSummaries(latestRes.rows.map(rowToFilmSummary)).map(fastCard);
+  const vAsian = filterDisplayableFilmSummaries(asianRes.rows.map(rowToFilmSummary)).map(fastCard);
+  const vSeries = filterDisplayableFilmSummaries(seriesRes.rows.map(rowToFilmSummary).filter((x) => !isAsianSeriesSummary(x))).map(fastCard);
+  const vTopRated = filterDisplayableFilmSummaries(topRatedRes.rows.map(rowToFilmSummary)).map(fastCard);
 
   // Verified EgyWatch regional & dubbed lists (100% playable servers!)
-  const ewArabicM = getVerifiedEgyWatchCategory("arabic_movies");
-  const ewArabicS = getVerifiedEgyWatchCategory("arabic_series");
-  const ewTurkishM = getVerifiedEgyWatchCategory("turkish_movies");
-  const ewTurkishS = getVerifiedEgyWatchCategory("turkish_series");
-  const ewIndianM = getVerifiedEgyWatchCategory("indian_movies");
-  const ewIndianS = getVerifiedEgyWatchCategory("indian_series");
-  const ewAsianM = getVerifiedEgyWatchCategory("asian_movies");
-  const ewAsianS = getVerifiedEgyWatchCategory("asian_series");
-  const ewDubbedS = getVerifiedEgyWatchCategory("dubbed_series");
+  const ewArabicM = filterDisplayableFilmSummaries(getVerifiedEgyWatchCategory("arabic_movies"));
+  const ewArabicS = filterDisplayableFilmSummaries(getVerifiedEgyWatchCategory("arabic_series"));
+  const ewTurkishM = filterDisplayableFilmSummaries(getVerifiedEgyWatchCategory("turkish_movies"));
+  const ewTurkishS = filterDisplayableFilmSummaries(getVerifiedEgyWatchCategory("turkish_series"));
+  const ewIndianM = filterDisplayableFilmSummaries(getVerifiedEgyWatchCategory("indian_movies"));
+  const ewIndianS = filterDisplayableFilmSummaries(getVerifiedEgyWatchCategory("indian_series"));
+  const ewAsianM = filterDisplayableFilmSummaries(getVerifiedEgyWatchCategory("asian_movies"));
+  const ewAsianS = filterDisplayableFilmSummaries(getVerifiedEgyWatchCategory("asian_series"));
+  const ewDubbedS = filterDisplayableFilmSummaries(getVerifiedEgyWatchCategory("dubbed_series"));
 
   // Slim non-hero cards to reduce /api/film/home JSON payload by ~55% for instant first-open rendering
   const slimHero = (x: any) => {
@@ -1805,7 +1808,10 @@ router.get("/browse", async (req: Request, res: Response) => {
         : isPureRegionalCat
           ? [ewPageSlice.slice(0, 10), tmdbData.items, extItems, ewPageSlice]
           : [tmdbData.items, cleanVaultRows, extItems];
-    const merged = deduplicateFilmSummaries(orderedLists, undefined, limit).map((x) => ({
+    const displayLists = q
+      ? orderedLists.map((list) => list.map((x: any) => sanitizeFilmSummaryTitles(x)))
+      : orderedLists.map((list) => filterDisplayableFilmSummaries(list));
+    const merged = deduplicateFilmSummaries(displayLists, undefined, limit).map((x) => ({
       ...x,
       posterUrl: typeof x.posterUrl === "string" ? x.posterUrl.replace(/\/t\/p\/(?:original|w1280|w780|w500)\//i, "/t/p/w342/") : x.posterUrl,
       backdropUrl: typeof x.backdropUrl === "string" ? x.backdropUrl.replace(/\/t\/p\/(?:original|w1280)\//i, "/t/p/w780/") : x.backdropUrl,
@@ -1886,7 +1892,9 @@ router.get("/search", async (req: Request, res: Response) => {
     ]);
 
     const merged = deduplicateFilmSummaries(
-      [rowsRes.rows.map(rowToFilmSummary), tmdbResults, extResults],
+      [rowsRes.rows.map(rowToFilmSummary), tmdbResults, extResults].map((list) =>
+        list.map((x: any) => sanitizeFilmSummaryTitles(x)),
+      ),
       undefined,
       limit,
     );
@@ -1949,7 +1957,7 @@ router.get("/detail", async (req: Request, res: Response) => {
           extDetail.tmdbType === "tv"
             ? [...homeCat.foreignSeries, ...homeCat.arabicSeries, ...homeCat.turkishSeries]
             : [...homeCat.foreignMovies, ...homeCat.arabicMovies, ...homeCat.asianMovies];
-        const recs = poolList.filter((x) => x.id !== rawId).slice(0, 10);
+        const recs = filterDisplayableFilmSummaries(poolList.filter((x) => x.id !== rawId)).slice(0, 10);
         extDetail.relations = recs.slice(0, 6);
         extDetail.recommendations = recs;
       } catch {}
@@ -1985,9 +1993,11 @@ router.get("/detail", async (req: Request, res: Response) => {
         seasons: ewSeasonData?.seasons || [],
         episodes: ewSeasonData?.episodes || [],
         relations: [],
-        recommendations: getVerifiedEgyWatchCategory(
-          verifiedEwItem.egyWatchType === "anime" ? "dubbed_series" : "arabic_series",
-        ).filter((x) => x.id !== rawId).slice(0, 10),
+        recommendations: filterDisplayableFilmSummaries(
+          getVerifiedEgyWatchCategory(
+            verifiedEwItem.egyWatchType === "anime" ? "dubbed_series" : "arabic_series",
+          ).filter((x) => x.id !== rawId),
+        ).slice(0, 10),
       });
       return;
     }
@@ -2117,8 +2127,8 @@ router.get("/detail", async (req: Request, res: Response) => {
       cast: tmdbExtra.cast,
       seasons,
       episodes,
-      relations: recsRes.rows.slice(0, 6).map(rowToFilmSummary),
-      recommendations: recsRes.rows.map(rowToFilmSummary),
+      relations: filterDisplayableFilmSummaries(recsRes.rows.map(rowToFilmSummary)).slice(0, 6),
+      recommendations: filterDisplayableFilmSummaries(recsRes.rows.map(rowToFilmSummary)),
     });
   } catch (err: any) {
     res.status(500).json({ error: String(err?.message || err) });
@@ -2284,7 +2294,7 @@ router.get("/schedule", async (_req: Request, res: Response) => {
       scheduleNote: r.year ? `إصدار ${r.year} · جاهز للبث` : "متاح للمشاهدة الآن",
     }));
 
-    res.json({ items: [...seriesItems, ...movieItems] });
+    res.json({ items: filterDisplayableFilmSummaries([...seriesItems, ...movieItems]) });
   } catch (err: any) {
     res.status(500).json({ error: String(err?.message || err) });
   }

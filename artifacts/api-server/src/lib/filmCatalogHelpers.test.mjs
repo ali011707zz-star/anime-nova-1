@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   getDigitalReleaseCutoffIso,
   hasUntranslatedCjkTitle,
+  sanitizeFilmSummaryTitles,
+  filterDisplayableFilmSummaries,
   encodeSyntheticTmdbId,
   decodeSyntheticTmdbId,
   isOfficialAnimationCategory,
@@ -222,4 +224,23 @@ test("kdrama discover spec targets Korean series and excludes animation", () => 
   assert.equal(kd.tmdbType, "tv");
   assert.ok(kd.path.includes("with_original_language=ko"));
   assert.ok(kd.path.includes("without_genres=16"));
+});
+
+test("CJK catalog guard hides untranslated titles but keeps Arabic/English ones", () => {
+  const items = [
+    { id: 1, titleAr: "무한도전", titleEn: "무한도전" },
+    { id: 2, titleAr: "الرجل الجاري", titleEn: "런닝맨" },
+    { id: 3, titleAr: "千と千尋の神隠し", titleEn: "Spirited Away" },
+    { id: 4, titleAr: "Squid Game", titleEn: "오징어 게임" },
+    { id: 5, titleAr: "你好，李焕英", titleEn: "你好，李焕英" },
+  ];
+  const kept = filterDisplayableFilmSummaries(items);
+  assert.deepEqual(kept.map((x) => x.id), [2, 3, 4]);
+  assert.equal(kept[0].titleAr, "الرجل الجاري");
+  assert.equal(kept[0].titleEn, "الرجل الجاري");
+  assert.equal(kept[1].titleAr, "Spirited Away");
+  assert.equal(kept[2].titleEn, "Squid Game");
+  // Explicit-search path: sanitize keeps the CJK-only work findable.
+  assert.equal(sanitizeFilmSummaryTitles(items[0]).titleAr, "무한도전");
+  assert.equal(sanitizeFilmSummaryTitles(items[0]).titleEn, "");
 });

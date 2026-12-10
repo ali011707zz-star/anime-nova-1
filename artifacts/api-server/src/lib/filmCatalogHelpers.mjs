@@ -134,11 +134,55 @@ export function getDigitalReleaseCutoffIso(daysAgo = 45, nowDate = new Date()) {
  * Returns true if a title contains CJK / Hangul / Hiragana / Katakana characters
  * with no Arabic letters (e.g., untranslated Korean title "시카고 타자기").
  */
+const CJK_TITLE_RE =
+  /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF\u3040-\u30FF\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF66-\uFF9D]/;
+
 export function hasUntranslatedCjkTitle(title) {
   const s = String(title || "").trim();
   if (!s) return false;
   if (/[\u0600-\u06FF]/.test(s)) return false;
-  return /[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/.test(s);
+  return CJK_TITLE_RE.test(s);
+}
+
+function isCleanDisplayTitle(title) {
+  const s = String(title || "").trim();
+  return Boolean(s) && !CJK_TITLE_RE.test(s) && /[\u0600-\u06FFA-Za-z]/.test(s);
+}
+
+/**
+ * Picks a displayable (Arabic/English) title when one exists and never
+ * surfaces a CJK original title as the subtitle. A work whose only title
+ * is untranslated CJK keeps that title here (so an explicit search for it
+ * still finds it); catalog lists drop it via filterDisplayableFilmSummaries.
+ */
+export function sanitizeFilmSummaryTitles(item) {
+  if (!item || typeof item !== "object") return item;
+  const titleAr = String(item.titleAr || item.title || "").trim();
+  const titleEn = String(item.titleEn || item.englishTitle || "").trim();
+  const displayTitle = isCleanDisplayTitle(titleAr)
+    ? titleAr
+    : isCleanDisplayTitle(titleEn)
+      ? titleEn
+      : titleAr || titleEn;
+  const subtitleTitle = isCleanDisplayTitle(titleEn)
+    ? titleEn
+    : isCleanDisplayTitle(titleAr)
+      ? titleAr
+      : "";
+  return { ...item, titleAr: displayTitle, titleEn: subtitleTitle };
+}
+
+export function isUntranslatedCjkSummary(item) {
+  if (!item || typeof item !== "object") return true;
+  return hasUntranslatedCjkTitle(sanitizeFilmSummaryTitles(item).titleAr);
+}
+
+/** Catalog-list guard: hide works whose displayed title is untranslated CJK. */
+export function filterDisplayableFilmSummaries(items) {
+  if (!Array.isArray(items)) return [];
+  return items
+    .map((item) => sanitizeFilmSummaryTitles(item))
+    .filter((item) => item && String(item.titleAr || "").trim() && !isUntranslatedCjkSummary(item));
 }
 
 export function buildTmdbDiscoverSpec(category, opts = {}) {
@@ -531,7 +575,7 @@ export function mapTmdbItemToFilmSummary(raw, spec) {
     .filter(Boolean)
     .slice(0, 4);
 
-  return {
+  return sanitizeFilmSummaryTitles({
     id: encodeSyntheticTmdbId(tmdbType, realTmdbId),
     tmdbType,
     mediaType,
@@ -553,7 +597,7 @@ export function mapTmdbItemToFilmSummary(raw, spec) {
     originalLanguage: origLang || undefined,
     releaseDate: rawDateStr || undefined,
     durationOrSeasons: tmdbType === "tv" ? "مسلسل · مواسم كاملة" : "فيلم كامل",
-  };
+  });
 }
 
 export function mergeTvSeasons(vaultSeasons, tmdbSeasons, fallbackPosterUrl) {

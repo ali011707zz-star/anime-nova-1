@@ -59,3 +59,6 @@ export function formatMergedSeriesDuration(seasons: MergedSeasonSummary[]): stri
 
 export function getDigitalReleaseCutoffIso(daysAgo?: number, nowDate?: Date): string;
 export function hasUntranslatedCjkTitle(title: string): boolean;
+export function sanitizeFilmSummaryTitles<T>(item: T): T;
+export function isUntranslatedCjkSummary(item: any): boolean;
+export function filterDisplayableFilmSummaries<T>(items: T[]): T[];
