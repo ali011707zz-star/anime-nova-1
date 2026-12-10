@@ -968,7 +968,7 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
             "x-nova-package": "com.nova.anime",
             "x-nova-version": "1.0.0",
           },
-          signal: AbortSignal.timeout(9000),
+          signal: AbortSignal.timeout(3500),
         });
         if (up.ok && up.body) {
           const reader = up.body.getReader();

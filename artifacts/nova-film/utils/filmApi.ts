@@ -372,7 +372,7 @@ function normalizeServerFromSSE(raw: any, index: number, base: string): FilmServ
   };
 }
 
-const SOURCES_CACHE_TTL = 3 * 60_000;
+const SOURCES_CACHE_TTL = 10 * 60_000;
 
 export async function streamFilmSources(params: {
   tmdbId: number | string;
@@ -406,12 +406,21 @@ export async function streamFilmSources(params: {
 
   const collected: FilmServerLink[] = [];
   const seen = new Set<string>();
+  let doneSignaled = false;
+  const signalDoneOnce = () => {
+    if (doneSignaled) return;
+    doneSignaled = true;
+    params.onDone?.();
+  };
   const emitUnique = (item: FilmServerLink) => {
     const dedupeKey = item.directUrl || item.embedUrl || item.url || item.id;
     if (!dedupeKey || seen.has(dedupeKey)) return;
     seen.add(dedupeKey);
     collected.push(item);
     params.onSource(item);
+    // First server on screen: stop the scanning indicator now; slower
+    // providers (EgyWatch, Multi-CDN tail) keep streaming in background.
+    signalDoneOnce();
   };
 
   let vixPromise: Promise<void> | null = null;
@@ -473,6 +482,7 @@ export async function streamFilmSources(params: {
         egyWatchType: effEwType,
         forceRefresh: Boolean(params.forceRefresh),
         signal: params.signal,
+        hasOtherServers: () => collected.length > 0,
         onSource: (srv) => {
           if (!params.signal?.aborted) emitUnique(srv);
         },

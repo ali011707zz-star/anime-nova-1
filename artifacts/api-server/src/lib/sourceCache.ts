@@ -56,6 +56,14 @@ export const SITE_TTL: Record<string, number> = {
   "sanime-v3":    30 * 24 * 3_600_000,  // same permanent links under the versioned cache key
   dahmermovies:   30 * 24 * 3_600_000,  // a.111477.xyz → p.111477.xyz direct MP4/MKV
   dahmermovies_anim: 30 * 24 * 3_600_000,
+  // ── Animation Multi-CDN (مسلسلات الأنميشن) — كاش أطول، تجديد خلفي عند القدم ──
+  dulo_anim:      6 * 3_600_000,
+  vaplayer_anim:  6 * 3_600_000,
+  vidfast:        6 * 3_600_000,
+  vidfast_vc:     6 * 3_600_000,
+  nebula:         6 * 3_600_000,
+  nflixmovies_flux2: 6 * 3_600_000,
+  vidbolt_flux3:  6 * 3_600_000,
 };
 const DEFAULT_TTL = 2 * 3_600_000;
 
