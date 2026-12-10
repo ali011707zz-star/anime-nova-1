@@ -77,6 +77,8 @@ type ResolvedSource = {
 
 const PROXY_POSTER_HOSTS = [
   "egydead.here",
+  "laroza1.xyz",
+  "laroza.now",
   "topcinemaa.tv",
   "topcinemaa.one",
   "topcinemaa.top",
@@ -1187,7 +1189,7 @@ router.get("/poster", async (req: Request, res: Response) => {
       return;
     }
     const host = parsed.hostname.toLowerCase();
-    const allowed = ALLOWED_POSTER_PROXY_HOSTS.some((d) => host === d || host.endsWith("." + d));
+    const allowed = ALLOWED_POSTER_PROXY_HOSTS.some((d) => host === d || host.endsWith("." + d)) || /^laroza\d*\./i.test(host);
     if (!allowed) {
       res.status(403).end();
       return;
@@ -1284,6 +1286,7 @@ async function buildFreshFilmHomePayload() {
     tmdbArabicS,
     tmdbTurkishS,
     tmdbIndianS,
+    tmdbKdrama,
     tmdbAsianS,
     tmdbAnimM,
     tmdbAnimS,
@@ -1346,6 +1349,7 @@ async function buildFreshFilmHomePayload() {
     fetchTmdbDiscoverCategory("arabic_series", { page: 1 }, 12).catch(() => ({ items: [] })),
     fetchTmdbDiscoverCategory("turkish_series", { page: 1 }, 12).catch(() => ({ items: [] })),
     fetchTmdbDiscoverCategory("indian_series", { page: 1 }, 12).catch(() => ({ items: [] })),
+    fetchTmdbDiscoverCategory("kdrama", { page: 1 }, 12).catch(() => ({ items: [] })),
     fetchTmdbDiscoverCategory("asian_series", { page: 1 }, 12).catch(() => ({ items: [] })),
     fetchTmdbDiscoverCategory("animation_movies", { page: 1 }, 12).catch(() => ({ items: [] })),
     fetchTmdbDiscoverCategory("animation_series", { page: 1 }, 12).catch(() => ({ items: [] })),
@@ -1422,9 +1426,10 @@ async function buildFreshFilmHomePayload() {
     undefined,
     12,
   ).map(slimCard);
-  const arabicSeries = deduplicateFilmSummaries(ewArabicS.length >= 4 ? [ewArabicS] : [ewArabicS, tmdbArabicS.items], undefined, 12).map(slimCard);
-  const turkishSeries = deduplicateFilmSummaries(ewTurkishS.length >= 4 ? [ewTurkishS] : [ewTurkishS, tmdbTurkishS.items], undefined, 12).map(slimCard);
-  const asianSeries = deduplicateFilmSummaries(ewAsianS.length >= 4 ? [ewAsianS] : [ewAsianS, tmdbAsianS.items], undefined, 12).map(slimCard);
+  const arabicSeries = deduplicateFilmSummaries([ewArabicS.slice(0, 6), tmdbArabicS.items, ewArabicS], undefined, 12).map(slimCard);
+  const turkishSeries = deduplicateFilmSummaries([ewTurkishS.slice(0, 6), tmdbTurkishS.items, ewTurkishS], undefined, 12).map(slimCard);
+  const ewKdrama = ewAsianS.filter((x: any) => String(x?.originalLanguage || "").toLowerCase() === "ko");
+  const asianSeries = deduplicateFilmSummaries([ewKdrama.slice(0, 6), tmdbKdrama.items, tmdbAsianS.items, ewAsianS], undefined, 12).map(slimCard);
   const dubbedSeries = deduplicateFilmSummaries(ewDubbedS.length > 0 ? [ewDubbedS] : [ewTurkishS], undefined, 12).map(slimCard);
   const indianSeries = deduplicateFilmSummaries(ewIndianS.length >= 4 ? [ewIndianS] : [ewIndianS, tmdbIndianS.items], undefined, 12).map(slimCard);
   const topRated = deduplicateFilmSummaries([tmdbTopRated.items, vTopRated], undefined, 12).map(slimCard);
@@ -1575,6 +1580,7 @@ router.get("/browse", async (req: Request, res: Response) => {
       indian: ["indian_movies", "indian_series"],
       asian_movies: ["asian_movies"],
       asian_series: ["asian_series"],
+      kdrama: ["kdrama", "asian_series"],
       asian: ["asian_movies", "asian_series"],
       dubbed: ["dubbed_series"],
       dubbed_series: ["dubbed_series"],
@@ -1604,6 +1610,7 @@ router.get("/browse", async (req: Request, res: Response) => {
       indian: ["indian_movies", "indian_series"],
       asian_movies: ["asian_movies"],
       asian_series: ["asian_series"],
+      kdrama: ["kdrama"],
       asian: ["asian_movies", "asian_series"],
       dubbed: ["dubbed_series"],
       dubbed_series: ["dubbed_series"],
@@ -1626,6 +1633,7 @@ router.get("/browse", async (req: Request, res: Response) => {
       "indian",
       "asian_movies",
       "asian_series",
+      "kdrama",
       "asian",
       "dubbed",
       "dubbed_series",
@@ -1702,7 +1710,7 @@ router.get("/browse", async (req: Request, res: Response) => {
           const typeFilter =
             category === "movie" || category.endsWith("_movies")
               ? "movie"
-              : category === "series" || category.endsWith("_series") || category === "dubbed"
+              : category === "series" || category === "kdrama" || category.endsWith("_series") || category === "dubbed"
                 ? "tv"
                 : "multi";
           return await searchExternalCatalog(q, typeFilter, 28);
@@ -1765,7 +1773,13 @@ router.get("/browse", async (req: Request, res: Response) => {
       : vaultData.rows;
 
     // Verified EgyWatch items for regional & dubbed categories (100% playable servers!)
-    const verifiedEwAll = !q ? getVerifiedEgyWatchCategory(category) : [];
+    const rawVerifiedEw = !q
+      ? getVerifiedEgyWatchCategory(category === "kdrama" ? "asian_series" : category)
+      : [];
+    const verifiedEwAll =
+      category === "kdrama"
+        ? rawVerifiedEw.filter((x: any) => String(x?.originalLanguage || "").toLowerCase() === "ko")
+        : rawVerifiedEw;
     const verifiedEwFiltered = verifiedEwAll.filter((x) => {
       if (Number.isFinite(yearParam) && yearParam >= 1950 && yearParam <= 2035 && x.year !== yearParam) return false;
       if (genre && genre !== "الكل") {
@@ -1783,13 +1797,13 @@ router.get("/browse", async (req: Request, res: Response) => {
     const ewPageSlice = verifiedEwSorted.slice((page - 1) * limit, page * limit);
 
     const isDubbedCat = category === "dubbed" || category === "dubbed_series";
-    const useStrictVerifiedEw = !q && (isDubbedCat || (isPureRegionalCat && verifiedEwAll.length >= 4));
+    const useStrictVerifiedEw = !q && isDubbedCat;
     const orderedLists = q
       ? [cleanVaultRows, tmdbData.items, extItems]
       : useStrictVerifiedEw
         ? [ewPageSlice]
-        : isWesternSeriesCat
-          ? [tmdbData.items, cleanVaultRows, extItems]
+        : isPureRegionalCat
+          ? [ewPageSlice.slice(0, 10), tmdbData.items, extItems, ewPageSlice]
           : [tmdbData.items, cleanVaultRows, extItems];
     const merged = deduplicateFilmSummaries(orderedLists, undefined, limit).map((x) => ({
       ...x,
@@ -2585,24 +2599,34 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
       await Promise.allSettled(parallelTasks);
     }
 
-    // Bonus live streams from TopCinema & EgyDead ONLY for Western/Foreign titles if fewer than 4 servers
-    if (emitted < 4 && effectiveTitleEn && !isRegionalEwOnly) {
-      try {
-        await resolveExternalFilmStreams({
-          id: 0,
-          type,
-          season,
-          ep,
-          titleHint: effectiveTitleEn,
-          clientExtract,
-          onSource: (sObj) => {
-            const direct = toDirectOnlySource(sObj);
-            if (!direct) return;
-            sendEvent("source", direct);
-            emitted++;
-          },
-        });
-      } catch {}
+    // Bonus live streams from TopCinema, EgyDead & Laroza (including Korean/Turkish/Arabic titles!) if fewer than 4 servers
+    const streamHints: string[] = [];
+    for (const h of [effectiveTitleEn, titleParam, titleArParam]) {
+      const cleanH = String(h || "").trim();
+      if (cleanH && !streamHints.some((x) => x.toLowerCase() === cleanH.toLowerCase())) {
+        streamHints.push(cleanH);
+      }
+    }
+    if (emitted < 4 && streamHints.length > 0) {
+      for (const hint of streamHints) {
+        if (emitted >= 6) break;
+        try {
+          await resolveExternalFilmStreams({
+            id: 0,
+            type,
+            season,
+            ep,
+            titleHint: hint,
+            clientExtract,
+            onSource: (sObj) => {
+              const direct = toDirectOnlySource(sObj);
+              if (!direct) return;
+              sendEvent("source", direct);
+              emitted++;
+            },
+          });
+        } catch {}
+      }
     }
     sendEvent("done", { ok: true, count: emitted });
     res.end();

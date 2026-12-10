@@ -43,6 +43,7 @@ test("all previously empty categories produce valid official TMDB discover specs
     "western_movies",
     "asian_movies",
     "asian_series",
+    "kdrama",
     "animation_movies",
     "animation_series",
     "animation",
@@ -213,4 +214,12 @@ test("trending, latest, foreign, and action produce distinct TMDB discover specs
   assert.ok(lt.path.includes("primary_release_date.desc"));
   assert.ok(ac.path.includes("with_genres=28"));
   assert.equal(fr.categoryLabel, "أفلام أجنبية");
+});
+
+test("kdrama discover spec targets Korean series and excludes animation", () => {
+  const kd = buildTmdbDiscoverSpec("kdrama", { page: 1 });
+  assert.ok(kd);
+  assert.equal(kd.tmdbType, "tv");
+  assert.ok(kd.path.includes("with_original_language=ko"));
+  assert.ok(kd.path.includes("without_genres=16"));
 });

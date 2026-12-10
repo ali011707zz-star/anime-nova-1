@@ -20,6 +20,8 @@ const BROWSER_UA =
 
 const TOPCINEMA_ENTRY_URL = "https://web6.topcinema.fan/";
 const EGYDEAD_BASE = "https://egydead.here";
+const LAROZA_ENTRY_URL = "https://laroza.now/";
+const CINEMETA_BASE = "https://v3-cinemeta.strem.io";
 
 export const EXT_FILM_ID_MIN = 800_000_000;
 const EXT_ID_SPAN = 190_000_000;
@@ -68,6 +70,8 @@ export interface ExternalRegistryEntry {
   genres: string[];
   topcinemaUrl?: string;
   egydeadUrl?: string;
+  larozaUrl?: string;
+  cinemetaImdbId?: string;
   updatedAt: number;
 }
 
@@ -78,6 +82,7 @@ export interface ExternalEpisodeRef {
   titleEn: string;
   topcinemaUrl?: string;
   egydeadUrl?: string;
+  larozaUrl?: string;
 }
 
 export interface ExternalSeasonInfo {
@@ -207,6 +212,8 @@ function upsertRegistry(entry: ExternalRegistryEntry): ExternalRegistryEntry {
       titleEn: entry.titleEn || existing.titleEn,
       topcinemaUrl: entry.topcinemaUrl || existing.topcinemaUrl,
       egydeadUrl: entry.egydeadUrl || existing.egydeadUrl,
+      larozaUrl: entry.larozaUrl || existing.larozaUrl,
+      cinemetaImdbId: entry.cinemetaImdbId || existing.cinemetaImdbId,
       imdbRating: Math.max(entry.imdbRating || 0, existing.imdbRating || 0) || 7.2,
       genres: entry.genres?.length ? entry.genres : existing.genres,
       updatedAt: Date.now(),
@@ -276,7 +283,7 @@ export function extractYearFromTitle(raw: string): number {
 export function cleanRawTitle(raw: string): string {
   let t = decodeHtmlEntities(raw);
   // Remove site suffixes
-  t = t.replace(/\s*[-–|]\s*(توب سينما|ايجي ديد|إيجي ديد|EgyDead|TopCinema).*$/i, "");
+  t = t.replace(/\s*[-–|]\s*(توب سينما|ايجي ديد|إيجي ديد|فيديو لاروزا|لاروزا|EgyDead|TopCinema|Laroza).*$/i, "");
   // Remove leading prefixes
   t = t.replace(/^(مشاهدة\s+وتحميل\s+|مشاهدة\s+|تحميل\s+)?(فيلم|مسلسل|برنامج|عرض|انمي|أنمي|كرتون)\s+/i, "");
   // Remove season & episode segments for clean title
@@ -393,6 +400,34 @@ function normalizeUrlOrigin(url: string, newOrigin: string): string {
   }
 }
 
+// ── Dynamic Laroza Origin Resolver ──────────────────────────────────────────
+let cachedLarozaOrigin = "https://laroza1.xyz";
+let cachedLarozaOriginAt = 0;
+
+export async function getLarozaOrigin(): Promise<string> {
+  if (Date.now() - cachedLarozaOriginAt < 30 * 60_000 && cachedLarozaOrigin) {
+    return cachedLarozaOrigin;
+  }
+  try {
+    const res = await fetch(LAROZA_ENTRY_URL, {
+      headers: { "User-Agent": BROWSER_UA },
+      redirect: "follow",
+      signal: AbortSignal.timeout(6_000),
+    });
+    if (res.url) {
+      const origin = new URL(res.url).origin;
+      if (origin.startsWith("http")) {
+        cachedLarozaOrigin = origin;
+        cachedLarozaOriginAt = Date.now();
+        return origin;
+      }
+    }
+  } catch {
+    // keep cached origin
+  }
+  return cachedLarozaOrigin;
+}
+
 // ── Arabic Ordinal Season Number Parser ─────────────────────────────────────
 const ARABIC_ORDINALS: Array<[RegExp, number]> = [
   [/الموسم\s+(?:الحادي|الواحد)\s+عشر|الموسم\s+11\b/, 11],
@@ -440,6 +475,8 @@ type CategorySpec = {
   audioLabel: string;
   topcinemaPath?: string;
   egydeadPath?: string;
+  larozaPath?: string;
+  cinemetaCatalog?: { type: "movie" | "series"; name: "top" | "year" };
 };
 
 const CATEGORY_MAP: Record<string, CategorySpec> = {
@@ -450,6 +487,8 @@ const CATEGORY_MAP: Record<string, CategorySpec> = {
     audioLabel: "مترجم",
     topcinemaPath: "/category/افلام-اجنبي-8/",
     egydeadPath: "/category/افلام-اجنبي/",
+    larozaPath: "/category.php?cat=all_movies_13",
+    cinemetaCatalog: { type: "movie", name: "top" },
   },
   foreign_movies: {
     tmdbType: "movie",
@@ -458,6 +497,8 @@ const CATEGORY_MAP: Record<string, CategorySpec> = {
     audioLabel: "مترجم",
     topcinemaPath: "/category/افلام-اجنبي-8/",
     egydeadPath: "/category/افلام-اجنبي/",
+    larozaPath: "/category.php?cat=all_movies_13",
+    cinemetaCatalog: { type: "movie", name: "top" },
   },
   arabic_movies: {
     tmdbType: "movie",
@@ -465,6 +506,7 @@ const CATEGORY_MAP: Record<string, CategorySpec> = {
     categoryLabel: "أفلام عربية",
     audioLabel: "عربي",
     egydeadPath: "/category/افلام-عربي/",
+    larozaPath: "/category.php?cat=arabic-movies35",
   },
   turkish_movies: {
     tmdbType: "movie",
@@ -472,6 +514,7 @@ const CATEGORY_MAP: Record<string, CategorySpec> = {
     categoryLabel: "أفلام تركية",
     audioLabel: "مترجم",
     egydeadPath: "/category/افلام-تركية/",
+    larozaPath: "/category.php?cat=8-aflam3isk",
   },
   indian_movies: {
     tmdbType: "movie",
@@ -479,6 +522,7 @@ const CATEGORY_MAP: Record<string, CategorySpec> = {
     categoryLabel: "أفلام هندية",
     audioLabel: "مترجم",
     egydeadPath: "/category/افلام-هندي/",
+    larozaPath: "/category.php?cat=indian-movies9",
   },
   asian_movies: {
     tmdbType: "movie",
@@ -487,6 +531,7 @@ const CATEGORY_MAP: Record<string, CategorySpec> = {
     audioLabel: "مترجم",
     topcinemaPath: "/category/افلام-اسيوي/",
     egydeadPath: "/category/افلام-اسيوية/",
+    larozaPath: "/category.php?cat=6-asian-movies",
   },
   animation_movies: {
     tmdbType: "movie",
@@ -503,6 +548,8 @@ const CATEGORY_MAP: Record<string, CategorySpec> = {
     audioLabel: "مترجم",
     topcinemaPath: "/category/مسلسلات-اجنبي/",
     egydeadPath: "/category/مسلسلات-اجنبي/",
+    larozaPath: "/category.php?cat=english-series10",
+    cinemetaCatalog: { type: "series", name: "top" },
   },
   foreign_series: {
     tmdbType: "tv",
@@ -511,6 +558,8 @@ const CATEGORY_MAP: Record<string, CategorySpec> = {
     audioLabel: "مترجم",
     topcinemaPath: "/category/مسلسلات-اجنبي/",
     egydeadPath: "/category/مسلسلات-اجنبي/",
+    larozaPath: "/category.php?cat=english-series10",
+    cinemetaCatalog: { type: "series", name: "top" },
   },
   arabic_series: {
     tmdbType: "tv",
@@ -518,6 +567,7 @@ const CATEGORY_MAP: Record<string, CategorySpec> = {
     categoryLabel: "مسلسلات عربية",
     audioLabel: "عربي",
     egydeadPath: "/category/مسلسلات-عربي/",
+    larozaPath: "/category.php?cat=arabic-series46",
   },
   turkish_series: {
     tmdbType: "tv",
@@ -525,6 +575,7 @@ const CATEGORY_MAP: Record<string, CategorySpec> = {
     categoryLabel: "مسلسلات تركية",
     audioLabel: "مترجم",
     egydeadPath: "/category/مسلسلات-تركية/",
+    larozaPath: "/category.php?cat=turkish-3isk-seriess47",
   },
   indian_series: {
     tmdbType: "tv",
@@ -532,6 +583,16 @@ const CATEGORY_MAP: Record<string, CategorySpec> = {
     categoryLabel: "مسلسلات هندية",
     audioLabel: "مترجم",
     egydeadPath: "/category/مسلسلات-هندية/",
+    larozaPath: "/category.php?cat=11indian-series",
+  },
+  kdrama: {
+    tmdbType: "tv",
+    mediaType: "series",
+    categoryLabel: "كيدراما",
+    audioLabel: "مترجم",
+    topcinemaPath: "/category/مسلسلات-اسيوية/",
+    egydeadPath: "/category/مسلسلات-اسيوية/",
+    larozaPath: "/category.php?cat=6-asya",
   },
   asian_series: {
     tmdbType: "tv",
@@ -540,6 +601,7 @@ const CATEGORY_MAP: Record<string, CategorySpec> = {
     audioLabel: "مترجم",
     topcinemaPath: "/category/مسلسلات-اسيوية/",
     egydeadPath: "/category/مسلسلات-اسيوية/",
+    larozaPath: "/category.php?cat=6-asya",
   },
   dubbed_series: {
     tmdbType: "tv",
@@ -572,7 +634,8 @@ function toClientPosterUrl(raw?: string | null): string {
       h.endsWith(".topcinemaa.one") ||
       h.includes("topcinema") ||
       h.includes("moviztime.") ||
-      h.includes("aoneroom.")
+      h.includes("aoneroom.") ||
+      /^laroza\d*\./i.test(h)
     ) {
       return `/api/film/poster?u=${encodeURIComponent(s)}`;
     }
@@ -853,6 +916,210 @@ async function fetchEgyDeadCategory(pathSlug: string, page: number, spec: Catego
   }
 }
 
+// ── Laroza Parser & Live Fetchers ───────────────────────────────────────────
+function parseLarozaCards(html: string, origin: string, defaults: Partial<CategorySpec>): ExternalFilmSummary[] {
+  const results: ExternalFilmSummary[] = [];
+  const cardRx = /<li\s+class="[^"]*col-[^"]*"[^>]*>([\s\S]*?)<\/li>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = cardRx.exec(html)) !== null) {
+    const block = m[1] || "";
+    const hrefMatch = block.match(/href="(https?:\/\/[^"]*video\.php\?vid=[^"]+|video\.php\?vid=[^"]+)"/i);
+    if (!hrefMatch) continue;
+    let url = safeEncodeUrl(hrefMatch[1]);
+    if (!url.startsWith("http")) url = `${origin}/${url.replace(/^\//, "")}`;
+    const rawTitle = decodeHtmlEntities(
+      block.match(/title="([^"]+)"/i)?.[1] ||
+        block.match(/alt="([^"]+)"/i)?.[1] ||
+        "",
+    );
+    if (!rawTitle) continue;
+    const posterRaw =
+      block.match(/data-original-thumbnail="([^"]+)"/i)?.[1] ||
+      block.match(/data-src="([^"]+)"/i)?.[1] ||
+      block.match(/<img[^>]+src="([^"]+)"/i)?.[1] ||
+      "";
+    if (!posterRaw || posterRaw.includes("images.jpg")) continue;
+    const posterUrl = safeEncodeUrl(posterRaw.startsWith("http") ? posterRaw : `${origin}/${posterRaw.replace(/^\//, "")}`);
+
+    const isSeries = defaults.tmdbType
+      ? defaults.tmdbType === "tv"
+      : /مسلسل|الحلقة|الموسم|season|episode/i.test(rawTitle);
+    const tmdbType: "movie" | "tv" = isSeries ? "tv" : "movie";
+    const mediaType: ExternalMediaType = defaults.mediaType || (tmdbType === "tv" ? "series" : "movie");
+    const cleanTitle = cleanRawTitle(rawTitle);
+    if (!cleanTitle) continue;
+    const titleEn = extractEnglishPart(cleanTitle);
+    const year = extractYearFromTitle(rawTitle) || new Date().getFullYear();
+    const key = canonicalTitleKey(titleEn || cleanTitle, tmdbType, year);
+    const id = computeExternalId(key);
+    const audioLabel = defaults.audioLabel || (/مدبلج/.test(rawTitle) ? "مدبلج" : tmdbType === "tv" && !titleEn ? "عربي" : "مترجم");
+
+    const entry = upsertRegistry({
+      id,
+      canonicalKey: key,
+      tmdbType,
+      mediaType,
+      titleAr: cleanTitle,
+      titleEn: titleEn || cleanTitle,
+      posterUrl,
+      year,
+      imdbRating: 7.4,
+      qualityBadge: "1080p FHD",
+      audioLabel,
+      categoryLabel: defaults.categoryLabel || (isSeries ? "مسلسلات" : "أفلام"),
+      genres: ["دراما"],
+      larozaUrl: url,
+      updatedAt: Date.now(),
+    });
+    results.push(registryEntryToSummary(entry));
+  }
+  return results;
+}
+
+async function fetchLarozaCategory(pathSlug: string, page: number, spec: CategorySpec): Promise<ExternalFilmSummary[]> {
+  const key = `lz:${pathSlug}:p${page}`;
+  const cached = pageCache.get(key);
+  if (cached) return cached;
+  try {
+    const origin = await getLarozaOrigin();
+    const sep = pathSlug.includes("?") ? "&" : "?";
+    const url = safeEncodeUrl(page > 1 ? `${origin}${pathSlug}${sep}page=${page}` : `${origin}${pathSlug}`);
+    const html = await fetchHtmlWithCfFallback(url, `${origin}/`, 7_500);
+    if (!html) return [];
+    const items = parseLarozaCards(html, origin, spec);
+    if (items.length > 0) pageCache.set(key, items, PAGE_CACHE_TTL_MS);
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+async function searchLarozaCatalog(query: string): Promise<ExternalFilmSummary[]> {
+  try {
+    const origin = await getLarozaOrigin();
+    const url = `${origin}/search.php?keywords=${encodeURIComponent(query)}`;
+    const html = await fetchHtmlWithCfFallback(url, `${origin}/`, 7_000);
+    if (!html) return [];
+    return parseLarozaCards(html, origin, {});
+  } catch {
+    return [];
+  }
+}
+
+// ── Stremio Cinemeta Live Catalog & Metadata ────────────────────────────────
+function mapCinemetaItem(meta: any, tmdbType: "movie" | "tv", defaults: Partial<CategorySpec>): ExternalFilmSummary | null {
+  const imdbId = String(meta?.imdb_id || meta?.id || "").trim();
+  const name = String(meta?.name || "").trim();
+  if (!imdbId || !name) return null;
+  const rawPoster = String(meta?.poster || "").trim();
+  const posterUrl = rawPoster && rawPoster.startsWith("http") ? rawPoster : `https://images.metahub.space/poster/medium/${imdbId}/img`;
+  const yearMatch = String(meta?.year || meta?.releaseInfo || "").match(/\b(19[5-9]\d|20[0-3]\d)\b/);
+  const year = yearMatch ? Number.parseInt(yearMatch[1], 10) : new Date().getFullYear();
+  const rating = Number.parseFloat(String(meta?.imdbRating || "7.3"));
+  const genres = Array.isArray(meta?.genre) ? meta.genre.map(String).filter(Boolean).slice(0, 4) : ["دراما"];
+  const key = canonicalTitleKey(name, tmdbType, year);
+  const id = computeExternalId(key);
+  const entry = upsertRegistry({
+    id,
+    canonicalKey: key,
+    tmdbType,
+    mediaType: defaults.mediaType || (tmdbType === "tv" ? "series" : "movie"),
+    titleAr: name,
+    titleEn: name,
+    posterUrl,
+    year,
+    imdbRating: Number.isFinite(rating) && rating > 0 ? Number(rating.toFixed(1)) : 7.3,
+    qualityBadge: "1080p FHD",
+    audioLabel: defaults.audioLabel || "مترجم",
+    categoryLabel: defaults.categoryLabel || (tmdbType === "tv" ? "مسلسلات أجنبية" : "أفلام أجنبية"),
+    genres,
+    cinemetaImdbId: imdbId,
+    updatedAt: Date.now(),
+  });
+  return {
+    ...registryEntryToSummary(entry),
+    overviewAr: String(meta?.description || "").trim(),
+    backdropUrl: String(meta?.background || posterUrl),
+  };
+}
+
+async function fetchCinemetaCatalog(
+  catalogSpec: { type: "movie" | "series"; name: "top" | "year" },
+  page: number,
+  defaults: Partial<CategorySpec>,
+): Promise<ExternalFilmSummary[]> {
+  const key = `cm:${catalogSpec.type}:${catalogSpec.name}:p${page}`;
+  const cached = pageCache.get(key);
+  if (cached) return cached;
+  try {
+    const skip = Math.max(0, (page - 1) * 25);
+    const url =
+      skip > 0
+        ? `${CINEMETA_BASE}/catalog/${catalogSpec.type}/${catalogSpec.name}/skip=${skip}.json`
+        : `${CINEMETA_BASE}/catalog/${catalogSpec.type}/${catalogSpec.name}.json`;
+    const res = await fetch(url, {
+      headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
+      signal: AbortSignal.timeout(6_500),
+    });
+    if (!res.ok) return [];
+    const data: any = await res.json();
+    const metas = Array.isArray(data?.metas) ? data.metas : [];
+    const tmdbType: "movie" | "tv" = catalogSpec.type === "series" ? "tv" : "movie";
+    const items = metas
+      .slice(0, 30)
+      .map((m: any) => mapCinemetaItem(m, tmdbType, defaults))
+      .filter(Boolean) as ExternalFilmSummary[];
+    if (items.length > 0) pageCache.set(key, items, PAGE_CACHE_TTL_MS);
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+async function searchCinemetaCatalog(query: string, typeFilter: "multi" | "movie" | "tv"): Promise<ExternalFilmSummary[]> {
+  if (!/[A-Za-z0-9]{2,}/.test(query)) return [];
+  const tasks: Promise<ExternalFilmSummary[]>[] = [];
+  if (typeFilter === "multi" || typeFilter === "movie") {
+    tasks.push(
+      fetch(`${CINEMETA_BASE}/catalog/movie/top/search=${encodeURIComponent(query)}.json`, {
+        headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
+        signal: AbortSignal.timeout(6_000),
+      })
+        .then((r) => (r.ok ? r.json() : { metas: [] }))
+        .then((d: any) => (Array.isArray(d?.metas) ? d.metas.slice(0, 15).map((m: any) => mapCinemetaItem(m, "movie", {})).filter(Boolean) : []))
+        .catch(() => []),
+    );
+  }
+  if (typeFilter === "multi" || typeFilter === "tv") {
+    tasks.push(
+      fetch(`${CINEMETA_BASE}/catalog/series/top/search=${encodeURIComponent(query)}.json`, {
+        headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
+        signal: AbortSignal.timeout(6_000),
+      })
+        .then((r) => (r.ok ? r.json() : { metas: [] }))
+        .then((d: any) => (Array.isArray(d?.metas) ? d.metas.slice(0, 15).map((m: any) => mapCinemetaItem(m, "tv", {})).filter(Boolean) : []))
+        .catch(() => []),
+    );
+  }
+  const res = await Promise.all(tasks);
+  return res.flat() as ExternalFilmSummary[];
+}
+
+async function fetchCinemetaMeta(tmdbType: "movie" | "tv", imdbId: string): Promise<any | null> {
+  try {
+    const cType = tmdbType === "tv" ? "series" : "movie";
+    const res = await fetch(`${CINEMETA_BASE}/meta/${cType}/${encodeURIComponent(imdbId)}.json`, {
+      headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
+      signal: AbortSignal.timeout(6_500),
+    });
+    if (!res.ok) return null;
+    const data: any = await res.json();
+    return data?.meta || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchExternalCategory(
   categoryKey: string,
   page = 1,
@@ -863,17 +1130,22 @@ export async function fetchExternalCategory(
   const tasks: Promise<ExternalFilmSummary[]>[] = [];
   if (spec.topcinemaPath) tasks.push(fetchTopCinemaCategory(spec.topcinemaPath, page, spec));
   if (spec.egydeadPath) tasks.push(fetchEgyDeadCategory(spec.egydeadPath, page, spec));
+  if (spec.larozaPath) tasks.push(fetchLarozaCategory(spec.larozaPath, page, spec));
+  if (spec.cinemetaCatalog) tasks.push(fetchCinemetaCatalog(spec.cinemetaCatalog, page, spec));
   const settled = await Promise.all(tasks);
   let merged = deduplicateFilmSummaries(settled, undefined, limit);
-  // EgyDead series pages list individual episodes; if collapsing leaves < 10 unique series, also pull next page!
-  if (spec.tmdbType === "tv" && spec.egydeadPath && merged.length < 10 && page <= 5) {
-    const page2 = await fetchEgyDeadCategory(spec.egydeadPath, page + 1, spec);
-    merged = deduplicateFilmSummaries([merged, page2], undefined, limit);
+  // EgyDead/Laroza series pages list individual episodes; if collapsing leaves < 10 unique series, also pull next page!
+  if (spec.tmdbType === "tv" && (spec.egydeadPath || spec.larozaPath) && merged.length < 10 && page <= 5) {
+    const p2Tasks: Promise<ExternalFilmSummary[]>[] = [];
+    if (spec.egydeadPath) p2Tasks.push(fetchEgyDeadCategory(spec.egydeadPath, page + 1, spec));
+    if (spec.larozaPath) p2Tasks.push(fetchLarozaCategory(spec.larozaPath, page + 1, spec));
+    const p2Settled = await Promise.all(p2Tasks);
+    merged = deduplicateFilmSummaries([merged, ...p2Settled], undefined, limit);
   }
   return merged;
 }
 
-// ── Unified Search across TopCinema & EgyDead ───────────────────────────────
+// ── Unified Search across TopCinema, EgyDead, Laroza & Cinemeta ─────────────
 export async function searchExternalCatalog(
   query: string,
   typeFilter: "multi" | "movie" | "tv" = "multi",
@@ -881,11 +1153,11 @@ export async function searchExternalCatalog(
 ): Promise<ExternalFilmSummary[]> {
   const q = String(query || "").trim();
   if (!q) return [];
-  const cacheKey = `search:${typeFilter}:${q.toLowerCase()}`;
+  const cacheKey = `search:v2:${typeFilter}:${q.toLowerCase()}`;
   const cached = pageCache.get(cacheKey);
   if (cached) return cached.slice(0, limit);
 
-  const [tcItems, edItems] = await Promise.all([
+  const [tcItems, edItems, lzItems, cmItems] = await Promise.all([
     (async () => {
       try {
         const origin = await getTopCinemaOrigin();
@@ -915,9 +1187,11 @@ export async function searchExternalCatalog(
         return [];
       }
     })(),
+    searchLarozaCatalog(q),
+    searchCinemetaCatalog(q, typeFilter),
   ]);
 
-  let merged = deduplicateFilmSummaries([tcItems, edItems], undefined, 48);
+  let merged = deduplicateFilmSummaries([tcItems, edItems, lzItems, cmItems], undefined, 48);
   if (typeFilter === "movie") merged = merged.filter((x) => x.tmdbType === "movie");
   else if (typeFilter === "tv") merged = merged.filter((x) => x.tmdbType === "tv");
 
@@ -1309,6 +1583,38 @@ export async function getExternalFilmDetail(id: number): Promise<any | null> {
         if (ed.seasons.length) seasons = ed.seasons;
         if (ed.episodes.length) episodes = ed.episodes;
       }
+      if (episodes.length === 0 && entry.larozaUrl) {
+        const lz = await scrapeLarozaSeasonsAndEpisodes(entry);
+        if (lz.seasons.length) seasons = lz.seasons;
+        if (lz.episodes.length) episodes = lz.episodes;
+      }
+      if (episodes.length === 0 && entry.cinemetaImdbId) {
+        const meta = await fetchCinemetaMeta("tv", entry.cinemetaImdbId);
+        if (meta) {
+          overviewAr = overviewAr || String(meta.description || "").trim();
+          const vids = Array.isArray(meta.videos) ? meta.videos : [];
+          const sMap = new Map<number, number>();
+          for (const v of vids) {
+            const sNum = Number(v?.season || 0);
+            const eNum = Number(v?.episode || v?.number || 0);
+            if (sNum >= 1 && eNum >= 1) {
+              sMap.set(sNum, Math.max(sMap.get(sNum) || 0, eNum));
+              if (sNum === 1) {
+                episodes.push({
+                  seasonNumber: 1,
+                  episodeNumber: eNum,
+                  titleAr: String(v?.name || v?.title || `الحلقة ${eNum}`),
+                  titleEn: String(v?.name || v?.title || `Episode ${eNum}`),
+                });
+              }
+            }
+          }
+          seasons = Array.from(sMap.entries())
+            .sort((a, b) => a[0] - b[0])
+            .map(([num, cnt]) => ({ seasonNumber: num, name: `الموسم ${num}`, episodeCount: cnt }));
+          episodes.sort((a, b) => a.episodeNumber - b.episodeNumber);
+        }
+      }
     }
   } catch {
     // Graceful fallback to summary metadata
@@ -1397,6 +1703,27 @@ export async function getExternalSeasonEpisodes(id: number, seasonNumber: number
     if ((!eps || eps.length === 0) && entry.egydeadUrl) {
       const ed = await scrapeEgyDeadSeasonsAndEpisodes(entry.egydeadUrl, seasonNumber);
       if (ed.episodes.length) eps = ed.episodes;
+    }
+    if ((!eps || eps.length === 0) && entry.larozaUrl) {
+      const lz = await scrapeLarozaSeasonsAndEpisodes(entry, seasonNumber);
+      if (lz.episodes.length) eps = lz.episodes;
+    }
+    if ((!eps || eps.length === 0) && entry.cinemetaImdbId) {
+      const meta = await fetchCinemetaMeta("tv", entry.cinemetaImdbId);
+      if (Array.isArray(meta?.videos)) {
+        eps = meta.videos
+          .filter((v: any) => Number(v?.season || 0) === seasonNumber && Number(v?.episode || v?.number || 0) >= 1)
+          .map((v: any) => {
+            const eNum = Number(v.episode || v.number);
+            return {
+              seasonNumber,
+              episodeNumber: eNum,
+              titleAr: String(v?.name || v?.title || `الحلقة ${eNum}`),
+              titleEn: String(v?.name || v?.title || `Episode ${eNum}`),
+            };
+          })
+          .sort((a: ExternalEpisodeRef, b: ExternalEpisodeRef) => a.episodeNumber - b.episodeNumber);
+      }
     }
     if (eps && eps.length > 0) {
       seasonEpsCache.set(cacheKey, eps, DETAIL_CACHE_TTL_MS);
@@ -1858,6 +2185,130 @@ async function extractEgyDeadStreams(
   return out;
 }
 
+// ── Laroza Series Episodes Scraper & Direct Stream Extractor ────────────────
+async function scrapeLarozaSeasonsAndEpisodes(
+  entry: ExternalRegistryEntry,
+  targetSeason = 1,
+): Promise<{ seasons: ExternalSeasonInfo[]; episodes: ExternalEpisodeRef[] }> {
+  const origin = await getLarozaOrigin();
+  const baseQuery = cleanRawTitle(entry.titleAr || entry.titleEn || "").trim();
+  const allEpMap = new Map<string, ExternalEpisodeRef>();
+  const wantKey = canonicalTitleKey(entry.titleEn || entry.titleAr, "tv");
+
+  const collectFromHtml = (html: string) => {
+    const rx = /href="(https?:\/\/[^"]*video\.php\?vid=[^"]+|video\.php\?vid=[^"]+)"[^>]*title="([^"]+)"/gi;
+    let m: RegExpExecArray | null;
+    while ((m = rx.exec(html)) !== null) {
+      let url = safeEncodeUrl(m[1]);
+      if (!url.startsWith("http")) url = `${origin}/${url.replace(/^\//, "")}`;
+      const rawT = decodeHtmlEntities(m[2] || "");
+      if (!rawT) continue;
+      if (canonicalTitleKey(rawT, "tv") !== wantKey) continue;
+      const sNum = parseSeasonNumberFromText(rawT);
+      const eNum = parseEpisodeNumberFromText(rawT);
+      const key = `${sNum}:${eNum}`;
+      if (!allEpMap.has(key)) {
+        allEpMap.set(key, {
+          seasonNumber: sNum,
+          episodeNumber: eNum,
+          titleAr: `الحلقة ${eNum}`,
+          titleEn: `Episode ${eNum}`,
+          larozaUrl: url,
+        });
+      }
+    }
+  };
+
+  try {
+    if (baseQuery) {
+      const shUrl = `${origin}/search.php?keywords=${encodeURIComponent(baseQuery)}`;
+      const shHtml = await fetchHtmlWithCfFallback(shUrl, `${origin}/`, 7_000);
+      if (shHtml) collectFromHtml(shHtml);
+    }
+    if (allEpMap.size === 0 && entry.larozaUrl) {
+      const fallbackS = parseSeasonNumberFromText(entry.titleAr || "");
+      const fallbackE = parseEpisodeNumberFromText(entry.titleAr || "");
+      allEpMap.set(`${fallbackS}:${fallbackE}`, {
+        seasonNumber: fallbackS,
+        episodeNumber: fallbackE,
+        titleAr: `الحلقة ${fallbackE}`,
+        titleEn: `Episode ${fallbackE}`,
+        larozaUrl: entry.larozaUrl,
+      });
+    }
+  } catch {}
+
+  const allEps = Array.from(allEpMap.values());
+  const seasonSet = new Map<number, number>();
+  for (const ep of allEps) {
+    seasonSet.set(ep.seasonNumber, Math.max(seasonSet.get(ep.seasonNumber) || 0, ep.episodeNumber));
+  }
+  if (seasonSet.size === 0) seasonSet.set(1, 1);
+  const seasons: ExternalSeasonInfo[] = Array.from(seasonSet.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([num, maxEp]) => ({ seasonNumber: num, name: `الموسم ${num}`, episodeCount: maxEp }));
+  const pickedSeason = seasonSet.has(targetSeason) ? targetSeason : seasons[0]?.seasonNumber || 1;
+  const episodes = allEps
+    .filter((ep) => ep.seasonNumber === pickedSeason)
+    .sort((a, b) => a.episodeNumber - b.episodeNumber);
+  return { seasons, episodes };
+}
+
+async function extractLarozaStreams(
+  videoOrPlayUrl: string,
+  onSource?: (src: ExternalResolvedSource) => void,
+  clientExtract = false,
+): Promise<ExternalResolvedSource[]> {
+  const origin = await getLarozaOrigin();
+  const raw = safeEncodeUrl(videoOrPlayUrl);
+  const vidMatch = raw.match(/[?&]vid=([A-Za-z0-9_-]+)/);
+  if (!vidMatch) return [];
+  const playUrl = `${origin}/play.php?vid=${vidMatch[1]}`;
+  const videoRef = raw.includes("video.php") ? raw : `${origin}/video.php?vid=${vidMatch[1]}`;
+  const html = await fetchHtmlWithCfFallback(playUrl, videoRef, 7_500);
+  if (!html) return [];
+
+  const embedUrls: string[] = [];
+  const seenEmbed = new Set<string>();
+  const rx = /data-embed-url="([^"]+)"/gi;
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(html)) !== null) {
+    const u = decodeHtmlEntities(m[1] || "").trim();
+    if (u.startsWith("http") && !seenEmbed.has(u)) {
+      seenEmbed.add(u);
+      embedUrls.push(u);
+    }
+  }
+  if (embedUrls.length === 0) return [];
+
+  const priorityScore = (u: string): number => {
+    const l = u.toLowerCase();
+    if (l.includes("byse") || l.includes("filemoon")) return 1;
+    if (l.includes("streamhls")) return 2;
+    if (l.includes("vidoba")) return 3;
+    if (l.includes("okhd") || l.includes("mp4plus") || l.includes("anafast") || l.includes("voe")) return 4;
+    if (l.includes("upzur")) return 5;
+    return 7;
+  };
+  const ordered = embedUrls.sort((a, b) => priorityScore(a) - priorityScore(b)).slice(0, 10);
+  const out: ExternalResolvedSource[] = [];
+  const seenKeys = new Set<string>();
+  await Promise.all(
+    ordered.map(async (embedUrl) => {
+      try {
+        const direct = await extractDirectFromEmbedUrl(embedUrl, "سيرفر مباشر", playUrl, "lz", clientExtract);
+        const dedupeKey = direct ? (direct.url || direct.clientExtract?.embedUrl || "") : "";
+        if (direct && dedupeKey && !seenKeys.has(dedupeKey)) {
+          seenKeys.add(dedupeKey);
+          out.push(direct);
+          onSource?.(direct);
+        }
+      } catch {}
+    }),
+  );
+  return out;
+}
+
 // ── Main On-Demand Stream Resolver (for external IDs OR vault title fallback) ─
 export async function resolveExternalFilmStreams(params: {
   id: number;
@@ -1869,7 +2320,8 @@ export async function resolveExternalFilmStreams(params: {
   onSource?: (src: ExternalResolvedSource) => void;
 }): Promise<ExternalResolvedSource[]> {
   const ce = Boolean(params.clientExtract);
-  const cacheKey = `strm:v2:${ce ? "ce1" : "ce0"}:${params.id}:${params.type}:s${params.season}:e${params.ep}`;
+  const hintKey = params.id ? String(params.id) : `h:${canonicalTitleKey(params.titleHint || "", params.type)}`;
+  const cacheKey = `strm:v3:${ce ? "ce1" : "ce0"}:${hintKey}:${params.type}:s${params.season}:e${params.ep}`;
   const cached = streamCache.get(cacheKey);
   if (cached && cached.length > 0) {
     cached.forEach((s) => params.onSource?.(s));
@@ -1888,7 +2340,7 @@ export async function resolveExternalFilmStreams(params: {
         .toLowerCase()
         .replace(/[^a-z0-9؀-ۿ]+/g, " ")
         .trim()
-        .split(/s+/)
+        .split(/\s+/)
         .filter((w) => w.length >= 2 && !/^(the|and|for|of|in|to|on|with|movie|film|season|episode|1080p|720p|web|dl)$/.test(w));
     const wantWords = normWords(params.titleHint);
     const isStrongMatch = (candTitle: string): boolean => {
@@ -1910,10 +2362,12 @@ export async function resolveExternalFilmStreams(params: {
 
   let tcPlayUrl: string | undefined;
   let edPlayUrl: string | undefined;
+  let lzPlayUrl: string | undefined;
 
   if (params.type === "movie") {
     tcPlayUrl = entry.topcinemaUrl;
     edPlayUrl = entry.egydeadUrl;
+    lzPlayUrl = entry.larozaUrl;
   } else {
     // Locate episode URL for the requested season & episode
     const epsCacheKey = `eps:${entry.id}:s${params.season}`;
@@ -1925,26 +2379,40 @@ export async function resolveExternalFilmStreams(params: {
     const foundEp = eps?.find((e) => e.episodeNumber === params.ep);
     tcPlayUrl = foundEp?.topcinemaUrl;
     edPlayUrl = foundEp?.egydeadUrl;
+    lzPlayUrl = foundEp?.larozaUrl;
 
-    // If not found on first provider, try second provider if linked
-    if (!edPlayUrl && entry.egydeadUrl && !tcPlayUrl) {
+    // Cross-fallback to EgyDead or Laroza if primary provider didn't cover this episode
+    if (!edPlayUrl && entry.egydeadUrl) {
       const edData = await scrapeEgyDeadSeasonsAndEpisodes(entry.egydeadUrl, params.season);
       edPlayUrl = edData.episodes.find((e) => e.episodeNumber === params.ep)?.egydeadUrl;
     }
+    if (!lzPlayUrl && entry.larozaUrl) {
+      const lzData = await scrapeLarozaSeasonsAndEpisodes(entry, params.season);
+      lzPlayUrl = lzData.episodes.find((e) => e.episodeNumber === params.ep)?.larozaUrl;
+    }
   }
 
-  // If only one provider URL is linked on this title, also cross-match the other provider by title for extra redundancy!
-  if ((!tcPlayUrl || !edPlayUrl) && params.type === "movie") {
+  // Cross-match missing providers (including Cinemeta-seeded items!) by title for full redundancy!
+  if (!tcPlayUrl || !edPlayUrl || !lzPlayUrl) {
     try {
       const query = entry.titleEn || entry.titleAr;
-      const more = await searchExternalCatalog(query, "movie", 8);
-      const wantKey = canonicalTitleKey(query, "movie", entry.year);
+      const more = await searchExternalCatalog(query, params.type, 10);
+      const wantKey = canonicalTitleKey(query, params.type, params.type === "movie" ? entry.year : undefined);
       for (const m of more) {
         const reg = getExternalRegistryEntry(m.id);
         if (!reg) continue;
-        if (canonicalTitleKey(reg.titleEn || reg.titleAr, "movie", reg.year) === wantKey || m.id === entry.id) {
-          if (!tcPlayUrl && reg.topcinemaUrl) tcPlayUrl = reg.topcinemaUrl;
-          if (!edPlayUrl && reg.egydeadUrl) edPlayUrl = reg.egydeadUrl;
+        const regKey = canonicalTitleKey(reg.titleEn || reg.titleAr, params.type, params.type === "movie" ? reg.year : undefined);
+        if (regKey === wantKey || m.id === entry.id) {
+          if (params.type === "movie") {
+            if (!tcPlayUrl && reg.topcinemaUrl) tcPlayUrl = reg.topcinemaUrl;
+            if (!edPlayUrl && reg.egydeadUrl) edPlayUrl = reg.egydeadUrl;
+            if (!lzPlayUrl && reg.larozaUrl) lzPlayUrl = reg.larozaUrl;
+          } else {
+            if (!lzPlayUrl && reg.larozaUrl) {
+              const lzData = await scrapeLarozaSeasonsAndEpisodes(reg, params.season);
+              lzPlayUrl = lzData.episodes.find((e) => e.episodeNumber === params.ep)?.larozaUrl;
+            }
+          }
         }
       }
     } catch {}
@@ -1963,6 +2431,7 @@ export async function resolveExternalFilmStreams(params: {
   const tasks: Promise<any>[] = [];
   if (tcPlayUrl) tasks.push(extractTopCinemaStreams(tcPlayUrl, emitOnce, ce).catch(() => []));
   if (edPlayUrl) tasks.push(extractEgyDeadStreams(edPlayUrl, emitOnce, ce).catch(() => []));
+  if (lzPlayUrl) tasks.push(extractLarozaStreams(lzPlayUrl, emitOnce, ce).catch(() => []));
 
   await Promise.all(tasks);
 

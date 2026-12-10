@@ -282,6 +282,17 @@ export function buildTmdbDiscoverSpec(category, opts = {}) {
         "vote_count.gte": "10",
       },
     },
+    kdrama: {
+      tmdbType: "tv",
+      mediaType: "series",
+      categoryLabel: "كيدراما",
+      audioLabel: "مترجم",
+      baseParams: {
+        with_original_language: "ko",
+        without_genres: "16",
+        "vote_count.gte": "8",
+      },
+    },
     asian_series: {
       tmdbType: "tv",
       mediaType: "series",
