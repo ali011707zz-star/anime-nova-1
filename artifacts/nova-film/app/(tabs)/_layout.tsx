@@ -128,18 +128,6 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="dubbed"
-        options={{
-          href: null,
-        }}
-      />
-      <Tabs.Screen
-        name="aw-dubbed"
-        options={{
-          href: null,
-        }}
-      />
-      <Tabs.Screen
         name="news"
         options={{ href: null }}
       />

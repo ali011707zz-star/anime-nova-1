@@ -105,7 +105,7 @@ async function fetchOneMirror(
   }
 }
 
-async function egyApiFetch(path: string, signal?: AbortSignal, timeoutMs = 4200): Promise<any | null> {
+async function egyApiFetch(path: string, signal?: AbortSignal, timeoutMs = 3400): Promise<any | null> {
   if (signal?.aborted) return null;
   if (EGYWATCH_BASES.length <= 1) {
     return fetchOneMirror(EGYWATCH_BASES[0], path, timeoutMs, signal);
@@ -150,7 +150,7 @@ async function egyApiFetch(path: string, signal?: AbortSignal, timeoutMs = 4200)
       };
 
       void fetchOneMirror(EGYWATCH_BASES[0], path, timeoutMs, raceCtrl.signal).then(finish);
-      hedgeTimer = setTimeout(startSecondary, 850);
+      hedgeTimer = setTimeout(startSecondary, 500);
     });
   } finally {
     if (hedgeTimer) clearTimeout(hedgeTimer);
@@ -165,7 +165,7 @@ async function getCachedMovieVideos(ewId: number, signal?: AbortSignal): Promise
   const existing = inflightMovie.get(ewId);
   if (existing) return existing;
   const job = (async () => {
-    const det = await egyApiFetch(`media/detail/${ewId}/${EGYWATCH_API_CODE}`, signal, 4200);
+    const det = await egyApiFetch(`media/detail/${ewId}/${EGYWATCH_API_CODE}`, signal, 3400);
     const vids: any[] = Array.isArray(det?.videos) ? det.videos : [];
     if (vids.length > 0) {
       movieVideosCache.set(ewId, { ts: Date.now(), videos: vids });
@@ -190,7 +190,7 @@ async function getCachedShowSeasons(
   if (existing) return existing;
   const job = (async () => {
     const showPath = ewType === "anime" ? `animes/show/${ewId}` : `series/show/${ewId}`;
-    const det = await egyApiFetch(`${showPath}/${EGYWATCH_API_CODE}`, signal, 4200);
+    const det = await egyApiFetch(`${showPath}/${EGYWATCH_API_CODE}`, signal, 3400);
     if (Array.isArray(det?.seasons)) {
       const fetchedSeasons: any[] = det.seasons;
       showSeasonsCache.set(showKey, { ts: Date.now(), seasons: fetchedSeasons });
@@ -216,7 +216,7 @@ async function getCachedSeasonEpisodes(
   if (existing) return existing;
   const job = (async () => {
     const seasonPath = ewType === "anime" ? "animes/season" : "series/season";
-    const sData = await egyApiFetch(`${seasonPath}/${seasonId}/${EGYWATCH_API_CODE}`, signal, 4200);
+    const sData = await egyApiFetch(`${seasonPath}/${seasonId}/${EGYWATCH_API_CODE}`, signal, 3400);
     if (Array.isArray(sData?.episodes)) {
       const fetchedEps: any[] = sData.episodes;
       seasonEpisodesCache.set(sKey, { ts: Date.now(), episodes: fetchedEps });
@@ -247,7 +247,7 @@ async function verifyPlayableOnPhone(
       ...headers,
       ...(kind === "direct" ? { Range: "bytes=0-511" } : {}),
     };
-    const r = await fetchWithTimeout(url, { headers: reqHeaders }, 2600, signal, true);
+    const r = await fetchWithTimeout(url, { headers: reqHeaders }, 2200, signal, true);
     if (!r.ok && r.status !== 206) return { ok: false, quality: fallbackQuality };
     const ct = String(r.headers.get("content-type") || "").toLowerCase();
     if (kind === "hls") {
@@ -285,7 +285,7 @@ async function extractOnPhone(
     ];
   } else if (srv.mode === "redirect_worker") {
     try {
-      const r = await fetchWithTimeout(srv.link, { headers: consistentHeaders, redirect: "manual" }, 3200, signal, false);
+      const r = await fetchWithTimeout(srv.link, { headers: consistentHeaders, redirect: "manual" }, 2600, signal, false);
       const loc = r.headers.get("location");
       if (loc && /^https?:\/\//i.test(loc)) {
         candidates = [{ url: loc, quality: "720p", kind: loc.includes(".m3u8") ? "hls" : "direct" }];
@@ -298,7 +298,7 @@ async function extractOnPhone(
         ? srv.link.replace(/(uqload\.[^/]+\/)([a-z0-9]+\.html)/i, "$1embed-$2")
         : srv.link;
     try {
-      const r = await fetchWithTimeout(targetUrl, { headers: consistentHeaders }, 3500, signal, true);
+      const r = await fetchWithTimeout(targetUrl, { headers: consistentHeaders }, 3000, signal, true);
       if (r.ok) {
         const body = await r.text();
         candidates = parseExtractedMediaLinks(body);
@@ -354,7 +354,7 @@ export async function prewarmEgyWatchOnPhone(params: {
       );
       const results = await Promise.all(
         queries.slice(0, 2).map(async (q) => {
-          const sr = await egyApiFetch(`search/${encodeURIComponent(q)}/${EGYWATCH_API_CODE}`, undefined, 3800);
+          const sr = await egyApiFetch(`search/${encodeURIComponent(q)}/${EGYWATCH_API_CODE}`, undefined, 3400);
           const list = Array.isArray(sr?.search) ? sr.search : Array.isArray(sr?.data) ? sr.data : [];
           if (list.length === 0) return null;
           return pickBestEgyWatchMatch(list, {
@@ -437,25 +437,38 @@ export async function resolveEgyWatchOnPhone(params: EgyWatchPhoneParams): Promi
     const queries = Array.from(
       new Set([params.titleAr, params.titleEn].map((s) => String(s || "").trim()).filter((s) => s.length >= 2)),
     );
-    const results = await Promise.all(
-      queries.slice(0, 2).map(async (q) => {
-        if (params.signal?.aborted) return null;
-        const sr = await egyApiFetch(`search/${encodeURIComponent(q)}/${EGYWATCH_API_CODE}`, params.signal, 4000);
-        const list = Array.isArray(sr?.search) ? sr.search : Array.isArray(sr?.data) ? sr.data : [];
-        if (list.length === 0) return null;
-        return pickBestEgyWatchMatch(list, {
-          tmdbId: params.tmdbId,
-          tmdbType: params.tmdbType,
-          titleAr: params.titleAr,
-          titleEn: params.titleEn,
-          year: Number(params.year || 0) || undefined,
-          preferDubbed: params.preferDubbed,
-        });
-      }),
-    );
+    // Race both title queries: proceed with the first strong match instead
+    // of always waiting for the slower of the two searches.
+    const searchJobs = queries.slice(0, 2).map(async (q) => {
+      if (params.signal?.aborted) return null;
+      const sr = await egyApiFetch(`search/${encodeURIComponent(q)}/${EGYWATCH_API_CODE}`, params.signal, 3400);
+      const list = Array.isArray(sr?.search) ? sr.search : Array.isArray(sr?.data) ? sr.data : [];
+      if (list.length === 0) return null;
+      return pickBestEgyWatchMatch(list, {
+        tmdbId: params.tmdbId,
+        tmdbType: params.tmdbType,
+        titleAr: params.titleAr,
+        titleEn: params.titleEn,
+        year: Number(params.year || 0) || undefined,
+        preferDubbed: params.preferDubbed,
+      });
+    });
     let bestMatch = null as ReturnType<typeof pickBestEgyWatchMatch>;
-    for (const r of results) {
-      if (r && (!bestMatch || r.score > bestMatch.score)) bestMatch = r;
+    if (searchJobs.length > 0) {
+      bestMatch = await new Promise<ReturnType<typeof pickBestEgyWatchMatch>>((resolve) => {
+        let settled = 0;
+        let best: ReturnType<typeof pickBestEgyWatchMatch> = null;
+        for (const job of searchJobs) {
+          void job.then((r) => {
+            settled++;
+            if (r && (!best || r.score > best.score)) best = r;
+            if ((best && best.score >= 600) || settled === searchJobs.length) resolve(best);
+          }).catch(() => {
+            settled++;
+            if (settled === searchJobs.length) resolve(best);
+          });
+        }
+      });
     }
     if (bestMatch) {
       ewId = bestMatch.id;

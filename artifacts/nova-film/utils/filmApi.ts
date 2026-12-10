@@ -489,9 +489,13 @@ export async function streamFilmSources(params: {
         if (parsed?.items?.length > 0 && Date.now() - parsed.ts < SOURCES_CACHE_TTL) {
           triggerVixSrc(parsed.realTmdbId);
           parsed.items.forEach((item) => emitUnique(item));
-          if (egyWatchPromises.length > 0) await Promise.allSettled(egyWatchPromises);
-          if (vixPromise) await vixPromise;
           params.onDone?.();
+          if (egyWatchPromises.length > 0 || vixPromise) {
+            await Promise.allSettled([
+              ...egyWatchPromises,
+              ...(vixPromise ? [vixPromise] : []),
+            ]);
+          }
           return collected;
         }
       }
@@ -617,25 +621,50 @@ export async function streamFilmSources(params: {
     // Graceful stop on network abort/timeout
   }
 
-  if (pendingExtracts.length > 0) {
-    await Promise.allSettled(pendingExtracts);
+  const allPending = [
+    ...pendingExtracts,
+    ...egyWatchPromises,
+    ...(vixPromise ? [vixPromise] : []),
+  ];
+  // Progressive display: once at least one server is on screen, stop the
+  // scanning indicator immediately instead of waiting for the slowest
+  // provider/extractor. Remaining providers keep streaming in background
+  // and the cache is written when they settle.
+  if (collected.length > 0) {
+    params.onDone?.();
+    void Promise.allSettled(allPending).then(() => {
+      const cacheableBg = collected.filter((item) => !item.clientSideOnly);
+      if (cacheableBg.length > 0 && !params.signal?.aborted) {
+        AsyncStorage.setItem(
+          cacheKey,
+          JSON.stringify({ ts: Date.now(), items: cacheableBg, realTmdbId: discoveredRealTmdbId }),
+        ).catch(() => {});
+      }
+    });
+    return collected;
   }
-  if (egyWatchPromises.length > 0) {
-    await Promise.allSettled(egyWatchPromises);
-  }
-  if (vixPromise) {
-    await vixPromise;
+  if (allPending.length > 0) {
+    // No server yet: wait for pending providers, but cap the wait so a
+    // single hung extractor cannot stall the empty-state/fallback path.
+    await Promise.race([
+      Promise.allSettled(allPending),
+      new Promise((r) => setTimeout(r, 6000)),
+    ]);
   }
 
   // Safety fallback: if Android direct extraction + SSE returned 0 servers (e.g. local ISP blocked
-  // EgyWatch/XFileSharing domains on the phone), silently retry via VPS proxy once.
+  // EgyWatch/XFileSharing domains on the phone), silently retry via VPS proxy once with a tight cap.
   if (Platform.OS === "android" && collected.length === 0 && !params.signal?.aborted) {
+    const fbCtrl = new AbortController();
+    const fbTimer = setTimeout(() => fbCtrl.abort(), 5500);
+    const onOuterAbort = () => fbCtrl.abort();
+    params.signal?.addEventListener("abort", onOuterAbort, { once: true });
     try {
       const fbQs = new URLSearchParams(qs);
       fbQs.delete("ewDirectAll");
       fbQs.set("skipServerEw", "0");
       const fbRes = await secureStreamFetch(`${base}/api/film/sources-stream?${fbQs.toString()}`, {
-        signal: params.signal,
+        signal: fbCtrl.signal,
       });
       if (fbRes.ok) {
         const fbState = { currentEvent: "" };
@@ -657,6 +686,9 @@ export async function streamFilmSources(params: {
       }
     } catch {
       // Non-fatal fallback
+    } finally {
+      clearTimeout(fbTimer);
+      params.signal?.removeEventListener("abort", onOuterAbort);
     }
   }
 

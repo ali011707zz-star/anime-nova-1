@@ -194,28 +194,6 @@ function RootLayoutNav() {
         <Stack.Screen name="profile" options={{ headerShown: false, animation: "slide_from_right" }} />
         <Stack.Screen name="tv-link" options={{ headerShown: false }} />
         <Stack.Screen name="oauth2redirect/google" options={{ headerShown: false }} />
-        <Stack.Screen name="aw-dubbed/[key]" options={{ headerShown: false, animation: "slide_from_bottom" }} />
-        <Stack.Screen name="aw-dubbed/watch" options={watchScreenOptions} />
-        {/* The cartoon tab intentionally opens the legacy Arabic-Toons
-            screens, not the anime-dubbed Supabase screens. Register them in
-            the root stack so native builds resolve the detail and watch routes
-            reliably. */}
-        <Stack.Screen name="dubbed" options={{ headerShown: false }} />
-        <Stack.Screen
-          name="dubbed/[id]"
-          options={{
-            headerShown: false,
-            animation: Platform.OS === "android" ? "none" : "fade",
-            animationDuration: 140,
-          }}
-        />
-        <Stack.Screen
-          name="dubbed/watch"
-          options={{
-            ...watchScreenOptions,
-            ...(Platform.OS === "android" ? { animation: "none" as const } : {}),
-          }}
-        />
         <Stack.Screen name="+not-found" />
       </Stack>
       {tvMode && tvExitHintVisible && (

@@ -59,7 +59,7 @@ type NavItem = {
 const NAV_MAIN: NavItem[] = [
   { icon: "home",     label: "الرئيسية",                  route: "/(tabs)",                                                     color: "#F59E0B" },
   { icon: "tv",       label: "الدراما (كوري • تركي • عربي)", route: "/(tabs)/drama",                                             color: "#EC4899" },
-  { icon: "sparkles", label: "الأنميشن والكرتون المدبلج",   route: "/(tabs)/animations",                                          color: "#06B6D4" },
+  { icon: "sparkles", label: "الأنميشن",   route: "/(tabs)/animations",                                          color: "#06B6D4" },
   { icon: "grid",     label: "التصفح والفلترة المتقدمة",    route: "/(tabs)/browse?category=all&sort=popularity&genre=&year=",     color: "#3B82F6" },
   { icon: "download", label: "تنزيلاتي",                    route: "/(tabs)/downloads",                                         color: "#8B5CF6" },
 ];

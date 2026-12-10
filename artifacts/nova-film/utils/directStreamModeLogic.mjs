@@ -65,14 +65,16 @@ export function classifyDeliveryBadge(url, deliveryModeHint) {
 export function unpackPackerBlocks(html) {
   if (typeof html !== "string" || !html.includes("eval(function(p,a,c,k,e,")) return [];
   const results = [];
-  const re = /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\('([\s\S]*?)',\s*(\d+),\s*(\d+),\s*'([\s\S]*?)'\.split\('\|'\)/g;
+  const re =
+    /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\(\s*(['"])((?:\\[\s\S]|(?!\1)[\s\S])*)\1\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['"])((?:\\[\s\S]|(?!\5)[\s\S])*)\5\.split\(['"]\|['"]\)/g;
   let m;
   while ((m = re.exec(html)) !== null && results.length < 6) {
     try {
-      const payload = m[1].replace(/\\'/g, "'").replace(/\\\\/g, "\\");
-      const radix = Number(m[2]);
-      let count = Number(m[3]);
-      const symtab = m[4].split("|");
+      const payload = m[2].replace(/\\(['"\\])/g, "$1");
+      const radix = Number(m[3]);
+      let count = Number(m[4]);
+      const symtab = m[6].split("|");
+      if (!Number.isFinite(radix) || radix < 2 || radix > 62 || !Number.isFinite(count) || count > 20000) continue;
       const encode = (num) => {
         const first = num < radix ? "" : encode(Math.floor(num / radix));
         const rem = num % radix;

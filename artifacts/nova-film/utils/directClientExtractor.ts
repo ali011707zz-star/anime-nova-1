@@ -141,7 +141,7 @@ export async function resolveMediaFireDirectOnPhone(
   if (!key) return null;
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 6500);
+  const timer = setTimeout(() => ctrl.abort(), 4800);
   const onOuterAbort = () => ctrl.abort();
   signal?.addEventListener("abort", onOuterAbort);
 
@@ -181,7 +181,7 @@ export async function resolveMediaFireDirectOnPhone(
 export async function extractDirectStreamOnPhone(
   descriptor: ClientExtractDescriptor,
   signal?: AbortSignal,
-  timeoutMs = 7500,
+  timeoutMs = 4800,
 ): Promise<ExtractedPhoneStream | null> {
   const embedUrl = String(descriptor?.embedUrl || "").trim();
   if (!/^https?:\/\//i.test(embedUrl)) return null;
@@ -195,15 +195,15 @@ export async function extractDirectStreamOnPhone(
     const baseReferer = String(descriptor.referer || "").trim();
     const candidates = buildEmbedCandidates(embedUrl, baseReferer);
 
-    for (const candidateUrl of candidates) {
-      if (ctrl.signal.aborted) break;
+    const tryCandidate = async (
+      candidateUrl: string,
+    ): Promise<ExtractedPhoneStream | null> => {
+      if (ctrl.signal.aborted) return null;
 
       if (/mediafire\.com/i.test(candidateUrl)) {
         const mf = await resolveMediaFireDirectOnPhone(candidateUrl, "", ctrl.signal);
-        if (mf?.url) {
-          return { url: mf.url, type: "mp4", headers: mf.headers };
-        }
-        continue;
+        if (mf?.url) return { url: mf.url, type: "mp4", headers: mf.headers };
+        return null;
       }
 
       if (
@@ -218,6 +218,10 @@ export async function extractDirectStreamOnPhone(
       try { origin = new URL(candidateUrl).origin; } catch {}
       const referer = baseReferer || (origin ? `${origin}/` : "");
 
+      const candCtrl = new AbortController();
+      const candTimer = setTimeout(() => candCtrl.abort(), 3200);
+      const onParentAbort = () => candCtrl.abort();
+      ctrl.signal.addEventListener("abort", onParentAbort, { once: true });
       try {
         const res = await fetch(candidateUrl, {
           method: "GET",
@@ -227,9 +231,9 @@ export async function extractDirectStreamOnPhone(
             ...(referer ? { Referer: referer } : {}),
           },
           redirect: "follow",
-          signal: ctrl.signal,
+          signal: candCtrl.signal,
         });
-        if (!res.ok) continue;
+        if (!res.ok) return null;
 
         let finalUrl = res.url || candidateUrl;
         let html = await res.text();
@@ -246,7 +250,7 @@ export async function extractDirectStreamOnPhone(
                 Referer: finalUrl,
               },
               redirect: "follow",
-              signal: ctrl.signal,
+              signal: candCtrl.signal,
             });
             if (res2.ok) {
               finalUrl = res2.url || hopUrl;
@@ -256,7 +260,7 @@ export async function extractDirectStreamOnPhone(
           }
         }
 
-        if (!found?.url) continue;
+        if (!found?.url) return null;
         let finalOrigin = origin;
         try { finalOrigin = new URL(finalUrl).origin; } catch {}
         const playbackReferer = finalUrl || referer;
@@ -270,11 +274,41 @@ export async function extractDirectStreamOnPhone(
           },
         };
       } catch {
-        if (ctrl.signal.aborted) break;
+        return null;
+      } finally {
+        clearTimeout(candTimer);
+        ctrl.signal.removeEventListener("abort", onParentAbort);
       }
-    }
+    };
 
-    return null;
+    if (candidates.length <= 1) {
+      return candidates.length === 1 ? await tryCandidate(candidates[0]) : null;
+    }
+    // Mirror candidates (e.g. VOE): race them in parallel and take the
+    // first success instead of trying each mirror sequentially.
+    return await new Promise<ExtractedPhoneStream | null>((resolve) => {
+      let settled = 0;
+      let done = false;
+      for (const candidateUrl of candidates) {
+        void tryCandidate(candidateUrl).then((r) => {
+          settled++;
+          if (done) return;
+          if (r?.url) {
+            done = true;
+            resolve(r);
+          } else if (settled === candidates.length) {
+            done = true;
+            resolve(null);
+          }
+        }).catch(() => {
+          settled++;
+          if (!done && settled === candidates.length) {
+            done = true;
+            resolve(null);
+          }
+        });
+      }
+    });
   } catch {
     return null;
   } finally {
