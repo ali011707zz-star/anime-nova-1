@@ -674,6 +674,10 @@
       <div class="topbar-inner">
         <h1 class="brand-title">Nova Control</h1>
 
+        <div class="segmented" role="tablist" aria-label="اختيار التطبيق" id="appSwitcher">
+          <button type="button" class="seg-btn active" data-app-scope="anime">أنمي نوفا</button>
+          <button type="button" class="seg-btn" data-app-scope="film">نوفا فيلم</button>
+        </div>
         <nav class="nav-links" aria-label="أقسام لوحة الإدارة">
           <button type="button" class="nav-tab active" data-tab="overview">نظرة عامة</button>
           <button type="button" class="nav-tab" data-tab="analytics">المشاهدات والأجهزة</button>
@@ -689,6 +693,10 @@
         </div>
       </div>
 
+      <div class="segmented" role="tablist" aria-label="اختيار التطبيق للجوال" style="margin:0 12px 8px">
+        <button type="button" class="seg-btn active" data-app-scope="anime">أنمي نوفا</button>
+        <button type="button" class="seg-btn" data-app-scope="film">نوفا فيلم</button>
+      </div>
       <nav class="mobile-tabs" aria-label="أقسام لوحة الإدارة للجوال">
         <button type="button" class="nav-tab active" data-tab="overview">نظرة عامة</button>
         <button type="button" class="nav-tab" data-tab="analytics">المشاهدات</button>
@@ -912,6 +920,7 @@
     let commentFilter = "all";
     let planFilter = "";
     let appFilter = "all";
+    let appScope = new URLSearchParams(location.search).get("app") === "film" ? "film" : "anime";
     let pendingGrantApp = "anime";
     let statsTimer = null;
     let pendingGrantId = "";
@@ -1030,7 +1039,7 @@
         "mobileDevices", "webVisitors", "lastEventAt"
       ];
       try {
-        const d = await api("/api/admin/stats");
+        const d = await api("/api/admin/stats?app=" + appScope);
         const a = d.analytics || {};
         const regUsers = typeof d.totalUsers === "number" ? d.totalUsers : 0;
         const guestUsers = typeof d.guestUsers === "number"
@@ -1089,7 +1098,9 @@
           : "—";
         $("lastEventAt").textContent = a.lastEventAt ? fmtDate(a.lastEventAt) : "لا توجد بيانات";
 
-        $("truthNote").textContent = `إجمالي المشاهدات المؤكدة (${(a.episodeViews || 0).toLocaleString("en-US")}) يُجلب بالكامل من قاعدة البيانات دون حد الـ 1000 صف، وإجمالي مستخدمي التطبيق (${totalApp.toLocaleString("en-US")}) يشمل الحسابات المسجلة والأجهزة الفريدة التي تستخدم التطبيق كزوار.`;
+        $("truthNote").textContent = appScope === "film"
+          ? `قسم نوفا فيلم وحده: المشاهدات من سجل مشاهدة فيلم (${(a.episodeViews || 0).toLocaleString("en-US")})، وأعمال مؤكدة بلا سيرفرات مخفية حالياً: ${d.filmAvailability?.confirmedEmpty ?? 0} من ${d.filmAvailability?.entries ?? 0} عملاً مفحوصاً. زوار فيلم بدون حساب لا يُفصلون بعد في بيانات الأجهزة.`
+          : `إجمالي المشاهدات المؤكدة (${(a.episodeViews || 0).toLocaleString("en-US")}) يُجلب بالكامل من قاعدة البيانات دون حد الـ 1000 صف، وإجمالي مستخدمي التطبيق (${totalApp.toLocaleString("en-US")}) يشمل الحسابات المسجلة والأجهزة الفريدة التي تستخدم التطبيق كزوار.`;
         $("topEpisodesNote").textContent = `أكثر الحلقات مشاهدة من إجمالي ${(a.episodeViews || 0).toLocaleString("en-US")} مشاهدة مؤكدة`;
 
         const top = a.topEpisodes || [];
@@ -1116,7 +1127,7 @@
       try {
         const q = encodeURIComponent($("commentSearch").value.trim());
         const filter = encodeURIComponent(commentFilter);
-        const d = await api(`/api/admin/comments?q=${q}&filter=${filter}&limit=200`);
+        const d = await api(`/api/admin/comments?q=${q}&filter=${filter}&limit=200&app=${appScope}`);
         const rows = d.comments || [];
 
         if (typeof d.total === "number") $("totalComments").textContent = d.total.toLocaleString("en-US");
@@ -1215,7 +1226,7 @@
       try {
         const q = encodeURIComponent($("search").value.trim());
         const plan = encodeURIComponent(planFilter);
-        const d = await api("/api/admin/users?q=" + q + "&plan=" + plan + "&app=" + encodeURIComponent(appFilter));
+        const d = await api("/api/admin/users?q=" + q + "&plan=" + plan + "&app=" + encodeURIComponent(appScope));
         if (d.counts) $("usersCounts").textContent = `أنمي نوفا: ${d.counts.anime} · نوفا فيلم: ${d.counts.film} · الإجمالي: ${d.counts.total}`;
         const rows = d.users || [];
 
@@ -1430,7 +1441,7 @@
         try {
           const res = await api(`/api/admin/comments/${encodeURIComponent(id)}/reply`, {
             method: "POST",
-            body: JSON.stringify({ text, animeTitle: btn.dataset.animeTitle || "" }),
+            body: JSON.stringify({ text, animeTitle: btn.dataset.animeTitle || "", app: appScope }),
           });
           if (input) input.value = "";
           $("commentFeedback").textContent = res?.message || "تم إرسال رد الإدارة على التعليق بنجاح ✓";
@@ -1447,7 +1458,7 @@
         if (!confirm("هل تريد حذف هذا التعليق نهائياً؟")) return;
         btn.disabled = true;
         try {
-          await api(`/api/admin/comments/${encodeURIComponent(id)}`, { method: "DELETE" });
+          await api(`/api/admin/comments/${encodeURIComponent(id)}?app=${appScope}`, { method: "DELETE" });
           $("commentFeedback").textContent = "تم حذف التعليق بنجاح ✓";
           await Promise.all([loadComments(true), loadStats()]);
         } catch (x) {
@@ -1479,6 +1490,18 @@
       }
     };
     $("cancelGrant").onclick = () => $("grantDialog").close();
+
+    document.querySelectorAll("[data-app-scope]").forEach((b) => b.classList.toggle("active", b.dataset.appScope === appScope));
+    document.querySelectorAll("[data-app-scope]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        appScope = btn.dataset.appScope || "anime";
+        appFilter = appScope;
+        document.querySelectorAll("[data-app-scope]").forEach((b) => b.classList.toggle("active", b.dataset.appScope === appScope));
+        document.querySelectorAll("[data-afilter]").forEach((b) => b.classList.toggle("active", b.dataset.afilter === appScope));
+        document.title = appScope === "film" ? "Nova Control — نوفا فيلم" : "Nova Control — أنمي نوفا";
+        loadAll();
+      });
+    });
 
     boot();
   </script>
