@@ -8,6 +8,8 @@ import android.net.Uri
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import java.security.MessageDigest
 import java.io.File
 import android.os.Environment
@@ -222,6 +224,74 @@ class NovaDownloadModule : Module() {
 
     AsyncFunction("listHlsDownloads") {
       NovaHlsEngine.list(appContext())
+    }
+
+    AsyncFunction("startMp4Download") { appId: String, payloadJson: String ->
+      val payload = JSONObject(payloadJson)
+      val started = NovaMp4Engine.startOrEnqueue(
+        appContext(),
+        appId,
+        payload.optString("title", "جاري التنزيل"),
+        payload.optString("description", ""),
+        payload.optString("destLocalPath", ""),
+        payload.optString("url", ""),
+        payload.optJSONObject("headers")?.toString() ?: "{}",
+        payload.optString("vpsBaseUrl", "https://anime-nova.top"),
+        payload.optJSONObject("vpsHeaders")?.toString() ?: "{}",
+        payload.optJSONObject("metadata")?.toString() ?: "{}",
+      )
+      mapOf("started" to started)
+    }
+
+    AsyncFunction("pauseMp4Download") { appId: String ->
+      NovaMp4Engine.pause(appContext(), appId)
+    }
+
+    AsyncFunction("resumeMp4Download") { appId: String ->
+      NovaMp4Engine.resume(appContext(), appId)
+    }
+
+    AsyncFunction("cancelMp4Download") { appId: String ->
+      NovaMp4Engine.cancel(appContext(), appId, deleteFinal = true)
+    }
+
+    AsyncFunction("forgetMp4Download") { appId: String ->
+      NovaMp4Engine.forget(appContext(), appId)
+    }
+
+    AsyncFunction("listMp4Downloads") {
+      NovaMp4Engine.list(appContext())
+    }
+
+    AsyncFunction("isIgnoringBatteryOptimizations") {
+      val ctx = appContext()
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+        true
+      } else {
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isIgnoringBatteryOptimizations(ctx.packageName) ?: true
+      }
+    }
+
+    AsyncFunction("requestIgnoreBatteryOptimizations") {
+      val ctx = appContext()
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+        true
+      } else {
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true) {
+          true
+        } else {
+          runCatching {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+              data = Uri.parse("package:" + ctx.packageName)
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            true
+          }.getOrDefault(false)
+        }
+      }
     }
   }
 

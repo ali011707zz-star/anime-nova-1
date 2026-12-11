@@ -9,7 +9,7 @@
 
 export const MIN_PLAUSIBLE_EPISODE_BYTES = 1024 * 1024; // 1 MiB
 export const MP4_PROBE_RANGE_BYTES = 16 * 1024;
-export const MP4_CHUNK_BYTES = 4 * 1024 * 1024;
+export const MP4_CHUNK_BYTES = 2 * 1024 * 1024;
 export const PROGRESS_CAP_BEFORE_VERIFY = 0.99;
 
 function asciiSlice(bytes, start, end) {
@@ -93,6 +93,14 @@ export function evaluateMp4Probe({ status, contentType, contentRange, contentLen
       messageAr: "الملف الذي أعاده السيرفر صغير جداً وليس حلقة فيديو حقيقية. جرّب سيرفراً آخر." };
   }
   const headOk = headBytes ? headLooksLikeVideo(headBytes) : false;
+  // A 206 answer to our Range probe with a plausible total and a video (or
+  // octet-stream) content type already proves a real ranged file even when
+  // the head bytes could not be read without downloading a huge body.
+  // Protection pages answer text/html or tiny bodies and are rejected above.
+  if (!headBytes && rangeSupported && totalBytes >= MIN_PLAUSIBLE_EPISODE_BYTES &&
+      (!ct || /video\/|octet-stream|mp4/.test(ct))) {
+    return { ...base, verdict: "ok", reason: "range_proven", messageAr: "" };
+  }
   if (headBytes && headBytes.length >= 12 && !headOk) {
     return { ...base, verdict: "fake", reason: "bad_container_head",
       messageAr: "بداية الملف ليست فيديو MP4 صالحاً. جرّب سيرفراً آخر." };
@@ -219,4 +227,11 @@ export function validateSegmentBytes(bytes, { expectInit = false } = {}) {
   if (bytes.length < 188 && !expectInit) return { ok: false, reason: "too_small" };
   if (headLooksLikeTextPayload(bytes)) return { ok: false, reason: "text_payload" };
   return { ok: true, reason: "ok" };
+}
+
+/** True when a running download made no byte/segment progress for stallMs. */
+export function isDownloadStalled({ lastProgressAt, now, stallMs = 50_000 } = {}) {
+  const last = Number(lastProgressAt) || 0;
+  const current = Number(now) || 0;
+  return last > 0 && current - last >= stallMs;
 }

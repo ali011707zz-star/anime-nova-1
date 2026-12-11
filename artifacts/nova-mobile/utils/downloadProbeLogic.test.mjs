@@ -41,7 +41,7 @@ test("multipart plan: 4-6 workers, exact chunk coverage", () => {
   assert.equal(planMp4Multipart(30 * 1024 * 1024).workers, 5);
   assert.equal(planMp4Multipart(20 * 1024 * 1024).workers, 4);
   assert.equal(planMp4Multipart(2 * 1024 * 1024).workers, 0);
-  assert.equal(multipartDoneBytes([true, false, true], 12 * 1024 * 1024), 8 * 1024 * 1024);
+  assert.equal(multipartDoneBytes([true, false, true], 12 * 1024 * 1024), 4 * 1024 * 1024);
 });
 
 test("progress capped at 99% before verification", () => {
@@ -80,4 +80,22 @@ test("segment validation rejects html/playlist/tiny bodies", () => {
   const ts = new Uint8Array(376); ts[0] = 0x47; ts[188] = 0x47;
   assert.equal(validateSegmentBytes(ts).ok, true);
   assert.deepEqual(parseContentRange("bytes 0-99/1234"), { start: 0, end: 99, total: 1234 });
+});
+
+test("probe: proven 206 range without head bytes is ok, protection page is not", async () => {
+  const { isDownloadStalled } = await import("./downloadProbeLogic.mjs");
+  const ok = evaluateMp4Probe({
+    status: 206, contentType: "video/mp4",
+    contentRange: "bytes 0-16383/734003200", headBytes: null,
+  });
+  assert.equal(ok.verdict, "ok");
+  assert.equal(ok.rangeSupported, true);
+  const fake = evaluateMp4Probe({
+    status: 206, contentType: "text/html",
+    contentRange: "bytes 0-16383/734003200", headBytes: null,
+  });
+  assert.equal(fake.verdict, "fake");
+  assert.equal(isDownloadStalled({ lastProgressAt: 1000, now: 1000 + 49_999 }), false);
+  assert.equal(isDownloadStalled({ lastProgressAt: 1000, now: 1000 + 50_000 }), true);
+  assert.equal(isDownloadStalled({ lastProgressAt: 0, now: 999_999 }), false);
 });

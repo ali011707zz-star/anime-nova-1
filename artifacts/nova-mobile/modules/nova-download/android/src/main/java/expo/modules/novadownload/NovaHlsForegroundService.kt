@@ -84,9 +84,14 @@ class NovaHlsForegroundService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     ensureChannel()
+    // Process restart / sticky restart: resume every unfinished native job
+    // from its persisted record; partial segments/chunks are kept.
+    runCatching { NovaHlsEngine.resumePending(applicationContext) }
+    runCatching { NovaMp4Engine.resumePending(applicationContext) }
     refreshNotification(force = true)
-    return START_NOT_STICKY
+    return START_STICKY
   }
+
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -173,7 +178,7 @@ class NovaHlsForegroundService : Service() {
   }
 
   fun refreshNotification(force: Boolean = false) {
-    val active = NovaHlsEngine.getActiveSummaries(this)
+    val active = NovaHlsEngine.getActiveSummaries(this) + NovaMp4Engine.getActiveSummaries(this)
     if (active.isEmpty()) {
       releaseWakeLock()
       runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -462,6 +467,18 @@ internal object NovaHlsEngine {
     return out
   }
 
+  /** Resume every unfinished job (boot, package replaced, service restart). */
+  fun resumePending(ctx: Context) {
+    for ((k, v) in prefs(ctx).all) {
+      if (!k.startsWith("hls:") || v !is String) continue
+      val rec = runCatching { JSONObject(v) }.getOrNull() ?: continue
+      val st = rec.optString("status")
+      if (st != "running" && st != "pending") continue
+      val appId = rec.optString("appId")
+      if (appId.isNotBlank()) scheduleJob(ctx, appId)
+    }
+  }
+
   private fun scheduleJob(ctx: Context, appId: String) {
     val existing = controls[appId]
     if (existing != null && existing.running && !existing.paused.get() && !existing.cancelled.get()) {
@@ -504,7 +521,7 @@ internal object NovaHlsEngine {
     val destLocalPath = rec.optString("destLocalPath")
     val quality = rec.optString("quality")
     val vpsBaseUrl = rec.optString("vpsBaseUrl")
-    val vpsHeaders = parseJsonMap(rec.optString("vpsHeadersJson", "{}"))
+    val vpsHeaders = LinkedHashMap(parseJsonMap(rec.optString("vpsHeadersJson", "{}")))
     val candidates = parseCandidates(rec.optString("candidatesJson", "[]"))
     val wsDir = workspaceDir(ctx, appId)
     val segsDir = File(wsDir, "segments")
@@ -729,7 +746,7 @@ internal object NovaHlsEngine {
     NovaHlsForegroundService.onJobsChanged()
 
     val isDirectMode = cand.mode == "direct" || cand.mode == "direct-unwrapped" || (cand.mode == "vps-direct-segs" && directSegsConfirmed)
-    val concurrency = min(if (isDirectMode) 12 else 6, max(1, pendingIndices.size))
+    val concurrency = min(if (isDirectMode) 8 else 5, max(1, pendingIndices.size))
 
     if (pendingIndices.isNotEmpty()) {
       val pool = Executors.newFixedThreadPool(concurrency)
@@ -930,7 +947,8 @@ internal object NovaHlsEngine {
         val lk = k.lowercase()
         if (v.isNotBlank() && lk !in setOf(
             "host", "content-length", "x-app-token", "x-download-token",
-            "x-nova-client", "x-nova-package", "x-nova-version", "authorization"
+            "x-nova-client", "x-nova-package", "x-nova-version",
+            "x-nova-cert", "x-nova-tamper", "x-nova-direct-mode", "authorization"
           )
         ) {
           out[k] = v
@@ -970,6 +988,13 @@ internal object NovaHlsEngine {
       call.execute().use { resp ->
         if (!resp.isSuccessful) {
           val code = resp.code
+          if ((code == 401 || code == 403) && attempt == 0 &&
+            isFirstPartyUrl(url, vpsBaseUrl) &&
+            vpsHeaders is LinkedHashMap<String, String> &&
+            NovaMp4Engine.refreshVpsTokens(vpsBaseUrl, vpsHeaders)
+          ) {
+            return fetchManifest(ctrl, url, extraHeaders, vpsBaseUrl, vpsHeaders, attempt + 1)
+          }
           if (code == 401 || code == 403 || code == 404 || code == 410) {
             ctrl.lastErrorAr = "انتهت صلاحية روابط البث أو رفضها السيرفر. جرّب سيرفراً آخر."
             return null
@@ -1070,9 +1095,10 @@ internal object NovaHlsEngine {
     sequence: Long = 0L,
     expectInit: Boolean = false,
   ): ByteArray? {
-    val hdrs = buildRequestHeaders(url, extraHeaders, vpsBaseUrl, vpsHeaders, "*/*")
+    var refreshedTokens = false
     for (attempt in 0 until 8) {
       if (ctrl.cancelled.get() || ctrl.paused.get()) return null
+      val hdrs = buildRequestHeaders(url, extraHeaders, vpsBaseUrl, vpsHeaders, "*/*")
       val reqBuilder = Request.Builder().url(url).get()
       hdrs.forEach { (k, v) -> reqBuilder.header(k, v) }
       if (byteOffset >= 0 && byteLength > 0) {
@@ -1133,7 +1159,15 @@ internal object NovaHlsEngine {
             }
           } else {
             val code = resp.code
-            if (code == 401 || code == 403 || code == 404 || code == 410) {
+            if ((code == 401 || code == 403) && !refreshedTokens &&
+              isFirstPartyUrl(url, vpsBaseUrl) &&
+              vpsHeaders is LinkedHashMap<String, String> &&
+              NovaMp4Engine.refreshVpsTokens(vpsBaseUrl, vpsHeaders)
+            ) {
+              // Stale first-party token: renewed natively, retry this segment.
+              refreshedTokens = true
+              ctrl.lastErrorAr = "تم تجديد جلسة التنزيل، تتم إعادة المحاولة…"
+            } else if (code == 401 || code == 403 || code == 404 || code == 410) {
               // Expired signed URL / phone rejected: re-resolve, don't retry.
               ctrl.lastErrorAr = "انتهت صلاحية روابط البث أو رفضها السيرفر، تتم إعادة جلب روابط جديدة…"
               return null

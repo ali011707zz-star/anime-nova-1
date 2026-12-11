@@ -33,3 +33,4 @@ export function checkFreeSpace(input: { freeBytes?: number; neededBytes?: number
 export function classifyFetchFailure(input: { status?: number; errorName?: string; message?: string }): { kind: string; retrySameUrl: boolean; reResolve: boolean; messageAr: string };
 export function retryDelayMs(attempt: number, opts?: { baseMs?: number; capMs?: number; retryAfterSec?: number }): number;
 export function validateSegmentBytes(bytes: Uint8Array | null | undefined, opts?: { expectInit?: boolean }): { ok: boolean; reason: string };
+export function isDownloadStalled(input: { lastProgressAt?: number; now?: number; stallMs?: number }): boolean;

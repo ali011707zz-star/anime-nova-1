@@ -609,6 +609,66 @@ const ENGLISH_DUB_SITES = new Set(["reflix_dub", "megaplay_dub", "nova_tg_dub"])
 const ARABIC_DUB_SITES = new Set(["animerift_cr2_dub"]);
 const DOWNLOAD_SUBTITLE_SITES = KAWAII_SUBTITLE_SITES;
 
+/**
+ * Alternate already-resolved servers for the same episode, handed to the
+ * download manager so a dead/slow source automatically falls through to
+ * the next server (keeping partial progress) instead of failing outright.
+ * Order and identity of the server list itself are untouched.
+ */
+function buildDownloadFallbackSources(
+  allSources: Src[],
+  currentSite: string,
+  quality: Quality,
+  base: string,
+  subtitleUrl: string | undefined,
+): Array<{ url: string; hlsManifestUrl?: string; headers?: Record<string, string>; site?: string }> {
+  const seenSites = new Set<string>([String(currentSite || "").toLowerCase()]);
+  const ordered = [...allSources].sort((a, b) => {
+    const aq = getSrcQuality(a) === quality ? 0 : 1;
+    const bq = getSrcQuality(b) === quality ? 0 : 1;
+    return aq - bq;
+  });
+  const fallbacks: Array<{ url: string; hlsManifestUrl?: string; headers?: Record<string, string>; site?: string }> = [];
+  for (const candidate of ordered) {
+    const site = String(candidate.site || "").trim();
+    const siteKey = site.toLowerCase();
+    if (!site || seenSites.has(siteKey)) continue;
+    if (!isDirectPlayable(candidate)) continue;
+    seenSites.add(siteKey);
+    const rawUrl = getPlayUrl(candidate);
+    if (!rawUrl) continue;
+    const headers = candidate.headers || extractProxyHeaders(rawUrl);
+    const directMp4 = resolveDirectInternalMp4Download({
+      url: rawUrl,
+      rawUrl: candidate.rawUrl,
+      directUrl: candidate.directUrl,
+      directType: candidate.directType,
+      site,
+      deliveryMode: candidate.deliveryMode,
+      headers,
+      baseUrl: base,
+    });
+    if (directMp4.isDirect && directMp4.url) {
+      fallbacks.push({ url: directMp4.url, headers: directMp4.headers, site });
+    } else {
+      const cleanResolved = resolveUrl(rawUrl, base);
+      const proxyUrl = ensureVpsProxy(cleanResolved, headers, base, candidate.directType === "hls");
+      const isHlsDownload = candidate.directType === "hls" || isHlsMediaUrl(proxyUrl) || isHlsMediaUrl(cleanResolved);
+      fallbacks.push({
+        url: (DOWNLOAD_SUBTITLE_SITES.has(site) || isHlsDownload)
+          ? buildEmbeddedDownloadUrl(site, proxyUrl, subtitleUrl, base)
+          : proxyUrl,
+        hlsManifestUrl: isHlsDownload ? (cleanResolved || proxyUrl) : undefined,
+        headers,
+        site,
+      });
+    }
+    if (fallbacks.length >= 4) break;
+  }
+  return fallbacks;
+}
+
+
 function normalizeProviderSubtitleUrl(
   site: string,
   url: string | undefined,
@@ -3560,6 +3620,7 @@ export default function WatchScreen() {
           headers:  finalHeaders,
           subtitleUrl,
           hlsManifestUrl: finalHlsManifestUrl,
+          fallbackSources: buildDownloadFallbackSources(sources, site, getSrcQuality(best), base, subtitleUrl),
         });
       } finally {
         startingDlKeysRef.current.delete(stateKey);
@@ -4014,6 +4075,7 @@ export default function WatchScreen() {
           headers:    finalHeaders,
           subtitleUrl,
           hlsManifestUrl: finalHlsManifestUrl,
+          fallbackSources: buildDownloadFallbackSources(sources, site, getSrcQuality(best), base, subtitleUrl),
         });
       } finally {
         startingDlKeysRef.current.delete(stateKey);
@@ -4497,6 +4559,7 @@ export default function WatchScreen() {
           headers: finalHeaders,
           subtitleUrl,
           hlsManifestUrl: finalHlsManifestUrl,
+          fallbackSources: buildDownloadFallbackSources(sources, site, quality, base, subtitleUrl),
         });
       } finally {
         startingDlKeysRef.current.delete(stateKey);
@@ -4506,7 +4569,7 @@ export default function WatchScreen() {
         setDownloadStates(prev => ({ ...prev, [stateKey]: "error" }));
       }
     }
-  }, [playingDownloadMeta, downloadStates, isAwDubbed, awSeries, titleStr, anime, epNum, displayTitle, coverUrl]);
+  }, [playingDownloadMeta, downloadStates, isAwDubbed, awSeries, titleStr, anime, epNum, displayTitle, coverUrl, sources]);
 
   /* ── التوجيه الثابت: المصادر المباشرة تذهب 100% من الهاتف، والمصادر المحمية
      (SA / NOVA VIP / روابط الخادم) تمر عبر الخادم مباشرة من البداية بدون أي فحص أو تبديل مؤقت. ── */

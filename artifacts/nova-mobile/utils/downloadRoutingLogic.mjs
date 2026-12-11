@@ -134,8 +134,11 @@ export function shouldFinalizeNativeDownload({
  */
 export function pickQueuedEntriesToStart(entries, maxConcurrent = 2) {
   const list = Array.isArray(entries) ? entries : [];
+  // Native foreground jobs (HLS/MP4) also occupy a slot: starting more JS
+  // downloads beside them only splits the phone bandwidth and makes every
+  // task look stuck at a few percent.
   const runningJs = list.filter(
-    (e) => e.status === "downloading" && !e.queued && e.nativeJobId == null,
+    (e) => e.status === "downloading" && !e.queued,
   ).length;
   const slotsAvailable = Math.max(0, maxConcurrent - runningJs);
   if (slotsAvailable === 0) return [];

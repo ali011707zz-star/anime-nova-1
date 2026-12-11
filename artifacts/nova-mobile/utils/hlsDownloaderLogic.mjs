@@ -333,9 +333,9 @@ export function buildRefererHeaders(referer, existingHeaders) {
 export function computeHlsSegmentConcurrency(mode, directSegsHeaderConfirmed = true) {
   // Direct CDN segments come straight to the phone: 12 parallel is safe.
   // Segments proxied through our VPS stay at 6 to protect server bandwidth.
-  if (mode === "direct" || mode === "direct-unwrapped") return 12;
-  if (mode === "vps-direct-segs" && directSegsHeaderConfirmed !== false) return 10;
-  return 6;
+  if (mode === "direct" || mode === "direct-unwrapped") return 8;
+  if (mode === "vps-direct-segs" && directSegsHeaderConfirmed !== false) return 8;
+  return 5;
 }
 
 /**

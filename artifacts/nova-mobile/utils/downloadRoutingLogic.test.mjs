@@ -172,3 +172,14 @@ test("shouldFinalizeNativeDownload never finalizes a fake tiny OS completion", (
     status: "successful", bytesWritten: 300_000_000, totalBytes: 300_000_000, diskBytes: 10_000_000, stablePolls: 1,
   }), false);
 });
+
+test("pickQueuedEntriesToStart counts native foreground jobs as occupying a slot", async () => {
+  const { pickQueuedEntriesToStart } = await import("./downloadRoutingLogic.mjs");
+  const entries = [
+    { status: "downloading", queued: false, nativeHls: true },
+    { status: "downloading", queued: false, nativeMp4: true },
+    { status: "downloading", queued: true },
+  ];
+  assert.equal(pickQueuedEntriesToStart(entries, 2).length, 0);
+  assert.equal(pickQueuedEntriesToStart(entries.slice(0, 1).concat(entries[2]), 2).length, 1);
+});

@@ -58,6 +58,17 @@ type NovaDownloadModule = {
   cancelHlsDownload?: (appId: string) => Promise<boolean>;
   forgetHlsDownload?: (appId: string) => Promise<boolean>;
   listHlsDownloads?: () => Promise<NativeHlsRecord[]>;
+  startMp4Download?: (
+    appId: string,
+    payloadJson: string,
+  ) => Promise<{ started: boolean }>;
+  pauseMp4Download?: (appId: string) => Promise<boolean>;
+  resumeMp4Download?: (appId: string) => Promise<boolean>;
+  cancelMp4Download?: (appId: string) => Promise<boolean>;
+  forgetMp4Download?: (appId: string) => Promise<boolean>;
+  listMp4Downloads?: () => Promise<NativeHlsRecord[]>;
+  isIgnoringBatteryOptimizations?: () => Promise<boolean>;
+  requestIgnoreBatteryOptimizations?: () => Promise<boolean>;
 };
 
 export type AppIntegritySnapshot = {
@@ -187,5 +198,81 @@ export function getAppIntegritySyncNative(): AppIntegritySnapshot | null {
     return nativeModule.getAppIntegritySync();
   } catch {
     return null;
+  }
+}
+
+export function hasNativeMp4Downloader(): boolean {
+  return typeof nativeModule?.startMp4Download === "function";
+}
+
+export async function startNativeMp4Download(input: {
+  appId: string;
+  title: string;
+  description: string;
+  destLocalPath: string;
+  url: string;
+  headers?: Record<string, string>;
+  vpsBaseUrl: string;
+  vpsHeaders: Record<string, string>;
+  metadata: Record<string, unknown>;
+}): Promise<{ started: boolean }> {
+  if (typeof nativeModule?.startMp4Download !== "function") {
+    return { started: false };
+  }
+  return nativeModule.startMp4Download(
+    input.appId,
+    JSON.stringify({
+      title: input.title,
+      description: input.description,
+      destLocalPath: input.destLocalPath,
+      url: input.url,
+      headers: input.headers || {},
+      vpsBaseUrl: input.vpsBaseUrl,
+      vpsHeaders: input.vpsHeaders,
+      metadata: input.metadata,
+    }),
+  );
+}
+
+export async function pauseNativeMp4Download(appId: string): Promise<boolean> {
+  if (typeof nativeModule?.pauseMp4Download !== "function") return false;
+  return nativeModule.pauseMp4Download(appId);
+}
+
+export async function resumeNativeMp4Download(appId: string): Promise<boolean> {
+  if (typeof nativeModule?.resumeMp4Download !== "function") return false;
+  return nativeModule.resumeMp4Download(appId);
+}
+
+export async function cancelNativeMp4Download(appId: string): Promise<boolean> {
+  if (typeof nativeModule?.cancelMp4Download !== "function") return false;
+  return nativeModule.cancelMp4Download(appId);
+}
+
+export async function forgetNativeMp4Download(appId: string): Promise<boolean> {
+  if (typeof nativeModule?.forgetMp4Download !== "function") return false;
+  return nativeModule.forgetMp4Download(appId);
+}
+
+export async function listNativeMp4Downloads(): Promise<NativeHlsRecord[]> {
+  if (typeof nativeModule?.listMp4Downloads !== "function") return [];
+  return nativeModule.listMp4Downloads();
+}
+
+export async function isIgnoringBatteryOptimizations(): Promise<boolean> {
+  if (typeof nativeModule?.isIgnoringBatteryOptimizations !== "function") return true;
+  try {
+    return await nativeModule.isIgnoringBatteryOptimizations();
+  } catch {
+    return true;
+  }
+}
+
+export async function requestIgnoreBatteryOptimizations(): Promise<boolean> {
+  if (typeof nativeModule?.requestIgnoreBatteryOptimizations !== "function") return false;
+  try {
+    return await nativeModule.requestIgnoreBatteryOptimizations();
+  } catch {
+    return false;
   }
 }

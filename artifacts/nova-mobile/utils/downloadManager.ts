@@ -8,14 +8,16 @@
  * - Max-2 concurrent download queue, safe foreground native reconciliation, and
  *   100%-complete disk-verified finalization.
  */
-import { AppState, Platform } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 import * as FileSystem from "expo-file-system";
 import * as MediaLibrary from "expo-media-library";
 import * as Notifications from "expo-notifications";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import { recordSuccessfulDownload } from "./adPolicy";
-import { getAuthToken, getDownloadToken } from "./secureApi";
+import { getAuthToken, getDownloadToken, invalidateToken } from "./secureApi";
+import { getNativeIntegrityHeaders } from "./runtimeIntegrity";
+import { isDirectStreamVersion } from "./directStreamModeLogic.mjs";
 import { getBaseUrl } from "./baseUrl";
 import {
   ensureSizedFile,
@@ -44,6 +46,7 @@ import {
   downloadDedupeKey,
   evaluateMp4Probe,
   findDuplicateDownload,
+  isDownloadStalled,
   multipartDoneBytes,
   parseContentRange,
   planMp4Multipart,
@@ -68,16 +71,25 @@ import {
 } from "./downloadIntegrityLogic.mjs";
 import {
   cancelNativeHlsDownload,
+  cancelNativeMp4Download,
   forgetNativeDownload,
   forgetNativeHlsDownload,
+  forgetNativeMp4Download,
   hasNativeHlsDownloader,
+  hasNativeMp4Downloader,
+  isIgnoringBatteryOptimizations,
   isNativeDownloadAvailable,
   listNativeDownloads,
   listNativeHlsDownloads,
+  listNativeMp4Downloads,
   pauseNativeHlsDownload,
+  pauseNativeMp4Download,
   removeNativeDownload,
+  requestIgnoreBatteryOptimizations,
   resumeNativeHlsDownload,
+  resumeNativeMp4Download,
   startNativeHlsDownload,
+  startNativeMp4Download,
   type NativeDownloadRecord,
 } from "expo-nova-download";
 
@@ -202,6 +214,10 @@ type RuntimeDownload = ActiveDownload & {
   mp4AbortController?: AbortController;
   hlsLastErrorAr?: string;
   nativeHlsTried?: boolean;
+  nativeMp4?: boolean;
+  nativeMp4Tried?: boolean;
+  lastProgressAt?: number;
+  lastProgressValue?: number;
   nativeJobId?: number;
   nativeHls?: boolean;
   nativePollTimer?: ReturnType<typeof setTimeout>;
@@ -414,7 +430,7 @@ function persistActive(): void {
   const records: PersistedActive[] = Array.from(active.values())
     // Android DownloadManager owns these jobs and restores them itself. Saving
     // them as JS resumables would make a reopened app start a duplicate task.
-    .filter((entry) => entry.nativeJobId == null && !entry.nativeHls)
+    .filter((entry) => entry.nativeJobId == null && !entry.nativeHls && !entry.nativeMp4)
     .map((entry) => ({
       id: entry.id,
       animeId: entry.animeId,
@@ -538,7 +554,7 @@ async function dismissDownloadNotification(id: string): Promise<void> {
 
 function updateDownloadNotification(entry: RuntimeDownload, force = false): void {
   if (Platform.OS === "web") return;
-  if (entry.nativeJobId != null || entry.nativeHls) return;
+  if (entry.nativeJobId != null || entry.nativeHls || entry.nativeMp4) return;
   const now = Date.now();
   if (!force && now - entry.notificationAt < 800) return;
   entry.notificationAt = now;
@@ -621,6 +637,10 @@ export function getActiveDownloadsSnapshot(): ActiveDownload[] {
     mp4AbortController: _mp4AbortController,
     hlsLastErrorAr: _hlsLastErrorAr,
     nativeHlsTried: _nativeHlsTried,
+    nativeMp4: _nativeMp4,
+    nativeMp4Tried: _nativeMp4Tried,
+    lastProgressAt: _lastProgressAt,
+    lastProgressValue: _lastProgressValue,
     resumeState: _resumeState,
     notificationAt: _notificationAt,
     notificationPromise: _notificationPromise,
@@ -651,6 +671,7 @@ async function cancelActiveDownloadAsync(id: string): Promise<void> {
   if (!entry) return;
   const hadNative = entry.nativeJobId != null;
   const hadNativeHls = Boolean(entry.nativeHls);
+  const hadNativeMp4 = Boolean(entry.nativeMp4);
   entry.cancelFn();
   active.delete(id);
   if (hadNative) {
@@ -658,6 +679,9 @@ async function cancelActiveDownloadAsync(id: string): Promise<void> {
   }
   if (hadNativeHls) {
     await cancelNativeHlsDownload(id).catch(() => false);
+  }
+  if (hadNativeMp4) {
+    await cancelNativeMp4Download(id).catch(() => false);
   }
   void dismissDownloadNotification(id);
   notifyListeners();
@@ -693,6 +717,12 @@ export async function pauseActiveDownload(id: string): Promise<void> {
     await pauseNativeHlsDownload(id).catch(() => false);
     return;
   }
+  if (entry.nativeMp4) {
+    notifyListeners();
+    dispatchQueuedDownloads();
+    await pauseNativeMp4Download(id).catch(() => false);
+    return;
+  }
   entry.hlsAbortController?.abort();
   entry.hlsAbortController = undefined;
   entry.mp4AbortController?.abort();
@@ -718,8 +748,22 @@ export function resumeActiveDownload(id: string): void {
   if (entry.status !== "paused" && entry.status !== "error") return;
   entry.status = "downloading";
   entry.errorMessage = undefined;
+  if (entry.nativeMp4) {
+    entry.queued = false;
+    entry.lastProgressAt = Date.now();
+    notifyListeners();
+    void resumeNativeMp4Download(id)
+      .then(() => {
+        if (active.has(entry.id) && entry.status === "downloading") {
+          void pollNativeMp4Download(entry);
+        }
+      })
+      .catch(() => {});
+    return;
+  }
   if (entry.nativeHls) {
     entry.queued = false;
+    entry.lastProgressAt = Date.now();
     notifyListeners();
     void resumeNativeHlsDownload(id)
       .then(() => {
@@ -739,6 +783,51 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Freshest first-party tokens seen this session. The anon app token lives
+// ~5 minutes, far shorter than a background episode download, so every
+// first-party request must be able to pick up a renewed token instead of
+// the stale one captured when the user pressed download.
+let freshAuthToken: string | null = null;
+let freshDownloadToken: string | null = null;
+let tokenRefreshInFlight: Promise<void> | null = null;
+
+async function refreshDownloadTokens(force = false): Promise<void> {
+  if (tokenRefreshInFlight) return tokenRefreshInFlight;
+  tokenRefreshInFlight = (async () => {
+    try {
+      if (force) await invalidateToken().catch(() => {});
+      const [auth, dl] = await Promise.all([
+        getAuthToken().catch(() => null),
+        getDownloadToken().catch(() => null),
+      ]);
+      if (auth) freshAuthToken = auth;
+      if (dl) freshDownloadToken = dl;
+    } catch {}
+  })().finally(() => {
+    tokenRefreshInFlight = null;
+  });
+  return tokenRefreshInFlight;
+}
+
+async function refreshEntryTokens(entry: RuntimeDownload, force = false): Promise<void> {
+  await refreshDownloadTokens(force);
+  if (freshAuthToken) entry.params = { ...entry.params, authToken: freshAuthToken };
+  if (freshDownloadToken) entry.params = { ...entry.params, downloadToken: freshDownloadToken };
+}
+
+/** On a first-party 401/403, renew tokens once and patch the header bag. */
+async function renewFirstPartyHeaders(
+  headers: Record<string, string>,
+  targetUrl: string,
+): Promise<boolean> {
+  if (!isFirstPartyVpsUrl(targetUrl, getBaseUrl())) return false;
+  await refreshDownloadTokens(true);
+  if (!freshAuthToken && !freshDownloadToken) return false;
+  if (freshAuthToken) headers["X-App-Token"] = freshAuthToken;
+  if (freshDownloadToken) headers["X-Download-Token"] = freshDownloadToken;
+  return true;
+}
+
 function requestHeaders(
   params: StartDownloadParams,
   targetUrl: string = params.url,
@@ -749,7 +838,7 @@ function requestHeaders(
   if (!isFirstParty) {
     const cleanHeaders: Record<string, string> = {};
     for (const [k, v] of Object.entries({ ...(params.headers || {}), ...(extraHeaders || {}) })) {
-      if (v && !/^(host|content-length|x-app-token|x-download-token|x-nova-client|x-nova-package|x-nova-version|authorization)$/i.test(k)) {
+      if (v && !/^(host|content-length|x-app-token|x-download-token|x-nova-client|x-nova-package|x-nova-version|x-nova-cert|x-nova-tamper|x-nova-direct-mode|authorization)$/i.test(k)) {
         cleanHeaders[k] = v;
       }
     }
@@ -780,16 +869,24 @@ function requestHeaders(
       ([key]) => !/^(origin|referer|host|content-length)$/i.test(key),
     ),
   );
+  // First-party media routes enforce the 1.0.12 release identity: without
+  // X-Nova-Cert the server rejects even the official app as APK_TAMPERED
+  // (observed in production logs for hls-proxy/seg-proxy). Send exactly the
+  // identity secureFetch sends, plus the freshest tokens.
   const headers: Record<string, string> = {
     ...sourceHeaders,
     "X-Nova-Client": MOBILE_CLIENT_ID,
     "X-Nova-Package": MOBILE_PACKAGE_NAME,
     "X-Nova-Version": MOBILE_VERSION,
-    "User-Agent": `NovaAnime/${MOBILE_VERSION} (Expo; Mobile)`,
+    ...(isDirectStreamVersion(MOBILE_VERSION) ? { "X-Nova-Direct-Mode": "1" } : {}),
+    ...getNativeIntegrityHeaders(),
+    "User-Agent": `NovaAnime/${MOBILE_VERSION} (Mobile)`,
     "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.1",
   };
-  if (params.authToken) headers["X-App-Token"] = params.authToken;
-  if (params.downloadToken) headers["X-Download-Token"] = params.downloadToken;
+  const authToken = freshAuthToken || params.authToken;
+  const downloadToken = freshDownloadToken || params.downloadToken;
+  if (authToken) headers["X-App-Token"] = authToken;
+  if (downloadToken) headers["X-Download-Token"] = downloadToken;
   return headers;
 }
 
@@ -869,12 +966,15 @@ function subtitleToVtt(url: string, body: string): string {
 }
 
 async function fetchSubtitleResponse(url: string, params: StartDownloadParams): Promise<string> {
-  const response = await fetch(url, {
-    headers: {
-      ...requestHeaders(params, url),
-      Accept: "application/vnd.apple.mpegurl, text/vtt, application/x-subrip, text/plain, */*",
-    },
-  });
+  const headers: Record<string, string> = {
+    ...requestHeaders(params, url),
+    Accept: "application/vnd.apple.mpegurl, text/vtt, application/x-subrip, text/plain, */*",
+  };
+  let response = await fetch(url, { headers });
+  if ((response.status === 401 || response.status === 403) &&
+      await renewFirstPartyHeaders(headers, url)) {
+    response = await fetch(url, { headers });
+  }
   if (!response.ok) throw new Error(`subtitle ${response.status}`);
   return response.text();
 }
@@ -896,6 +996,7 @@ function nativeMetadata(entry: RuntimeDownload): Record<string, unknown> {
     subtitleUrl: entry.params.subtitleUrl,
     hlsManifestUrl: entry.params.hlsManifestUrl,
     headers: entry.params.headers,
+    fallbackSources: entry.params.fallbackSources,
   };
 }
 
@@ -1056,15 +1157,19 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
     const record = records.find((r) => r.appId === entry.id);
     if (!active.has(entry.id) || isPaused(entry)) return;
     if (!record) {
-      if (isAppActive()) {
-        entry.nativePollTimer = setTimeout(() => {
-          void pollNativeHlsDownload(entry);
-        }, 1200);
-      }
+      entry.nativePollTimer = setTimeout(() => {
+        void pollNativeHlsDownload(entry);
+      }, isAppActive() ? 1200 : 3000);
       return;
     }
 
     if (record.localPath) entry.localPath = localFileUri(record.localPath);
+    const progressValue = Math.max(0, record.bytesWritten || 0) +
+      Math.max(0, record.segmentsDone || 0) * 1024 * 1024;
+    if (progressValue > (entry.lastProgressValue || 0)) {
+      entry.lastProgressValue = progressValue;
+      entry.lastProgressAt = Date.now();
+    }
     entry.bytesWritten = Math.max(entry.bytesWritten, Math.max(0, record.bytesWritten || 0));
     entry.totalBytes = Math.max(entry.totalBytes, Math.max(0, record.totalBytes || 0));
     if (record.segmentsTotal > 0) {
@@ -1137,21 +1242,42 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
       return;
     }
 
+    // Stall watchdog: a native job that made no byte/segment progress for
+    // 50s (dead CDN, expired links, killed worker) must not sit at 0-5%
+    // forever. Cancel it and fall through to the JS HLS engine, which
+    // re-resolves fresh links; cached segments/progress are kept.
+    if ((record.status === "running" || record.status === "pending") &&
+        isDownloadStalled({ lastProgressAt: entry.lastProgressAt, now: Date.now() })) {
+      entry.nativePollTimer = undefined;
+      await cancelNativeHlsDownload(entry.id).catch(() => false);
+      await forgetNativeHlsDownload(entry.id).catch(() => false);
+      entry.nativeHls = false;
+      entry.hlsDirect = false;
+      entry.nativeHlsTried = true;
+      entry.status = "downloading";
+      entry.errorMessage = undefined;
+      entry.queued = true;
+      entry.runningWorker = false;
+      entry.lastProgressAt = Date.now();
+      notifyListeners();
+      dispatchQueuedDownloads();
+      return;
+    }
+
     entry.errorMessage = undefined;
     entry.status = "downloading";
     notifyProgressListeners();
-    if (isAppActive()) {
-      entry.nativePollTimer = setTimeout(() => {
-        void pollNativeHlsDownload(entry);
-      }, 700);
-    } else {
-      entry.nativePollTimer = undefined;
-    }
+    // Keep polling in the background too (slower): the foreground service
+    // keeps the process alive, and completion must register in
+    // "تنزيلاتي" without waiting for the user to reopen the app.
+    entry.nativePollTimer = setTimeout(() => {
+      void pollNativeHlsDownload(entry);
+    }, isAppActive() ? 700 : 3000);
   } catch {
-    if (isAppActive() && active.has(entry.id) && !isPaused(entry)) {
+    if (active.has(entry.id) && !isPaused(entry)) {
       entry.nativePollTimer = setTimeout(() => {
         void pollNativeHlsDownload(entry);
-      }, 1200);
+      }, isAppActive() ? 1200 : 3000);
     } else {
       entry.nativePollTimer = undefined;
     }
@@ -1160,6 +1286,7 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
 
 async function beginNativeHlsDownload(entry: RuntimeDownload): Promise<boolean> {
   if (Platform.OS !== "android" || !hasNativeHlsDownloader()) return false;
+  await refreshEntryTokens(entry);
   const base = getBaseUrl();
   const candidates = buildHlsManifestCandidates({
     manifestUrl: entry.params.hlsManifestUrl,
@@ -1191,6 +1318,8 @@ async function beginNativeHlsDownload(entry: RuntimeDownload): Promise<boolean> 
 
   entry.nativeHls = true;
   entry.hlsDirect = true;
+  entry.lastProgressAt = Date.now();
+  entry.lastProgressValue = 0;
   entry.pauseSupported = true;
   entry.bytesWritten = 0;
   entry.totalBytes = 0;
@@ -1199,6 +1328,166 @@ async function beginNativeHlsDownload(entry: RuntimeDownload): Promise<boolean> 
   entry.progress = 0.02;
   notifyListeners();
   void pollNativeHlsDownload(entry);
+  return true;
+}
+
+async function pollNativeMp4Download(entry: RuntimeDownload): Promise<void> {
+  if (!active.has(entry.id) || !entry.nativeMp4 || isPaused(entry)) return;
+  try {
+    const records = await listNativeMp4Downloads();
+    const record = records.find((r) => r.appId === entry.id);
+    if (!active.has(entry.id) || isPaused(entry)) return;
+    if (!record) {
+      entry.nativePollTimer = setTimeout(() => {
+        void pollNativeMp4Download(entry);
+      }, isAppActive() ? 1200 : 3000);
+      return;
+    }
+
+    if (record.localPath) entry.localPath = localFileUri(record.localPath);
+    const progressValue = Math.max(0, record.bytesWritten || 0);
+    if (progressValue > (entry.lastProgressValue || 0)) {
+      entry.lastProgressValue = progressValue;
+      entry.lastProgressAt = Date.now();
+    }
+    entry.bytesWritten = Math.max(entry.bytesWritten, progressValue);
+    entry.totalBytes = Math.max(entry.totalBytes, Math.max(0, record.totalBytes || 0));
+    if (entry.totalBytes > 0) {
+      entry.progress = cappedProgress(entry.bytesWritten, entry.totalBytes);
+    }
+
+    if (record.status === "successful") {
+      entry.nativePollTimer = undefined;
+      entry.progress = 0.99;
+      try {
+        await saveCompleted(entry);
+      } catch (err) {
+        entry.status = "error";
+        entry.errorMessage = err instanceof Error && err.message ? err.message : "تعذر التحقق من ملف الحلقة.";
+        await forgetNativeMp4Download(entry.id);
+        completeNotification(entry, true);
+        notifyListeners();
+        dispatchQueuedDownloads();
+        return;
+      }
+      active.delete(entry.id);
+      await forgetNativeMp4Download(entry.id);
+      completeNotification(entry);
+      notifyListeners();
+      dispatchQueuedDownloads();
+      return;
+    }
+
+    if (record.status === "failed") {
+      entry.nativePollTimer = undefined;
+      await forgetNativeMp4Download(entry.id);
+      entry.nativeMp4 = false;
+      // A proven fake/protection response must not be retried on the same
+      // URL by the JS engine; go straight to the next server.
+      if (record.reasonCode === "fake") {
+        if (tryNextFallbackSource(entry)) return;
+        entry.status = "error";
+        entry.errorMessage = record.reasonMessage || "أعاد السيرفر ملفاً غير صالح بدلاً من الحلقة. جرّب سيرفراً آخر.";
+        completeNotification(entry, true);
+        notifyListeners();
+        dispatchQueuedDownloads();
+        return;
+      }
+      if (!entry.nativeMp4Tried) {
+        entry.nativeMp4Tried = true;
+        entry.status = "downloading";
+        entry.errorMessage = undefined;
+        entry.queued = true;
+        entry.runningWorker = false;
+        notifyListeners();
+        dispatchQueuedDownloads();
+        return;
+      }
+      if (tryNextFallbackSource(entry)) return;
+      entry.status = "error";
+      entry.errorMessage = record.reasonMessage || "تعذر تنزيل الحلقة من هذا السيرفر.";
+      completeNotification(entry, true);
+      notifyListeners();
+      dispatchQueuedDownloads();
+      return;
+    }
+
+    if (record.status === "paused") {
+      entry.nativePollTimer = undefined;
+      entry.status = "paused";
+      entry.queued = false;
+      notifyListeners();
+      dispatchQueuedDownloads();
+      return;
+    }
+
+    if ((record.status === "running" || record.status === "pending") &&
+        isDownloadStalled({ lastProgressAt: entry.lastProgressAt, now: Date.now(), stallMs: 60_000 })) {
+      entry.nativePollTimer = undefined;
+      await cancelNativeMp4Download(entry.id).catch(() => false);
+      await forgetNativeMp4Download(entry.id).catch(() => false);
+      entry.nativeMp4 = false;
+      entry.nativeMp4Tried = true;
+      entry.status = "downloading";
+      entry.errorMessage = undefined;
+      entry.queued = true;
+      entry.runningWorker = false;
+      entry.lastProgressAt = Date.now();
+      notifyListeners();
+      dispatchQueuedDownloads();
+      return;
+    }
+
+    entry.errorMessage = undefined;
+    entry.status = "downloading";
+    notifyProgressListeners();
+    entry.nativePollTimer = setTimeout(() => {
+      void pollNativeMp4Download(entry);
+    }, isAppActive() ? 700 : 3000);
+  } catch {
+    if (active.has(entry.id) && !isPaused(entry)) {
+      entry.nativePollTimer = setTimeout(() => {
+        void pollNativeMp4Download(entry);
+      }, isAppActive() ? 1200 : 3000);
+    } else {
+      entry.nativePollTimer = undefined;
+    }
+  }
+}
+
+/**
+ * Native foreground MP4 engine: parallel Range chunks straight from the CDN
+ * to the phone inside a foreground service, so the download survives
+ * backgrounding, screen lock and process death (boot/package-replaced
+ * receivers resume it). JS multipart remains the fallback on older APKs.
+ */
+async function beginNativeMp4Download(entry: RuntimeDownload): Promise<boolean> {
+  if (Platform.OS !== "android" || !hasNativeMp4Downloader()) return false;
+  await refreshEntryTokens(entry);
+  const base = getBaseUrl();
+  const vpsTarget = base ? `${base.replace(/\/+$/, "")}/api/anime/video-proxy` : "https://anime-nova.top/api/anime/video-proxy";
+  const res = await startNativeMp4Download({
+    appId: entry.id,
+    title: `${entry.title} · الحلقة ${entry.ep}`,
+    description: `${entry.site} · ${entry.quality}`,
+    destLocalPath: localFileUri(entry.localPath),
+    url: entry.params.url,
+    headers: entry.params.headers,
+    vpsBaseUrl: base || "https://anime-nova.top",
+    vpsHeaders: requestHeaders(entry.params, vpsTarget),
+    metadata: nativeMetadata(entry),
+  });
+  if (!res?.started) return false;
+  if (!active.has(entry.id) || isPaused(entry)) {
+    await cancelNativeMp4Download(entry.id).catch(() => false);
+    return true;
+  }
+  entry.nativeMp4 = true;
+  entry.pauseSupported = true;
+  entry.lastProgressAt = Date.now();
+  entry.lastProgressValue = 0;
+  notifyListeners();
+  void pollNativeMp4Download(entry);
   return true;
 }
 
@@ -1449,13 +1738,15 @@ async function fetchManifestWithMeta(
   signal.addEventListener("abort", onParentAbort);
   const timer = setTimeout(() => localCtrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
-      headers: {
-        ...headers,
-        Accept: "application/vnd.apple.mpegurl, application/x-mpegURL, text/plain, */*",
-      },
-      signal: localCtrl.signal,
-    });
+    const reqHeaders: Record<string, string> = {
+      ...headers,
+      Accept: "application/vnd.apple.mpegurl, application/x-mpegURL, text/plain, */*",
+    };
+    let res = await fetch(url, { headers: reqHeaders, signal: localCtrl.signal });
+    if ((res.status === 401 || res.status === 403) &&
+        await renewFirstPartyHeaders(reqHeaders, url)) {
+      res = await fetch(url, { headers: reqHeaders, signal: localCtrl.signal });
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const directSegsHeader = res.headers?.get("x-nova-direct-segs") ?? null;
     const encodedRef = res.headers?.get("x-nova-seg-referer") ?? "";
@@ -1514,7 +1805,7 @@ async function fetchBinaryWithRetry(
   let lastErr: unknown;
   for (let attempt = 0; attempt < HLS_SEGMENT_RETRIES; attempt += 1) {
     if (signal.aborted) throw new Error("aborted");
-    const timeoutMs = attempt === 0 ? 9_000 : 20_000;
+    const timeoutMs = attempt === 0 ? 30_000 : 45_000;
     const localCtrl = new AbortController();
     const onParentAbort = () => localCtrl.abort();
     signal.addEventListener("abort", onParentAbort);
@@ -1524,7 +1815,15 @@ async function fetchBinaryWithRetry(
       if (opts?.byteRange) {
         reqHeaders.Range = `bytes=${opts.byteRange.offset}-${opts.byteRange.offset + opts.byteRange.length - 1}`;
       }
-      const res = await fetch(url, { headers: reqHeaders, signal: localCtrl.signal });
+      let res = await fetch(url, { headers: reqHeaders, signal: localCtrl.signal });
+      if ((res.status === 401 || res.status === 403) &&
+          await renewFirstPartyHeaders(reqHeaders, url)) {
+        Object.assign(headers, {
+          "X-App-Token": reqHeaders["X-App-Token"],
+          "X-Download-Token": reqHeaders["X-Download-Token"],
+        });
+        res = await fetch(url, { headers: reqHeaders, signal: localCtrl.signal });
+      }
       if (!res.ok) {
         const cls = classifyFetchFailure({ status: res.status });
         if (!cls.retrySameUrl) {
@@ -1638,6 +1937,7 @@ async function downloadHlsDirectToPhone(
   // keeping every already-written segment in .part; never restart from zero
   // because one segment or a network drop failed.
   for (let round = 0; round < 4; round += 1) {
+  await refreshEntryTokens(entry);
   for (const candidate of candidates) {
     if (!active.has(entry.id) || isPaused(entry) || ctrl.signal.aborted) {
       return "interrupted";
@@ -1919,8 +2219,9 @@ async function probeMp4FromPhone(
   entry: RuntimeDownload,
   url: string,
 ): Promise<Mp4ProbeResult> {
+  await refreshEntryTokens(entry);
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 10_000);
+  const timer = setTimeout(() => ctrl.abort(), 12_000);
   try {
     const res = await fetch(url, {
       headers: {
@@ -1933,7 +2234,7 @@ async function probeMp4FromPhone(
     const contentRange = res.headers?.get("content-range");
     const contentLength = Number(res.headers?.get("content-length")) || 0;
     let headBytes: Uint8Array | null = null;
-    if (res.status === 206 && contentLength > 0 && contentLength <= 256 * 1024) {
+    if (res.status === 206 && contentLength > 0 && contentLength <= 1024 * 1024) {
       headBytes = new Uint8Array(await res.arrayBuffer());
     } else {
       ctrl.abort();
@@ -2033,7 +2334,7 @@ async function downloadMp4Multipart(
       const localCtrl = new AbortController();
       const onAbort = () => localCtrl.abort();
       ctrl.signal.addEventListener("abort", onAbort);
-      const timer = setTimeout(() => localCtrl.abort(), 45_000);
+      const timer = setTimeout(() => localCtrl.abort(), 90_000);
       try {
         const res = await fetch(entry.params.url, {
           headers: {
@@ -2178,14 +2479,14 @@ function tryNextFallbackSource(entry: RuntimeDownload, dispatch = true): boolean
   entry.site = entry.params.site;
   entry.status = "downloading";
   entry.errorMessage = undefined;
-  entry.progress = 0;
-  entry.bytesWritten = 0;
-  entry.totalBytes = 0;
-  entry.segmentsDone = undefined;
-  entry.segmentsTotal = undefined;
+  // Keep the visible progress/bytes: the partial file and segment cache
+  // stay on disk and the next engine resumes from them where the playlist
+  // shape matches, instead of the user watching the task restart at 0%.
   entry.resumeState = undefined;
   entry.nativeHls = false;
+  entry.nativeMp4 = false;
   entry.hlsDirect = false;
+  entry.lastProgressAt = Date.now();
   entry.queued = true;
   // When called from inside startJsDownloadEntry, its finally-block clears
   // runningWorker and dispatches; dispatching here too would double-start.
@@ -2242,6 +2543,7 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
     if (!active.has(entry.id) || isPaused(entry)) return;
+    await refreshEntryTokens(entry);
     entry.status = "downloading";
     entry.queued = false;
     entry.retryCount = attempt;
@@ -2398,6 +2700,10 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
       return;
     }
 
+    if (Platform.OS === "android" && hasNativeMp4Downloader() && !entry.nativeMp4Tried) {
+      const nativeStarted = await beginNativeMp4Download(entry).catch(() => false);
+      if (nativeStarted) return;
+    }
     await runMp4Download(entry);
     if ((entry.status as string) === "error") tryNextFallbackSource(entry, false);
   } catch (err) {
@@ -2481,6 +2787,9 @@ function enqueueDownload(
       if (entry.nativeHls) {
         void cancelNativeHlsDownload(entry.id);
       }
+      if (entry.nativeMp4) {
+        void cancelNativeMp4Download(entry.id);
+      }
       entry.mp4AbortController?.abort();
       entry.resumable?.cancelAsync().catch(() => {});
       FileSystem.deleteAsync(localFileUri(entry.localPath), { idempotent: true }).catch(() => {});
@@ -2502,8 +2811,31 @@ function enqueueDownload(
 /**
  * Starts a download outside React component lifecycles.
  */
+const BATTERY_PROMPT_KEY = "nova-download-battery-prompted-v1";
+
+async function maybePromptBatteryExemption(): Promise<void> {
+  if (Platform.OS !== "android" || !hasNativeMp4Downloader()) return;
+  try {
+    if (await isIgnoringBatteryOptimizations()) return;
+    if (await AsyncStorage.getItem(BATTERY_PROMPT_KEY)) return;
+    await AsyncStorage.setItem(BATTERY_PROMPT_KEY, "1");
+    Alert.alert(
+      "تنزيل بالخلفية دون انقطاع",
+      "بعض الهواتف توقف التنزيل عند قفل الشاشة لتوفير البطارية. اسمح لـ ANIME NOVA بالعمل دون قيود بطارية ليكمل التنزيل بالخلفية.",
+      [
+        { text: "لاحقاً", style: "cancel" },
+        {
+          text: "السماح",
+          onPress: () => { void requestIgnoreBatteryOptimizations(); },
+        },
+      ],
+    );
+  } catch {}
+}
+
 export async function startGlobalDownload(params: StartDownloadParams): Promise<void> {
   await ensureDownloadsDir();
+  void maybePromptBatteryExemption();
   const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
   const activeEntry = active.get(id)
     ?? findDuplicateDownload(Array.from(active.values()), params)
@@ -2765,12 +3097,121 @@ async function restoreNativeHlsDownloads(): Promise<void> {
   }
 }
 
+
+async function restoreNativeMp4Downloads(): Promise<void> {
+  if (Platform.OS !== "android" || !hasNativeMp4Downloader()) return;
+  const records = await listNativeMp4Downloads().catch(() => []);
+  if (!records.length) return;
+  const [restoredToken, restoredDownloadToken] = await Promise.all([
+    getAuthToken().catch(() => null),
+    getDownloadToken().catch(() => null),
+  ]);
+  for (const record of records) {
+    let metadata: Partial<StartDownloadParams> & { id?: string } = {};
+    try {
+      metadata = JSON.parse(record.metadataJson || "{}");
+    } catch {
+      await forgetNativeMp4Download(record.appId);
+      continue;
+    }
+    if (!metadata.id || !metadata.url || !metadata.animeId || !metadata.ep) {
+      await forgetNativeMp4Download(record.appId);
+      continue;
+    }
+    const params: StartDownloadParams = {
+      animeId: Number(metadata.animeId),
+      ep: Number(metadata.ep),
+      title: String(metadata.title || "أنمي"),
+      cover: String(metadata.cover || ""),
+      site: String(metadata.site || "source"),
+      quality: String(metadata.quality || "auto"),
+      url: String(metadata.url),
+      authToken: restoredToken,
+      downloadToken: restoredDownloadToken,
+      subtitleUrl: metadata.subtitleUrl ? String(metadata.subtitleUrl) : undefined,
+      hlsManifestUrl: metadata.hlsManifestUrl ? String(metadata.hlsManifestUrl) : undefined,
+      headers: metadata.headers && typeof metadata.headers === "object"
+        ? metadata.headers as Record<string, string>
+        : undefined,
+      fallbackSources: Array.isArray(metadata.fallbackSources)
+        ? metadata.fallbackSources as StartDownloadParams["fallbackSources"]
+        : undefined,
+    };
+    const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
+    if (id !== record.appId) {
+      await forgetNativeMp4Download(record.appId);
+      continue;
+    }
+    if (active.has(id)) continue;
+    const isJobPaused = record.status === "paused";
+    const restoredEntry: RuntimeDownload = {
+      id,
+      animeId: params.animeId,
+      ep: params.ep,
+      title: params.title,
+      cover: params.cover,
+      site: params.site,
+      quality: params.quality,
+      progress: record.totalBytes > 0
+        ? cappedProgress(Math.max(0, record.bytesWritten), record.totalBytes)
+        : 0,
+      bytesWritten: Math.max(0, record.bytesWritten || 0),
+      totalBytes: Math.max(0, record.totalBytes || 0),
+      retryCount: 0,
+      status: record.status === "failed" ? "error" : isJobPaused ? "paused" : "downloading",
+      errorMessage: record.status === "failed"
+        ? (record.reasonMessage || "تعذر تنزيل الحلقة من هذا السيرفر.")
+        : undefined,
+      pauseSupported: true,
+      queued: false,
+      nativeMp4: record.status !== "failed",
+      params,
+      localPath: localFileUri(record.localPath || localPathFor(params)),
+      notificationAt: 0,
+      startedAt: Date.now(),
+      lastProgressAt: Date.now(),
+      lastProgressValue: Math.max(0, record.bytesWritten || 0),
+      cancelFn: () => {
+        if (restoredEntry.nativePollTimer) clearTimeout(restoredEntry.nativePollTimer);
+        void cancelNativeMp4Download(id);
+      },
+    };
+    if (record.status === "successful") {
+      restoredEntry.progress = 0.99;
+      try {
+        await saveCompleted(restoredEntry);
+        await forgetNativeMp4Download(id);
+        completeNotification(restoredEntry);
+      } catch {}
+      continue;
+    }
+    active.set(id, restoredEntry);
+    notifyListeners();
+    if (record.status === "failed") {
+      await forgetNativeMp4Download(id);
+      // Automatic next-server fallback even when the failure happened
+      // while the app process was dead.
+      if (params.fallbackSources?.length) {
+        restoredEntry.status = "downloading";
+        restoredEntry.errorMessage = undefined;
+        tryNextFallbackSource(restoredEntry);
+      }
+      continue;
+    }
+    if (!isJobPaused) {
+      await resumeNativeMp4Download(id).catch(() => false);
+      void pollNativeMp4Download(restoredEntry);
+    }
+  }
+}
+
 async function restoreNativeDownloads(): Promise<void> {
   if (Platform.OS !== "android" || !isNativeDownloadAvailable()) return;
   if (restoreNativeInFlight) return restoreNativeInFlight;
 
   restoreNativeInFlight = (async () => {
     await restoreNativeHlsDownloads();
+    await restoreNativeMp4Downloads();
     const records = await listNativeDownloads();
     if (!records.length) return;
 
@@ -2956,12 +3397,10 @@ if (Platform.OS !== "web") {
         clearTimeout(progressNotifyTimer);
         progressNotifyTimer = null;
       }
-      for (const entry of active.values()) {
-        if (entry.nativePollTimer) {
-          clearTimeout(entry.nativePollTimer);
-          entry.nativePollTimer = undefined;
-        }
-      }
+      // Native poll timers keep running in the background (at a slower
+      // cadence) so a foreground-service download that finishes while the
+      // app is backgrounded still registers in "تنزيلاتي" and notifies.
+      persistActive();
       return;
     }
     void restoreNativeDownloads();
@@ -2976,6 +3415,10 @@ if (Platform.OS !== "web") {
       if (entry.nativeHls && entry.status === "downloading") {
         if (entry.nativePollTimer) clearTimeout(entry.nativePollTimer);
         void pollNativeHlsDownload(entry);
+      }
+      if (entry.nativeMp4 && entry.status === "downloading") {
+        if (entry.nativePollTimer) clearTimeout(entry.nativePollTimer);
+        void pollNativeMp4Download(entry);
       }
     }
     notifyListeners();
