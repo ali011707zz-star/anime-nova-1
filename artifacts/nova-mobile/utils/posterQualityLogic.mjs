@@ -16,12 +16,18 @@ export function upgradePosterUrl(rawUrl, opts = {}) {
   const trimmed = rawUrl.trim();
   if (!trimmed) return "";
 
+  // Poster proxies once served WebP bytes labelled image/jpeg; phones cached
+  // those URLs immutably and rendered black cards. Version the proxy URL so
+  // devices refetch now that the server sends the true content type.
+  const versioned = /\/api\/(?:source-catalog\/tmdb-poster|dubbed\/(?:sd2|carateen|animezid)\/poster)\b/.test(trimmed) && !/[?&]v=/.test(trimmed)
+    ? trimmed + (trimmed.includes("?") ? "&v=2" : "?v=2")
+    : trimmed;
   const tvMode = Boolean(opts.tvMode);
   const surface = opts.surface === "hero" || opts.preferHighRes ? "hero" : "card";
 
   // TV mode always stays balanced (w342 / no upscaling) to protect low-RAM TV boxes.
   if (tvMode) {
-    return trimmed
+    return versioned
       .replace(
         /(\/api\/source-catalog\/tmdb-poster\/)(?:w500|w780|original)(\/)/i,
         "$1w342$2",
@@ -32,7 +38,7 @@ export function upgradePosterUrl(rawUrl, opts = {}) {
       );
   }
 
-  let upgraded = trimmed;
+  let upgraded = versioned;
 
   if (surface === "hero") {
     // Showcase Hero Banner & Detail Main Cover (1 image at a time -> crisp HD, zero list lag)

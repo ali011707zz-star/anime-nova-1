@@ -201,16 +201,16 @@ function posterRequestUri(uri: string | null, tvMode = false): string | null {
   );
   if (match) {
     const size = resolveTmdbPosterSize(match[1], tvMode);
-    return `${base}/api/source-catalog/tmdb-poster/${size}/${match[2]}`;
+    return `${base}/api/source-catalog/tmdb-poster/${size}/${match[2]}?v=2`;
   }
   if (/^https?:\/\/watch-\d+\.stardima\.com\.im\/storage\//i.test(uri)) {
-    return `${base}/api/dubbed/sd2/poster?url=${encodeURIComponent(uri)}`;
+    return `${base}/api/dubbed/sd2/poster?url=${encodeURIComponent(uri)}&v=2`;
   }
   if (/^https?:\/\/(?:(?:www\.)?carateen\.tv|cdn\.spacetoongo\.com)\//i.test(uri)) {
-    return `${base}/api/dubbed/carateen/poster?url=${encodeURIComponent(uri)}`;
+    return `${base}/api/dubbed/carateen/poster?url=${encodeURIComponent(uri)}&v=2`;
   }
   if (/^https?:\/\/(?:www\.)?animezid\.org\/uploads\//i.test(uri)) {
-    return `${base}/api/dubbed/animezid/poster?url=${encodeURIComponent(uri)}`;
+    return `${base}/api/dubbed/animezid/poster?url=${encodeURIComponent(uri)}&v=2`;
   }
   return upgradePosterUrl(uri, { tvMode });
 }
@@ -372,8 +372,9 @@ const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, b
             }}
           />
         ) : (
-          <View style={[card.placeholder, { backgroundColor: `${tint}18` }]}>
-            <Text style={{ fontSize: 22 }}>🎬</Text>
+          <View style={[card.placeholder, { backgroundColor: `${tint}2E`, paddingHorizontal: 8 }]}>
+            <Text style={{ fontSize: 34 }}>🎬</Text>
+            <Text numberOfLines={3} style={{ color: "#E5E7EB", fontSize: 12, fontWeight: "700", textAlign: "center", marginTop: 6 }}>{title}</Text>
           </View>
         )}
         <View style={card.scrimTop} pointerEvents="none" />

@@ -197,6 +197,17 @@ async function loadQualifiedStardimaSection(
 import { existsSync as _scExists, mkdirSync as _scMkdir, readFileSync as _scRead, writeFileSync as _scWrite } from "node:fs";
 import { join as _scJoin } from "node:path";
 const TMDB_POSTER_CACHE_DIR = "/opt/nova-cache/tmdb-posters";
+// TMDB negotiates WebP bytes for .jpg paths when Accept allows it; cached
+// files therefore often hold WebP. Serving them as image/jpeg+nosniff made
+// Android image decoders render black cards, so always sniff the real type.
+function sniffPosterMime(buf: Buffer): string | null {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (buf.length >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+  const sig = buf.subarray(0, 6).toString("ascii");
+  if (sig === "GIF87a" || sig === "GIF89a") return "image/gif";
+  return null;
+}
 try { _scMkdir(TMDB_POSTER_CACHE_DIR, { recursive: true }); } catch {}
 
 router.get("/source-catalog/tmdb-poster/:size/:file", async (req: Request, res: Response) => {
@@ -213,7 +224,7 @@ router.get("/source-catalog/tmdb-poster/:size/:file", async (req: Request, res: 
     if (_scExists(cacheFile)) {
       const cached = _scRead(cacheFile);
       if (cached.length > 100) {
-        res.setHeader("Content-Type", ext);
+        res.setHeader("Content-Type", sniffPosterMime(cached) || ext);
         res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
         res.setHeader("X-Content-Type-Options", "nosniff");
         return void res.send(cached);
@@ -222,7 +233,7 @@ router.get("/source-catalog/tmdb-poster/:size/:file", async (req: Request, res: 
 
     const upstream = await fetch(`https://image.tmdb.org/t/p/${size}/${file}`, {
       headers: {
-        Accept: "image/jpeg,image/png,image/webp,image/*,*/*;q=0.8",
+        Accept: "image/jpeg,image/png,*/*;q=0.8",
         "User-Agent": "NovaAnime/1.0",
       },
       signal: AbortSignal.timeout(10_000),
@@ -243,7 +254,7 @@ router.get("/source-catalog/tmdb-poster/:size/:file", async (req: Request, res: 
 
     try { _scWrite(cacheFile, image); } catch {}
 
-    res.setHeader("Content-Type", contentType);
+    res.setHeader("Content-Type", sniffPosterMime(image) || contentType);
     res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
     res.setHeader("X-Content-Type-Options", "nosniff");
     return void res.send(image);

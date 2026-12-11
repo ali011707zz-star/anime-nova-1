@@ -935,7 +935,7 @@ router.get("/dubbed/carateen/poster", async (req, res) => {
     if (fs.existsSync(cacheFile)) {
       const buf = fs.readFileSync(cacheFile);
       if (buf.length > 100) {
-        res.setHeader("Content-Type", contentType);
+        res.setHeader("Content-Type", detectDubbedImageMime(buf) || contentType);
         res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
         res.send(buf);
         return;
@@ -958,7 +958,7 @@ router.get("/dubbed/carateen/poster", async (req, res) => {
     if (buf.length > 100) {
       try { fs.writeFileSync(cacheFile, buf); } catch {}
     }
-    res.setHeader("Content-Type", r.headers.get("content-type") || contentType);
+    res.setHeader("Content-Type", detectDubbedImageMime(buf) || r.headers.get("content-type") || contentType);
     res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
     res.send(buf);
   } catch {
@@ -985,7 +985,7 @@ router.get("/dubbed/sd2/poster", async (req, res) => {
     if (fs.existsSync(cacheFile)) {
       const buf = fs.readFileSync(cacheFile);
       if (buf.length > 100) {
-        res.setHeader("Content-Type", contentType);
+        res.setHeader("Content-Type", detectDubbedImageMime(buf) || contentType);
         res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
         res.send(buf);
         return;
@@ -995,7 +995,7 @@ router.get("/dubbed/sd2/poster", async (req, res) => {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         Referer: "https://watch-79.stardima.com.im/",
-        Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        Accept: "image/webp,image/png,image/jpeg,image/*,*/*;q=0.8",
       },
       signal: AbortSignal.timeout(10000),
     });
@@ -1007,7 +1007,7 @@ router.get("/dubbed/sd2/poster", async (req, res) => {
     if (buf.length > 100) {
       try { fs.writeFileSync(cacheFile, buf); } catch {}
     }
-    res.setHeader("Content-Type", r.headers.get("content-type") || contentType);
+    res.setHeader("Content-Type", detectDubbedImageMime(buf) || r.headers.get("content-type") || contentType);
     res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
     res.send(buf);
   } catch {
@@ -1715,7 +1715,10 @@ let _awLoadPromise: Promise<AwCatalogItem[]> | null = null;
 let _awPosterHydrationPromise: Promise<void> | null = null;
 
 function awPoster(anilistId: number | null | undefined): string | null {
-  if (!Number.isFinite(anilistId) || Number(anilistId) <= 0) return null;
+  // Some rows carry a TMDB id in the AniList column (e.g. 1022789); anili.st
+  // 404s for those, so treat implausible AniList ids as missing and let the
+  // TMDB/TVMaze hydration fetch a real poster instead.
+  if (!Number.isFinite(anilistId) || Number(anilistId) <= 0 || Number(anilistId) > 400_000) return null;
   return `https://img.anili.st/media/${anilistId}`;
 }
 
@@ -1929,12 +1932,17 @@ function readAwDiskCatalog(): AwCatalogItem[] | null {
     const cached = JSON.parse(_dcRead(AW_DISK_CACHE_FILE, "utf8"));
     if (!cached?._ts || Date.now() - Number(cached._ts) > AW_DISK_TTL) return null;
     if (!Array.isArray(cached.data)) return null;
-    return cached.data.filter((item: any) =>
+    const items = cached.data.filter((item: any) =>
       item && typeof item.key === "string" &&
       typeof item.title === "string" &&
       Array.isArray(item.seasons) &&
       typeof item.dubbedConfirmed === "boolean",
     ) as AwCatalogItem[];
+    for (const item of items) {
+      const m = String(item.poster || "").match(/^https?:\/\/img\.anili\.st\/media\/(\d+)$/);
+      if (m && Number(m[1]) > 400_000) item.poster = awFallbackPoster(item.title);
+    }
+    return items;
   } catch {
     return null;
   }
@@ -2756,14 +2764,14 @@ router.get("/dubbed/animezid/poster", async (req, res) => {
           if (existing.length > 200) {
             const optBuf = await optimizePosterToJpeg(cacheFile, optFile);
             if (optBuf) return { buf: optBuf, contentType: "image/jpeg" };
-            return { buf: existing, contentType: fallbackContentType };
+            return { buf: existing, contentType: detectDubbedImageMime(existing) || fallbackContentType };
           }
         }
         const r = await fetch(rawUrl, {
           headers: {
             "User-Agent": ANIMEZID_BROWSER_UA,
             Referer: "https://animezid.org/",
-            Accept: "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8",
+            Accept: "image/webp,image/png,image/jpeg,image/*,*/*;q=0.8",
           },
           signal: AbortSignal.timeout(15000),
         });
@@ -2776,7 +2784,7 @@ router.get("/dubbed/animezid/poster", async (req, res) => {
         try { fs.writeFileSync(cacheFile, buf); } catch {}
         const optBuf = await optimizePosterToJpeg(cacheFile, optFile);
         if (optBuf) return { buf: optBuf, contentType: "image/jpeg" };
-        return { buf, contentType: upstreamType.startsWith("image/") ? upstreamType : fallbackContentType };
+        return { buf, contentType: detectDubbedImageMime(buf) || (upstreamType.startsWith("image/") ? upstreamType : fallbackContentType) };
       })().finally(() => {
         animeZidPosterInFlight.delete(hash);
       });

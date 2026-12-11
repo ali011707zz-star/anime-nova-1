@@ -30,16 +30,16 @@ export function proxyPosterUrl(
   );
   if (tmdbMatch) {
     const size = resolveTmdbPosterSize(tmdbMatch[1], tvMode, surface);
-    return `${base}/api/source-catalog/tmdb-poster/${size}/${tmdbMatch[2]}`;
+    return `${base}/api/source-catalog/tmdb-poster/${size}/${tmdbMatch[2]}?v=2`;
   }
   if (/^https?:\/\/watch-\d+\.stardima\.com\.im\/storage\//i.test(trimmed)) {
-    return `${base}/api/dubbed/sd2/poster?url=${encodeURIComponent(trimmed)}`;
+    return `${base}/api/dubbed/sd2/poster?url=${encodeURIComponent(trimmed)}&v=2`;
   }
   if (/^https?:\/\/(?:(?:www\.)?carateen\.tv|cdn\.spacetoongo\.com)\//i.test(trimmed)) {
-    return `${base}/api/dubbed/carateen/poster?url=${encodeURIComponent(trimmed)}`;
+    return `${base}/api/dubbed/carateen/poster?url=${encodeURIComponent(trimmed)}&v=2`;
   }
   if (/^https?:\/\/(?:[a-z0-9-]+\.)*animezid\.org\//i.test(trimmed)) {
-    return `${base}/api/dubbed/animezid/poster?url=${encodeURIComponent(trimmed)}`;
+    return `${base}/api/dubbed/animezid/poster?url=${encodeURIComponent(trimmed)}&v=2`;
   }
   return upgradePosterUrl(trimmed, { tvMode, surface });
 }
