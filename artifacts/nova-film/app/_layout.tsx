@@ -379,7 +379,8 @@ function NotificationRoutingBridge() {
       const mediaType = String(raw.mediaType || raw.tmdbType || "").toLowerCase() === "tv" ? "tv" : "movie";
 
       if (type === "anime-news" || type === "news" || raw.category === "news") {
-        router.push("/(tabs)/news" as any);
+        // قسم محذوف — رابط قديم يذهب للرئيسية بأمان
+        router.push("/(tabs)" as any);
         return;
       }
       if (type === "comment-reply" || type === "comment-mention" || type === "comment") {
