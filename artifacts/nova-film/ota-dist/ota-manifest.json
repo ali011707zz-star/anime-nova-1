@@ -1,13 +1,13 @@
 {
-  "id": "57dadfc2-3eca-493f-9f4f-e97d2c372956",
-  "createdAt": "2026-12-11T14:57:00.651Z",
+  "id": "efc72a4b-90d3-4593-a605-f02a472fe402",
+  "createdAt": "2026-12-11T15:43:57.209Z",
   "runtimeVersion": "1.1.1",
   "launchAsset": {
-    "hash": "V9rfwj7K-T8fT-l9LDcpVluO2FrNQc2xnAwU3M9vny0",
-    "key": "5322c17f43c669e8666d3aea672a5dad",
+    "hash": "78cqS5DT5ZNmBfAqRy_kAoif8K_Xvmlw3qkU_4zRxuo",
+    "key": "6a62b82a95d34a88ddb4d1e43302712e",
     "fileExtension": ".bundle",
     "contentType": "application/javascript",
-    "relativePath": "_expo/static/js/android/entry-ffc438f76a2a86f2201c76ac86a3b150.hbc"
+    "relativePath": "_expo/static/js/android/entry-47329013fa4cc2c1ce61fc5cd1b594e2.hbc"
   },
   "assets": [
     {
@@ -387,6 +387,34 @@
       "fileExtension": ".mp4",
       "contentType": "video/mp4",
       "relativePath": "assets/8af33da155d6b92a79abba50954e2940"
+    },
+    {
+      "hash": "JjMymH0iR-hy8bF3w9qQZ0Oqd9i0ER4fCMXoSrCGjXw",
+      "key": "5e7743c069821efda8af4b9bc96f4dfc",
+      "fileExtension": ".jpg",
+      "contentType": "image/jpeg",
+      "relativePath": "assets/5e7743c069821efda8af4b9bc96f4dfc"
+    },
+    {
+      "hash": "FKMezuuKdfEWFW0X3_Uns1-eviDHG_K9PODrcb5t3T8",
+      "key": "b252d366f1dae23a3c0bdcfbeb0730c5",
+      "fileExtension": ".jpg",
+      "contentType": "image/jpeg",
+      "relativePath": "assets/b252d366f1dae23a3c0bdcfbeb0730c5"
+    },
+    {
+      "hash": "_DI6WjeAoqw4szj9tc1MdunuJEqVIRZ_EW7OOMfrXVQ",
+      "key": "d880be5cf537f8b0043e9dce35fa1f1d",
+      "fileExtension": ".jpg",
+      "contentType": "image/jpeg",
+      "relativePath": "assets/d880be5cf537f8b0043e9dce35fa1f1d"
+    },
+    {
+      "hash": "YZpXzJxAkfg3jIwP2m21q8Cu54vcnBKJ88570U-3Zm8",
+      "key": "f2d79dad1eb0c2ad7886bb4ded10461e",
+      "fileExtension": ".jpg",
+      "contentType": "image/jpeg",
+      "relativePath": "assets/f2d79dad1eb0c2ad7886bb4ded10461e"
     }
   ],
   "metadata": {},
