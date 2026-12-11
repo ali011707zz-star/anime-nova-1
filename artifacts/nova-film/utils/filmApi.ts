@@ -380,6 +380,18 @@ function normalizeServerFromSSE(raw: any, index: number, base: string): FilmServ
 
 const SOURCES_CACHE_TTL = 10 * 60_000;
 
+// Report the final merged scan outcome so the server availability map can
+// hide titles confirmed empty by two separated full scans. Fire-and-forget.
+function reportFilmAvailability(base: string, params: { tmdbId: number | string; season: number; episode: number }, mediaType: string, count: number): void {
+  const id = Number(params.tmdbId) || 0;
+  if (!id) return;
+  void secureFetch(`${base}/api/film/availability/report`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, type: mediaType, season: params.season, episode: params.episode, count }),
+  }).catch(() => {});
+}
+
 export async function streamFilmSources(params: {
   tmdbId: number | string;
   tmdbType?: TmdbMediaType;
@@ -522,6 +534,7 @@ export async function streamFilmSources(params: {
           parsed.items.forEach((item) => emitUnique(item));
           await healthGate.waitIdle(2500);
           if (collected.length > 0) {
+            reportFilmAvailability(base, params, mediaType, collected.length);
             params.onDone?.();
             if (egyWatchPromises.length > 0 || vixPromise) {
               void Promise.allSettled([
@@ -667,6 +680,7 @@ export async function streamFilmSources(params: {
   // provider/extractor. Remaining providers keep streaming in background
   // and the cache is written when they settle.
   if (collected.length > 0) {
+    reportFilmAvailability(base, params, mediaType, collected.length);
     params.onDone?.();
     void Promise.allSettled(allPending).then(() => healthGate.waitIdle(2000)).then(() => {
       const cacheableBg = collected.filter((item) => !item.clientSideOnly);
@@ -737,6 +751,7 @@ export async function streamFilmSources(params: {
       JSON.stringify({ ts: Date.now(), items: cacheable, realTmdbId: discoveredRealTmdbId }),
     ).catch(() => {});
   }
+  if (!params.signal?.aborted) reportFilmAvailability(base, params, mediaType, collected.length);
   params.onDone?.();
   return collected;
 }
