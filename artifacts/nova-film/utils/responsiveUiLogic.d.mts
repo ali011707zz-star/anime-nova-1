@@ -43,4 +43,19 @@ export function getFilmDetailLayoutMetrics(opts?: {
   width?: number;
   tvMode?: boolean;
 }): FilmDetailLayoutMetrics;
+export interface DetailActionGridMetrics {
+  device: DeviceClass;
+  columns: number;
+  rows: number;
+  flexBasis: string;
+  flexWrap: "wrap" | "nowrap";
+  gap: number;
+  labelSize: number;
+  iconSize: number;
+}
+
+export function getDetailActionGridMetrics(opts?: {
+  width?: number;
+  tvMode?: boolean;
+}): DetailActionGridMetrics;
 export function keepTrailingNumberWithTitle(title?: string | null): string;

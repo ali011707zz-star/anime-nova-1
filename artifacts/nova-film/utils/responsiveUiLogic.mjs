@@ -170,3 +170,18 @@ export function getFilmDetailLayoutMetrics({ width = 390, tvMode = false } = {})
 export function keepTrailingNumberWithTitle(title) {
   return String(title || "").replace(/\s+(\d+)$/, "\u00A0$1");
 }
+
+/**
+ * Action buttons under the watch CTA, in Anime NOVA order
+ * (comments / my list / my rating / my lists). Anime NOVA fits three
+ * icon+label buttons in one row; Nova Film has a fourth, so on phones the
+ * four wrap into two balanced rows of two instead of clipping at the
+ * screen edges. Tablet and TV keep one row of four.
+ */
+export function getDetailActionGridMetrics({ width = 390, tvMode = false } = {}) {
+  const device = getDeviceClass({ width, tvMode });
+  if (device === "phone") {
+    return { device, columns: 2, rows: 2, flexBasis: "47%", flexWrap: "wrap", gap: 8, labelSize: 12.5, iconSize: 16 };
+  }
+  return { device, columns: 4, rows: 1, flexBasis: "0%", flexWrap: "nowrap", gap: 10, labelSize: 13, iconSize: 18 };
+}

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   getDeviceClass,
   getFilmDetailLayoutMetrics,
+  getDetailActionGridMetrics,
   getPrimaryCtaMetrics,
   keepTrailingNumberWithTitle,
 } from "./responsiveUiLogic.mjs";
@@ -104,4 +105,26 @@ test("keepTrailingNumberWithTitle never leaves the number on its own line", () =
   assert.equal(keepTrailingNumberWithTitle("Days of Deception"), "Days of Deception");
   assert.equal(keepTrailingNumberWithTitle(""), "");
   assert.equal(keepTrailingNumberWithTitle(null), "");
+});
+
+test("detail action buttons form two balanced rows on phones, one row on TV/tablet", () => {
+  for (const width of [320, 360, 390]) {
+    const m = getDetailActionGridMetrics({ width, tvMode: false });
+    assert.equal(m.columns, 2, `width ${width}`);
+    assert.equal(m.rows, 2, `width ${width}`);
+    assert.equal(m.flexWrap, "wrap", `width ${width}`);
+    // Grid pads 16 each side; two 47% buttons + one gap must fit, and each
+    // button must hold icon (16) + gap (6) + padding (20) + the widest
+    // label "تقييمي (10/10)" (~86px @12.5 Cairo 700) without clipping.
+    const content = width - 32;
+    const btn = 0.47 * content;
+    assert.ok(2 * btn + m.gap <= content, `width ${width}: row overflows`);
+    assert.ok(btn >= 16 + 6 + 20 + 86, `width ${width}: button ${btn} too narrow`);
+  }
+  for (const opts of [{ width: 820, tvMode: false }, { width: 1280, tvMode: true }]) {
+    const m = getDetailActionGridMetrics(opts);
+    assert.equal(m.columns, 4);
+    assert.equal(m.rows, 1);
+    assert.equal(m.flexWrap, "nowrap");
+  }
 });

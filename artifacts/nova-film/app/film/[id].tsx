@@ -43,6 +43,7 @@ import {
   toggleSavedCastMember,
 } from "@/utils/filmCatalog";
 import {
+  getDetailActionGridMetrics,
   getFilmDetailLayoutMetrics,
   getPrimaryCtaMetrics,
   keepTrailingNumberWithTitle,
@@ -468,6 +469,7 @@ export default function FilmDetailScreen() {
   // nothing truncates or spills on narrow screens; tablet/TV keep defaults
   // (TV styles below still override these values).
   const detailLayout = getFilmDetailLayoutMetrics({ width, tvMode });
+  const actionGrid = getDetailActionGridMetrics({ width, tvMode });
   const displayTitle = keepTrailingNumberWithTitle(detail.titleAr || detail.titleEn);
 
   return (
@@ -738,8 +740,9 @@ export default function FilmDetailScreen() {
           </View>
         )}
 
-        {/* ── 3-col Action Grid (التعليقات / المفضلة / تقييمي) ── */}
-        <View style={[d.actionGrid, tvMode && d.tvActionGrid]}>
+        {/* ── Action Grid, Anime NOVA order: التعليقات / قائمتي / تقييمي / قوائمي.
+            Phones wrap into two balanced rows so nothing clips. ── */}
+        <View style={[d.actionGrid, { flexWrap: actionGrid.flexWrap, gap: actionGrid.gap }, tvMode && d.tvActionGrid]}>
           {[
             {
               icon: "chatbubble-outline",
@@ -784,6 +787,7 @@ export default function FilmDetailScreen() {
               onFocus={() => rememberDetailFocus(label)}
               style={({ focused }) => [
                 d.actionBtn,
+                { flexBasis: actionGrid.flexBasis as any },
                 tvMode && d.tvActionBtn,
                 active && { backgroundColor: activeColor + "18", borderColor: activeColor + "45" },
                 tvMode && tvFocusStyle(focused),
@@ -791,12 +795,16 @@ export default function FilmDetailScreen() {
             >
               <Ionicons
                 name={(active ? activeIcon : icon) as any}
-                size={tvMode ? 18 : 16}
+                size={actionGrid.iconSize}
                 color={active ? activeColor : colors.textPrimary}
               />
               <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
                 style={[
                   d.actionBtnLabel,
+                  { fontSize: actionGrid.labelSize },
                   tvMode && d.tvActionBtnLabel,
                   active && { color: activeColor },
                 ]}
@@ -1544,9 +1552,11 @@ function createDetailStyles(colors: ThemePalette) {
       marginTop: 2,
     },
     warnBtnText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "#F59E0B" },
-    actionGrid: { flexDirection: ROW_RTL, paddingHorizontal: 16, gap: 8, marginTop: 12 },
+    actionGrid: { flexDirection: ROW_RTL, flexWrap: "wrap", paddingHorizontal: 16, gap: 8, marginTop: 12 },
     actionBtn: {
-      flex: 1,
+      flexGrow: 1,
+      flexBasis: "47%",
+      minWidth: 0,
       minHeight: 46,
       borderRadius: 14,
       borderWidth: 1,
@@ -1557,8 +1567,9 @@ function createDetailStyles(colors: ThemePalette) {
       justifyContent: "center",
       gap: 6,
       paddingVertical: 8,
+      paddingHorizontal: 10,
     },
-    actionBtnLabel: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
+    actionBtnLabel: { fontSize: 12.5, flexShrink: 1, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
     malBox: {
       marginTop: 14,
       padding: 14,
