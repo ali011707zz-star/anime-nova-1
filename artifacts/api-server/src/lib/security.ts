@@ -287,19 +287,20 @@ export function validateMobileAppIdentity(
     ) {
       return { ok: false, code: "APP_UPDATE_REQUIRED" };
     }
-    // Disable tamper/signature lock for the latest official NOVA FILM release,
-    // while keeping version & optional cert protection enforceable on older releases.
-    if (versionAtLeast(normalizedFilmVer, filmLatest)) {
-      return { ok: true };
-    }
+    // Tamper flag is always rejected, including on the latest release.
+    // A wrong signing cert is rejected whenever one is sent. A missing cert
+    // is still allowed until the OTA/APK that sends X-Nova-Cert has spread;
+    // then set NOVA_FILM_REQUIRE_CERT=1 to reject missing certs too.
+    void filmLatest;
     if (tamperFlag === "1" || tamperFlag === "true") {
       return { ok: false, code: "APK_TAMPERED" };
     }
-    if (process.env.NOVA_FILM_REQUIRE_CERT === "1") {
-      const allowedCerts = getAllowedCertFingerprints();
-      if (!certHeader || !allowedCerts.has(certHeader)) {
-        return { ok: false, code: "APK_TAMPERED" };
-      }
+    const allowedCerts = getAllowedCertFingerprints();
+    if (certHeader && !allowedCerts.has(certHeader)) {
+      return { ok: false, code: "APK_TAMPERED" };
+    }
+    if (process.env.NOVA_FILM_REQUIRE_CERT === "1" && !certHeader) {
+      return { ok: false, code: "APK_TAMPERED" };
     }
     return { ok: true };
   }
@@ -314,6 +315,12 @@ export function validateMobileAppIdentity(
     return { ok: false, code: "APP_UPDATE_REQUIRED" };
   }
 
+  if (isNova2) {
+    const allowedCerts = getAllowedCertFingerprints();
+    if (certHeader && !allowedCerts.has(certHeader)) {
+      return { ok: false, code: "APK_TAMPERED" };
+    }
+  }
   if (isLegacyMobile) {
     const allowedCerts = getAllowedCertFingerprints();
     if (certHeader && !allowedCerts.has(certHeader)) {
@@ -327,6 +334,23 @@ export function validateMobileAppIdentity(
     }
   }
   return { ok: true };
+}
+
+/** Client id header value (first entry), or "" when absent (web). */
+export function getNovaClientId(
+  headers: Record<string, string | string[] | undefined>,
+): string {
+  const raw = headers["x-nova-client"];
+  return (Array.isArray(raw) ? raw[0] ?? "" : raw ?? "").trim();
+}
+
+/** True only when X-Nova-Cert is present and matches an official fingerprint. */
+export function hasValidCertHeader(
+  headers: Record<string, string | string[] | undefined>,
+): boolean {
+  const raw = headers["x-nova-cert"];
+  const cert = normalizeCertFingerprint(Array.isArray(raw) ? raw[0] ?? "" : raw ?? "");
+  return cert.length === 64 && getAllowedCertFingerprints().has(cert);
 }
 
 // تحقق من مطابقة APP_SECRET (يُستخدم في مسارات الأدمن)

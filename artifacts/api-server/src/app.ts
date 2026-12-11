@@ -56,7 +56,10 @@ import {
   getClientIp,
   isTrustedInternalRequest,
   MOBILE_CLIENT_ID,
+  NOVA2_CLIENT_ID,
   NOVA_FILM_CLIENT_ID,
+  getNovaClientId,
+  hasValidCertHeader,
   DEFAULT_MIN_MOBILE_VERSION,
   DEFAULT_MIN_NOVA_FILM_VERSION,
   LATEST_NOVA_FILM_VERSION,
@@ -71,6 +74,7 @@ import {
 // ── المسارات التي تتطلب توكن صالح ──
 const PROTECTED_PATHS = [
   "/api/anime/fetch-source",
+  "/api/anime/sources-stream",
   "/api/anime/download-mp4",
   "/api/animation/sources-stream",
 ];
@@ -183,7 +187,7 @@ export async function createApp(): Promise<Express> {
   });
 
   // ── Global Rate Limit — 300 طلب/دقيقة لكل IP (مع استثناء مسارات البوسترات) ──
-  const POSTER_IMAGE_PATH = /^\/api\/(?:dubbed\/(?:animezid\/poster|carateen\/poster|sd2\/poster|img)|source-catalog\/tmdb-poster\/|tg-media\/poster\/|avatars\/)/;
+  const POSTER_IMAGE_PATH = /^\/api\/(?:dubbed\/(?:animezid\/poster|carateen\/poster|sd2\/poster|img)|source-catalog\/tmdb-poster\/|tg-media\/poster\/|avatars\/|film\/poster(?:\?|$))/;
   app.use(async (req, res, next) => {
     if (isTrustedInternalRequest(req)) return next();
     const ip = getClientIp(req);
@@ -356,6 +360,102 @@ export async function createApp(): Promise<Express> {
         return;
       }
     }
+    next();
+  });
+
+
+  // ── Scope separation + film-source protection + scraper rate limits ──────
+  // NOVA FILM has no web client: every /api/film/* route except the minimal
+  // public config and the allowlisted poster proxy requires a valid film
+  // identity AND a valid app token, even when disguised as a web request.
+  // That also blocks an Anime NOVA identity from opening film routes.
+  // A film identity cannot open Anime catalog/source routes, except the
+  // shared playback/subtitle infrastructure the film app legitimately uses
+  // (proxies, subtitles, StarDima resolve, latest-episodes sync).
+  // Nova2 (no shipped client found) needs a valid cert on source routes.
+  const FILM_PUBLIC_PATH = /^\/api\/film\/(?:config|poster)\/?$/;
+  const FILM_SHARED_ANIME_PATH =
+    /^\/api\/anime\/(?:hls-proxy|video-proxy|seg-proxy|download-mp4|proxy-text|translate-vtt|translate-vtt-stream|subtitle-tracks|subtitles|translate|skip-times|stardima\/resolve|whisper-transcribe|whisper-detect|anslayer-latest)(?:\/|$)/;
+  const SOURCE_EXTRACTION_PATH =
+    /^\/api\/(?:film\/(?:sources-stream|source-resolve|download-mp4)|anime\/(?:fetch-source|sources-stream|extract-video|stardima\/resolve)|animation\/(?:sources-stream|source-resolve))(?:\/|$)/;
+  const SEARCH_BROWSE_PATH =
+    /^\/api\/(?:film\/(?:search|browse|home|detail|season)|animation\/(?:search|browse)|anime\/title-ar\/search)(?:\/|$)/;
+  app.use((req, res, next) => {
+    const p = req.path;
+    const isFilmPath = p === "/api/film" || p.startsWith("/api/film/");
+    const isAnimePath = p === "/api/anime" || p.startsWith("/api/anime/");
+    const isSourcePath = SOURCE_EXTRACTION_PATH.test(p);
+    const isSearchPath = SEARCH_BROWSE_PATH.test(p);
+    if (!isFilmPath && !isAnimePath && !isSourcePath && !isSearchPath) return next();
+    if (isTrustedInternalRequest(req)) return next();
+
+    const clientId = getNovaClientId(req.headers);
+    const ip = getClientIp(req);
+
+    // Scraper limits: tighter than the global 300/min, per IP + identity.
+    // Source extraction is expensive (90/min); search/browse 180/min.
+    // Normal viewing uses a handful of these per episode.
+    if (isSourcePath || isSearchPath) {
+      const bucket = isSourcePath ? "srcx" : "srch";
+      const limit = isSourcePath ? 90 : 180;
+      if (!checkRateLimit(`${bucket}:${ip}:${clientId || "web"}`, limit, 60_000)) {
+        res.setHeader("Retry-After", "60");
+        res.status(429).json({
+          error: "Too many source/search requests. Please slow down and try again in a minute.",
+          code: "RATE_LIMITED",
+          retryAfterSeconds: 60,
+        });
+        return;
+      }
+    }
+
+    if (isFilmPath && !FILM_PUBLIC_PATH.test(p)) {
+      const identity = validateMobileAppIdentity(req.headers);
+      // Media downloads may run in a native player/downloader that carries
+      // only the download lease (issued solely to a validated mobile
+      // identity) instead of identity headers.
+      const dlHeader0 = req.headers["x-download-token"];
+      const dlLease = (Array.isArray(dlHeader0) ? dlHeader0[0] : dlHeader0) || (req.query.dlToken as string) || (req.query.downloadToken as string) || "";
+      if (p === "/api/film/download-mp4" && clientId !== NOVA_FILM_CLIENT_ID && validateDownloadToken(dlLease)) {
+        return next();
+      }
+      if (clientId !== NOVA_FILM_CLIENT_ID || !identity.ok) {
+        res.status(403).json({
+          error: "Access denied. Use the official NOVA FILM app.",
+          code: identity.ok ? "WRONG_APP_SCOPE" : identity.code,
+        });
+        return;
+      }
+      const tokenHeader = req.headers["x-app-token"];
+      const token = (Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader) || (req.query._tok as string) || "";
+      const dlHeader = req.headers["x-download-token"];
+      const downloadToken = (Array.isArray(dlHeader) ? dlHeader[0] : dlHeader) || (req.query.dlToken as string) || (req.query.downloadToken as string) || "";
+      if (!validateAnonToken(token) && !(p === "/api/film/download-mp4" && validateDownloadToken(downloadToken))) {
+        res.status(403).json({
+          error: "انتهت جلسة التطبيق المؤقتة. جارٍ تجديد الجلسة تلقائياً.",
+          code: "INVALID_TOKEN",
+        });
+        return;
+      }
+      return next();
+    }
+
+    if (isAnimePath && clientId === NOVA_FILM_CLIENT_ID && !FILM_SHARED_ANIME_PATH.test(p)) {
+      res.status(403).json({
+        error: "Access denied. This route belongs to Anime NOVA.",
+        code: "WRONG_APP_SCOPE",
+      });
+      return;
+    }
+
+    if (isSourcePath && clientId === NOVA2_CLIENT_ID && !hasValidCertHeader(req.headers)) {
+      res.status(403).json({
+        error: "Access denied. A verified official build is required for sources.",
+        code: "APK_TAMPERED",
+      });
+      return;
+    }
+
     next();
   });
 
