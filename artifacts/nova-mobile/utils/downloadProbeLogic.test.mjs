@@ -51,12 +51,13 @@ test("progress capped at 99% before verification", () => {
   assert.equal(cappedProgress(0, 100), 0);
 });
 
-test("dedupe: same work+episode+quality across servers is one task", () => {
-  const entries = [{ animeId: 21, ep: 5, quality: "1080p", site: "a" }];
-  assert.ok(findDuplicateDownload(entries, { animeId: 21, ep: 5, quality: "FHD", site: "b" }));
-  assert.equal(findDuplicateDownload(entries, { animeId: 21, ep: 6, quality: "1080p" }), null);
-  assert.equal(findDuplicateDownload(entries, { animeId: 21, ep: 5, quality: "720p" }), null);
-  assert.equal(downloadDedupeKey({ animeId: 21, ep: 5, quality: "HD" }), "21_ep5_720");
+test("dedupe: same server is one task, another server starts its own", () => {
+  const entries = [{ animeId: 21, ep: 5, quality: "1080p", site: "animerift_cr2" }];
+  assert.ok(findDuplicateDownload(entries, { animeId: 21, ep: 5, quality: "FHD", site: "animerift_cr2" }));
+  assert.equal(findDuplicateDownload(entries, { animeId: 21, ep: 5, quality: "1080p", site: "kawaii" }), null);
+  assert.equal(findDuplicateDownload(entries, { animeId: 21, ep: 6, quality: "1080p", site: "animerift_cr2" }), null);
+  assert.equal(findDuplicateDownload(entries, { animeId: 21, ep: 5, quality: "720p", site: "animerift_cr2" }), null);
+  assert.equal(downloadDedupeKey({ animeId: 21, ep: 5, quality: "HD", site: "kawaii" }), "21_ep5_720_kawaii");
 });
 
 test("free space gate", () => {

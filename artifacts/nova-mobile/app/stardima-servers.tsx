@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   I18nManager,
   Image,
   Platform,
@@ -329,18 +330,35 @@ export default function StardimaServersScreen() {
     setDlStates((p) => ({ ...p, [serverId]: "fetching" }));
     try {
       const base = getBaseUrl();
-      const response = await fetch(
-        `${base}/api/source-catalog/servers/${encodeURIComponent(serverId)}/watch`,
-      );
-      const data = await response.json().catch(() => ({})) as {
-        playable?: boolean;
-        streamUrl?: string | null;
-        rawUrl?: string | null;
-        mediaType?: string | null;
+      // Same resolver playback uses. The old GET
+      // /api/source-catalog/servers/:id/watch route does not exist on the
+      // server, so every cartoon download died with 404 before starting.
+      const response = await fetch(`${base}/api/anime/stardima/resolve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serverId }),
+      });
+      const resolved = await response.json().catch(() => ({})) as {
+        directUrl?: string;
+        type?: string;
+        headers?: { Referer?: string; Origin?: string };
+        health?: { state?: string };
+        error?: string;
       };
-      if (!response.ok || !data.playable || !data.streamUrl) {
+      if (!response.ok || !resolved.directUrl || (resolved.type !== "hls" && resolved.type !== "mp4")) {
         setDlStates((p) => ({ ...p, [serverId]: "error" }));
+        Alert.alert("تعذر التنزيل", resolved.error || "لم يجتز هذا السيرفر فحص الوسائط. جرّب سيرفراً آخر.");
         return;
+      }
+      const data = {
+        streamUrl: resolved.directUrl,
+        rawUrl: resolved.directUrl,
+        mediaType: resolved.type,
+      };
+      const resolvedHeaders: Record<string, string> = {};
+      for (const key of ["Referer", "Origin"] as const) {
+        const value = String(resolved.headers?.[key] || "");
+        if (value) resolvedHeaders[key] = value;
       }
 
       const rawStreamUrl = data.streamUrl.startsWith("/")
@@ -378,7 +396,7 @@ export default function StardimaServersScreen() {
       const siteKey = `stardima_${serverId}`;
       let candidateUrl = rawStreamUrl;
       let candidateRawUrl = data.rawUrl || data.streamUrl || rawStreamUrl;
-      let candidateHeaders: Record<string, string> | undefined;
+      let candidateHeaders: Record<string, string> | undefined = Object.keys(resolvedHeaders).length ? resolvedHeaders : undefined;
 
       if (data.mediaType !== "hls") {
         const mfCandidate = [candidateUrl, candidateRawUrl].find(
@@ -412,10 +430,17 @@ export default function StardimaServersScreen() {
         getDownloadToken(),
       ]);
 
+      // Phone downloads the raw manifest/segments first (hlsManifestUrl
+      // below); download-mp4 is only the conversion fallback and it
+      // rejects raw external URLs, so wrap it in hls-proxy with the
+      // provider Referer and use the allowlisted "stardima" site id.
+      const proxiedManifest = rawStreamUrl.includes("/api/anime/hls-proxy")
+        ? rawStreamUrl
+        : `${base}/api/anime/hls-proxy?url=${encodeURIComponent(rawStreamUrl)}${candidateHeaders?.Referer ? `&ref=${encodeURIComponent(candidateHeaders.Referer)}` : ""}`;
       const downloadUrl = directMp4.isDirect && directMp4.url
         ? directMp4.url
         : data.mediaType === "hls" && !rawStreamUrl.includes("/api/anime/download-mp4")
-          ? `${base}/api/anime/download-mp4?site=${encodeURIComponent(siteKey)}&url=${encodeURIComponent(rawStreamUrl)}${downloadToken ? `&dlToken=${encodeURIComponent(downloadToken)}` : ""}`
+          ? `${base}/api/anime/download-mp4?site=stardima&url=${encodeURIComponent(proxiedManifest)}${downloadToken ? `&dlToken=${encodeURIComponent(downloadToken)}` : ""}`
           : rawStreamUrl;
 
       const qualityLabel = String(server.quality || "720p").trim();
@@ -433,11 +458,12 @@ export default function StardimaServersScreen() {
         url: downloadUrl,
         authToken: authToken ?? undefined,
         downloadToken: downloadToken ?? undefined,
-        headers: directMp4.isDirect ? directMp4.headers : undefined,
+        headers: directMp4.isDirect ? directMp4.headers : candidateHeaders,
         hlsManifestUrl: data.mediaType === "hls" ? rawStreamUrl : undefined,
       });
-    } catch {
+    } catch (err) {
       setDlStates((p) => ({ ...p, [serverId]: "error" }));
+      Alert.alert("تعذر التنزيل", err instanceof Error && err.message ? err.message : "حدث خطأ أثناء بدء التنزيل. جرّب سيرفراً آخر.");
     }
   }, [dlStates, numericAnimeId, numericEp, poster, title]);
 

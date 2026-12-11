@@ -159,9 +159,16 @@ export function qualityBucket(quality) {
   return "auto";
 }
 
-/** One task per work + episode + quality, regardless of server/site. */
-export function downloadDedupeKey({ animeId, ep, quality }) {
-  return `${Number(animeId) || 0}_ep${Number(ep) || 0}_${qualityBucket(quality)}`;
+/**
+ * One task per work + episode + quality + SERVER. Pressing a second server
+ * for the same episode/quality is an explicit user choice and must start
+ * its own task (its file path is per-site too); treating it as a duplicate
+ * made the button spin then silently return to "تنزيل" while another
+ * server was downloading, and overwrote the running task URL.
+ */
+export function downloadDedupeKey({ animeId, ep, quality, site }) {
+  const siteKey = String(site || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  return `${Number(animeId) || 0}_ep${Number(ep) || 0}_${qualityBucket(quality)}_${siteKey}`;
 }
 
 export function findDuplicateDownload(entries, candidate) {

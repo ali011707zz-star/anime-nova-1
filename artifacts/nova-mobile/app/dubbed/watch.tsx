@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
-  View, Text, ActivityIndicator, ScrollView,
+  View, Text, ActivityIndicator, ScrollView, Alert,
   StyleSheet, Platform, Image, I18nManager,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -99,6 +99,8 @@ interface DubbedServerSlot {
   serverId?: string;
   directUrl?: string;
   rawDirectUrl?: string;
+  headers?: Record<string, string>;
+  directType?: string;
 }
 
 export default function DubbedWatchScreen() {
@@ -1105,6 +1107,8 @@ export default function DubbedWatchScreen() {
           serverId: spEpId,
           directUrl: rawPath ? withPlaybackTrace(rawPath, playbackTraceId, BASE) : undefined,
           rawDirectUrl: rawPath,
+          headers: (srv?.headers && typeof srv.headers === "object") ? srv.headers : undefined,
+          directType: String(srv?.directType || srv?.type || srv?.contentType || "") || undefined,
         };
       });
 
@@ -1604,10 +1608,10 @@ export default function DubbedWatchScreen() {
       );
       setActiveEpisodeDownloads(epActive);
 
-      const activeBySite = new Map(epActive.map((d) => [d.site, d]));
+      const activeById = new Map(epActive.map((d) => [d.id, d]));
       const activeStatusByKey: Record<string, string> = {};
       for (const slot of slots) {
-        const activeDl = activeBySite.get(slot.site);
+        const activeDl = activeById.get(makeDownloadId(numericAnimeId, episodeNumber, slot.site, slot.quality));
         if (activeDl) {
           activeStatusByKey[slot.key] = activeDl.status;
         } else if (startingDlKeysRef.current.has(slot.key)) {
@@ -1617,7 +1621,7 @@ export default function DubbedWatchScreen() {
       setDlProgress((prev) => {
         const next = { ...prev };
         for (const slot of slots) {
-          const activeDl = activeBySite.get(slot.site);
+          const activeDl = activeById.get(makeDownloadId(numericAnimeId, episodeNumber, slot.site, slot.quality));
           if (activeDl) {
             next[slot.key] = Math.round(activeDl.progress * 100);
           }
@@ -1658,11 +1662,16 @@ export default function DubbedWatchScreen() {
     setDlStates((p) => ({ ...p, [slot.key]: "fetching" }));
     try {
       const ctrl = new AbortController();
+      const directSlotIsHls = Boolean(slot.directUrl) && (
+        String(slot.directType || "").toLowerCase() === "hls" ||
+        /\.m3u8(?:[?#]|$)|\/api\/anime\/hls-proxy|\/(?:hls|playlist)(?:\/|$)/i.test(slot.rawDirectUrl || slot.directUrl || "")
+      );
       const extracted = slot.directUrl
-        ? { url: slot.directUrl, contentType: "progressive" as const, rawUrl: slot.rawDirectUrl || slot.directUrl }
+        ? { url: slot.directUrl, contentType: (directSlotIsHls ? "hls" : "progressive") as "hls" | "progressive", rawUrl: slot.rawDirectUrl || slot.directUrl, headers: slot.headers }
         : await extractPlayableSource(slot.mode, ctrl.signal, false, slot.serverId, true);
       if (!extracted) {
         setDlStates((p) => ({ ...p, [slot.key]: "error" }));
+        Alert.alert("تعذر التنزيل", "لم يتم العثور على رابط تنزيل صالح من هذا السيرفر. جرّب سيرفراً آخر.");
         return;
       }
 
@@ -1804,7 +1813,9 @@ export default function DubbedWatchScreen() {
               ? `${candidateRawUrl}${candidateRawUrl.includes("?") ? "&" : "?"}dl=1`
               : isDirectProgressiveProxy
                 ? candidateRawUrl
-                : `${base}/api/anime/download-mp4?site=${encodeURIComponent(downloadSite)}&url=${encodeURIComponent(candidateRawUrl)}${downloadToken ? `&dlToken=${encodeURIComponent(downloadToken)}` : ""}`;
+                : `${base}/api/anime/download-mp4?site=${encodeURIComponent(downloadSite)}&url=${encodeURIComponent(
+                    `${base}/api/anime/video-proxy?url=${encodeURIComponent(candidateRawUrl)}${candidateHeaders?.Referer ? `&ref=${encodeURIComponent(candidateHeaders.Referer)}` : ""}`,
+                  )}${downloadToken ? `&dlToken=${encodeURIComponent(downloadToken)}` : ""}`;
         downloadHeaders = candidateHeaders;
         hlsManifestUrl = candidateType === "hls" ? candidateRawUrl : undefined;
       }
@@ -1830,9 +1841,10 @@ export default function DubbedWatchScreen() {
       } finally {
         startingDlKeysRef.current.delete(slot.key);
       }
-    } catch {
+    } catch (err) {
       startingDlKeysRef.current.delete(slot.key);
       setDlStates((p) => ({ ...p, [slot.key]: "error" }));
+      Alert.alert("تعذر التنزيل", err instanceof Error && err.message ? err.message : "حدث خطأ أثناء بدء التنزيل. جرّب سيرفراً آخر.");
     }
   }, [dlStates, episodeNumber, extractPlayableSource, isAzSource, isCarateenSource, isSd2Source, numericAnimeId, posterUrl, provider, title]);
 

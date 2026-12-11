@@ -19915,6 +19915,23 @@ router.get("/anime/download-mp4", async (req, res) => {
     "anslayer",     // AS
     "animeify",     // AF — direct MediaFire/FileMoon sources are downloadable
     "anifox",       // FX
+    // External-subtitle HLS download servers (phone-first; this endpoint
+    // is only their conversion fallback, so they must be allowlisted or
+    // every phone-HLS failure dies here with 403).
+    "kawaii",         // KW
+    "megaplay",       // MP
+    "megaplay_dub",
+    "reflix",         // RE
+    "reflix_dub",
+    "reanime",
+    "animerift_cr2",  // AX
+    "animerift_bbz",  // NV
+    "animerift_cr2_dub",
+    "anime4up2",      // AD 2
+    "donghua_ax",     // DX 1
+    "donghua_ak",     // DX 2
+    "donghua_ds",     // DX 3
+    "stardima",       // cartoon catalog (phone-first, conversion fallback)
     // Dubbed Spacetoon & Carateen sources
     "sp",
     "spacetoon",

@@ -3588,12 +3588,14 @@ export default function WatchScreen() {
         finalHlsManifestUrl = undefined;
       } else {
         const cleanResolved = resolveUrl(resolvedUrl, base);
-        const fallbackProxyUrl = isAwDubbed
-          ? cleanResolved
-          : ensureVpsProxy(cleanResolved, resolvedHeaders, base, resolvedType === "hls");
+        // AW picker keys (aw-1-1080p) are not server site ids and a raw
+        // external HLS URL is rejected by download-mp4: always wrap the
+        // VPS fallback in hls-proxy; the phone still tries the raw
+        // manifest first via hlsManifestUrl below.
+        const fallbackProxyUrl = ensureVpsProxy(cleanResolved, resolvedHeaders, base, resolvedType === "hls");
         const isHlsDownload = resolvedType === "hls" || isHlsMediaUrl(fallbackProxyUrl) || isHlsMediaUrl(cleanResolved);
         finalDownloadUrl = (DOWNLOAD_SUBTITLE_SITES.has(site) || isHlsDownload)
-          ? buildEmbeddedDownloadUrl(site, fallbackProxyUrl, subtitleUrl, base)
+          ? buildEmbeddedDownloadUrl(isAwDubbed ? "animewitcher" : site, fallbackProxyUrl, subtitleUrl, base)
           : fallbackProxyUrl;
         finalHlsManifestUrl = isHlsDownload ? (cleanResolved || fallbackProxyUrl) : undefined;
       }
@@ -4053,7 +4055,7 @@ export default function WatchScreen() {
         const fallbackProxyUrl = ensureVpsProxy(cleanResolved, resolvedHeaders, base, resolvedType === "hls");
         const isHlsDownload = resolvedType === "hls" || isHlsMediaUrl(fallbackProxyUrl) || isHlsMediaUrl(cleanResolved);
         finalDownloadUrl = (DOWNLOAD_SUBTITLE_SITES.has(site) || isHlsDownload)
-          ? buildEmbeddedDownloadUrl(site, fallbackProxyUrl, subtitleUrl, base)
+          ? buildEmbeddedDownloadUrl(isAwDubbed ? "animewitcher" : site, fallbackProxyUrl, subtitleUrl, base)
           : fallbackProxyUrl;
         finalHlsManifestUrl = isHlsDownload ? (cleanResolved || fallbackProxyUrl) : undefined;
       }
@@ -4526,12 +4528,14 @@ export default function WatchScreen() {
         finalHlsManifestUrl = undefined;
       } else {
         const cleanResolved = resolveUrl(resolvedUrl, base);
-        const fallbackProxyUrl = isAwDubbed
-          ? cleanResolved
-          : ensureVpsProxy(cleanResolved, resolvedHeaders, base, resolvedType === "hls");
+        // AW picker keys (aw-1-1080p) are not server site ids and a raw
+        // external HLS URL is rejected by download-mp4: always wrap the
+        // VPS fallback in hls-proxy; the phone still tries the raw
+        // manifest first via hlsManifestUrl below.
+        const fallbackProxyUrl = ensureVpsProxy(cleanResolved, resolvedHeaders, base, resolvedType === "hls");
         const isHlsDownload = resolvedType === "hls" || isHlsMediaUrl(fallbackProxyUrl) || isHlsMediaUrl(cleanResolved);
         finalDownloadUrl = (DOWNLOAD_SUBTITLE_SITES.has(site) || isHlsDownload)
-          ? buildEmbeddedDownloadUrl(site, fallbackProxyUrl, subtitleUrl, base)
+          ? buildEmbeddedDownloadUrl(isAwDubbed ? "animewitcher" : site, fallbackProxyUrl, subtitleUrl, base)
           : fallbackProxyUrl;
         finalHlsManifestUrl = isHlsDownload ? (cleanResolved || fallbackProxyUrl) : undefined;
       }

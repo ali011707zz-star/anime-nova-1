@@ -2745,8 +2745,9 @@ function enqueueDownload(
   params = { ...params, url: withFastDownloadParam(params.url) };
   const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
   if (active.has(id)) return;
-  // Same work + episode + quality from another server is the same download:
-  // double-taps, retries and restores must never create a second task.
+  // Same work + episode + quality + server is the same download:
+  // double-taps, retries and restores must never create a second task,
+  // while another server explicitly pressed starts its own task.
   if (findDuplicateDownload(Array.from(active.values()), params)) return;
 
   const resolvedLocalPath = localFileUri(localPath ?? localPathFor(params));
@@ -2841,9 +2842,12 @@ export async function startGlobalDownload(params: StartDownloadParams): Promise<
     ?? findDuplicateDownload(Array.from(active.values()), params)
     ?? undefined;
   if (activeEntry) {
-    // Pressing download again resumes partial progress, never wipes it.
-    activeEntry.params = { ...activeEntry.params, url: params.url, hlsManifestUrl: params.hlsManifestUrl ?? activeEntry.params.hlsManifestUrl, headers: params.headers ?? activeEntry.params.headers, authToken: params.authToken, downloadToken: params.downloadToken };
+    // Pressing download again on the SAME server resumes partial progress,
+    // never wipes it. While it is actively downloading, never overwrite
+    // its URL/headers mid-flight; only a paused/error resume adopts the
+    // freshly resolved link.
     if (activeEntry.status === "paused" || activeEntry.status === "error") {
+      activeEntry.params = { ...activeEntry.params, url: params.url, hlsManifestUrl: params.hlsManifestUrl ?? activeEntry.params.hlsManifestUrl, headers: params.headers ?? activeEntry.params.headers, authToken: params.authToken, downloadToken: params.downloadToken, fallbackSources: params.fallbackSources ?? activeEntry.params.fallbackSources };
       activeEntry.status = "paused";
       resumeActiveDownload(id);
       if (activeEntry.status === "paused") {
