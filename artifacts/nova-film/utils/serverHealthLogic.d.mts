@@ -1,0 +1,15 @@
+export const HEALTH_PROBE_TIMEOUT_MS: number;
+export const HEALTH_MAX_CONCURRENT: number;
+export const HEALTH_MAX_SHOWN: number;
+export const HEALTH_MAX_PER_HOST: number;
+export function hostOf(url: string): string;
+export function isKnownDeadHost(url: string): boolean;
+export function unwrapProxyForProbe(url: string, headers?: Record<string, string>): { url: string; headers: Record<string, string> };
+export function isSignedUrlExpired(url: string, now?: number): boolean;
+export function isHlsUrl(url: string, kind?: string): boolean;
+export function firstHlsUri(playlistText: string, baseUrl: string): string | null;
+export function isPlaylistText(text: string): boolean;
+export function zeroLayerReject(input: { url: string; isEmbed?: boolean }): string | null;
+export function hostScore(rec?: { ok: number; fail: number; avgMs?: number } | null): number;
+export function qualityRank(q?: string): number;
+export function sortVerified<T extends { healthScore?: number; verifiedMs?: number; quality?: string }>(list: T[]): T[];

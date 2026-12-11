@@ -82,6 +82,7 @@ export type PlayerSource = {
   skipOutro?: { start: number; end: number };
   /** مسار خادم احتياطي صامت (لا يُستدعى إلا عند فشل أو بطء البث المباشر) */
   proxyFallback?: ProxyFallbackDescriptor;
+  verified?: boolean;
 };
 
 type SeekRecoveryState = {
@@ -1411,6 +1412,9 @@ function ExpoRiftPlayer({
         const loadTimeoutMs = resolveHybridLoadTimeoutMs({
           hasStartedPlayback: traceState.playingLogged,
           animePlayback,
+          hasVerifiedAlternative: playableSourcesRef.current.some(
+            (x, i) => i !== srcIdxRef.current && x.verified,
+          ),
         });
         /* Repeated native loading notifications must not keep extending the
            Anime deadline indefinitely. Other player modes keep their prior behavior. */

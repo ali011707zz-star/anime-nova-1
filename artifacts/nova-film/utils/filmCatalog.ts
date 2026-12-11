@@ -30,6 +30,9 @@ export type FilmStreamSource = {
   hardsubbed?: boolean;
   recommended?: boolean;
   clientSideOnly?: boolean;
+  verified?: boolean;
+  verifiedMs?: number;
+  healthScore?: number;
 };
 
 export type FilmServerLink = FilmStreamSource;

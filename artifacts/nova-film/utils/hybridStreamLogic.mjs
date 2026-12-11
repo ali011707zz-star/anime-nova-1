@@ -455,7 +455,10 @@ export function getHybridBufferProfile() {
 export function resolveHybridLoadTimeoutMs({
   hasStartedPlayback,
   animePlayback,
+  hasVerifiedAlternative,
 }) {
+  // A verified alternative is waiting: fail fast (9s) instead of spinning.
+  if (!hasStartedPlayback && hasVerifiedAlternative) return 9_000;
   if (animePlayback) {
     return hasStartedPlayback ? 40_000 : 25_000;
   }

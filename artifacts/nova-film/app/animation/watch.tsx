@@ -18,6 +18,7 @@ import { startMobileWatchAnalytics } from "@/utils/analytics";
 import { ensureWatchAccess } from "@/utils/adPolicy";
 import { RewardedAdPrompt } from "@/components/RewardedAdPrompt";
 import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
+import { ServerHealthGate, probeServerHealth } from "@/utils/serverHealth";
 
 const { width: W, height: H } = Dimensions.get("window");
 
@@ -38,6 +39,9 @@ interface AnimSrc {
   directType?: string;  // "hls" | "mp4" — used to filter on web
   /** Referer/Origin headers مطلوبة للـ CDN — مُعادة من الخادم مباشرةً */
   headers?: Record<string, string>;
+  verified?: boolean;
+  verifiedMs?: number;
+  healthScore?: number;
 }
 
 /* ── مواقع محمية بـ Cloudflare يفشل الخادم (VPS) باستخراج فيديوها ثابتاً —
@@ -508,7 +512,72 @@ export default function AnimationWatchScreen() {
 
     const base = getBaseUrl();
     const url = `${base}/api/animation/sources-stream?title=${encodeURIComponent(titleStr)}&type=${type}&id=${tmdbId}&ep=${ep}&season=${season}`;
-    const freshSrcs: AnimSrc[] = []; // تتبع المصادر الجديدة من SSE لحفظها
+    const freshSrcs: AnimSrc[] = []; // all sources in original order (health probe annotates only)
+    const healthGate = new ServerHealthGate<AnimSrc>((src) => {
+      freshSrcs.push(src);
+      setSources(prev => prev.length >= 20 ? prev : [...prev, src]);
+    }, myAbort.signal, (src, result, score) => {
+      const key = src.proxyUrl || src.directUrl || src.url || "";
+      const annotate = (x: AnimSrc) =>
+        (x.proxyUrl || x.directUrl || x.url || "") === key
+          ? { ...x, verified: result.ok, verifiedMs: result.ms, healthScore: score } : x;
+      for (let i = 0; i < freshSrcs.length; i++) freshSrcs[i] = annotate(freshSrcs[i]);
+      setSources(prev => prev.map(annotate));
+    });
+    let resolveRunning = 0;
+    const resolveQueue: Array<() => void> = [];
+    const submitAnimSource = (src: AnimSrc) => {
+      const probeAndEmit = (candidate: AnimSrc) => {
+        healthGate.submit(candidate, {
+          url: candidate.directUrl || candidate.url || candidate.proxyUrl || "",
+          headers: candidate.headers,
+          kind: candidate.directType,
+          isEmbed: candidate.isEmbed,
+        });
+      };
+      if (!src.site || src.isEmbed) { probeAndEmit(src); return; }
+      // Show immediately in original order; resolve+probe in background only.
+      freshSrcs.push(src);
+      setSources(prev => prev.length >= 20 ? prev : [...prev, src]);
+      const run = async () => {
+        resolveRunning += 1;
+        try {
+          const response = await secureFetch(base + "/api/animation/source-resolve", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-nova-client": "mobile" },
+            body: JSON.stringify({ sourceId: src.site, title: titleStr, type, tmdbId, season, ep, quality: getSrcQuality(src) }),
+            signal: myAbort.signal as any,
+          });
+          if (!response.ok) return;
+          const resolved = await response.json();
+          const next: AnimSrc = {
+            ...src, ...resolved,
+            directUrl: resolveUrl(resolved.directUrl, base),
+            url: resolveUrl(resolved.url, base),
+            proxyUrl: resolveUrl(resolved.proxyUrl, base),
+            status: "ok", site: src.site,
+          };
+          if (isValidAnimUrl(next.proxyUrl || next.directUrl || next.url)) {
+            const r = await probeServerHealth({
+              url: next.directUrl || next.url || next.proxyUrl || "",
+              headers: next.headers, kind: next.directType, isEmbed: next.isEmbed,
+            }, myAbort.signal);
+            const annotated = { ...next, verified: r.ok, verifiedMs: r.ms };
+            const key = src.proxyUrl || src.directUrl || src.url || "";
+            for (let i = 0; i < freshSrcs.length; i++) {
+              if ((freshSrcs[i].proxyUrl || freshSrcs[i].directUrl || freshSrcs[i].url || "") === key) freshSrcs[i] = annotated;
+            }
+            setSources(prev => prev.map(x =>
+              (x.proxyUrl || x.directUrl || x.url || "") === key ? annotated : x));
+          }
+        } catch {} finally {
+          resolveRunning -= 1;
+          const nxt = resolveQueue.shift();
+          if (nxt) nxt();
+        }
+      };
+      if (resolveRunning < 4) void run(); else resolveQueue.push(() => void run());
+    };
 
     try {
       const response = await secureStreamFetch(url, {
@@ -553,21 +622,17 @@ export default function AnimationWatchScreen() {
               const key = src.proxyUrl || src.directUrl || src.url || "";
               if (!isValidAnimUrl(key) || seenKeys.current.has(key)) continue;
               seenKeys.current.add(key);
-              freshSrcs.push(src);
-
-              /* حد أقصى 20 مصدر — يمنع تراكم مئات المصادر من SSE stream */
-              setSources(prev => prev.length >= 20 ? prev : [...prev, src]);
+              submitAnimSource(src);
 
               /* عرض المصدر فقط؛ التشغيل يبدأ بعد ضغط المستخدم على البطاقة */
 
             } else if (isDone) {
-              setLoading(false);
-              setSources(prev => {
-                setTimeout(() => setScreen(s => s === "loading" ? "picker" : s), 0);
+              void healthGate.waitIdle(2500).then(() => {
+                setLoading(false);
+                setScreen(s => s === "loading" ? "picker" : s);
                 if (animSrcCacheKey && freshSrcs.length > 0) {
                   AsyncStorage.setItem(animSrcCacheKey, JSON.stringify({ sources: freshSrcs, ts: Date.now() })).catch(() => {});
                 }
-                return prev;
               });
             }
           } catch {}
@@ -748,6 +813,7 @@ export default function AnimationWatchScreen() {
         label: lbl || "مصدر",
         quality: getSrcQuality(s) as PlayerSource["quality"],
         subtitleUrl: resolvedSubUrl,
+        verified: s.verified,
         /* لا نمرّر headers للـ proxy — VPS يُضيفها server-side للـ CDN */
         /* directFallback يحمل headers لأن ExoPlayer يُرسلها مع كل طلب segment */
         ...(hasFallback ? { directFallback: { url: directResolved!, ...(cdnHeaders ? { headers: cdnHeaders } : {}) } } : {}),

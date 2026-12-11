@@ -1,6 +1,7 @@
 import { resolveVixSrcClient } from "./vixsrcClient";
 import { resolveEgyWatchOnPhone } from "./egyWatchClient";
 import { extractDirectStreamOnPhone, type ClientExtractDescriptor } from "./directClientExtractor";
+import { ServerHealthGate } from "./serverHealth";
 import { Image, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl } from "./baseUrl";
@@ -397,6 +398,7 @@ export async function streamFilmSources(params: {
   forceRefresh?: boolean;
   onStatus?: (msg: string) => void;
   onSource: (srv: FilmServerLink) => void;
+  onSourceVerified?: (srv: FilmServerLink) => void;
   onDone?: () => void;
   signal?: AbortSignal;
 }): Promise<FilmServerLink[]> {
@@ -417,15 +419,29 @@ export async function streamFilmSources(params: {
     doneSignaled = true;
     params.onDone?.();
   };
+  // Fast health probe (prewarm / fastest-start / failover knowledge only):
+  // servers are NEVER deleted or reordered; they appear progressively in
+  // original arrival order, annotated verified when the probe proved bytes flow.
+  const healthGate = new ServerHealthGate<FilmServerLink>((item) => {
+    collected.push(item);
+    params.onSource(item);
+    signalDoneOnce();
+  }, params.signal, (item, result, score) => {
+    const annotated = { ...item, verified: result.ok, verifiedMs: result.ms, healthScore: score };
+    const idx = collected.findIndex((x) => (x.directUrl || x.url) === (item.directUrl || item.url));
+    if (idx >= 0) collected[idx] = annotated;
+    params.onSourceVerified?.(annotated);
+  });
   const emitUnique = (item: FilmServerLink) => {
     const dedupeKey = item.directUrl || item.embedUrl || item.url || item.id;
     if (!dedupeKey || seen.has(dedupeKey)) return;
     seen.add(dedupeKey);
-    collected.push(item);
-    params.onSource(item);
-    // First server on screen: stop the scanning indicator now; slower
-    // providers (EgyWatch, Multi-CDN tail) keep streaming in background.
-    signalDoneOnce();
+    healthGate.submit(item, {
+      url: item.directUrl || item.url || item.embedUrl || "",
+      headers: item.headers,
+      kind: item.kind || item.type,
+      isEmbed: item.isEmbed,
+    });
   };
 
   let vixPromise: Promise<void> | null = null;
@@ -504,14 +520,19 @@ export async function streamFilmSources(params: {
         if (parsed?.items?.length > 0 && Date.now() - parsed.ts < SOURCES_CACHE_TTL) {
           triggerVixSrc(parsed.realTmdbId);
           parsed.items.forEach((item) => emitUnique(item));
-          params.onDone?.();
-          if (egyWatchPromises.length > 0 || vixPromise) {
-            await Promise.allSettled([
-              ...egyWatchPromises,
-              ...(vixPromise ? [vixPromise] : []),
-            ]);
+          await healthGate.waitIdle(2500);
+          if (collected.length > 0) {
+            params.onDone?.();
+            if (egyWatchPromises.length > 0 || vixPromise) {
+              void Promise.allSettled([
+                ...egyWatchPromises,
+                ...(vixPromise ? [vixPromise] : []),
+              ]);
+            }
+            return collected;
           }
-          return collected;
+          // No cached server could be emitted: fall through to a fresh scan.
+          seen.clear();
         }
       }
     } catch {}
@@ -647,7 +668,7 @@ export async function streamFilmSources(params: {
   // and the cache is written when they settle.
   if (collected.length > 0) {
     params.onDone?.();
-    void Promise.allSettled(allPending).then(() => {
+    void Promise.allSettled(allPending).then(() => healthGate.waitIdle(2000)).then(() => {
       const cacheableBg = collected.filter((item) => !item.clientSideOnly);
       if (cacheableBg.length > 0 && !params.signal?.aborted) {
         AsyncStorage.setItem(
@@ -658,13 +679,14 @@ export async function streamFilmSources(params: {
     });
     return collected;
   }
-  if (allPending.length > 0) {
-    // No server yet: wait for pending providers, but cap the wait so a
+  if (allPending.length > 0 || healthGate.candidates > 0) {
+    // No verified server yet: wait for pending providers/probes, capped so a
     // single hung extractor cannot stall the empty-state/fallback path.
     await Promise.race([
-      Promise.allSettled(allPending),
+      Promise.allSettled(allPending).then(() => healthGate.waitIdle(2000)),
       new Promise((r) => setTimeout(r, 6000)),
     ]);
+    await healthGate.waitIdle(1500);
   }
 
   // Safety fallback: if Android direct extraction + SSE returned 0 servers (e.g. local ISP blocked
@@ -707,6 +729,7 @@ export async function streamFilmSources(params: {
     }
   }
 
+  await healthGate.waitIdle(1500);
   const cacheable = collected.filter((item) => !item.clientSideOnly);
   if (cacheable.length > 0) {
     AsyncStorage.setItem(

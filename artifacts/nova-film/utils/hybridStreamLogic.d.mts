@@ -111,6 +111,7 @@ export function resolveHybridLoadTimeoutMs(input: {
   hasProxyFallback?: boolean;
   hasStartedPlayback: boolean;
   animePlayback: boolean;
+  hasVerifiedAlternative?: boolean;
 }): number;
 export function resolveHybridStallTimings(input?: {
   hasProxyFallback?: boolean;

@@ -22,6 +22,7 @@ import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/baseUrl";
 import { resolveVixSrcClient } from "@/utils/vixsrcClient";
 import { resolveEgyWatchOnPhone } from "@/utils/egyWatchClient";
+import { probeServerHealth } from "@/utils/serverHealth";
 import {
   getActiveDownloadsSnapshot,
   getDownloads,
@@ -317,6 +318,13 @@ export default function FilmWatchScreen() {
           return src.recommended ? [src, ...prev] : [...prev, src];
         });
       },
+      onSourceVerified: (src) => {
+        if (controller.signal.aborted) return;
+        setSources((prev) => prev.map((x) =>
+          resolveFilmPlayableUrl(x) === resolveFilmPlayableUrl(src)
+            ? { ...x, verified: src.verified, verifiedMs: src.verifiedMs, healthScore: src.healthScore }
+            : x));
+      },
       onDone: () => {
         if (!controller.signal.aborted) setScanning(false);
       },
@@ -349,6 +357,12 @@ export default function FilmWatchScreen() {
           if (!playUrl || prev.some((x) => resolveFilmPlayableUrl(x) === playUrl)) return prev;
           return src.recommended ? [src, ...prev] : [...prev, src];
         });
+        void probeServerHealth({ url: src.directUrl || src.url, headers: src.headers, kind: src.kind, isEmbed: src.isEmbed }, controller.signal).then((r) => {
+          if (controller.signal.aborted) return;
+          setSources((prev) => prev.map((x) =>
+            resolveFilmPlayableUrl(x) === resolveFilmPlayableUrl(src)
+              ? { ...x, verified: r.ok, verifiedMs: r.ms } : x));
+        });
       },
     }).catch(() => {});
     return () => controller.abort();
@@ -373,13 +387,18 @@ export default function FilmWatchScreen() {
       episode: currentEpNum,
       forceRefresh: refreshNonce > 0,
       signal: controller.signal,
-    }).then((cbLink) => {
+    }).then(async (cbLink) => {
       if (!cbLink || controller.signal.aborted) return;
       setSources((prev) => {
         const playUrl = resolveFilmPlayableUrl(cbLink);
         if (!playUrl || prev.some((x) => x.site === "cb" || resolveFilmPlayableUrl(x) === playUrl)) return prev;
         return [cbLink, ...prev];
       });
+      const r = await probeServerHealth({ url: cbLink.directUrl || cbLink.url, headers: cbLink.headers, kind: cbLink.kind, isEmbed: cbLink.isEmbed }, controller.signal);
+      if (controller.signal.aborted) return;
+      setSources((prev) => prev.map((x) =>
+        resolveFilmPlayableUrl(x) === resolveFilmPlayableUrl(cbLink)
+          ? { ...x, verified: r.ok, verifiedMs: r.ms } : x));
     });
     return () => controller.abort();
   }, [detail?.realTmdbId, tmdbType, currentSeason, currentEpNum, refreshNonce]);
@@ -584,6 +603,7 @@ export default function FilmWatchScreen() {
           : externalSubTracks.map((t) => ({ lang: t.lang, label: t.label, url: t.url })),
         isArabic: isHardsub ? true : arSubIsNativeArabic,
         hardsubbed: isHardsub,
+        verified: src.verified,
         headers: src.headers,
       };
     });
@@ -593,7 +613,9 @@ export default function FilmWatchScreen() {
     if (playerSources.length === 0) return [];
     const picked = playerSources[selectedIndex];
     if (!picked) return playerSources;
-    return [picked, ...playerSources.filter((_, i) => i !== selectedIndex)];
+    const rest = playerSources.filter((_, i) => i !== selectedIndex);
+    const verifiedFirst = [...rest].sort((a, b) => Number(b.verified || false) - Number(a.verified || false));
+    return [picked, ...verifiedFirst];
   }, [playerSources, selectedIndex]);
 
   const [sessionPlaySources, setSessionPlaySources] = useState<PlayerSource[]>([]);
