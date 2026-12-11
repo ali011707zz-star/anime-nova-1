@@ -361,19 +361,25 @@ export function usePartyRoom({
         setActivePartySession({ code: cur.code, memberId: cur.memberId, isHost, room: nextRoom });
         if (!isHost && nextRoom.state && nextRoom.state.updatedAt > lastRemoteUpdatedAtRef.current) {
           lastRemoteUpdatedAtRef.current = nextRoom.state.updatedAt;
-          onRemoteRef.current?.(nextRoom.state, nextRoom);
+          const elapsedSec = nextRoom.state.playing
+            ? Math.min(10, Math.max(0, (Date.now() - nextRoom.state.updatedAt) / 1000))
+            : 0;
+          onRemoteRef.current?.(
+            { ...nextRoom.state, positionSec: nextRoom.state.positionSec + elapsedSec },
+            nextRoom
+          );
         }
       } catch {
         /* ignore */
       }
     };
 
-    const pollTimer = setInterval(poll, 2400);
+    const pollTimer = setInterval(poll, 1500);
     const hostSyncTimer = setInterval(() => {
       if (sessionRef.current?.isHost) {
         void pushHostSync();
       }
-    }, 5500);
+    }, 2000);
 
     return () => {
       alive = false;
