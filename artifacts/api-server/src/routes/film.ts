@@ -46,6 +46,14 @@ import {
   startEgyWatchCatalogScheduler,
 } from "../lib/egyWatchCatalog.js";
 import { isAsianSeriesSummary, resolveEffectiveRealTmdbId } from "../lib/egyWatchLogic.mjs";
+import {
+  availabilityStats,
+  filterByAvailability,
+  filterEpisodesByAvailability,
+  recordAvailability,
+  seedConfirmed,
+  startAvailabilityRevalidation,
+} from "../lib/filmAvailability.js";
 
 const router = Router();
 
@@ -54,6 +62,16 @@ const TMDB_BASE = "https://api.themoviedb.org/3";
 const TMDB_IMG_POSTER = "https://image.tmdb.org/t/p/w342";
 const TMDB_IMG_BACKDROP = "https://image.tmdb.org/t/p/w780";
 startEgyWatchCatalogScheduler();
+// Availability map: hide only confirmed-empty titles (see filmAvailability.ts).
+startAvailabilityRevalidation((_type, id) => Boolean(lookupVerifiedEgyWatchItem(id)));
+function filterHomePayloadByAvailability(payload: any): any {
+  if (!payload || typeof payload !== "object") return payload;
+  const out: any = { ...payload };
+  for (const key of Object.keys(out)) {
+    if (Array.isArray(out[key])) out[key] = filterByAvailability(out[key], `home:${key}`).items;
+  }
+  return out;
+}
 const TMDB_IMG_PROFILE = "https://image.tmdb.org/t/p/w185";
 
 const BROWSER_UA =
@@ -1511,7 +1529,7 @@ router.get("/home", async (_req: Request, res: Response) => {
       const age = now - _filmHomeCache.ts;
       // Always respond instantly from cache (SWR) so first-open posters never wait!
       res.setHeader("Cache-Control", "public, max-age=120");
-      res.json(_filmHomeCache.payload);
+      res.json(filterHomePayloadByAvailability(_filmHomeCache.payload));
       if (age >= 5 * 60_000 && !_filmHomeRefreshing) {
         _filmHomeRefreshing = true;
         void buildFreshFilmHomePayload()
@@ -1528,7 +1546,7 @@ router.get("/home", async (_req: Request, res: Response) => {
     const payload = await buildFreshFilmHomePayload();
     _filmHomeCache = { ts: Date.now(), payload };
     res.setHeader("Cache-Control", "public, max-age=120");
-    res.json(payload);
+    res.json(filterHomePayloadByAvailability(payload));
   } catch (err: any) {
     res.status(500).json({ error: String(err?.message || err) });
   }
@@ -1552,7 +1570,7 @@ router.get("/browse", async (req: Request, res: Response) => {
         const tf = category === "animation_series" ? "tv" : category === "animation_movies" ? "movie" : "multi";
         const results = await searchTmdbCatalog(q, tf, page, { animationOnly: true });
         res.json({
-          results: results.slice(0, limit),
+          results: filterByAvailability(results.slice(0, limit), category).items,
           page,
           totalPages: results.length >= 16 ? page + 1 : page,
           totalResults: results.length,
@@ -1566,7 +1584,7 @@ router.get("/browse", async (req: Request, res: Response) => {
         ]);
         const mergedAnim = deduplicateFilmSummaries([mRes.items, sRes.items], undefined, limit);
         res.json({
-          results: mergedAnim,
+          results: filterByAvailability(mergedAnim, category).items,
           page,
           totalPages: Math.max(mRes.totalPages, sRes.totalPages),
           totalResults: mRes.totalResults + sRes.totalResults,
@@ -1575,7 +1593,7 @@ router.get("/browse", async (req: Request, res: Response) => {
       }
       const animRes = await fetchTmdbDiscoverCategory(category, { genre, sort: sortRaw, year: yearParam, page }, limit);
       res.json({
-        results: animRes.items,
+        results: filterByAvailability(animRes.items, category).items,
         page,
         totalPages: animRes.totalPages,
         totalResults: animRes.totalResults,
@@ -1830,7 +1848,10 @@ router.get("/browse", async (req: Request, res: Response) => {
     const displayLists = q
       ? orderedLists.map((list) => list.map((x: any) => sanitizeFilmSummaryTitles(x)))
       : orderedLists.map((list) => filterDisplayableFilmSummaries(list));
-    const merged = deduplicateFilmSummaries(displayLists, undefined, limit).map((x) => ({
+    seedConfirmed(verifiedEwFiltered, "egyWatch-index");
+    seedConfirmed(cleanVaultRows, "vault-live");
+    seedConfirmed(extItems, "external-catalog");
+    const mergedAll = deduplicateFilmSummaries(displayLists, undefined, limit).map((x) => ({
       ...x,
       posterUrl: typeof x.posterUrl === "string" ? x.posterUrl.replace(/\/t\/p\/(?:original|w1280|w780|w500)\//i, "/t/p/w342/") : x.posterUrl,
       backdropUrl: typeof x.backdropUrl === "string" ? x.backdropUrl.replace(/\/t\/p\/(?:original|w1280)\//i, "/t/p/w780/") : x.backdropUrl,
@@ -1845,8 +1866,11 @@ router.get("/browse", async (req: Request, res: Response) => {
           hasRichPages ? Math.max(page + 1, 25) : page,
         );
 
+    const availFiltered = filterByAvailability(mergedAll, category);
+    const merged = availFiltered.items;
     res.json({
       results: merged,
+      availabilityHidden: availFiltered.hidden,
       page,
       totalPages: estTotalPages,
       totalResults: useStrictVerifiedEw
@@ -1910,13 +1934,18 @@ router.get("/search", async (req: Request, res: Response) => {
       page === 1 ? searchExternalCatalog(q, typeFilter, 24).catch(() => []) : Promise.resolve([]),
     ]);
 
-    const merged = deduplicateFilmSummaries(
-      [rowsRes.rows.map(rowToFilmSummary), tmdbResults, extResults].map((list) =>
-        list.map((x: any) => sanitizeFilmSummaryTitles(x)),
+    seedConfirmed(rowsRes.rows.map(rowToFilmSummary), "vault-live");
+    seedConfirmed(extResults, "external-catalog");
+    const merged = filterByAvailability(
+      deduplicateFilmSummaries(
+        [rowsRes.rows.map(rowToFilmSummary), tmdbResults, extResults].map((list) =>
+          list.map((x: any) => sanitizeFilmSummaryTitles(x)),
+        ),
+        undefined,
+        limit,
       ),
-      undefined,
-      limit,
-    );
+      "search",
+    ).items;
     const total = Math.max(merged.length, Number(countRes.rows[0]?.total || 0) + tmdbResults.length);
     res.json({
       results: merged,
@@ -2145,7 +2174,7 @@ router.get("/detail", async (req: Request, res: Response) => {
       trailerYoutubeKey: tmdbExtra.trailerYoutubeKey,
       cast: tmdbExtra.cast,
       seasons,
-      episodes,
+      episodes: filterEpisodesByAvailability(episodes, isTv ? "tv" : "movie", rawId, 1).items,
       relations: filterDisplayableFilmSummaries(recsRes.rows.map(rowToFilmSummary)).slice(0, 6),
       recommendations: filterDisplayableFilmSummaries(recsRes.rows.map(rowToFilmSummary)),
     });
@@ -2188,7 +2217,7 @@ router.get("/season", async (req: Request, res: Response) => {
       res.json({
         seasonNumber: season,
         name: liveSeason?.name || extSeason?.name || `الموسم ${season}`,
-        episodes: mergedEps,
+        episodes: filterEpisodesByAvailability(mergedEps, "tv", id, season).items,
       });
       return;
     }
@@ -2205,7 +2234,7 @@ router.get("/season", async (req: Request, res: Response) => {
         res.json({
           seasonNumber: season,
           name: `الموسم ${season}`,
-          episodes: ewSeasonData.episodes,
+          episodes: filterEpisodesByAvailability(ewSeasonData.episodes, "tv", id, season).items,
         });
         return;
       }
@@ -2276,7 +2305,7 @@ router.get("/season", async (req: Request, res: Response) => {
     res.json({
       seasonNumber: season,
       name: liveSeason?.name || `الموسم ${season}`,
-      episodes: mergedEpisodes,
+      episodes: filterEpisodesByAvailability(mergedEpisodes, "tv", id, season).items,
     });
   } catch (err: any) {
     res.status(500).json({ error: String(err?.message || err) });
@@ -2424,6 +2453,7 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
           emittedExt++;
         },
       });
+      if (emittedExt > 0) recordAvailability({ type, id: tmdbId, season, episode: ep, hasServers: true, count: emittedExt, source: "server-stream" });
       sendEvent("done", { ok: emittedExt > 0, count: emittedExt });
       res.end();
       return;
@@ -2733,6 +2763,7 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
         ),
       );
     }
+    if (emitted > 0) recordAvailability({ type, id: tmdbId, season, episode: ep, hasServers: true, count: emitted, source: "server-stream" });
     sendEvent("done", { ok: true, count: emitted });
     res.end();
   } catch (err: any) {
@@ -2740,6 +2771,30 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
     sendEvent("done", { ok: false, count: 0 });
     if (!res.writableEnded) res.end();
   }
+});
+
+// Client scan outcome report: the app knows the final merged server count
+// after phone extraction settles. Two separated empty reports hide a title.
+router.post("/availability/report", async (req: Request, res: Response) => {
+  try {
+    const id = Number.parseInt(String(req.body?.id || "0"), 10);
+    const type = String(req.body?.type || "movie") === "tv" ? "tv" : "movie";
+    const season = Math.max(1, Number.parseInt(String(req.body?.season || "1"), 10) || 1);
+    const episode = Math.max(1, Number.parseInt(String(req.body?.episode || "1"), 10) || 1);
+    const count = Math.max(0, Number.parseInt(String(req.body?.count || "0"), 10) || 0);
+    if (!id) {
+      res.status(400).json({ error: "id is required" });
+      return;
+    }
+    recordAvailability({ type, id, season, episode, hasServers: count > 0, count, source: "client" });
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(500).json({ error: String(err?.message || err) });
+  }
+});
+
+router.get("/availability-stats", (_req: Request, res: Response) => {
+  res.json(availabilityStats());
 });
 
 router.post("/source-resolve", async (req: Request, res: Response) => {
