@@ -62,7 +62,7 @@ export function unpackPackedJs(html) {
   }
   const out = [];
   const re =
-    /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\(\s*(['"])([\s\S]*?)\1\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['"])([\s\S]*?)\5\.split\(['"]\|['"]\)/g;
+    /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\(\s*(['"])((?:\\[\s\S]|(?!\1)[\s\S])*)\1\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['"])((?:\\[\s\S]|(?!\5)[\s\S])*)\5\.split\(['"]\|['"]\)/g;
   let m;
   while ((m = re.exec(html)) !== null) {
     try {
