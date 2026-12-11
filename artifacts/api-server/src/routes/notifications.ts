@@ -7,7 +7,7 @@ import { sendMobilePushDetailed, sendSubscribedAlertPush } from "./push.js";
 import { sbSelect, sbUpsert } from "../lib/supabaseClient.js";
 import { resolvePublicNotificationPosterUrl } from "../lib/pushAlertsLogic.mjs";
 import { isWebAdmin } from "./webAdmin.js";
-import { checkAppSecret, isTrustedInternalRequest } from "../lib/security.js";
+import { checkAppSecret, isTrustedInternalRequest, getRequestAppScope, type AppScope } from "../lib/security.js";
 
 function canMutateGlobalNotifications(req: Request): boolean {
   const secret = req.headers["x-admin-secret"] as string | undefined;
@@ -36,6 +36,7 @@ export interface NotifInsert {
   anime_id?: number;
   tmdb_id?: string;
   episode_num?: number;
+  app_scope?: AppScope;
 }
 
 // ── مفتاح تتبّع الإشعارات المُضافة (لمنع التكرار في الذاكرة) ────────────
@@ -104,7 +105,8 @@ export async function saveNotification(n: NotifInsert): Promise<void> {
   const pool = getPool();
   if (!pool) return;
 
-  const dedupKey = `${n.type}:${n.anime_id ?? n.tmdb_id ?? n.title}:${n.episode_num ?? ""}`;
+  const scope = n.app_scope || "anime";
+  const dedupKey = `${scope}:${n.type}:${n.anime_id ?? n.tmdb_id ?? n.title}:${n.episode_num ?? ""}`;
   if (_addedKeys.has(dedupKey)) return;
 
   try {
@@ -115,8 +117,8 @@ export async function saveNotification(n: NotifInsert): Promise<void> {
         : null;
     const existing = await pool.query(
       `SELECT id FROM notifications WHERE type=$1 AND title=$2 AND episode_num IS NOT DISTINCT FROM $3
-       AND created_at > NOW() - INTERVAL '48 hours' LIMIT 1`,
-      [n.type, n.title, safeEpisodeNum]
+       AND app_scope=$4 AND created_at > NOW() - INTERVAL '48 hours' LIMIT 1`,
+      [n.type, n.title, safeEpisodeNum, scope]
     );
     if (existing.rows.length > 0) {
       _addedKeys.add(dedupKey);
@@ -124,8 +126,8 @@ export async function saveNotification(n: NotifInsert): Promise<void> {
     }
 
     await pool.query(
-      `INSERT INTO notifications (type, title, title_ar, body, image_url, link_path, anime_id, tmdb_id, episode_num)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      `INSERT INTO notifications (type, title, title_ar, body, image_url, link_path, anime_id, tmdb_id, episode_num, app_scope)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [
         n.type,
         n.title,
@@ -136,6 +138,7 @@ export async function saveNotification(n: NotifInsert): Promise<void> {
         n.anime_id ?? null,
         n.tmdb_id ?? null,
         safeEpisodeNum,
+        scope,
       ]
     );
     _addedKeys.add(dedupKey);
@@ -145,12 +148,12 @@ export async function saveNotification(n: NotifInsert): Promise<void> {
 }
 
 // ── GET /api/notifications — جلب آخر 40 إشعار ─────────────────────────
-router.get("/notifications", async (_req: Request, res: Response) => {
+router.get("/notifications", async (req: Request, res: Response) => {
   const pool = getPool();
   if (!pool) return res.json([]);
   try {
     const result = await pool.query(
-      `SELECT * FROM notifications ORDER BY created_at DESC LIMIT 40`
+      `SELECT * FROM notifications WHERE app_scope=$1 ORDER BY created_at DESC LIMIT 40`, [getRequestAppScope(req)]
     );
     res.json(result.rows);
   } catch {
@@ -159,12 +162,12 @@ router.get("/notifications", async (_req: Request, res: Response) => {
 });
 
 // ── GET /api/notifications/unread-count ────────────────────────────────
-router.get("/notifications/unread-count", async (_req: Request, res: Response) => {
+router.get("/notifications/unread-count", async (req: Request, res: Response) => {
   const pool = getPool();
   if (!pool) return res.json({ count: 0 });
   try {
     const result = await pool.query(
-      `SELECT COUNT(*) AS count FROM notifications WHERE is_read = FALSE`
+      `SELECT COUNT(*) AS count FROM notifications WHERE is_read = FALSE AND app_scope=$1`, [getRequestAppScope(req)]
     );
     res.json({ count: Number(result.rows[0]?.count ?? 0) });
   } catch {
@@ -180,7 +183,7 @@ router.post("/notifications/mark-all-read", async (req: Request, res: Response) 
   const pool = getPool();
   if (!pool) return res.json({ ok: true });
   try {
-    await pool.query(`UPDATE notifications SET is_read = TRUE WHERE is_read = FALSE`);
+    await pool.query(`UPDATE notifications SET is_read = TRUE WHERE is_read = FALSE AND app_scope=$1`, [getRequestAppScope(req)]);
     res.json({ ok: true });
   } catch {
     res.json({ ok: false });
@@ -195,7 +198,7 @@ router.post("/notifications/mark-read/:id", async (req: Request, res: Response) 
   const pool = getPool();
   if (!pool) return res.json({ ok: true });
   try {
-    await pool.query(`UPDATE notifications SET is_read = TRUE WHERE id=$1`, [req.params.id]);
+    await pool.query(`UPDATE notifications SET is_read = TRUE WHERE id=$1 AND app_scope=$2`, [req.params.id, getRequestAppScope(req)]);
     res.json({ ok: true });
   } catch {
     res.json({ ok: false });
@@ -298,7 +301,8 @@ async function checkNewAnimation(): Promise<void> {
         : undefined;
       const typeLabel = mediaType === "tv" ? "مسلسل أنيميشن جديد" : "فيلم أنيميشن جديد";
 
-      await saveNotification({
+      for (const appScope of ["anime", "film"] as AppScope[]) await saveNotification({
+        app_scope: appScope,
         type: "animation_new",
         title: titleEn,
         title_ar: titleAr !== titleEn ? titleAr : undefined,
@@ -319,18 +323,34 @@ async function checkNewAnimation(): Promise<void> {
         posterUrl: poster,
         eventKey: `animation:${mediaType}:${id}`,
         sectionLabel: "الأنيميشن العالمي",
+        appScope: "film",
         routeData: {
           mediaType,
           tmdbId: id,
         },
       }).catch(() => ({ matchedTokens: [] as string[], summary: null }));
+      const bellAnime = await sendSubscribedAlertPush({
+        contentKind: "animation", contentKey: key, title: titleEn, titleAr,
+        episode: 1, isMovie: mediaType === "movie", posterUrl: poster,
+        eventKey: `animation:${mediaType}:${id}`, sectionLabel: "الأنيميشن العالمي",
+        appScope: "anime", routeData: { mediaType, tmdbId: id },
+      }).catch(() => ({ matchedTokens: [] as string[], summary: null }));
+      const resultAnime = await sendMobilePushDetailed({
+        title: `🎬 ${typeLabel} · ${titleAr}`,
+        body: dateStr ? `${dateStr.slice(0, 4)} · متاح الآن على Anime NOVA` : "متاح الآن على Anime NOVA",
+        posterUrl: poster, category: "dubbed", appScope: "anime",
+        excludeTokens: bellAnime.matchedTokens.length ? new Set(bellAnime.matchedTokens) : undefined,
+        data: { type: "animation-new", contentKind: "animation", mediaType, tmdbId: id, autoPlay: "1", title: titleAr, poster: poster || "" },
+        eventKey: `animation:${mediaType}:${id}`,
+      }).catch(() => null);
       const result = await sendMobilePushDetailed({
         title: `🎬 ${typeLabel} · ${titleAr}`,
         body: dateStr
-          ? `${dateStr.slice(0, 4)} · متاح الآن على Anime NOVA`
-          : "متاح الآن على Anime NOVA",
+          ? `${dateStr.slice(0, 4)} · متاح الآن على NOVA FILM`
+          : "متاح الآن على NOVA FILM",
         posterUrl: poster,
         category: "dubbed",
+        appScope: "film",
         excludeTokens: bellPush.matchedTokens.length ? new Set(bellPush.matchedTokens) : undefined,
         data: {
           type: "animation-new",
@@ -346,7 +366,7 @@ async function checkNewAnimation(): Promise<void> {
         console.warn(`[anim-scheduler] mobile push failed: ${pushError?.message || String(pushError)}`);
         return null;
       });
-      if (result?.complete) {
+      if (result?.complete && resultAnime?.complete) {
         added++;
       } else {
         console.warn(`[anim-scheduler] delivery remains pending tmdb=${id} pending=${result?.pending ?? "error"} failed=${result?.failed ?? "error"}`);

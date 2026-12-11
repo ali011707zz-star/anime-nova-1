@@ -6,6 +6,8 @@ import {
   getDeviceUserTokenInfo,
   getMobileUserId,
   issueDeviceUserToken,
+  getRequestAppScope,
+  getMobileUserAuth,
 } from "../lib/security.js";
 
 const router = Router();
@@ -160,7 +162,11 @@ function cleanupExpiredTvSessions(): void {
   }
 }
 
+function isFilmScope(req: Request): boolean {
+  return getRequestAppScope(req) === "film" || getMobileUserAuth(req)?.scope === "film" || (req.session as any)?.appScope === "film";
+}
 function signedInUserId(req: Request): string | null {
+  if (isFilmScope(req)) return null;
   return (
     (req.session as any)?.userId ||
     (req.session as any)?.emailUserId ||

@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { sbDelete, sbInsertIgnore, sbPatch, sbSelect, sbUpsert } from "../lib/supabaseClient.js";
-import { getMobileUserId, checkRateLimit, getClientIp } from "../lib/security.js";
+import { getMobileUserId, checkRateLimit, getClientIp, getRequestAppScope, type AppScope } from "../lib/security.js";
 import { sendFcmMessage } from "../lib/fcm.js";
 import {
   DEFAULT_NOTIFICATION_POSTER_URL,
@@ -346,6 +346,7 @@ type PushTokenRow = {
   platform?: string;
   app_version?: string;
   channel_id?: string | null;
+  app_scope?: string | null;
   disabled_at?: string | null;
   last_seen_at?: string | null;
 };
@@ -363,6 +364,7 @@ function validToken(value: unknown): value is string {
 }
 
 router.post(["/push/register", "/register"], async (req: Request, res: Response) => {
+  const scope = getRequestAppScope(req);
   const token = req.body?.token;
   const platform = req.body?.platform === "ios" ? "ios" : "android";
   if (!validToken(token) || (!isExpoToken(token) && platform !== "android")) {
@@ -412,6 +414,7 @@ router.post(["/push/register", "/register"], async (req: Request, res: Response)
         token,
         ...(resolvedUserId ? { user_id: resolvedUserId } : {}),
         platform,
+        app_scope: scope,
         app_version: appVersion,
         ...(channelId ? { channel_id: channelId } : {}),
         last_seen_at: new Date().toISOString(),
@@ -427,7 +430,7 @@ router.post(["/push/register", "/register"], async (req: Request, res: Response)
       try {
         const oldAlerts = await sbSelect<EpisodeAlertRow>(
           EPISODE_ALERTS_TABLE,
-          { token: `eq.${previousToken}` },
+          { token: `eq.${previousToken}`, app_scope: `eq.${scope}` },
           { limit: 500 },
         );
         for (const alert of oldAlerts) {
@@ -435,6 +438,7 @@ router.post(["/push/register", "/register"], async (req: Request, res: Response)
             EPISODE_ALERTS_TABLE,
             {
               token,
+              app_scope: scope,
               ...(resolvedUserId || alert.user_id ? { user_id: resolvedUserId || alert.user_id } : {}),
               content_kind: alert.content_kind,
               content_key: alert.content_key,
@@ -448,7 +452,7 @@ router.post(["/push/register", "/register"], async (req: Request, res: Response)
           ).catch(() => {});
         }
         if (oldAlerts.length > 0) {
-          await sbDelete(EPISODE_ALERTS_TABLE, { token: `eq.${previousToken}` }).catch(() => {});
+          await sbDelete(EPISODE_ALERTS_TABLE, { token: `eq.${previousToken}`, app_scope: `eq.${scope}` }).catch(() => {});
           console.log(`[push] migrated ${oldAlerts.length} episode alerts to refreshed token`);
         }
       } catch (migrateErr: any) {
@@ -485,7 +489,7 @@ router.get(["/push/alerts", "/alerts"], async (req: Request, res: Response) => {
   try {
     const rows = await sbSelect<EpisodeAlertRow>(
       EPISODE_ALERTS_TABLE,
-      { token: `eq.${token}`, order: "created_at.desc" },
+      { token: `eq.${token}`, app_scope: `eq.${getRequestAppScope(req)}`, order: "created_at.desc" },
       { limit: 500, strict: true },
     );
     return res.json({
@@ -525,6 +529,7 @@ router.post(["/push/alerts/toggle", "/alerts/toggle"], async (req: Request, res:
     ? req.body.posterUrl.trim().slice(0, 600)
     : null;
   const normalizedTitle = normalizeAlertTitle(titleAr || title);
+  const scope = getRequestAppScope(req);
   const resolvedUserId =
     getMobileUserId(req) ||
     (req.session as any)?.userId ||
@@ -538,6 +543,7 @@ router.post(["/push/alerts/toggle", "/alerts/toggle"], async (req: Request, res:
         token: `eq.${token}`,
         content_kind: `eq.${contentKind}`,
         content_key: `eq.${contentKey}`,
+        app_scope: `eq.${scope}`,
       },
       { limit: 1, strict: true },
     );
@@ -550,6 +556,7 @@ router.post(["/push/alerts/toggle", "/alerts/toggle"], async (req: Request, res:
         token: `eq.${token}`,
         content_kind: `eq.${contentKind}`,
         content_key: `eq.${contentKey}`,
+        app_scope: `eq.${scope}`,
       });
       return res.json({ ok: true, subscribed: false });
     }
@@ -560,6 +567,7 @@ router.post(["/push/alerts/toggle", "/alerts/toggle"], async (req: Request, res:
       "mobile_push_tokens",
       {
         token,
+        app_scope: scope,
         ...(resolvedUserId ? { user_id: resolvedUserId } : {}),
         platform: isExpoToken(token) ? "ios" : "android",
         ...(toggleChannelId ? { channel_id: toggleChannelId } : {}),
@@ -573,6 +581,7 @@ router.post(["/push/alerts/toggle", "/alerts/toggle"], async (req: Request, res:
       EPISODE_ALERTS_TABLE,
       {
         token,
+        app_scope: scope,
         ...(resolvedUserId ? { user_id: resolvedUserId } : {}),
         content_kind: contentKind,
         content_key: contentKey,
@@ -1043,6 +1052,7 @@ export async function sendMobilePushDetailed(input: {
   excludeTokens?: Set<string>;
   data?: Record<string, unknown>;
   eventKey?: string;
+  appScope?: AppScope;
 }): Promise<PushDeliverySummary> {
   const eventKey = input.eventKey || `push:${randomUUID()}`;
   let rows: PushTokenRow[] = [];
@@ -1052,6 +1062,7 @@ export async function sendMobilePushDetailed(input: {
         "mobile_push_tokens",
         {
           disabled_at: "is.null",
+          app_scope: `eq.${input.appScope || "anime"}`,
           ...(input.userId ? { user_id: `eq.${input.userId}` } : {}),
           order: "token.asc",
         },
@@ -1183,6 +1194,7 @@ export async function sendSubscribedAlertPush(input: {
   eventKey: string;
   sectionLabel?: string;
   routeData?: Record<string, string | number | boolean>;
+  appScope?: AppScope;
 }): Promise<{ matchedTokens: string[]; summary: PushDeliverySummary | null }> {
   const kind = normalizeAlertKind(input.contentKind);
   const eventKeyNorm = normalizeAlertContentKey(kind, input.contentKey);
@@ -1198,7 +1210,7 @@ export async function sendSubscribedAlertPush(input: {
     for (let offset = 0; ; offset += 1000) {
       const page = await sbSelect<EpisodeAlertRow>(
         EPISODE_ALERTS_TABLE,
-        { order: "id.asc" },
+        { app_scope: `eq.${input.appScope || "anime"}`, order: "id.asc" },
         { limit: 1000, offset, strict: true },
       );
       allAlerts.push(...page);
@@ -1277,6 +1289,7 @@ export async function sendSubscribedAlertPush(input: {
     posterUrl: resolvedPoster,
     category,
     targetTokens: tokens,
+    appScope: input.appScope || "anime",
     eventKey: `bell:${input.eventKey}`,
     data: {
       type: "episode-alert",

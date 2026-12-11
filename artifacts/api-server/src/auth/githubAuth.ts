@@ -1,22 +1,23 @@
 import type { Express, Request, Response } from "express";
 import { sbSelect, sbInsert, sbPatch } from "../lib/supabaseClient.js";
-import { checkRateLimit, getClientIp } from "../lib/security.js";
+import { checkRateLimit, getClientIp, issueUserToken } from "../lib/security.js";
+import { authScopeFromRequest, usersTable, type AppScope } from "../lib/accountScope.js";
 
-async function generateUniqueUsername(base: string): Promise<string> {
+async function generateUniqueUsername(base: string, scope: AppScope = "anime"): Promise<string> {
   const clean = base
     .replace(/[^a-zA-Z0-9_.]/g, "")
     .slice(0, 20)
     .toLowerCase() || "user";
-  const rows = await sbSelect("users", { username: `eq.${clean}` }, { limit: 1 });
+  const rows = await sbSelect(usersTable(scope), { username: `eq.${clean}` }, { limit: 1 });
   if (!rows.length) return clean;
   const suffix = Math.floor(100 + Math.random() * 900);
   const candidate = `${clean.slice(0, 17)}${suffix}`;
-  const rows2 = await sbSelect("users", { username: `eq.${candidate}` }, { limit: 1 });
+  const rows2 = await sbSelect(usersTable(scope), { username: `eq.${candidate}` }, { limit: 1 });
   if (!rows2.length) return candidate;
   return `${clean.slice(0, 14)}${Date.now() % 10000}`;
 }
 
-function userPayload(u: any) {
+function userPayload(u: any, scope: AppScope = "anime") {
   return {
     id:              u.id,
     email:           u.email,
@@ -25,6 +26,8 @@ function userPayload(u: any) {
     avatarColor:     u.avatar_color ?? 0,
     profileImageUrl: u.profile_image_custom ?? u.profile_image_url,
     authType:        "github" as const,
+    appScope:        scope,
+    authToken:       issueUserToken(String(u.id), scope).token,
     createdAt:       u.created_at,
   };
 }
@@ -37,6 +40,7 @@ export function registerGithubAuthRoutes(app: Express): void {
       if (!checkRateLimit(`auth-github:${ip}`, 20, 15 * 60_000)) {
         return res.status(429).json({ error: "محاولات كثيرة، انتظر قليلاً" });
       }
+      const scope = authScopeFromRequest(req);
       const { code, redirectUri } = req.body || {};
       if (!code) return res.status(400).json({ error: "code مطلوب" });
 
@@ -96,7 +100,7 @@ export function registerGithubAuthRoutes(app: Express): void {
       const fullName  = ghUser.name || ghUser.login || email.split("@")[0];
       const login     = ghUser.login || "";
 
-      const existing = await sbSelect("users", { email: `eq.${email}` }, { limit: 1 });
+      const existing = await sbSelect(usersTable(scope), { email: `eq.${email}` }, { limit: 1 });
       let user: any;
 
       if (existing.length > 0) {
@@ -111,12 +115,12 @@ export function registerGithubAuthRoutes(app: Express): void {
         }
         if (Object.keys(patch).length > 0) {
           patch.updated_at = new Date().toISOString();
-          const updated = await sbPatch("users", { id: `eq.${user.id}` }, patch);
+          const updated = await sbPatch(usersTable(scope), { id: `eq.${user.id}` }, patch);
           if (updated) user = updated;
         }
       } else {
-        const username = await generateUniqueUsername(login || fullName.split(" ")[0]);
-        user = await sbInsert("users", {
+        const username = await generateUniqueUsername(login || fullName.split(" ")[0], scope);
+        user = await sbInsert(usersTable(scope), {
           email,
           display_name:      fullName.slice(0, 50),
           username,
@@ -128,9 +132,13 @@ export function registerGithubAuthRoutes(app: Express): void {
       }
 
       (req.session as any).userId  = user.id;
+      (req.session as any).appScope = scope;
+      if (scope === "film") {
+        await sbPatch("film_users", { id: `eq.${user.id}` }, { last_seen_at: new Date().toISOString() }).catch(() => null);
+      }
       req.session.cookie.maxAge    = 30 * 24 * 60 * 60 * 1000;
 
-      return res.json(userPayload(user));
+      return res.json(userPayload(user, scope));
     } catch (err: any) {
       console.error("[github-auth] error:", err.message);
       return res.status(500).json({ error: "حدث خطأ، حاول مرة أخرى" });

@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { sbSelect, sbSelectAll, sbUpsert } from "../lib/supabaseClient.js";
-import { checkRateLimit, getClientIp, getMobileUserId, isSafeImageDataUrl } from "../lib/security.js";
+import { checkRateLimit, getClientIp, getMobileUserId, getMobileUserAuth, getRequestAppScope, isSafeImageDataUrl, type AppScope } from "../lib/security.js";
+import { scopedTable, usersTable } from "../lib/accountScope.js";
 import { persistAvatarToDiskIfDataUrl } from "../lib/avatarStorage.js";
 import {
   buildPublicProfilePayload,
@@ -48,13 +49,16 @@ function getAuthUserId(req: Request): string | null {
   return (req.session as any)?.userId || (req.session as any)?.emailUserId || null;
 }
 
-function prefsStorageKey(userId: string): string {
-  return `user_public_prefs:${userId}`;
+function getScope(req: Request): AppScope {
+  return getMobileUserAuth(req)?.scope || ((req.session as any)?.appScope === "film" ? "film" : getRequestAppScope(req));
+}
+function prefsStorageKey(userId: string, scope: AppScope = "anime"): string {
+  return scope === "film" ? `film_public_prefs:${userId}` : `user_public_prefs:${userId}`;
 }
 
-async function loadUserPublicPrefs(userId: string): Promise<any> {
+async function loadUserPublicPrefs(userId: string, scope: AppScope = "anime"): Promise<any> {
   try {
-    const rows = await sbSelect("app_config", { key: `eq.${prefsStorageKey(userId)}` }, { limit: 1 });
+    const rows = await sbSelect("app_config", { key: `eq.${prefsStorageKey(userId, scope)}` }, { limit: 1 });
     const raw = rows?.[0]?.value;
     if (!raw) return sanitizePublicPrefs({});
     return sanitizePublicPrefs(JSON.parse(raw));
@@ -63,11 +67,11 @@ async function loadUserPublicPrefs(userId: string): Promise<any> {
   }
 }
 
-async function saveUserPublicPrefs(userId: string, prefs: any): Promise<any> {
-  const existing = await loadUserPublicPrefs(userId);
+async function saveUserPublicPrefs(userId: string, prefs: any, scope: AppScope = "anime"): Promise<any> {
+  const existing = await loadUserPublicPrefs(userId, scope);
   const sanitized = mergePublicPrefs(existing, prefs);
-  await sbUpsert("app_config", { key: prefsStorageKey(userId), value: JSON.stringify(sanitized) }, "key");
-  publicProfileCache.delete(userId);
+  await sbUpsert("app_config", { key: prefsStorageKey(userId, scope), value: JSON.stringify(sanitized) }, "key");
+  publicProfileCache.delete(`${scope}:${userId}`);
   return sanitized;
 }
 
@@ -102,7 +106,7 @@ router.get("/user/public-profile-prefs", async (req: Request, res: Response) => 
     res.status(401).json({ error: "يجب تسجيل الدخول" });
     return;
   }
-  const prefs = await loadUserPublicPrefs(userId);
+  const prefs = await loadUserPublicPrefs(userId, getScope(req));
   res.setHeader("Cache-Control", "no-store");
   res.json({ prefs });
 });
@@ -127,7 +131,7 @@ router.put("/user/public-profile-prefs", async (req: Request, res: Response) => 
       }
       body.bannerUrl = persistAvatarToDiskIfDataUrl(body.bannerUrl.trim()) || "";
     }
-    const saved = await saveUserPublicPrefs(userId, body);
+    const saved = await saveUserPublicPrefs(userId, body, getScope(req));
     res.json({ prefs: saved });
   } catch (err) {
     console.error("[publicProfile] PUT prefs error:", err);
@@ -143,10 +147,11 @@ router.get("/user/profile-stats", async (req: Request, res: Response) => {
     return;
   }
   try {
+    const scope = getScope(req);
     const [favoritesRows, historyRows, mangaRows] = await Promise.all([
-      sbSelectAll("favorites", { user_id: `eq.${userId}`, order: "added_at.desc" }, { maxRows: 2000, pageSize: 1000 }).catch(() => []),
-      sbSelectAll("watch_history", { user_id: `eq.${userId}`, order: "watched_at.desc" }, { maxRows: 10000, pageSize: 1000 }).catch(() => []),
-      sbSelect("app_config", { key: `eq.user_manga_reads:${userId}` }, { select: "value", limit: 1 }).catch(() => []),
+      sbSelectAll(scopedTable(scope, "favorites"), { user_id: `eq.${userId}`, order: "added_at.desc" }, { maxRows: 2000, pageSize: 1000 }).catch(() => []),
+      sbSelectAll(scopedTable(scope, "watch_history"), { user_id: `eq.${userId}`, order: "watched_at.desc" }, { maxRows: 10000, pageSize: 1000 }).catch(() => []),
+      scope === "film" ? Promise.resolve([] as any[]) : sbSelect("app_config", { key: `eq.user_manga_reads:${userId}` }, { select: "value", limit: 1 }).catch(() => []),
     ]);
     const mangaReadsValue = mangaRows?.[0]?.value ?? null;
     const computed = computeServerProfileStats({
@@ -175,7 +180,9 @@ router.get("/users/:userId/public-profile", async (req: Request, res: Response) 
     return;
   }
 
-  const cached = cacheGet(publicProfileCache, userId);
+  const scope = getScope(req);
+  const cacheKey = `${scope}:${userId}`;
+  const cached = cacheGet(publicProfileCache, cacheKey);
   if (cached) {
     res.setHeader("Cache-Control", "public, max-age=60");
     res.json({ profile: cached });
@@ -183,30 +190,30 @@ router.get("/users/:userId/public-profile", async (req: Request, res: Response) 
   }
 
   try {
-    const userRows = await sbSelect("users", { id: `eq.${userId}` }, { limit: 1 });
+    const userRows = await sbSelect(usersTable(scope), { id: `eq.${userId}` }, { limit: 1 });
     const user = userRows?.[0];
     if (!user) {
       res.status(404).json({ error: "المستخدم غير موجود" });
       return;
     }
 
-    const prefs = await loadUserPublicPrefs(userId);
+    const prefs = await loadUserPublicPrefs(userId, getScope(req));
     if (!prefs.isPublic) {
       const hiddenPayload = buildPublicProfilePayload({ user, prefs });
-      cacheSet(publicProfileCache, userId, hiddenPayload, PUBLIC_PROFILE_TTL_MS, 500);
+      cacheSet(publicProfileCache, cacheKey, hiddenPayload, PUBLIC_PROFILE_TTL_MS, 500);
       res.setHeader("Cache-Control", "public, max-age=60");
       res.json({ profile: hiddenPayload });
       return;
     }
 
     const [favoritesRows, historyRows, mangaRows] = await Promise.all([
-      sbSelectAll("favorites", { user_id: `eq.${userId}`, order: "added_at.desc" }, { maxRows: 2000, pageSize: 1000 }).catch(() => []),
-      sbSelectAll("watch_history", { user_id: `eq.${userId}`, order: "watched_at.desc" }, { maxRows: 10000, pageSize: 1000 }).catch(() => []),
-      sbSelect("app_config", { key: `eq.user_manga_reads:${userId}` }, { select: "value", limit: 1 }).catch(() => []),
+      sbSelectAll(scopedTable(scope, "favorites"), { user_id: `eq.${userId}`, order: "added_at.desc" }, { maxRows: 2000, pageSize: 1000 }).catch(() => []),
+      sbSelectAll(scopedTable(scope, "watch_history"), { user_id: `eq.${userId}`, order: "watched_at.desc" }, { maxRows: 10000, pageSize: 1000 }).catch(() => []),
+      scope === "film" ? Promise.resolve([] as any[]) : sbSelect("app_config", { key: `eq.user_manga_reads:${userId}` }, { select: "value", limit: 1 }).catch(() => []),
     ]);
     const mangaReadsValue = mangaRows?.[0]?.value ?? null;
     const profile = buildPublicProfilePayload({ user, prefs, favoritesRows, historyRows, mangaReadsValue });
-    cacheSet(publicProfileCache, userId, profile, PUBLIC_PROFILE_TTL_MS, 500);
+    cacheSet(publicProfileCache, cacheKey, profile, PUBLIC_PROFILE_TTL_MS, 500);
     res.setHeader("Cache-Control", "public, max-age=60");
     res.json({ profile });
   } catch (err) {

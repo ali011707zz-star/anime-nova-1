@@ -1,19 +1,29 @@
 import { persistAvatarToDiskIfDataUrl } from "../lib/avatarStorage.js";
 import { Router, type Request, type Response } from "express";
 import { sbSelect, sbInsert, sbDelete, sbPatch } from "../lib/supabaseClient.js";
-import { getMobileUserId } from "../lib/security.js";
+import { getMobileUserId, getMobileUserAuth, getRequestAppScope } from "../lib/security.js";
+import { scopedTable, usersTable, type AppScope } from "../lib/accountScope.js";
 import { sendMobilePush } from "./push.js";
 
 const router = Router();
 
+function getScope(req: Request): AppScope {
+  const auth = getMobileUserAuth(req);
+  if (auth) return auth.scope;
+  const sess = (req.session as any)?.appScope;
+  if (sess === "film" || sess === "anime") return sess;
+  return getRequestAppScope(req);
+}
+
 async function getUserId(req: Request): Promise<string | null> {
+  const scope = getScope(req);
   const sessionId = (req.session as any)?.userId || (req.session as any)?.emailUserId || null;
-  if (sessionId) return sessionId;
+  if (sessionId && ((req.session as any)?.appScope || "anime") === scope) return sessionId;
 
   const mobileUserId = getMobileUserId(req);
   if (mobileUserId) {
     try {
-      const rows = await sbSelect("users", { id: `eq.${mobileUserId}` }, { limit: 1 });
+      const rows = await sbSelect(usersTable(scope), { id: `eq.${mobileUserId}` }, { limit: 1 });
       if (rows.length > 0) return mobileUserId;
     } catch { /* ignore */ }
   }
@@ -50,6 +60,7 @@ export async function notifyCommentTargets(input: {
   animeTitle?: string | null;
   posterUrl?: string | null;
   isAdminReply?: boolean;
+  scope?: AppScope;
 }): Promise<{ targetUsers: number; delivered: number }> {
   const targetIds = new Set<string>();
   const parentId = input.comment?.parent_id;
@@ -66,7 +77,7 @@ export async function notifyCommentTargets(input: {
   }
 
   if (parentId) {
-    const parents = await sbSelect("comments", { id: `eq.${parentId}` }, { limit: 1 });
+    const parents = await sbSelect(scopedTable(input.scope || "anime", "comments"), { id: `eq.${parentId}` }, { limit: 1 });
     const parentUserId = parents[0]?.user_id;
     if (
       parentUserId &&
@@ -84,7 +95,7 @@ export async function notifyCommentTargets(input: {
   while ((match = mentionPattern.exec(text)) !== null) handles.add(match[1].toLowerCase());
 
   for (const username of handles) {
-    const users = await sbSelect("users", { username: `eq.${username}` }, { limit: 1 });
+    const users = await sbSelect(usersTable(input.scope || "anime"), { username: `eq.${username}` }, { limit: 1 });
     const mentionedUserId = users[0]?.id;
     if (
       mentionedUserId &&
@@ -113,6 +124,7 @@ export async function notifyCommentTargets(input: {
   const counts = await Promise.all([...targetIds].map((userId) =>
     sendMobilePush({
       userId,
+      appScope: input.scope || "anime",
       eventKey: `comment:${String(input.comment?.id || Date.now())}:${userId}`,
       title: notificationTitle,
       body: notificationBody,
@@ -143,6 +155,7 @@ export async function notifyCommentTargets(input: {
    never from a client-supplied query parameter.
 ───────────────────────────────────────── */
 router.get("/comments/mine", async (req: Request, res: Response) => {
+  const scope = getScope(req);
   const userId = await getUserId(req);
   if (!userId) return res.status(401).json({ error: "يجب تسجيل الدخول" });
 
@@ -151,7 +164,7 @@ router.get("/comments/mine", async (req: Request, res: Response) => {
     const parsedOffset = Number.parseInt(String(req.query.offset || "0"), 10);
     const limit = Math.min(Math.max(Number.isFinite(parsedLimit) ? parsedLimit : 50, 1), 100);
     const offset = Math.max(Number.isFinite(parsedOffset) ? parsedOffset : 0, 0);
-    const rows = await sbSelect("comments", {
+    const rows = await sbSelect(scopedTable(scope, "comments"), {
       user_id: `eq.${userId}`,
       order: "created_at.desc",
     }, { limit: Math.min(limit + offset, 500) });
@@ -176,6 +189,7 @@ router.get("/comments", async (req: Request, res: Response) => {
     const ep      = req.query.ep !== undefined ? Number(req.query.ep) : null;
     const limit   = Math.min(Number(req.query.limit) || 100, 200);
     const offset  = Number(req.query.offset) || 0;
+    const scope = getScope(req);
     const userId  = await getUserId(req);
 
     if (!animeId && !tmdbId) return res.status(400).json({ error: "animeId أو tmdbId مطلوب" });
@@ -186,13 +200,13 @@ router.get("/comments", async (req: Request, res: Response) => {
     if (ep !== null)          filter["episode_number"] = `eq.${ep}`;
     else                      filter["episode_number"] = "is.null";
 
-    const rows = await sbSelect("comments", filter, { limit: limit + offset });
+    const rows = await sbSelect(scopedTable(scope, "comments"), filter, { limit: limit + offset });
     const page = rows.slice(offset, offset + limit);
 
     let likedIds = new Set<string>();
     if (userId && page.length > 0) {
       const ids = page.map((r) => r.id).join(",");
-      const likeRows = await sbSelect("comment_likes", {
+      const likeRows = await sbSelect(scopedTable(scope, "comment_likes"), {
         user_id:    `eq.${userId}`,
         comment_id: `in.(${ids})`,
       });
@@ -202,7 +216,7 @@ router.get("/comments", async (req: Request, res: Response) => {
     const userIds = Array.from(new Set(page.map((r) => r.user_id).filter(Boolean)));
     let profiles = new Map<string, any>();
     if (userIds.length > 0) {
-      const users = await sbSelect("users", { id: `in.(${userIds.join(",")})` }, { limit: userIds.length });
+      const users = await sbSelect(usersTable(scope), { id: `in.(${userIds.join(",")})` }, { limit: userIds.length });
       profiles = new Map(users.map((u: any) => [String(u.id), u]));
     }
     const result = page.map((r) => mapRow(r, likedIds.has(r.id), profiles.get(String(r.user_id))));
@@ -252,6 +266,7 @@ export async function rememberCommentAnimeTitle(key: string | number | null | un
    POST /api/comments
 ───────────────────────────────────────── */
 router.post("/comments", async (req: Request, res: Response) => {
+  const scope = getScope(req);
   const userId = await getUserId(req);
   if (!userId) return res.status(401).json({ error: "يجب تسجيل الدخول للتعليق" });
 
@@ -285,12 +300,12 @@ router.post("/comments", async (req: Request, res: Response) => {
       reply_to_username: replyToUsername || null,
     };
 
-    let row = await sbInsert("comments", { ...baseRow, user_handle: userHandle || null });
+    let row = await sbInsert(scopedTable(scope, "comments"), { ...baseRow, user_handle: userHandle || null });
 
     // إذا فشل الإدراج (مثلاً عمود user_handle ناقص في Supabase القديم) — أعد المحاولة بدونه
     if (!row) {
       console.warn("[comments] sbInsert with user_handle failed — retrying without it");
-      row = await sbInsert("comments", baseRow);
+      row = await sbInsert(scopedTable(scope, "comments"), baseRow);
     }
 
     if (!row) {
@@ -302,6 +317,7 @@ router.post("/comments", async (req: Request, res: Response) => {
       comment: row,
       actorUserId: userId,
       actorName: username || "مستخدم",
+      scope,
     }).catch((error: any) => {
       console.warn(`[comments] target notification failed: ${error?.message || String(error)}`);
     });
@@ -317,11 +333,12 @@ router.post("/comments", async (req: Request, res: Response) => {
    DELETE /api/comments/:id
 ───────────────────────────────────────── */
 router.delete("/comments/:id", async (req: Request, res: Response) => {
+  const scope = getScope(req);
   const userId = await getUserId(req);
   if (!userId) return res.status(401).json({ error: "غير مصرّح" });
 
   try {
-    await sbDelete("comments", { id: `eq.${req.params.id}`, user_id: `eq.${userId}` });
+    await sbDelete(scopedTable(scope, "comments"), { id: `eq.${req.params.id}`, user_id: `eq.${userId}` });
     return res.json({ ok: true });
   } catch (err) {
     console.error("[comments] DELETE:", err);
@@ -333,13 +350,14 @@ router.delete("/comments/:id", async (req: Request, res: Response) => {
    POST /api/comments/:id/like — toggle
 ───────────────────────────────────────── */
 router.post("/comments/:id/like", async (req: Request, res: Response) => {
+  const scope = getScope(req);
   const userId = await getUserId(req);
   if (!userId) return res.status(401).json({ error: "يجب تسجيل الدخول" });
 
   try {
     const commentId = req.params.id;
 
-    const existing = await sbSelect("comment_likes", {
+    const existing = await sbSelect(scopedTable(scope, "comment_likes"), {
       comment_id: `eq.${commentId}`,
       user_id:    `eq.${userId}`,
     }, { limit: 1 });
@@ -347,17 +365,17 @@ router.post("/comments/:id/like", async (req: Request, res: Response) => {
     let liked: boolean;
 
     if (existing.length > 0) {
-      await sbDelete("comment_likes", { comment_id: `eq.${commentId}`, user_id: `eq.${userId}` });
+      await sbDelete(scopedTable(scope, "comment_likes"), { comment_id: `eq.${commentId}`, user_id: `eq.${userId}` });
       liked = false;
     } else {
-      await sbInsert("comment_likes", { comment_id: commentId, user_id: userId });
+      await sbInsert(scopedTable(scope, "comment_likes"), { comment_id: commentId, user_id: userId });
       liked = true;
     }
 
     // احسب عدد الإعجابات الجديد
-    const allLikes = await sbSelect("comment_likes", { comment_id: `eq.${commentId}` });
+    const allLikes = await sbSelect(scopedTable(scope, "comment_likes"), { comment_id: `eq.${commentId}` });
     const newLikes = allLikes.length;
-    await sbPatch("comments", { id: `eq.${commentId}` }, { likes: newLikes });
+    await sbPatch(scopedTable(scope, "comments"), { id: `eq.${commentId}` }, { likes: newLikes });
 
     return res.json({ liked, likes: newLikes });
   } catch (err) {
@@ -370,6 +388,7 @@ router.post("/comments/:id/like", async (req: Request, res: Response) => {
    GET /api/comments/count?animeId=&tmdbId=
 ───────────────────────────────────────── */
 router.get("/comments/count", async (req: Request, res: Response) => {
+  const scope = getScope(req);
   try {
     const rawAnimeId2 = req.query.animeId;
     const animeId = (rawAnimeId2 && rawAnimeId2 !== "null") ? Number(rawAnimeId2) : null;
@@ -381,7 +400,7 @@ router.get("/comments/count", async (req: Request, res: Response) => {
     if (animeId !== null) filter["anime_id"] = `eq.${animeId}`;
     else                  filter["tmdb_id"]  = `eq.${tmdbId!}`;
 
-    const rows = await sbSelect("comments", filter);
+    const rows = await sbSelect(scopedTable(scope, "comments"), filter);
     const counts: Record<string, number> = {};
     for (const row of rows) {
       const key = row.episode_number === null ? "anime" : String(row.episode_number);

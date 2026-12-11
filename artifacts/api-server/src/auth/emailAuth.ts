@@ -6,12 +6,15 @@ import { sbSelect, sbInsert, sbUpsert, sbDelete, sbPatch } from "../lib/supabase
 import { persistAvatarToDiskIfDataUrl } from "../lib/avatarStorage.js";
 import {
   getMobileUserId,
+  getMobileUserAuth,
+  getRequestAppScope,
   issueUserToken,
   checkRateLimit,
   getClientIp,
   isSafeImageDataUrl,
 } from "../lib/security.js";
 import { getUserEntitlement, setDbConfig } from "../lib/dbConfig.js";
+import { authScopeFromRequest, usersTable, pendingTable, separatedMessage, type AppScope } from "../lib/accountScope.js";
 
 const CODE_TTL_MS        = 10 * 60 * 1000;
 const MAX_ATTEMPTS       = 5;
@@ -21,9 +24,9 @@ function generateCode(): string {
   return String(randomInt(100000, 1000000));
 }
 
-async function setPendingCode(email: string, code: string, type: "signup" | "reset"): Promise<void> {
+async function setPendingCode(email: string, code: string, type: "signup" | "reset", scope: AppScope = "anime"): Promise<void> {
   const expiresAt = new Date(Date.now() + CODE_TTL_MS).toISOString();
-  await sbUpsert("pending_verifications", {
+  await sbUpsert(pendingTable(scope), {
     email,
     code,
     type,
@@ -33,33 +36,33 @@ async function setPendingCode(email: string, code: string, type: "signup" | "res
   }, "email");
 }
 
-async function getPendingCode(email: string): Promise<{ code: string; type: string; expiresAt: Date; attempts: number } | null> {
-  const rows = await sbSelect("pending_verifications", { email: `eq.${email}` }, { limit: 1 });
+async function getPendingCode(email: string, scope: AppScope = "anime"): Promise<{ code: string; type: string; expiresAt: Date; attempts: number } | null> {
+  const rows = await sbSelect(pendingTable(scope), { email: `eq.${email}` }, { limit: 1 });
   if (!rows.length) return null;
   const row = rows[0];
   return { code: row.code, type: row.type, expiresAt: new Date(row.expires_at), attempts: row.attempts };
 }
 
-async function incrementAttempts(email: string): Promise<number> {
-  const rows = await sbSelect("pending_verifications", { email: `eq.${email}` }, { limit: 1 });
+async function incrementAttempts(email: string, scope: AppScope = "anime"): Promise<number> {
+  const rows = await sbSelect(pendingTable(scope), { email: `eq.${email}` }, { limit: 1 });
   const current = rows[0]?.attempts ?? 0;
   const next = current + 1;
-  await sbPatch("pending_verifications", { email: `eq.${email}` }, { attempts: next });
+  await sbPatch(pendingTable(scope), { email: `eq.${email}` }, { attempts: next });
   return next;
 }
 
-async function deletePendingCode(email: string): Promise<void> {
-  await sbDelete("pending_verifications", { email: `eq.${email}` });
+async function deletePendingCode(email: string, scope: AppScope = "anime"): Promise<void> {
+  await sbDelete(pendingTable(scope), { email: `eq.${email}` });
 }
 
-async function getSentAt(email: string): Promise<Date | null> {
-  const rows = await sbSelect("pending_verifications", { email: `eq.${email}` }, { limit: 1 });
+async function getSentAt(email: string, scope: AppScope = "anime"): Promise<Date | null> {
+  const rows = await sbSelect(pendingTable(scope), { email: `eq.${email}` }, { limit: 1 });
   return rows[0]?.sent_at ? new Date(rows[0].sent_at) : null;
 }
 
-async function cleanupExpiredCodes(): Promise<void> {
+async function cleanupExpiredCodes(scope: AppScope = "anime"): Promise<void> {
   try {
-    await sbDelete("pending_verifications", { expires_at: `lt.${new Date().toISOString()}` });
+    await sbDelete(pendingTable(scope), { expires_at: `lt.${new Date().toISOString()}` });
   } catch { /* silent */ }
 }
 
@@ -88,13 +91,13 @@ function sanitizeUsername(raw: string): string {
     .toLowerCase();
 }
 
-async function generateUniqueUsername(base: string): Promise<string> {
+async function generateUniqueUsername(base: string, scope: AppScope = "anime"): Promise<string> {
   const clean = sanitizeUsername(base) || "user";
-  const rows = await sbSelect("users", { username: `eq.${clean}` }, { limit: 1 });
+  const rows = await sbSelect(usersTable(scope), { username: `eq.${clean}` }, { limit: 1 });
   if (!rows.length) return clean;
   const suffix    = Math.floor(100 + Math.random() * 900);
   const candidate = `${clean.slice(0, 17)}${suffix}`;
-  const rows2 = await sbSelect("users", { username: `eq.${candidate}` }, { limit: 1 });
+  const rows2 = await sbSelect(usersTable(scope), { username: `eq.${candidate}` }, { limit: 1 });
   if (!rows2.length) return candidate;
   return `${clean.slice(0, 14)}${Date.now() % 10000}`;
 }
@@ -114,8 +117,16 @@ function userPayload(u: any) {
   };
 }
 
-function authenticatedPayload(u: any) {
-  return { ...userPayload(u), authToken: issueUserToken(String(u.id)).token };
+function authenticatedPayload(u: any, scope: AppScope = "anime") {
+  return { ...userPayload(u), appScope: scope, authToken: issueUserToken(String(u.id), scope).token };
+}
+
+function sessionScope(req: Request): AppScope {
+  const auth = getMobileUserAuth(req);
+  if (auth) return auth.scope;
+  const sess = (req.session as any)?.appScope;
+  if (sess === "film" || sess === "anime") return sess;
+  return getRequestAppScope(req);
 }
 
 export function registerEmailAuthRoutes(app: Express): void {
@@ -126,20 +137,21 @@ export function registerEmailAuthRoutes(app: Express): void {
       if (!checkRateLimit(`auth-code:${ip}`, 8, 15 * 60_000)) {
         return res.status(429).json({ error: "محاولات كثيرة، انتظر قليلاً ثم حاول مجدداً" });
       }
-      await cleanupExpiredCodes();
+      const scope = authScopeFromRequest(req);
+      await cleanupExpiredCodes(scope);
       const { email, type = "signup" } = req.body || {};
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email)))
         return res.status(400).json({ error: "بريد إلكتروني غير صالح" });
 
       const emailKey = String(email).toLowerCase().trim();
 
-      const sentAt = await getSentAt(emailKey);
+      const sentAt = await getSentAt(emailKey, scope);
       if (sentAt && Date.now() - sentAt.getTime() < RESEND_COOLDOWN_MS) {
         const wait = Math.ceil((RESEND_COOLDOWN_MS - (Date.now() - sentAt.getTime())) / 1000);
         return res.status(429).json({ error: `انتظر ${wait} ثانية قبل إعادة الإرسال` });
       }
 
-      const existing = await sbSelect("users", { email: `eq.${emailKey}` }, { limit: 1 });
+      const existing = await sbSelect(usersTable(scope), { email: `eq.${emailKey}` }, { limit: 1 });
 
       if (type === "signup" && existing.length > 0)
         return res.status(409).json({ error: "هذا البريد الإلكتروني مسجّل مسبقاً" });
@@ -159,7 +171,7 @@ export function registerEmailAuthRoutes(app: Express): void {
       }
 
       // لا نحجز البريد لمدة دقيقة إذا فشل SMTP؛ احفظ الكود فقط بعد نجاح الإرسال.
-      await setPendingCode(emailKey, code, type as "signup" | "reset");
+      await setPendingCode(emailKey, code, type as "signup" | "reset", scope);
 
       // نُرجع devCode فقط في بيئة التطوير (NODE_ENV !== "production")
       // في الـ production لا يُرسَل الكود في الاستجابة أبداً لأسباب أمنية
@@ -188,9 +200,10 @@ export function registerEmailAuthRoutes(app: Express): void {
       if (String(password).length < 6)
         return res.status(400).json({ error: "كلمة المرور يجب أن تكون 6 أحرف على الأقل" });
 
+      const scope = authScopeFromRequest(req);
       const emailKey = String(email).toLowerCase().trim();
 
-      const already = await sbSelect("users", { email: `eq.${emailKey}` }, { limit: 1 });
+      const already = await sbSelect(usersTable(scope), { email: `eq.${emailKey}` }, { limit: 1 });
       if (already.length > 0)
         return res.status(409).json({ error: "هذا البريد الإلكتروني مسجّل مسبقاً" });
 
@@ -198,17 +211,17 @@ export function registerEmailAuthRoutes(app: Express): void {
       let isEmailVerified = false;
       const providedCode = typeof verifyCode === "string" ? verifyCode.trim() : "";
       if (providedCode) {
-        const pending = await getPendingCode(emailKey);
+        const pending = await getPendingCode(emailKey, scope);
         if (!pending || pending.type !== "signup") {
           return res.status(400).json({ error: "لم يُرسَل كود تحقق لهذا البريد" });
         }
         if (Date.now() > pending.expiresAt.getTime()) {
-          await deletePendingCode(emailKey);
+          await deletePendingCode(emailKey, scope);
           return res.status(400).json({ error: "انتهت صلاحية الكود، أرسل كوداً جديداً" });
         }
-        const attempts = await incrementAttempts(emailKey);
+        const attempts = await incrementAttempts(emailKey, scope);
         if (attempts > MAX_ATTEMPTS) {
-          await deletePendingCode(emailKey);
+          await deletePendingCode(emailKey, scope);
           return res.status(429).json({ error: "تجاوزت عدد المحاولات، أرسل كوداً جديداً" });
         }
         const aBuf = Buffer.from(providedCode);
@@ -216,7 +229,7 @@ export function registerEmailAuthRoutes(app: Express): void {
         if (aBuf.length !== bBuf.length || !timingSafeEqual(aBuf, bBuf)) {
           return res.status(400).json({ error: `الكود غير صحيح (${Math.max(0, MAX_ATTEMPTS - attempts + 1)} محاولات متبقية)` });
         }
-        await deletePendingCode(emailKey);
+        await deletePendingCode(emailKey, scope);
         isEmailVerified = true;
       }
 
@@ -224,9 +237,9 @@ export function registerEmailAuthRoutes(app: Express): void {
       const displayName   = typeof rawName === "string" && rawName.trim()
         ? rawName.trim().slice(0, 50)
         : emailKey.split("@")[0];
-      const username = await generateUniqueUsername(emailKey.split("@")[0]);
+      const username = await generateUniqueUsername(emailKey.split("@")[0], scope);
 
-      const user = await sbInsert("users", {
+      const user = await sbInsert(usersTable(scope), {
         email:          emailKey,
         password_hash:  passwordHash,
         display_name:   displayName,
@@ -237,9 +250,10 @@ export function registerEmailAuthRoutes(app: Express): void {
       });
 
       (req.session as any).userId = user.id;
+      (req.session as any).appScope = scope;
       req.session.cookie.maxAge   = 30 * 24 * 60 * 60 * 1000;
 
-      return res.status(201).json(authenticatedPayload(user));
+      return res.status(201).json(authenticatedPayload(user, scope));
     } catch (err: any) {
       console.error("[signup]", err);
       return res.status(500).json({ error: "حدث خطأ، حاول مرة أخرى" });
@@ -258,30 +272,31 @@ export function registerEmailAuthRoutes(app: Express): void {
       if (String(newPassword).length < 6)
         return res.status(400).json({ error: "كلمة المرور يجب أن تكون 6 أحرف على الأقل" });
 
+      const scope = authScopeFromRequest(req);
       const emailKey = String(email).toLowerCase().trim();
-      const pending  = await getPendingCode(emailKey);
+      const pending  = await getPendingCode(emailKey, scope);
 
       if (!pending || pending.type !== "reset")
         return res.status(400).json({ error: "لم يُرسَل كود إعادة تعيين لهذا البريد" });
       if (Date.now() > pending.expiresAt.getTime()) {
-        await deletePendingCode(emailKey);
+        await deletePendingCode(emailKey, scope);
         return res.status(400).json({ error: "انتهت صلاحية الكود، أرسل كوداً جديداً" });
       }
-      const attempts = await incrementAttempts(emailKey);
+      const attempts = await incrementAttempts(emailKey, scope);
       if (attempts > MAX_ATTEMPTS) {
-        await deletePendingCode(emailKey);
+        await deletePendingCode(emailKey, scope);
         return res.status(429).json({ error: "تجاوزت عدد المحاولات، أرسل كوداً جديداً" });
       }
       if (String(verifyCode).trim() !== pending.code)
         return res.status(400).json({ error: `الكود غير صحيح (${MAX_ATTEMPTS - attempts + 1} محاولات متبقية)` });
 
-      await deletePendingCode(emailKey);
+      await deletePendingCode(emailKey, scope);
 
-      const userRows = await sbSelect("users", { email: `eq.${emailKey}` }, { limit: 1 });
+      const userRows = await sbSelect(usersTable(scope), { email: `eq.${emailKey}` }, { limit: 1 });
       if (!userRows.length) return res.status(404).json({ error: "المستخدم غير موجود" });
 
       const newHash = await hashPassword(String(newPassword));
-      await sbPatch("users", { id: `eq.${userRows[0].id}` }, {
+      await sbPatch(usersTable(scope), { id: `eq.${userRows[0].id}` }, {
         password_hash: newHash,
         updated_at:    new Date().toISOString(),
       });
@@ -303,24 +318,33 @@ export function registerEmailAuthRoutes(app: Express): void {
       if (!email || !password)
         return res.status(400).json({ error: "البريد الإلكتروني وكلمة المرور مطلوبان" });
 
+      const scope = authScopeFromRequest(req);
       const emailKey = String(email).toLowerCase().trim();
-      if (!checkRateLimit(`auth-signin-email:${emailKey}`, 10, 15 * 60_000)) {
+      if (!checkRateLimit(`auth-signin-email:${scope}:${emailKey}`, 10, 15 * 60_000)) {
         return res.status(429).json({ error: "محاولات كثيرة لهذا الحساب، انتظر قليلاً" });
       }
-      const rows = await sbSelect("users", { email: `eq.${emailKey}` }, { limit: 1 });
+      const rows = await sbSelect(usersTable(scope), { email: `eq.${emailKey}` }, { limit: 1 });
       const user = rows[0];
 
-      if (!user || !user.password_hash)
+      if (!user || !user.password_hash) {
+        const other = await sbSelect(usersTable(scope === "film" ? "anime" : "film"), { email: `eq.${emailKey}` }, { limit: 1 }).catch(() => []);
+        if (other.length > 0)
+          return res.status(401).json({ error: separatedMessage(scope), code: "ACCOUNT_SEPARATED" });
         return res.status(401).json({ error: "بريد إلكتروني أو كلمة مرور غير صحيحة" });
+      }
 
       const valid = await verifyPassword(String(password), user.password_hash);
       if (!valid)
         return res.status(401).json({ error: "بريد إلكتروني أو كلمة مرور غير صحيحة" });
 
       (req.session as any).userId = user.id;
+      (req.session as any).appScope = scope;
       req.session.cookie.maxAge   = 30 * 24 * 60 * 60 * 1000;
+      if (scope === "film") {
+        await sbPatch("film_users", { id: `eq.${user.id}` }, { last_seen_at: new Date().toISOString() }).catch(() => null);
+      }
 
-      return res.json(authenticatedPayload(user));
+      return res.json(authenticatedPayload(user, scope));
     } catch (err) {
       console.error("[signin]", err);
       return res.status(500).json({ error: "حدث خطأ، حاول مرة أخرى" });
@@ -333,24 +357,29 @@ export function registerEmailAuthRoutes(app: Express): void {
 
   app.get("/api/auth/me", async (req: Request, res: Response) => {
     const mobileUserId = getMobileUserId(req);
+    const scope = sessionScope(req);
     const userId = mobileUserId || (req.session as any)?.userId;
 
     if (!userId) return res.status(401).json({ error: "غير مصرّح" });
     try {
-      const rows = await sbSelect("users", { id: `eq.${userId}` }, { limit: 1 });
+      const rows = await sbSelect(usersTable(scope), { id: `eq.${userId}` }, { limit: 1 });
       if (!rows.length) {
         if (!mobileUserId && (req.session as any)?.userId) req.session.destroy(() => {});
-        return res.status(401).json({ error: "غير مصرّح" });
+        return res.status(401).json({ error: separatedMessage(scope), code: "ACCOUNT_SEPARATED" });
       }
       /* تجديد الجلسة للمتصفح عند الحاجة */
       if (!(req.session as any)?.userId) {
         (req.session as any).userId = rows[0].id;
+        (req.session as any).appScope = scope;
         req.session.cookie.maxAge = 30 * 24 * 60 * 60 * 1000;
+      }
+      if (scope === "film") {
+        await sbPatch("film_users", { id: `eq.${rows[0].id}` }, { last_seen_at: new Date().toISOString() }).catch(() => null);
       }
       const rawUserTok = Array.isArray(req.headers["x-user-token"])
         ? req.headers["x-user-token"][0]
         : String(req.headers["x-user-token"] || "");
-      const payload = authenticatedPayload(rows[0]);
+      const payload = authenticatedPayload(rows[0], scope);
       // Keep valid linked-TV device token intact instead of overwriting with a regular user token
       if (mobileUserId && rawUserTok.startsWith("device.")) {
         payload.authToken = rawUserTok;
@@ -364,6 +393,7 @@ export function registerEmailAuthRoutes(app: Express): void {
 
   app.patch("/api/auth/profile", async (req: Request, res: Response) => {
     const userId = getMobileUserId(req) || (req.session as any)?.userId;
+    const scope = sessionScope(req);
     if (!userId) return res.status(401).json({ error: "غير مصرّح" });
     try {
       const { displayName, username, profileImageCustom, avatarColor } = req.body || {};
@@ -381,7 +411,7 @@ export function registerEmailAuthRoutes(app: Express): void {
           return res.status(400).json({ error: "اسم المستخدم يجب أن يحتوي على أحرف إنجليزية أو أرقام" });
         if (cleaned.length < 3)
           return res.status(400).json({ error: "اسم المستخدم يجب أن يكون 3 أحرف على الأقل" });
-        const existing = await sbSelect("users", { username: `eq.${cleaned}` }, { limit: 1 });
+        const existing = await sbSelect(usersTable(scope), { username: `eq.${cleaned}` }, { limit: 1 });
         if (existing.length && existing[0].id !== userId)
           return res.status(409).json({ error: "اسم المستخدم مستخدم مسبقاً" });
         updates.username = cleaned;
@@ -398,7 +428,7 @@ export function registerEmailAuthRoutes(app: Express): void {
         updates.avatar_color = avatarColor;
       }
 
-      const updated = await sbPatch("users", { id: `eq.${userId}` }, updates);
+      const updated = await sbPatch(usersTable(scope), { id: `eq.${userId}` }, updates);
       if (!updated) return res.status(404).json({ error: "المستخدم غير موجود" });
       return res.json(userPayload(updated));
     } catch (err) {
@@ -409,6 +439,7 @@ export function registerEmailAuthRoutes(app: Express): void {
 
   app.post("/api/auth/change-password", async (req: Request, res: Response) => {
     const userId = getMobileUserId(req) || (req.session as any)?.userId;
+    const scope = sessionScope(req);
     if (!userId) return res.status(401).json({ error: "غير مصرّح" });
     const ip = getClientIp(req);
     if (!checkRateLimit(`auth-chpass:${ip}`, 10, 15 * 60_000)) {
@@ -421,7 +452,7 @@ export function registerEmailAuthRoutes(app: Express): void {
       if (String(newPassword).length < 6)
         return res.status(400).json({ error: "كلمة المرور يجب أن تكون 6 أحرف على الأقل" });
 
-      const rows = await sbSelect("users", { id: `eq.${userId}` }, { limit: 1 });
+      const rows = await sbSelect(usersTable(scope), { id: `eq.${userId}` }, { limit: 1 });
       const user = rows[0];
       if (!user?.password_hash)
         return res.status(401).json({ error: "المستخدم غير موجود" });
@@ -431,7 +462,7 @@ export function registerEmailAuthRoutes(app: Express): void {
         return res.status(401).json({ error: "كلمة المرور الحالية غير صحيحة" });
 
       const newHash = await hashPassword(String(newPassword));
-      await sbPatch("users", { id: `eq.${userId}` }, {
+      await sbPatch(usersTable(scope), { id: `eq.${userId}` }, {
         password_hash: newHash,
         updated_at:    new Date().toISOString(),
       });
@@ -444,9 +475,13 @@ export function registerEmailAuthRoutes(app: Express): void {
 
   app.delete("/api/auth/account", async (req: Request, res: Response) => {
     const userId = getMobileUserId(req) || (req.session as any)?.userId;
+    const scope = sessionScope(req);
     if (!userId) return res.status(401).json({ error: "غير مصرّح" });
     try {
-      await sbDelete("users", { id: `eq.${userId}` });
+      await sbDelete(usersTable(scope), { id: `eq.${userId}` });
+      for (const key of [`user_custom_lists:${userId}`, `film_custom_lists:${userId}`, `user_public_prefs:${userId}`, `admin_entitlement:${userId}`, `film_admin_entitlement:${userId}`]) {
+        await sbDelete("app_config", { key: `eq.${key}` }).catch(() => false);
+      }
       req.session.destroy(() => {});
       return res.json({ ok: true });
     } catch (err) {
@@ -456,12 +491,13 @@ export function registerEmailAuthRoutes(app: Express): void {
   });
 
   app.get("/api/auth/check-username/:username", async (req: Request, res: Response) => {
-    const userId  = (req.session as any)?.userId;
-    const cleaned = sanitizeUsername(req.params.username);
+    const userId  = getMobileUserId(req) || (req.session as any)?.userId;
+    const scope = sessionScope(req);
+    const cleaned = sanitizeUsername(String(req.params.username));
     if (!cleaned || cleaned.length < 3)
       return res.json({ available: false, reason: "قصير جداً" });
     try {
-      const existing = await sbSelect("users", { username: `eq.${cleaned}` }, { limit: 1 });
+      const existing = await sbSelect(usersTable(scope), { username: `eq.${cleaned}` }, { limit: 1 });
       const available = !existing.length || existing[0].id === userId;
       return res.json({ available, username: cleaned });
     } catch {
@@ -473,18 +509,20 @@ export function registerEmailAuthRoutes(app: Express): void {
 export async function getEmailUser(req: Request): Promise<any | null> {
   const userId = (req.session as any)?.userId || (req.session as any)?.emailUserId || getMobileUserId(req);
   if (!userId) return null;
+  const scope = sessionScope(req);
+  if (scope !== getRequestAppScope(req) && getMobileUserAuth(req)) return null;
   try {
-    const rows = await sbSelect("users", { id: `eq.${userId}` }, { limit: 1 });
+    const rows = await sbSelect(usersTable(scope), { id: `eq.${userId}` }, { limit: 1 });
     if (!rows.length) return null;
     const u = rows[0];
-    const entitlement = await getUserEntitlement(String(u.id));
+    const entitlement = await getUserEntitlement(String(u.id), scope);
 
     // تحقق من انتهاء صلاحية الاشتراك تلقائياً
     let plan: string = entitlement?.plan ?? u.plan ?? "free";
     const expiresAt = entitlement?.expiresAt ?? u.expires_at ?? null;
     if (plan === "premium" && expiresAt && new Date(expiresAt) < new Date()) {
       try {
-        await setDbConfig(`admin_entitlement:${u.id}`, JSON.stringify({ plan: "free", expiresAt: null }));
+        await setDbConfig(`${scope === "film" ? "film_admin_entitlement:" : "admin_entitlement:"}${u.id}`, JSON.stringify({ plan: "free", expiresAt: null }));
       } catch { /* silent */ }
       plan = "free";
     }
@@ -497,6 +535,7 @@ export async function getEmailUser(req: Request): Promise<any | null> {
       avatarColor:     u.avatar_color ?? 0,
       profileImageUrl: u.profile_image_custom || u.profile_image_url,
       authType:        "email" as const,
+      appScope:        scope,
       createdAt:       u.created_at,
       plan,
       expiresAt:       plan === "free" ? null : expiresAt,

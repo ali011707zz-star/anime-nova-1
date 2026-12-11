@@ -852,6 +852,12 @@
             <button type="button" class="seg-btn" data-pfilter="premium">مميز</button>
             <button type="button" class="seg-btn" data-pfilter="admin">مدير</button>
           </div>
+          <div class="segmented" role="tablist" aria-label="تصفية التطبيق">
+            <button type="button" class="seg-btn active" data-afilter="all">كل التطبيقات</button>
+            <button type="button" class="seg-btn" data-afilter="anime">أنمي نوفا</button>
+            <button type="button" class="seg-btn" data-afilter="film">نوفا فيلم</button>
+          </div>
+          <span class="section-sub" id="usersCounts"></span>
           <div class="search-row">
             <input id="search" placeholder="بحث بالبريد أو اسم المستخدم...">
             <button type="button" id="refresh" class="secondary sm">بحث</button>
@@ -866,6 +872,7 @@
             <thead>
               <tr>
                 <th>المستخدم</th>
+                <th>التطبيق</th>
                 <th>البريد</th>
                 <th>الخطة</th>
                 <th>ينتهي في</th>
@@ -904,6 +911,8 @@
     let activeTab = "overview";
     let commentFilter = "all";
     let planFilter = "";
+    let appFilter = "all";
+    let pendingGrantApp = "anime";
     let statsTimer = null;
     let pendingGrantId = "";
 
@@ -1206,7 +1215,8 @@
       try {
         const q = encodeURIComponent($("search").value.trim());
         const plan = encodeURIComponent(planFilter);
-        const d = await api("/api/admin/users?q=" + q + "&plan=" + plan);
+        const d = await api("/api/admin/users?q=" + q + "&plan=" + plan + "&app=" + encodeURIComponent(appFilter));
+        if (d.counts) $("usersCounts").textContent = `أنمي نوفا: ${d.counts.anime} · نوفا فيلم: ${d.counts.film} · الإجمالي: ${d.counts.total}`;
         const rows = d.users || [];
 
         $("users").innerHTML = rows.length
@@ -1216,6 +1226,7 @@
                   <div style="font-weight:700">${esc(u.displayName || "بدون اسم")}</div>
                   <div class="author-handle">${u.username ? "@" + esc(u.username) : "بدون معرّف"}</div>
                 </td>
+                <td><span class="seg-btn" style="pointer-events:none">${esc(u.appLabel || (u.appScope === "film" ? "نوفا فيلم" : "أنمي نوفا"))}</span><div class="author-handle">آخر ظهور: ${fmtDate(u.lastSeenAt)}</div></td>
                 <td class="author-email">${esc(u.email || "—")}</td>
                 <td>${planLabelHtml(u.plan)}</td>
                 <td>${fmtDate(u.expiresAt)}</td>
@@ -1224,13 +1235,13 @@
                   ${u.plan === "admin"
                     ? `<span class="section-sub">صلاحية مدير</span>`
                     : `<div style="display:flex;gap:6px">
-                        <button type="button" class="sm" data-action="grant" data-id="${esc(u.id)}">منح</button>
-                        <button type="button" class="secondary sm" data-action="free" data-id="${esc(u.id)}">إلغاء</button>
+                        <button type="button" class="sm" data-action="grant" data-id="${esc(u.id)}" data-app="${esc(u.appScope || "anime")}">منح</button>
+                        <button type="button" class="secondary sm" data-action="free" data-id="${esc(u.id)}" data-app="${esc(u.appScope || "anime")}">إلغاء</button>
                       </div>`}
                 </td>
               </tr>
             `).join("")
-          : `<tr><td colspan="6" class="empty-state">لا يوجد مستخدمون مطابقون للبحث</td></tr>`;
+          : `<tr><td colspan="7" class="empty-state">لا يوجد مستخدمون مطابقون للبحث</td></tr>`;
 
         $("usersMobile").innerHTML = rows.length
           ? rows.map((u) => `
@@ -1244,14 +1255,16 @@
                 </div>
                 <div class="author-email" style="margin-bottom:8px">${esc(u.email || "—")}</div>
                 <div class="user-mobile-meta">
+                  <span>${esc(u.appLabel || "أنمي نوفا")}</span>
                   <span>التسجيل: ${fmtDate(u.createdAt)}</span>
+                  <span>آخر ظهور: ${fmtDate(u.lastSeenAt)}</span>
                   <span>الانتهاء: ${fmtDate(u.expiresAt)}</span>
                 </div>
                 <div class="user-mobile-actions">
                   ${u.plan === "admin"
                     ? `<span class="section-sub">صلاحية مدير</span>`
-                    : `<button type="button" class="sm" data-action="grant" data-id="${esc(u.id)}">منح اشتراك مميز</button>
-                       <button type="button" class="secondary sm" data-action="free" data-id="${esc(u.id)}">إلغاء الاشتراك</button>`}
+                    : `<button type="button" class="sm" data-action="grant" data-id="${esc(u.id)}" data-app="${esc(u.appScope || "anime")}">منح اشتراك مميز</button>
+                       <button type="button" class="secondary sm" data-action="free" data-id="${esc(u.id)}" data-app="${esc(u.appScope || "anime")}">إلغاء الاشتراك</button>`}
                 </div>
               </div>
             `).join("")
@@ -1268,8 +1281,9 @@
         : "أدخل عدد أيام صحيحاً";
     }
 
-    function openGrant(id, label) {
+    function openGrant(id, label, app) {
       pendingGrantId = id;
+      pendingGrantApp = app || "anime";
       $("grantUser").textContent = `المستخدم: ${label}`;
       $("grantDays").value = 30;
       updateGrantPreview();
@@ -1285,24 +1299,24 @@
       $("grantDialog").close();
       await api("/api/admin/users/" + encodeURIComponent(pendingGrantId) + "/grant", {
         method: "POST",
-        body: JSON.stringify({ days }),
+        body: JSON.stringify({ days, app: pendingGrantApp }),
       });
       $("success").textContent = `تم منح اشتراك مميز لمدة ${days} يوماً ✓`;
       await loadAll();
     }
 
-    async function changePlan(id, action, label) {
+    async function changePlan(id, action, label, app) {
       clearMessages();
       if (action === "free") {
         if (!confirm("إلغاء الاشتراك المميز لهذا المستخدم؟")) return;
         await api("/api/admin/users/" + encodeURIComponent(id) + "/plan", {
           method: "PATCH",
-          body: JSON.stringify({ plan: "free" }),
+          body: JSON.stringify({ plan: "free", app: app || "anime" }),
         });
         $("success").textContent = "تم إلغاء الاشتراك بنجاح ✓";
         await loadAll();
       } else {
-        openGrant(id, label);
+        openGrant(id, label, app);
       }
     }
 
@@ -1366,6 +1380,16 @@
       btn.addEventListener("click", () => {
         planFilter = btn.dataset.pfilter || "";
         document.querySelectorAll("[data-pfilter]").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        loadUsers();
+      });
+    });
+
+    document.querySelectorAll("[data-afilter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        appFilter = btn.dataset.afilter || "all";
+        document.querySelectorAll("[data-afilter]").forEach((b) => {
           b.classList.toggle("active", b === btn);
         });
         loadUsers();
@@ -1439,7 +1463,7 @@
       if (!b) return;
       const holder = b.closest("[data-email]");
       const email = holder?.dataset.email || "";
-      changePlan(b.dataset.id, b.dataset.action, email).catch((x) => {
+      changePlan(b.dataset.id, b.dataset.action, email, b.dataset.app).catch((x) => {
         $("error").textContent = x.message;
       });
     }

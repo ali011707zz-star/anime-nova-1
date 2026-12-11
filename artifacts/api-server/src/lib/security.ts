@@ -440,33 +440,49 @@ export function validateDownloadToken(token: string): boolean {
 }
 
 /** توكن جلسة موقّع للموبايل — لا يعتمد على Cookie ولا يسمح بانتحال user id. */
-export function issueUserToken(userId: string): { token: string; exp: number } {
+export type AppScope = "anime" | "film";
+
+/** نطاق التطبيق من هيدر العميل الرسمي؛ غيابه = أنمي نوفا (ويب/نسخ قديمة). */
+export function getRequestAppScope(req: { headers: Record<string, string | string[] | undefined> }): AppScope {
+  const raw = req.headers["x-nova-client"];
+  const clientId = Array.isArray(raw) ? raw[0] : raw;
+  return clientId === NOVA_FILM_CLIENT_ID ? "film" : "anime";
+}
+
+export function issueUserToken(userId: string, scope: AppScope = "anime"): { token: string; exp: number } {
   const now = Math.floor(Date.now() / 1000);
   const exp = now + USER_TOKEN_TTL;
-  const payload = `user.${userId}.${now}.${exp}`;
+  const payload = `${scope === "film" ? "userf" : "user"}.${userId}.${now}.${exp}`;
   const sig = createHmac("sha256", getSecret())
     .update(payload)
     .digest("base64url");
   return { token: `${payload}.${sig}`, exp };
 }
 
-export function getUserIdFromToken(token: string | undefined): string | null {
+export function getUserTokenInfo(token: string | undefined): { userId: string; scope: AppScope } | null {
   if (!token) return null;
   const parts = token.split(".");
-  if (parts.length !== 5 || parts[0] !== "user") return null;
-  const [, userId, iat, exp, sig] = parts;
+  if (parts.length !== 5 || (parts[0] !== "user" && parts[0] !== "userf")) return null;
+  const [kind, userId, iat, exp, sig] = parts;
   if (!userId || userId.includes(".") || !/^\d+$/.test(iat) || !/^\d+$/.test(exp)) return null;
   const now = Math.floor(Date.now() / 1000);
   if (Number(iat) > now + 30 || Number(exp) <= Number(iat) || now > Number(exp)) return null;
-  const payload = `user.${userId}.${iat}.${exp}`;
+  const payload = `${kind}.${userId}.${iat}.${exp}`;
   const expected = createHmac("sha256", getSecret()).update(payload).digest("base64url");
   try {
     const a = Buffer.from(sig);
     const b = Buffer.from(expected);
-    return a.length === b.length && timingSafeEqual(a, b) ? userId : null;
+    // التوكنات القديمة بلا نطاق = حساب أنمي نوفا فقط.
+    return a.length === b.length && timingSafeEqual(a, b)
+      ? { userId, scope: kind === "userf" ? "film" as const : "anime" as const }
+      : null;
   } catch {
     return null;
   }
+}
+
+export function getUserIdFromToken(token: string | undefined): string | null {
+  return getUserTokenInfo(token)?.userId || null;
 }
 
 export type DeviceUserTokenInfo = {
@@ -511,6 +527,33 @@ export function getMobileUserId(req: { headers: Record<string, string | string[]
   const raw = req.headers["x-user-token"];
   const token = Array.isArray(raw) ? raw[0] : raw;
   return getUserIdFromToken(token) || getDeviceUserTokenInfo(token)?.userId || null;
+}
+
+export function getMobileUserAuth(req: { headers: Record<string, string | string[] | undefined> }): { userId: string; scope: AppScope } | null {
+  const raw = req.headers["x-user-token"];
+  const token = Array.isArray(raw) ? raw[0] : raw;
+  const info = getUserTokenInfo(token);
+  if (info) return info;
+  const device = getDeviceUserTokenInfo(token);
+  return device ? { userId: device.userId, scope: "anime" } : null;
+}
+
+/**
+ * فصل الحسابات كلياً: توكن تطبيق لا يعمل في التطبيق الآخر.
+ * يُركّب قبل مسارات الحساب والبيانات في app.ts.
+ */
+export function accountScopeGuard(req: any, res: any, next: any): void {
+  const auth = getMobileUserAuth(req);
+  if (auth && auth.scope !== getRequestAppScope(req)) {
+    res.status(401).json({
+      error: auth.scope === "anime"
+        ? "حسابات نوفا فيلم منفصلة عن أنمي نوفا. سجّل حساباً جديداً في نوفا فيلم."
+        : "حسابات أنمي نوفا منفصلة عن نوفا فيلم. سجّل حساباً جديداً في أنمي نوفا.",
+      code: "ACCOUNT_SEPARATED",
+    });
+    return;
+  }
+  next();
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

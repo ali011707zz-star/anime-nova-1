@@ -1,8 +1,17 @@
 import { Router, type Request, type Response } from "express";
 import { sbSelect, sbSelectAll, sbCount, sbInsert, sbUpsert, sbDelete, sbPatch } from "../lib/supabaseClient.js";
-import { getMobileUserId } from "../lib/security.js";
+import { getMobileUserId, getMobileUserAuth, getRequestAppScope } from "../lib/security.js";
+import { scopedTable, type AppScope } from "../lib/accountScope.js";
 
 const router = Router();
+
+function getScope(req: Request): AppScope {
+  const auth = getMobileUserAuth(req);
+  if (auth) return auth.scope;
+  const sess = (req.session as any)?.appScope;
+  if (sess === "film" || sess === "anime") return sess;
+  return getRequestAppScope(req);
+}
 
 function getUserId(req: Request): string | null {
   // A mobile user token is the account identity. Prefer it over a stale
@@ -87,11 +96,12 @@ function unpackHistoryRow(row: any): any {
 
 router.get("/user/history", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.status(401).json({ error: "غير مصرّح" });
   try {
     const limit  = Math.min(Number(req.query.limit) || 100, 150);
     const offset = Number(req.query.offset) || 0;
-    const rows = await sbSelect("watch_history",
+    const rows = await sbSelect(scopedTable(scope, "watch_history"),
       { user_id: `eq.${userId}`, order: "watched_at.desc" },
       { limit: Math.min((limit + offset) * 3, 300), strict: true },
     );
@@ -114,6 +124,7 @@ router.get("/user/history", async (req: Request, res: Response) => {
 
 router.post("/user/history", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.status(401).json({ error: "غير مصرّح" });
   try {
     const {
@@ -136,7 +147,7 @@ router.post("/user/history", async (req: Request, res: Response) => {
     const safeMediaType = mediaType ? String(mediaType).slice(0, 8) : null;
 
     // أدرج السجل الجديد أولاً قبل حذف القديم لضمان عدم ضياع السجل عند أي خطأ شبكي
-    const row = await sbInsert("watch_history", {
+    const row = await sbInsert(scopedTable(scope, "watch_history"), {
       user_id:        userId,
       anime_id:       Number(animeId),
       anime_title:    animeTitle || null,
@@ -151,7 +162,7 @@ router.post("/user/history", async (req: Request, res: Response) => {
       return res.status(500).json({ error: "تعذر حفظ سجل المشاهدة" });
     }
     if (row.id) {
-      await sbDelete("watch_history", {
+      await sbDelete(scopedTable(scope, "watch_history"), {
         user_id:        `eq.${userId}`,
         anime_id:       `eq.${Number(animeId)}`,
         episode_number: `eq.${Number(episodeNumber)}`,
@@ -168,10 +179,11 @@ router.post("/user/history", async (req: Request, res: Response) => {
 
 router.delete("/user/history/:id", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.status(401).json({ error: "غير مصرّح" });
 
   try {
-    await sbDelete("watch_history", { id: `eq.${req.params.id}`, user_id: `eq.${userId}` });
+    await sbDelete(scopedTable(scope, "watch_history"), { id: `eq.${req.params.id}`, user_id: `eq.${userId}` });
     return res.json({ ok: true });
   } catch (err) {
     console.error("[userdata] history DELETE:", err);
@@ -184,10 +196,11 @@ router.delete("/user/history/:id", async (req: Request, res: Response) => {
 // remains backwards compatible with existing clients.
 router.delete("/user/history/anime/:animeId", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.status(401).json({ error: "غير مصرّح" });
 
   try {
-    await sbDelete("watch_history", {
+    await sbDelete(scopedTable(scope, "watch_history"), {
       user_id: `eq.${userId}`,
       anime_id: `eq.${Number(req.params.animeId)}`,
     });
@@ -200,10 +213,11 @@ router.delete("/user/history/anime/:animeId", async (req: Request, res: Response
 
 router.delete("/user/history", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.status(401).json({ error: "غير مصرّح" });
 
   try {
-    await sbDelete("watch_history", { user_id: `eq.${userId}` });
+    await sbDelete(scopedTable(scope, "watch_history"), { user_id: `eq.${userId}` });
     return res.json({ ok: true });
   } catch (err) {
     console.error("[userdata] history DELETE all:", err);
@@ -290,10 +304,11 @@ function unpackFavoriteRow(row: any): any {
 
 router.get("/user/favorites", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.status(401).json({ error: "غير مصرّح" });
 
   try {
-    const rows = await sbSelectAll("favorites",
+    const rows = await sbSelectAll(scopedTable(scope, "favorites"),
       { user_id: `eq.${userId}`, order: "added_at.desc" },
       { strict: true, maxRows: 5000 },
     );
@@ -307,10 +322,11 @@ router.get("/user/favorites", async (req: Request, res: Response) => {
 
 router.get("/user/favorites/ids", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.json({ ids: [] });
 
   try {
-    const rows = await sbSelectAll("favorites",
+    const rows = await sbSelectAll(scopedTable(scope, "favorites"),
       { user_id: `eq.${userId}`, order: "added_at.desc" },
       { strict: true, maxRows: 5000 },
     );
@@ -331,6 +347,7 @@ router.get("/user/favorites/ids", async (req: Request, res: Response) => {
 
 router.post("/user/favorites", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.status(401).json({ error: "غير مصرّح" });
 
   try {
@@ -348,7 +365,7 @@ router.post("/user/favorites", async (req: Request, res: Response) => {
       ? (fullType.split(":")[1] || "anime").slice(0, 16)
       : fullType.split(":")[0].slice(0, 16) || "anime";
 
-    const existing = await sbSelect("favorites", {
+    const existing = await sbSelect(scopedTable(scope, "favorites"), {
       user_id:  `eq.${userId}`,
       anime_id: `eq.${Number(animeId)}`,
     }, { limit: 1 });
@@ -367,7 +384,7 @@ router.post("/user/favorites", async (req: Request, res: Response) => {
         startYear: startYear == null ? prevUnpacked.meta.startYear : Number(startYear),
         watchStatus: incomingWatchStatus ?? prevUnpacked.meta.watchStatus,
       });
-      const updated = await sbPatch("favorites", {
+      const updated = await sbPatch(scopedTable(scope, "favorites"), {
         user_id:  `eq.${userId}`,
         anime_id: `eq.${Number(animeId)}`,
       }, {
@@ -388,7 +405,7 @@ router.post("/user/favorites", async (req: Request, res: Response) => {
       watchStatus: incomingWatchStatus,
     });
 
-    const row = await sbInsert("favorites", {
+    const row = await sbInsert(scopedTable(scope, "favorites"), {
       user_id:     userId,
       anime_id:    Number(animeId),
       anime_title: animeTitle || null,
@@ -407,6 +424,7 @@ router.post("/user/favorites", async (req: Request, res: Response) => {
 
 router.patch("/user/favorites/:animeId", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.status(401).json({ error: "غير مصرّح" });
 
   try {
@@ -415,7 +433,7 @@ router.patch("/user/favorites/:animeId", async (req: Request, res: Response) => 
     if (!animeId || !incomingWatchStatus) {
       return res.status(400).json({ error: "animeId و watchStatus مطلوبان" });
     }
-    const existing = await sbSelect("favorites", {
+    const existing = await sbSelect(scopedTable(scope, "favorites"), {
       user_id: `eq.${userId}`,
       anime_id: `eq.${animeId}`,
     }, { limit: 1 });
@@ -428,7 +446,7 @@ router.patch("/user/favorites/:animeId", async (req: Request, res: Response) => 
       ...prev.meta,
       watchStatus: incomingWatchStatus,
     });
-    const updated = await sbPatch("favorites", {
+    const updated = await sbPatch(scopedTable(scope, "favorites"), {
       user_id: `eq.${userId}`,
       anime_id: `eq.${animeId}`,
     }, {
@@ -444,10 +462,11 @@ router.patch("/user/favorites/:animeId", async (req: Request, res: Response) => 
 
 router.delete("/user/favorites/:animeId", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.status(401).json({ error: "غير مصرّح" });
 
   try {
-    await sbDelete("favorites", {
+    await sbDelete(scopedTable(scope, "favorites"), {
       user_id:  `eq.${userId}`,
       anime_id: `eq.${Number(req.params.animeId)}`,
     });
@@ -464,10 +483,11 @@ router.delete("/user/favorites/:animeId", async (req: Request, res: Response) =>
 
 router.get("/user/progress/all", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.json({ progress: [] });
 
   try {
-    const rows = await sbSelectAll("watch_progress",
+    const rows = await sbSelectAll(scopedTable(scope, "watch_progress"),
       { user_id: `eq.${userId}`, order: "updated_at.desc" },
       { maxRows: 5000 },
     );
@@ -480,6 +500,7 @@ router.get("/user/progress/all", async (req: Request, res: Response) => {
 
 router.get("/user/progress/:animeId/:ep", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.json({ progress: null });
 
   try {
@@ -487,7 +508,7 @@ router.get("/user/progress/:animeId/:ep", async (req: Request, res: Response) =>
     const ep      = Number(req.params.ep);
     const season  = Number(req.query.season) || 1;
 
-    const rows = await sbSelect("watch_progress", {
+    const rows = await sbSelect(scopedTable(scope, "watch_progress"), {
       user_id:        `eq.${userId}`,
       anime_id:       `eq.${animeId}`,
       episode_number: `eq.${ep}`,
@@ -503,6 +524,7 @@ router.get("/user/progress/:animeId/:ep", async (req: Request, res: Response) =>
 
 router.post("/user/progress", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.status(401).json({ error: "غير مصرّح" });
 
   try {
@@ -512,7 +534,7 @@ router.post("/user/progress", async (req: Request, res: Response) => {
     const ep     = Number(episodeNumber) || 1;
     const season = Number(seasonNumber) || 1;
 
-    const row = await sbUpsert("watch_progress", {
+    const row = await sbUpsert(scopedTable(scope, "watch_progress"), {
       user_id:          userId,
       anime_id:         Number(animeId),
       anime_type:       String(animeType || "anime").split(":")[0].slice(0, 16) || "anime",
@@ -533,10 +555,11 @@ router.post("/user/progress", async (req: Request, res: Response) => {
 
 router.get("/user/continue-watching", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.json([]);
 
   try {
-    const rows = await sbSelect("watch_progress",
+    const rows = await sbSelect(scopedTable(scope, "watch_progress"),
       { user_id: `eq.${userId}`, order: "updated_at.desc" },
       { limit: 20 },
     );
@@ -559,13 +582,14 @@ router.get("/user/continue-watching", async (req: Request, res: Response) => {
 
 router.get("/user/stats", async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  const scope = getScope(req);
   if (!userId) return res.json({ watchedCount: 0, favoritesCount: 0, progressCount: 0 });
 
   try {
     const [watchedCount, favoritesCount, progressCount] = await Promise.all([
-      sbCount("watch_history",  { user_id: `eq.${userId}` }),
-      sbCount("favorites",      { user_id: `eq.${userId}` }),
-      sbCount("watch_progress", { user_id: `eq.${userId}` }),
+      sbCount(scopedTable(scope, "watch_history"),  { user_id: `eq.${userId}` }),
+      sbCount(scopedTable(scope, "favorites"),      { user_id: `eq.${userId}` }),
+      sbCount(scopedTable(scope, "watch_progress"), { user_id: `eq.${userId}` }),
     ]);
 
     return res.json({

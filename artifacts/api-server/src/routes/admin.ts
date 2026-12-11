@@ -6,6 +6,7 @@ import { SETUP_SQL, getTableStatus } from "../lib/supabaseMigrate.js";
 import { setDbConfig, clearDbConfigCache } from "../lib/dbConfig.js";
 import { checkAppSecret } from "../lib/security.js";
 import { isWebAdmin } from "./webAdmin.js";
+import { usersTable, scopedTable, type AppScope } from "../lib/accountScope.js";
 import {
   notifyCommentTargets,
   getCachedCommentAnimeTitles,
@@ -20,6 +21,7 @@ async function hasRelayAccess(req: Request): Promise<boolean> {
 
 const router = Router();
 const ENTITLEMENT_PREFIX = "admin_entitlement:";
+const FILM_ENTITLEMENT_PREFIX = "film_admin_entitlement:";
 
 type Entitlement = { plan: "free" | "premium" | "admin"; expiresAt: string | null };
 
@@ -28,11 +30,12 @@ async function loadEntitlements(): Promise<Map<string, Entitlement>> {
   const rows = await sbSelect<any>("app_config", {}, { limit: 5000 });
   for (const row of rows) {
     const key = String(row.key || "");
-    if (!key.startsWith(ENTITLEMENT_PREFIX)) continue;
+    const isFilm = key.startsWith(FILM_ENTITLEMENT_PREFIX);
+    if (!isFilm && !key.startsWith(ENTITLEMENT_PREFIX)) continue;
     try {
       const value = JSON.parse(String(row.value || ""));
       if (["free", "premium", "admin"].includes(value?.plan)) {
-        result.set(key.slice(ENTITLEMENT_PREFIX.length), {
+        result.set(`${isFilm ? "film" : "anime"}:${key.slice((isFilm ? FILM_ENTITLEMENT_PREFIX : ENTITLEMENT_PREFIX).length)}`, {
           plan: value.plan,
           expiresAt: value.expiresAt ?? null,
         });
@@ -42,7 +45,7 @@ async function loadEntitlements(): Promise<Map<string, Entitlement>> {
   return result;
 }
 
-function effectiveUser(u: any, entitlement?: Entitlement) {
+function effectiveUser(u: any, entitlement?: Entitlement, scope: AppScope = "anime") {
   return {
     id:          u.id,
     email:       u.email,
@@ -51,14 +54,36 @@ function effectiveUser(u: any, entitlement?: Entitlement) {
     plan:        entitlement?.plan ?? u.plan ?? "free",
     expiresAt:   entitlement?.expiresAt ?? u.expires_at ?? null,
     createdAt:   u.created_at,
+    appScope:    scope,
+    appLabel:    scope === "film" ? "نوفا فيلم" : "أنمي نوفا",
+    authType:    u.auth_type ?? null,
+    lastSeenAt:  u.last_seen_at ?? u.updated_at ?? null,
   };
 }
+function requestedScope(req: Request): AppScope | null {
+  const raw = String((req.body as any)?.app || (req.body as any)?.appScope || req.query.app || "").trim().toLowerCase();
+  if (raw === "film" || raw === "nova-film") return "film";
+  if (raw === "anime" || raw === "nova-anime") return "anime";
+  return null;
+}
+async function resolveUserScope(req: Request, id: string): Promise<AppScope | null> {
+  const wanted = requestedScope(req);
+  if (wanted) {
+    const rows = await sbSelect(usersTable(wanted), { id: `eq.${id}` }, { limit: 1 });
+    return rows.length ? wanted : null;
+  }
+  const anime = await sbSelect("users", { id: `eq.${id}` }, { limit: 1 });
+  if (anime.length) return "anime";
+  const film = await sbSelect("film_users", { id: `eq.${id}` }, { limit: 1 });
+  return film.length ? "film" : null;
+}
 
-async function saveEntitlement(id: string, plan: Entitlement["plan"], expiresAt: string | null): Promise<void> {
+async function saveEntitlement(id: string, plan: Entitlement["plan"], expiresAt: string | null, scope: AppScope = "anime"): Promise<void> {
   // The production Supabase REST schema predates the plan columns. Keep the
   // admin-managed entitlement in the already-available app_config table so
   // actions work immediately and survive restarts.
-  await setDbConfig(`${ENTITLEMENT_PREFIX}${id}`, JSON.stringify({ plan, expiresAt }));
+  await setDbConfig(`${scope === "film" ? FILM_ENTITLEMENT_PREFIX : ENTITLEMENT_PREFIX}${id}`, JSON.stringify({ plan, expiresAt }));
+  if (scope === "film") await sbPatch("film_users", { id: `eq.${id}` }, { plan, expires_at: expiresAt }).catch(() => {});
 }
 
 async function isAdmin(req: Request): Promise<boolean> {
@@ -271,28 +296,36 @@ router.get("/admin/users", async (req: Request, res: Response) => {
   try {
     const q    = String(req.query.q || "").trim();
     const plan = String(req.query.plan || "").trim();
+    const app  = String(req.query.app || "all").trim().toLowerCase();
     const page = Math.max(0, Number(req.query.page || 0));
     const limit = 50;
+    const fetchLimit = q ? 500 : Math.max(limit * (page + 1), 200);
 
-    const filter: Record<string, string> = { order: "created_at.desc", offset: String(page * limit) };
+    const [animeRows, filmRows, entitlements, animeTotal, filmTotal] = await Promise.all([
+      app === "film" ? Promise.resolve([] as any[]) : sbSelect<any>("users", { order: "created_at.desc" }, { limit: fetchLimit }),
+      app === "anime" ? Promise.resolve([] as any[]) : sbSelect<any>("film_users", { order: "created_at.desc" }, { limit: fetchLimit }).catch(() => []),
+      loadEntitlements(),
+      sbCount("users").catch(() => 0),
+      sbCount("film_users").catch(() => 0),
+    ]);
 
-    const rows = await sbSelect<any>("users",
-      filter,
-      { limit: q ? 200 : limit },
-    );
-    const entitlements = await loadEntitlements();
+    let merged = [
+      ...animeRows.map((u: any) => effectiveUser(u, entitlements.get(`anime:${u.id}`), "anime")),
+      ...filmRows.map((u: any) => effectiveUser(u, entitlements.get(`film:${u.id}`), "film")),
+    ].sort((a: any, b: any) => Date.parse(String(b.createdAt || "")) - Date.parse(String(a.createdAt || "")));
 
-    const matchedRows = q
-      ? rows.filter((u: any) => [u.email, u.username, u.display_name]
-        .some(value => String(value || "").toLocaleLowerCase().includes(q.toLocaleLowerCase())))
-        .slice(0, limit)
-      : rows;
+    if (q) {
+      const needle = q.toLocaleLowerCase();
+      merged = merged.filter((u: any) => [u.email, u.username, u.displayName]
+        .some((value: any) => String(value || "").toLocaleLowerCase().includes(needle)));
+    }
+    if (plan) merged = merged.filter((u: any) => u.plan === plan);
 
-    const users = matchedRows
-      .map((u: any) => effectiveUser(u, entitlements.get(String(u.id))))
-      .filter((u: any) => !plan || u.plan === plan);
-
-    return res.json({ users, page, total: users.length });
+    const users = merged.slice(page * limit, page * limit + limit);
+    return res.json({
+      users, page, total: merged.length,
+      counts: { anime: animeTotal, film: filmTotal, total: animeTotal + filmTotal },
+    });
   } catch (err) {
     console.error("[admin/users]", err);
     return res.status(500).json({ error: "خطأ في الخادم" });
@@ -324,9 +357,9 @@ router.patch("/admin/users/:id/plan", async (req: Request, res: Response) => {
       expiresAt = d.toISOString();
     }
 
-    const existing = await sbSelect("users", { id: `eq.${id}` }, { limit: 1 });
-    if (!existing.length) return res.status(404).json({ error: "المستخدم غير موجود" });
-    await saveEntitlement(id, plan, expiresAt);
+    const scope = await resolveUserScope(req, String(id));
+    if (!scope) return res.status(404).json({ error: "المستخدم غير موجود" });
+    await saveEntitlement(String(id), plan, expiresAt, scope);
 
     return res.json({
       ok:        true,
@@ -356,9 +389,9 @@ router.post("/admin/users/:id/grant", async (req: Request, res: Response) => {
     const d = new Date();
     d.setDate(d.getDate() + days);
 
-    const existing = await sbSelect("users", { id: `eq.${id}` }, { limit: 1 });
-    if (!existing.length) return res.status(404).json({ error: "المستخدم غير موجود" });
-    await saveEntitlement(id, "premium", d.toISOString());
+    const scope = await resolveUserScope(req, String(id));
+    if (!scope) return res.status(404).json({ error: "المستخدم غير موجود" });
+    await saveEntitlement(String(id), "premium", d.toISOString(), scope);
 
     return res.json({
       ok:        true,
@@ -379,8 +412,10 @@ router.delete("/admin/users/:id", async (req: Request, res: Response) => {
 
   const { id } = req.params;
   try {
-    await sbDelete("users", { id: `eq.${id}` });
-    return res.json({ ok: true, message: "تم حذف المستخدم ✓" });
+    const scope = await resolveUserScope(req, String(id));
+    if (!scope) return res.status(404).json({ error: "المستخدم غير موجود" });
+    await sbDelete(usersTable(scope), { id: `eq.${id}` });
+    return res.json({ ok: true, appScope: scope, message: "تم حذف المستخدم ✓" });
   } catch (err) {
     return res.status(500).json({ error: "خطأ في الخادم" });
   }
@@ -521,6 +556,8 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
       episodeViewsResult,
       episodeViewsCountResult,
       commentsCountResult,
+      filmUsersCountResult,
+      filmCommentsCountResult,
       tableStatusResult,
     ] = await Promise.allSettled([
       sbSelectAll<any>("users", {}, { select: "id", maxRows: 10000 }),
@@ -536,6 +573,8 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
       }),
       sbCount("analytics_episode_views"),
       sbCount("comments"),
+      sbCount("film_users").catch(() => 0),
+      sbCount("film_comments").catch(() => 0),
       getTableStatus(),
     ]);
 
@@ -548,7 +587,8 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
     const allSessions = valueOr(allSessionsResult, [] as any[]);
     const episodeViews = valueOr(episodeViewsResult, [] as any[]);
     const exactEpisodeViewsCount = valueOr(episodeViewsCountResult, 0);
-    const totalComments = valueOr(commentsCountResult, 0);
+    const totalComments = valueOr(commentsCountResult, 0) + valueOr(filmCommentsCountResult, 0);
+    const filmUsersCount = valueOr(filmUsersCountResult, 0);
     const tableStatus = valueOr(tableStatusResult, {});
 
     const nowMs = Date.now();
@@ -648,7 +688,10 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
     }));
     const premiumCount = [...entitlements.values()].filter((v) => v.plan === "premium").length;
     return res.json({
-      totalUsers:       registeredCount,
+      totalUsers:       registeredCount + filmUsersCount,
+      animeUsers:       registeredCount,
+      filmUsers:        filmUsersCount,
+      usersByApp:       { anime: registeredCount, film: filmUsersCount },
       guestUsers:       guestUsersCount,
       guestMobileUsers: guestMobileVisitors.size,
       guestWebUsers:    guestWebVisitors.size,
@@ -657,7 +700,7 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
       totalAppUsers,
       totalComments,
       premiumUsers:     premiumCount,
-      freeUsers:        Math.max(0, registeredCount - premiumCount),
+      freeUsers:        Math.max(0, registeredCount + filmUsersCount - premiumCount),
       cacheEntries:     cacheRows.length,
       analytics: {
         activeUsers:        uniqueActiveUsers(activeSessions),
@@ -707,7 +750,15 @@ router.get("/admin/comments", async (req: Request, res: Response) => {
     const filterMode = String(req.query.filter || "all").trim();
     const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 500);
 
-    const rows = await sbSelectAll<any>("comments", { order: "created_at.desc" }, { maxRows: 500 });
+    const appFilter = String(req.query.app || "all").trim().toLowerCase();
+    const [animeCommentRows, filmCommentRows] = await Promise.all([
+      appFilter === "film" ? Promise.resolve([] as any[]) : sbSelectAll<any>("comments", { order: "created_at.desc" }, { maxRows: 500 }),
+      appFilter === "anime" ? Promise.resolve([] as any[]) : sbSelectAll<any>("film_comments", { order: "created_at.desc" }, { maxRows: 500 }).catch(() => []),
+    ]);
+    const rows = [
+      ...animeCommentRows.map((r: any) => ({ ...r, _scope: "anime" as AppScope })),
+      ...filmCommentRows.map((r: any) => ({ ...r, _scope: "film" as AppScope })),
+    ].sort((a: any, b: any) => Date.parse(String(b.created_at || "")) - Date.parse(String(a.created_at || "")));
     const userIds = Array.from(
       new Set(
         rows
@@ -719,15 +770,19 @@ router.get("/admin/comments", async (req: Request, res: Response) => {
     const profiles = new Map<string, any>();
     if (userIds.length > 0) {
       try {
-        const users = await sbSelect<any>("users", { id: `in.(${userIds.join(",")})` }, { limit: userIds.length });
-        for (const u of users) profiles.set(String(u.id), u);
+        const [animeProfiles, filmProfiles] = await Promise.all([
+          sbSelect<any>("users", { id: `in.(${userIds.join(",")})` }, { limit: userIds.length }).catch(() => []),
+          sbSelect<any>("film_users", { id: `in.(${userIds.join(",")})` }, { limit: userIds.length }).catch(() => []),
+        ]);
+        for (const u of animeProfiles) profiles.set(`anime:${u.id}`, u);
+        for (const u of filmProfiles) profiles.set(`film:${u.id}`, u);
       } catch { /* ignore */ }
     }
 
     const titleMap = await resolveCommentAnimeTitles(rows);
 
     const formatItem = (r: any) => {
-      const profile = profiles.get(String(r.user_id || ""));
+      const profile = profiles.get(`${r._scope || "anime"}:${String(r.user_id || "")}`);
       const animeIdStr = r.anime_id != null ? String(r.anime_id) : "";
       const tmdbIdStr = r.tmdb_id != null ? String(r.tmdb_id).trim() : "";
       const resolvedTitle =
@@ -758,6 +813,8 @@ router.get("/admin/comments", async (req: Request, res: Response) => {
         parentId:        r.parent_id ? String(r.parent_id) : null,
         replyToUsername: r.reply_to_username || null,
         isAdminComment,
+        appScope: r._scope || "anime",
+        appLabel: r._scope === "film" ? "نوفا فيلم" : "أنمي نوفا",
       };
     };
 
@@ -836,7 +893,13 @@ router.post("/admin/comments/:id/reply", async (req: Request, res: Response) => 
     if (!cleanText) return res.status(400).json({ error: "نص الرد مطلوب" });
     if (cleanText.length > 1000) return res.status(400).json({ error: "الرد طويل جداً (الحد الأقصى 1000 حرف)" });
 
-    const targets = await sbSelect<any>("comments", { id: `eq.${targetId}` }, { limit: 1 });
+    const replyScope: AppScope = requestedScope(req) || "anime";
+    let targets = await sbSelect<any>(scopedTable(replyScope, "comments"), { id: `eq.${targetId}` }, { limit: 1 });
+    let targetScope = replyScope;
+    if (!targets.length && !requestedScope(req)) {
+      targets = await sbSelect<any>("film_comments", { id: `eq.${targetId}` }, { limit: 1 }).catch(() => []);
+      if (targets.length) targetScope = "film";
+    }
     if (!targets.length) return res.status(404).json({ error: "التعليق الأصلي غير موجود" });
     const target = targets[0];
 
@@ -867,12 +930,12 @@ router.post("/admin/comments/:id/reply", async (req: Request, res: Response) => 
       reply_to_username: target.username || null,
     };
 
-    let inserted = await sbInsert<any>("comments", {
+    let inserted = await sbInsert<any>(scopedTable(targetScope, "comments"), {
       ...baseReplyRow,
       user_handle: "admin",
     });
     if (!inserted) {
-      inserted = await sbInsert<any>("comments", baseReplyRow);
+      inserted = await sbInsert<any>(scopedTable(targetScope, "comments"), baseReplyRow);
     }
 
     const created = Array.isArray(inserted) ? inserted[0] : inserted;
@@ -897,6 +960,7 @@ router.post("/admin/comments/:id/reply", async (req: Request, res: Response) => 
         directTargetUserId: target.user_id ? String(target.user_id) : null,
         animeTitle: resolvedAnimeTitle || null,
         isAdminReply: true,
+        scope: targetScope,
       }).catch((err: any) => {
         console.warn("[admin/comments reply push]", err?.message || String(err));
         return { targetUsers: 0, delivered: 0 };
@@ -925,10 +989,10 @@ router.delete("/admin/comments/:id", async (req: Request, res: Response) => {
     const id = String(req.params.id || "").trim();
     if (!id) return res.status(400).json({ error: "معرّف التعليق مطلوب" });
 
-    // حذف الردود التابعة أولاً ثم التعليق نفسه
-    await sbDelete("comments", { parent_id: `eq.${id}` }).catch(() => {});
-    await sbDelete("comment_likes", { comment_id: `eq.${id}` }).catch(() => {});
-    await sbDelete("comments", { id: `eq.${id}` });
+    const scope: AppScope = requestedScope(req) || "anime";
+    await sbDelete(scopedTable(scope, "comments"), { parent_id: `eq.${id}` }).catch(() => {});
+    await sbDelete(scopedTable(scope, "comment_likes"), { comment_id: `eq.${id}` }).catch(() => {});
+    await sbDelete(scopedTable(scope, "comments"), { id: `eq.${id}` });
 
     return res.json({ ok: true, id, message: "تم حذف التعليق ✓" });
   } catch (err) {

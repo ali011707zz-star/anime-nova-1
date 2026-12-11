@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { sbSelect, sbSelectAll, sbUpsert } from "../lib/supabaseClient.js";
-import { checkRateLimit, getClientIp, getMobileUserId } from "../lib/security.js";
+import { checkRateLimit, getClientIp, getMobileUserId, getRequestAppScope } from "../lib/security.js";
 import {
   LEADERBOARD_RANKS,
   MANGA_LEADERBOARD_RANKS,
@@ -150,6 +150,7 @@ function sanitizeChapterCompositeKey(mangaId: unknown, chapterKey: unknown): str
  * without polluting video watch_history.
  */
 router.post("/leaderboard/manga-read", async (req: Request, res: Response) => {
+  if (getRequestAppScope(req) === "film") return res.status(403).json({ ok: false, error: "لوحة الصدارة خاصة بأنمي نوفا" });
   const authUid = getAuthUserId(req);
   if (!authUid) {
     return res.status(401).json({ ok: false, error: "يجب تسجيل الدخول لتسجيل فصول القراءة" });
@@ -248,6 +249,7 @@ router.post("/leaderboard/manga-read", async (req: Request, res: Response) => {
  * GET /api/leaderboard?category=watch|manga&period=all|weekly&limit=50
  */
 router.get("/leaderboard", async (req: Request, res: Response) => {
+  if (getRequestAppScope(req) === "film") return res.status(403).json({ ok: false, error: "لوحة الصدارة خاصة بأنمي نوفا" });
   const ip = getClientIp(req);
   const allowed = checkRateLimit(`leaderboard:${ip}`, 180, 60_000);
   if (!allowed) {

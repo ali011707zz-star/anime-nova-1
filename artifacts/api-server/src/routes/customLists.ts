@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import { sbSelect, sbUpsert } from "../lib/supabaseClient.js";
-import { checkRateLimit, getClientIp, getMobileUserId } from "../lib/security.js";
+import { checkRateLimit, getClientIp, getMobileUserId, getMobileUserAuth, getRequestAppScope, type AppScope } from "../lib/security.js";
 import {
   MAX_CUSTOM_LISTS,
   MAX_ITEMS_PER_LIST,
@@ -38,13 +38,16 @@ function getUserId(req: Request): string | null {
   return (req.session as any)?.userId || (req.session as any)?.emailUserId || null;
 }
 
-function storageKey(userId: string): string {
-  return `user_custom_lists:${userId}`;
+function getScope(req: Request): AppScope {
+  return getMobileUserAuth(req)?.scope || ((req.session as any)?.appScope === "film" ? "film" : getRequestAppScope(req));
+}
+function storageKey(userId: string, scope: AppScope = "anime"): string {
+  return scope === "film" ? `film_custom_lists:${userId}` : `user_custom_lists:${userId}`;
 }
 
-async function loadUserLists(userId: string): Promise<CustomList[]> {
+async function loadUserLists(userId: string, scope: AppScope = "anime"): Promise<CustomList[]> {
   try {
-    const rows = await sbSelect("app_config", { key: `eq.${storageKey(userId)}` }, { limit: 1 });
+    const rows = await sbSelect("app_config", { key: `eq.${storageKey(userId, scope)}` }, { limit: 1 });
     const raw = rows?.[0]?.value;
     if (!raw) return [];
     const parsed = JSON.parse(raw);
@@ -54,8 +57,8 @@ async function loadUserLists(userId: string): Promise<CustomList[]> {
   }
 }
 
-async function saveUserLists(userId: string, lists: CustomList[]): Promise<void> {
-  await sbUpsert("app_config", { key: storageKey(userId), value: JSON.stringify(lists) }, "key");
+async function saveUserLists(userId: string, lists: CustomList[], scope: AppScope = "anime"): Promise<void> {
+  await sbUpsert("app_config", { key: storageKey(userId, scope), value: JSON.stringify(lists) }, "key");
 }
 
 // GET /api/user/lists
@@ -65,7 +68,7 @@ router.get("/user/lists", async (req: Request, res: Response) => {
     res.status(401).json({ error: "يجب تسجيل الدخول للوصول لقوائمك السحابية" });
     return;
   }
-  const lists = await loadUserLists(userId);
+  const lists = await loadUserLists(userId, getScope(req));
   res.json({ lists });
 });
 
@@ -88,7 +91,7 @@ router.post("/user/lists", async (req: Request, res: Response) => {
     return;
   }
 
-  const lists = await loadUserLists(userId);
+  const lists = await loadUserLists(userId, getScope(req));
   if (lists.length >= MAX_CUSTOM_LISTS) {
     res.status(400).json({ error: `الحد الأقصى هو ${MAX_CUSTOM_LISTS} قائمة مخصصة` });
     return;
@@ -106,7 +109,7 @@ router.post("/user/lists", async (req: Request, res: Response) => {
   };
 
   lists.unshift(newList);
-  await saveUserLists(userId, lists);
+  await saveUserLists(userId, lists, getScope(req));
   res.status(201).json({ list: newList, lists });
 });
 
@@ -118,7 +121,7 @@ router.patch("/user/lists/:listId", async (req: Request, res: Response) => {
     return;
   }
   const listId = String(req.params.listId || "").trim();
-  const lists = await loadUserLists(userId);
+  const lists = await loadUserLists(userId, getScope(req));
   const idx = lists.findIndex((l) => l.id === listId);
   if (idx === -1) {
     res.status(404).json({ error: "القائمة غير موجودة" });
@@ -143,7 +146,7 @@ router.patch("/user/lists/:listId", async (req: Request, res: Response) => {
     color: check.color,
     updatedAt: Date.now(),
   };
-  await saveUserLists(userId, lists);
+  await saveUserLists(userId, lists, getScope(req));
   res.json({ list: lists[idx], lists });
 });
 
@@ -155,13 +158,13 @@ router.delete("/user/lists/:listId", async (req: Request, res: Response) => {
     return;
   }
   const listId = String(req.params.listId || "").trim();
-  const lists = await loadUserLists(userId);
+  const lists = await loadUserLists(userId, getScope(req));
   const filtered = lists.filter((l) => l.id !== listId);
   if (filtered.length === lists.length) {
     res.status(404).json({ error: "القائمة غير موجودة" });
     return;
   }
-  await saveUserLists(userId, filtered);
+  await saveUserLists(userId, filtered, getScope(req));
   res.json({ ok: true, lists: filtered });
 });
 
@@ -179,7 +182,7 @@ router.post("/user/lists/:listId/items", async (req: Request, res: Response) => 
     return;
   }
 
-  const lists = await loadUserLists(userId);
+  const lists = await loadUserLists(userId, getScope(req));
   const target = lists.find((l) => l.id === listId);
   if (!target) {
     res.status(404).json({ error: "القائمة غير موجودة" });
@@ -196,7 +199,7 @@ router.post("/user/lists/:listId/items", async (req: Request, res: Response) => 
     }
     target.items.unshift(norm.item);
     target.updatedAt = Date.now();
-    await saveUserLists(userId, lists);
+    await saveUserLists(userId, lists, getScope(req));
   }
   res.status(201).json({ list: target, lists });
 });
@@ -212,7 +215,7 @@ router.delete("/user/lists/:listId/items/:itemId", async (req: Request, res: Res
   const itemId = decodeURIComponent(String(req.params.itemId || "")).trim();
   const mediaType = req.query.mediaType ? String(req.query.mediaType) : undefined;
 
-  const lists = await loadUserLists(userId);
+  const lists = await loadUserLists(userId, getScope(req));
   const target = lists.find((l) => l.id === listId);
   if (!target) {
     res.status(404).json({ error: "القائمة غير موجودة" });
@@ -223,7 +226,7 @@ router.delete("/user/lists/:listId/items/:itemId", async (req: Request, res: Res
     (it) => !(it.itemId === itemId && (!mediaType || it.mediaType === mediaType)),
   );
   target.updatedAt = Date.now();
-  await saveUserLists(userId, lists);
+  await saveUserLists(userId, lists, getScope(req));
   res.json({ ok: true, list: target, lists });
 });
 
@@ -235,7 +238,7 @@ router.put("/user/lists/sync", async (req: Request, res: Response) => {
     return;
   }
   const incoming = Array.isArray(req.body?.lists) ? req.body.lists : [];
-  const cloud = await loadUserLists(userId);
+  const cloud = await loadUserLists(userId, getScope(req));
   const byId = new Map<string, CustomList>();
   for (const l of cloud) byId.set(l.id, l);
 
@@ -268,7 +271,7 @@ router.put("/user/lists/sync", async (req: Request, res: Response) => {
   }
 
   const finalLists = Array.from(byId.values()).slice(0, MAX_CUSTOM_LISTS);
-  await saveUserLists(userId, finalLists);
+  await saveUserLists(userId, finalLists, getScope(req));
   res.json({ lists: finalLists });
 });
 

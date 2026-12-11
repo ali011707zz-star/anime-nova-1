@@ -65,6 +65,7 @@ import {
   validateDownloadToken,
   MOBILE_PACKAGE_NAME,
   OFFICIAL_ANDROID_CERT_SHA256,
+  accountScopeGuard,
 } from "./lib/security.js";
 
 // ── المسارات التي تتطلب توكن صالح ──
@@ -217,6 +218,8 @@ export async function createApp(): Promise<Express> {
   });
 
   setupSession(app);
+  // فصل الحسابات كلياً: توكن أنمي نوفا لا يعمل في نوفا فيلم والعكس.
+  app.use(accountScopeGuard);
   registerEmailAuthRoutes(app);
   registerGoogleAuthRoutes(app);
   registerGithubAuthRoutes(app);

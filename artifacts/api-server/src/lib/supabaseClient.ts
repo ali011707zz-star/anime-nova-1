@@ -27,6 +27,17 @@ const LOCAL_PG_CACHE_TABLES = new Set([
   "anime_poster_cache",
 ]);
 const pgOnlyDeviceTables = new Set<string>();
+// حسابات نوفا فيلم منفصلة كلياً: جداولها في PostgreSQL المحلي فقط،
+// بينما حسابات أنمي نوفا في Supabase. لا يلتقي النطاقان في جدول واحد.
+export const FILM_LOCAL_TABLES = new Set([
+  "film_users",
+  "film_pending_verifications",
+  "film_favorites",
+  "film_watch_history",
+  "film_watch_progress",
+  "film_comments",
+  "film_comment_likes",
+]);
 
 // Short-TTL read cache for hot Supabase tables — immediately invalidated on any write to that table.
 const READ_CACHE_TTL_MS: Record<string, number> = {
@@ -50,6 +61,7 @@ export function invalidateTableReadCache(table: string): void {
 }
 
 function shouldUseSupabaseForTable(table: string): boolean {
+  if (FILM_LOCAL_TABLES.has(table)) return false;
   if (!isSupabaseReady()) return false;
   if (LOCAL_PG_CACHE_TABLES.has(table) && isPgReady()) return false;
   if (pgOnlyDeviceTables.has(table) && isPgReady()) return false;

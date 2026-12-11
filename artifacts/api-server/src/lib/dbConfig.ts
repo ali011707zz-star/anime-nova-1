@@ -39,8 +39,9 @@ export async function setDbConfig(key: string, value: string): Promise<void> {
   _cacheTs.set(key, Date.now());
 }
 
-export async function getUserEntitlement(userId: string): Promise<UserEntitlement | null> {
-  const raw = await getDbConfig(`${USER_ENTITLEMENT_PREFIX}${userId}`);
+export async function getUserEntitlement(userId: string, scope: "anime" | "film" = "anime"): Promise<UserEntitlement | null> {
+  const prefix = scope === "film" ? "film_admin_entitlement:" : USER_ENTITLEMENT_PREFIX;
+  const raw = await getDbConfig(`${prefix}${userId}`);
   if (!raw) return null;
   try {
     const value = JSON.parse(raw);

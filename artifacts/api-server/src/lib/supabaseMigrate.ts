@@ -528,6 +528,105 @@ CREATE TABLE IF NOT EXISTS linked_devices (
 );
 CREATE INDEX IF NOT EXISTS idx_linked_devices_user_active
   ON linked_devices(user_id, revoked_at, linked_at DESC);
+
+CREATE TABLE IF NOT EXISTS film_users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email TEXT UNIQUE,
+  username TEXT UNIQUE,
+  display_name TEXT,
+  first_name TEXT,
+  last_name TEXT,
+  password_hash TEXT,
+  profile_image_url TEXT,
+  profile_image_custom TEXT,
+  avatar_color INTEGER DEFAULT 0,
+  email_verified BOOLEAN DEFAULT FALSE,
+  plan TEXT DEFAULT 'free',
+  expires_at TIMESTAMPTZ,
+  auth_type TEXT DEFAULT 'email',
+  google_id TEXT,
+  github_id TEXT,
+  last_seen_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_film_users_email ON film_users(email);
+CREATE INDEX IF NOT EXISTS idx_film_users_google ON film_users(google_id);
+CREATE TABLE IF NOT EXISTS film_pending_verifications (
+  email TEXT PRIMARY KEY,
+  code TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'signup',
+  expires_at TIMESTAMPTZ NOT NULL,
+  attempts INTEGER DEFAULT 0,
+  sent_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS film_favorites (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES film_users(id) ON DELETE CASCADE,
+  anime_id BIGINT NOT NULL,
+  anime_title TEXT,
+  anime_cover TEXT,
+  anime_type TEXT,
+  media_type TEXT,
+  tmdb_id TEXT,
+  added_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(user_id, anime_id)
+);
+CREATE TABLE IF NOT EXISTS film_watch_history (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES film_users(id) ON DELETE CASCADE,
+  anime_id BIGINT NOT NULL,
+  anime_title TEXT,
+  anime_cover TEXT,
+  anime_type TEXT,
+  episode_number INTEGER NOT NULL,
+  season_number INTEGER DEFAULT 1,
+  media_type TEXT,
+  tmdb_id TEXT,
+  watched_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_film_wh_user ON film_watch_history(user_id, watched_at DESC);
+CREATE TABLE IF NOT EXISTS film_watch_progress (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES film_users(id) ON DELETE CASCADE,
+  anime_id BIGINT NOT NULL,
+  anime_type TEXT,
+  episode_number INTEGER NOT NULL,
+  season_number INTEGER DEFAULT 1,
+  progress_seconds DOUBLE PRECISION DEFAULT 0,
+  duration_seconds DOUBLE PRECISION DEFAULT 0,
+  tmdb_id TEXT,
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(user_id, anime_id, episode_number, season_number)
+);
+CREATE TABLE IF NOT EXISTS film_comments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id TEXT NOT NULL,
+  username TEXT NOT NULL DEFAULT 'مستخدم',
+  user_handle TEXT,
+  avatar_url TEXT,
+  anime_id BIGINT,
+  tmdb_id TEXT,
+  anime_type TEXT NOT NULL DEFAULT 'film',
+  episode_number INTEGER,
+  text TEXT NOT NULL CHECK (char_length(text) <= 1000),
+  likes INTEGER NOT NULL DEFAULT 0 CHECK (likes >= 0),
+  parent_id UUID,
+  reply_to_username TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_film_comments_tmdb ON film_comments(tmdb_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS film_comment_likes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  comment_id UUID NOT NULL REFERENCES film_comments(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(comment_id, user_id)
+);
+ALTER TABLE mobile_push_tokens ADD COLUMN IF NOT EXISTS app_scope TEXT NOT NULL DEFAULT 'anime';
+ALTER TABLE mobile_episode_alerts ADD COLUMN IF NOT EXISTS app_scope TEXT NOT NULL DEFAULT 'anime';
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS app_scope TEXT NOT NULL DEFAULT 'anime';
 `;
 
 /** يُنشئ الجداول مباشرةً في Replit PostgreSQL عند الـ startup */
