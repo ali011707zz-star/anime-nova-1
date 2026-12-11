@@ -1,5 +1,7 @@
 import { decryptBysePlaybackPayload } from "./byseDecryptLogic.mjs";
 import {
+  buildEmbedHeaderStrategies,
+  cookieHeaderFromSetCookie,
   extractMediaFireDirectUrlFromHtml,
   extractMediaFireFileKey,
   extractMediaUrlFromHtml,
@@ -181,7 +183,7 @@ export async function resolveMediaFireDirectOnPhone(
 export async function extractDirectStreamOnPhone(
   descriptor: ClientExtractDescriptor,
   signal?: AbortSignal,
-  timeoutMs = 4800,
+  timeoutMs = 9000,
 ): Promise<ExtractedPhoneStream | null> {
   const embedUrl = String(descriptor?.embedUrl || "").trim();
   if (!/^https?:\/\//i.test(embedUrl)) return null;
@@ -216,69 +218,91 @@ export async function extractDirectStreamOnPhone(
 
       let origin = "";
       try { origin = new URL(candidateUrl).origin; } catch {}
-      const referer = baseReferer || (origin ? `${origin}/` : "");
 
-      const candCtrl = new AbortController();
-      const candTimer = setTimeout(() => candCtrl.abort(), 3200);
-      const onParentAbort = () => candCtrl.abort();
-      ctrl.signal.addEventListener("abort", onParentAbort, { once: true });
-      try {
-        const res = await fetch(candidateUrl, {
-          method: "GET",
-          headers: {
-            "User-Agent": MOBILE_DIRECT_UA,
-            Accept: "text/html,application/xhtml+xml,*/*",
-            ...(referer ? { Referer: referer } : {}),
-          },
-          redirect: "follow",
-          signal: candCtrl.signal,
-        });
-        if (!res.ok) return null;
+      // RE pattern: retry header strategies in order (mobile UA +
+      // episode Referer, then desktop UA + episode Referer, then
+      // desktop UA + embed-origin Referer). Hosts that block one
+      // combination with 401/403/429 often serve another; a deleted
+      // or copyright-blocked video fails every strategy and stays
+      // unlisted. Session cookies from the landing page are carried
+      // across the JS-redirect hop as a browser would.
+      const strategies = buildEmbedHeaderStrategies(
+        candidateUrl, baseReferer, MOBILE_DIRECT_UA, DESKTOP_DIRECT_UA,
+      );
+      for (const strategy of strategies) {
+        if (ctrl.signal.aborted) return null;
+        const candCtrl = new AbortController();
+        const candTimer = setTimeout(() => candCtrl.abort(), 4500);
+        const onParentAbort = () => candCtrl.abort();
+        ctrl.signal.addEventListener("abort", onParentAbort, { once: true });
+        try {
+          const res = await fetch(candidateUrl, {
+            method: "GET",
+            headers: {
+              "User-Agent": strategy.userAgent,
+              Accept: "text/html,application/xhtml+xml,*/*",
+              "Accept-Language": "en-US,en;q=0.9",
+              ...(strategy.referer ? { Referer: strategy.referer } : {}),
+            },
+            redirect: "follow",
+            signal: candCtrl.signal,
+          });
+          if (!res.ok) continue;
 
-        let finalUrl = res.url || candidateUrl;
-        let html = await res.text();
-        let found = extractMediaUrlFromHtml(html, finalUrl, descriptor.hostKind || "standard");
+          let finalUrl = res.url || candidateUrl;
+          let html = await res.text();
+          let found = extractMediaUrlFromHtml(html, finalUrl, descriptor.hostKind || "standard");
 
-        if (!found?.url) {
-          const hopUrl = extractSingleHopRedirect(html, finalUrl);
-          if (hopUrl) {
-            const res2 = await fetch(hopUrl, {
-              method: "GET",
-              headers: {
-                "User-Agent": MOBILE_DIRECT_UA,
-                Accept: "text/html,application/xhtml+xml,*/*",
-                Referer: finalUrl,
-              },
-              redirect: "follow",
-              signal: candCtrl.signal,
-            });
-            if (res2.ok) {
-              finalUrl = res2.url || hopUrl;
-              html = await res2.text();
-              found = extractMediaUrlFromHtml(html, finalUrl, descriptor.hostKind || "standard");
+          if (!found?.url) {
+            const hopUrl = extractSingleHopRedirect(html, finalUrl);
+            if (hopUrl) {
+              const setCookie = typeof (res.headers as any)?.getSetCookie === "function"
+                ? (res.headers as any).getSetCookie()
+                : res.headers?.get?.("set-cookie");
+              const cookie = cookieHeaderFromSetCookie(setCookie);
+              const res2 = await fetch(hopUrl, {
+                method: "GET",
+                headers: {
+                  "User-Agent": strategy.userAgent,
+                  Accept: "text/html,application/xhtml+xml,*/*",
+                  "Accept-Language": "en-US,en;q=0.9",
+                  Referer: finalUrl,
+                  ...(cookie ? { Cookie: cookie } : {}),
+                },
+                redirect: "follow",
+                signal: candCtrl.signal,
+              });
+              if (res2.ok) {
+                finalUrl = res2.url || hopUrl;
+                html = await res2.text();
+                found = extractMediaUrlFromHtml(html, finalUrl, descriptor.hostKind || "standard");
+              }
             }
           }
-        }
 
-        if (!found?.url) return null;
-        let finalOrigin = origin;
-        try { finalOrigin = new URL(finalUrl).origin; } catch {}
-        const playbackReferer = finalUrl || referer;
-        return {
-          url: found.url,
-          type: found.type,
-          headers: {
-            "User-Agent": MOBILE_DIRECT_UA,
-            ...(playbackReferer ? { Referer: playbackReferer } : {}),
-            ...(finalOrigin ? { Origin: finalOrigin } : {}),
-          },
-        };
-      } catch {
-        return null;
-      } finally {
-        clearTimeout(candTimer);
-        ctrl.signal.removeEventListener("abort", onParentAbort);
+          if (!found?.url) continue;
+          let finalOrigin = origin;
+          try { finalOrigin = new URL(finalUrl).origin; } catch {}
+          const playbackReferer = finalUrl || strategy.referer;
+          return {
+            url: found.url,
+            type: found.type,
+            headers: {
+              // Keep the UA that extracted: signed links are often
+              // bound to the extracting IP + UA (the RE lesson).
+              "User-Agent": strategy.userAgent,
+              ...(playbackReferer ? { Referer: playbackReferer } : {}),
+              ...(finalOrigin ? { Origin: finalOrigin } : {}),
+            },
+          };
+        } catch {
+          continue;
+        } finally {
+          clearTimeout(candTimer);
+          ctrl.signal.removeEventListener("abort", onParentAbort);
+        }
       }
+      return null;
     };
 
     if (candidates.length <= 1) {

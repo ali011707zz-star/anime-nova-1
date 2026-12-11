@@ -23,3 +23,13 @@ export declare function extractMediaUrlFromHtml(
 export function extractSingleHopRedirect(html: string, baseUrl?: string): string | null;
 export function extractMediaFireFileKey(rawUrl: string | null | undefined): string | null;
 export function extractMediaFireDirectUrlFromHtml(html: string): string | null;
+
+export declare function buildEmbedHeaderStrategies(
+  embedUrl: string,
+  referer: string,
+  mobileUa: string,
+  desktopUa: string,
+): Array<{ name: string; userAgent: string; referer: string }>;
+export declare function cookieHeaderFromSetCookie(
+  setCookie: string | string[] | null | undefined,
+): string;

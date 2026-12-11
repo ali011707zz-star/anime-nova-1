@@ -293,6 +293,51 @@ export function extractMediaFireDirectUrlFromHtml(html) {
   return null;
 }
 
+
+/**
+ * Header strategies for phone embed extraction, borrowed from the RE
+ * (Reanime/FlixCloud) pattern in Anime Nova: a consistent desktop UA
+ * with the referring site as Referer, kept identical from embed page
+ * through token/media requests. Some hosts answer 403/401 to a mobile
+ * UA or to an episode-page Referer but serve the embed to a desktop UA
+ * or to their own origin as Referer, so extraction retries in order
+ * and playback keeps whichever UA succeeded (signed links are often
+ * bound to the extracting IP + UA).
+ */
+export function buildEmbedHeaderStrategies(embedUrl, referer, mobileUa, desktopUa) {
+  let origin = "";
+  try { origin = new URL(embedUrl).origin; } catch {}
+  const epRef = String(referer || "").trim() || (origin ? `${origin}/` : "");
+  const strategies = [
+    { name: "mobile-episode", userAgent: mobileUa, referer: epRef },
+    { name: "desktop-episode", userAgent: desktopUa, referer: epRef },
+  ];
+  if (origin && epRef !== `${origin}/`) {
+    strategies.push({ name: "desktop-origin", userAgent: desktopUa, referer: `${origin}/` });
+  }
+  return strategies;
+}
+
+/**
+ * Parses Set-Cookie header value(s) into a Cookie request header so a
+ * session cookie issued by an embed landing page (e.g. VidMoly `sid`)
+ * survives the JS-redirect hop, exactly as a browser would carry it.
+ * Only name=value pairs are kept; attributes are dropped.
+ */
+export function cookieHeaderFromSetCookie(setCookie) {
+  const values = Array.isArray(setCookie) ? setCookie : [setCookie];
+  const pairs = [];
+  for (const value of values) {
+    if (typeof value !== "string" || !value) continue;
+    // A combined header joins cookies with ", " before the next name=.
+    for (const part of value.split(/,\s*(?=[^;,\s]+=)/)) {
+      const pair = part.split(";")[0].trim();
+      if (/^[^=\s]+=[^;]*$/.test(pair) && !pairs.includes(pair)) pairs.push(pair);
+    }
+  }
+  return pairs.join("; ");
+}
+
 /**
  * Detects a single-hop JS redirect (e.g. voe.sx/e/... -> caseyseemavoid.com/e/...)
  * so the mobile extractor can follow it once on the phone's residential IP.
