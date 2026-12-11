@@ -45,6 +45,10 @@ const ADM_BLOCKED_SITE_EXACT = new Set([
   "sp",
   "arabic-toons",
   "arabictoons",
+  "animerift_bbz",
+  "donghua_ax",
+  "donghua_ak",
+  "donghua_ds",
 ]);
 
 const ADM_BLOCKED_SITE_PREFIXES = [

@@ -589,8 +589,11 @@ function buildEmbeddedDownloadUrl(
   mediaUrl: string,
   subtitleUrl: string | undefined,
   base: string,
+  isHlsHint = false,
 ): string {
-  const needsConversion = isHlsMediaUrl(mediaUrl);
+  // Extensionless HLS (e.g. tg-stream) must still route to conversion,
+  // otherwise the manager downloads playlist text as if it were MP4.
+  const needsConversion = isHlsHint || isHlsMediaUrl(mediaUrl);
   if (!needsConversion) return mediaUrl;
   const query = new URLSearchParams({
     site,
@@ -629,10 +632,20 @@ function buildDownloadFallbackSources(
     return aq - bq;
   });
   const fallbacks: Array<{ url: string; hlsManifestUrl?: string; headers?: Record<string, string>; site?: string }> = [];
+  const currentKey = String(currentSite || "").toLowerCase();
+  const currentIsDub = ENGLISH_DUB_SITES.has(currentKey) || ARABIC_DUB_SITES.has(currentKey);
+  const currentIsVip = currentKey.startsWith("nova_");
   for (const candidate of ordered) {
     const site = String(candidate.site || "").trim();
     const siteKey = site.toLowerCase();
     if (!site || seenSites.has(siteKey)) continue;
+    // Fallbacks must be approved download servers, same quality (partial
+    // progress is kept across the switch), same audio/subtitle family,
+    // and never silently spend VPS bandwidth on VIP for a phone source.
+    if (!DOWNLOAD_SOURCE_SITES.has(siteKey)) continue;
+    if (getSrcQuality(candidate) !== quality) continue;
+    if (!currentIsDub && (ENGLISH_DUB_SITES.has(siteKey) || ARABIC_DUB_SITES.has(siteKey))) continue;
+    if (!currentIsVip && siteKey.startsWith("nova_")) continue;
     if (!isDirectPlayable(candidate)) continue;
     seenSites.add(siteKey);
     const rawUrl = getPlayUrl(candidate);
@@ -656,7 +669,7 @@ function buildDownloadFallbackSources(
       const isHlsDownload = candidate.directType === "hls" || isHlsMediaUrl(proxyUrl) || isHlsMediaUrl(cleanResolved);
       fallbacks.push({
         url: (DOWNLOAD_SUBTITLE_SITES.has(site) || isHlsDownload)
-          ? buildEmbeddedDownloadUrl(site, proxyUrl, subtitleUrl, base)
+          ? buildEmbeddedDownloadUrl(site, proxyUrl, subtitleUrl, base, isHlsDownload)
           : proxyUrl,
         hlsManifestUrl: isHlsDownload ? (cleanResolved || proxyUrl) : undefined,
         headers,
@@ -3595,7 +3608,7 @@ export default function WatchScreen() {
         const fallbackProxyUrl = ensureVpsProxy(cleanResolved, resolvedHeaders, base, resolvedType === "hls");
         const isHlsDownload = resolvedType === "hls" || isHlsMediaUrl(fallbackProxyUrl) || isHlsMediaUrl(cleanResolved);
         finalDownloadUrl = (DOWNLOAD_SUBTITLE_SITES.has(site) || isHlsDownload)
-          ? buildEmbeddedDownloadUrl(isAwDubbed ? "animewitcher" : site, fallbackProxyUrl, subtitleUrl, base)
+          ? buildEmbeddedDownloadUrl(isAwDubbed ? "animewitcher" : site, fallbackProxyUrl, subtitleUrl, base, isHlsDownload)
           : fallbackProxyUrl;
         finalHlsManifestUrl = isHlsDownload ? (cleanResolved || fallbackProxyUrl) : undefined;
       }
@@ -4055,7 +4068,7 @@ export default function WatchScreen() {
         const fallbackProxyUrl = ensureVpsProxy(cleanResolved, resolvedHeaders, base, resolvedType === "hls");
         const isHlsDownload = resolvedType === "hls" || isHlsMediaUrl(fallbackProxyUrl) || isHlsMediaUrl(cleanResolved);
         finalDownloadUrl = (DOWNLOAD_SUBTITLE_SITES.has(site) || isHlsDownload)
-          ? buildEmbeddedDownloadUrl(isAwDubbed ? "animewitcher" : site, fallbackProxyUrl, subtitleUrl, base)
+          ? buildEmbeddedDownloadUrl(isAwDubbed ? "animewitcher" : site, fallbackProxyUrl, subtitleUrl, base, isHlsDownload)
           : fallbackProxyUrl;
         finalHlsManifestUrl = isHlsDownload ? (cleanResolved || fallbackProxyUrl) : undefined;
       }
@@ -4077,15 +4090,17 @@ export default function WatchScreen() {
           headers:    finalHeaders,
           subtitleUrl,
           hlsManifestUrl: finalHlsManifestUrl,
-          fallbackSources: buildDownloadFallbackSources(sources, site, getSrcQuality(best), base, subtitleUrl),
+          fallbackSources: buildDownloadFallbackSources([...sources, ...newSrcs], site, getSrcQuality(best), base, subtitleUrl),
         });
       } finally {
         startingDlKeysRef.current.delete(stateKey);
       }
 
-    } catch {
-      if (isMountedRef.current)
+    } catch (err) {
+      if (isMountedRef.current) {
         setDownloadStates(prev => ({ ...prev, [stateKey]: "error" }));
+        Alert.alert("تعذر التنزيل", err instanceof Error && err.message && !/^(fetch failed|no direct sources|no playable source)$/.test(err.message) ? err.message : "لم يتم العثور على رابط تنزيل صالح من هذا السيرفر. جرّب سيرفراً آخر.");
+      }
     } finally {
       if (tid !== null) clearTimeout(tid);
       siteCtrls.current.delete(site); // تنظيف الـ controller بعد انتهاء الطلب
@@ -4535,7 +4550,7 @@ export default function WatchScreen() {
         const fallbackProxyUrl = ensureVpsProxy(cleanResolved, resolvedHeaders, base, resolvedType === "hls");
         const isHlsDownload = resolvedType === "hls" || isHlsMediaUrl(fallbackProxyUrl) || isHlsMediaUrl(cleanResolved);
         finalDownloadUrl = (DOWNLOAD_SUBTITLE_SITES.has(site) || isHlsDownload)
-          ? buildEmbeddedDownloadUrl(isAwDubbed ? "animewitcher" : site, fallbackProxyUrl, subtitleUrl, base)
+          ? buildEmbeddedDownloadUrl(isAwDubbed ? "animewitcher" : site, fallbackProxyUrl, subtitleUrl, base, isHlsDownload)
           : fallbackProxyUrl;
         finalHlsManifestUrl = isHlsDownload ? (cleanResolved || fallbackProxyUrl) : undefined;
       }
