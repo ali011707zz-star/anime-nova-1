@@ -261,8 +261,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const response = await secureFetch(`${getBaseUrl()}/api/auth/me`);
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
+          // Account separation: an old shared Anime Nova session is ended here;
+          // clear its account caches so nothing leaks into the new film account.
+          const body = await response.json().catch(() => null) as any;
+          const oldId = (() => { try { return stored ? String(JSON.parse(stored)?.id || "") : ""; } catch { return ""; } })();
           await setUserAuthToken(null);
           await AsyncStorage.removeItem("nova-mobile-user");
+          if (body?.code === "ACCOUNT_SEPARATED" && oldId) {
+            await AsyncStorage.multiRemove([
+              ACCOUNT_HISTORY_KEY(oldId), ACCOUNT_FAVORITES_KEY(oldId),
+              HISTORY_DELETED_KEY(oldId), FAVORITES_DELETED_KEY(oldId),
+              HISTORY_CLEAR_PENDING_KEY(oldId), FAVORITES_CLEAR_PENDING_KEY(oldId),
+            ]).catch(() => {});
+          }
           setCurrentUser(null);
         }
         return;

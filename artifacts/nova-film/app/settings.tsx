@@ -510,8 +510,8 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
     try {
       const r = await fetchWithTimeout(`${base}/api/auth/google/token`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accessToken }),
+        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1" },
+        body: JSON.stringify({ accessToken, appScope: "film" }),
         credentials: "include",
       });
       const d = await r.json();
@@ -614,8 +614,8 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
     try {
       const r = await fetch(`${base}/api/auth/signin`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1" },
+        body: JSON.stringify({ email: email.trim().toLowerCase(), password, appScope: "film" }),
         credentials: "include",
       });
       const d = await r.json();
@@ -638,8 +638,8 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
     try {
       const r = await fetch(`${base}/api/auth/send-verify-code`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim().toLowerCase(), type: "signup" }),
+        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1" },
+        body: JSON.stringify({ email: email.trim().toLowerCase(), type: "signup", appScope: "film" }),
       });
       const d = await r.json();
       if (!r.ok) { setError(d.error || "حدث خطأ"); }
@@ -654,8 +654,8 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
     try {
       const r = await fetch(`${base}/api/auth/send-verify-code`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim().toLowerCase(), type: "signup" }),
+        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1" },
+        body: JSON.stringify({ email: email.trim().toLowerCase(), type: "signup", appScope: "film" }),
       });
       const d = await r.json();
       if (!r.ok) { setError(d.error || "حدث خطأ"); }
@@ -670,8 +670,8 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
     try {
       const r = await fetch(`${base}/api/auth/signup`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim().toLowerCase(), password, displayName: name.trim() || undefined, verifyCode: code }),
+        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1" },
+        body: JSON.stringify({ email: email.trim().toLowerCase(), password, displayName: name.trim() || undefined, verifyCode: code, appScope: "film" }),
         credentials: "include",
       });
       const d = await r.json();
