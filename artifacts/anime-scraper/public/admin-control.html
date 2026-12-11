@@ -443,6 +443,45 @@
     .seg-btn:hover:not(:disabled) { transform: none; background: rgba(255,255,255,0.05); color: var(--text); }
     .seg-btn.active { background: var(--surface-2); color: var(--text); border: 1px solid var(--border-strong); }
 
+    /* App switcher: prominent, especially on phones */
+    .app-switcher {
+      gap: 6px;
+      padding: 6px;
+      border-radius: 16px;
+      border: 1px solid var(--accent-border);
+      background: linear-gradient(135deg, rgba(124,58,237,.22), rgba(23,27,41,.96));
+      box-shadow: 0 10px 28px rgba(124,58,237,.18);
+    }
+    .app-switcher .seg-btn {
+      min-height: 46px;
+      padding: 10px 22px;
+      border-radius: 12px;
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text-secondary);
+    }
+    .app-switcher .seg-btn.active {
+      background: linear-gradient(135deg, #8b5cf6, #6d28d9);
+      border: 1px solid rgba(255,255,255,.28);
+      color: #fff;
+      box-shadow: 0 6px 18px rgba(124,58,237,.45);
+    }
+    .app-switcher-mobile { display: none; }
+    @media (max-width: 840px) {
+      .app-switcher-desktop { display: none !important; }
+      .app-switcher-mobile {
+        display: flex;
+        width: calc(100% - 24px);
+        margin: 2px 12px 10px;
+      }
+      .app-switcher-mobile .seg-btn {
+        flex: 1 1 0;
+        min-height: 54px;
+        padding: 12px 10px;
+        font-size: 17px;
+      }
+    }
+
     .search-row {
       display: flex;
       align-items: center;
@@ -674,7 +713,7 @@
       <div class="topbar-inner">
         <h1 class="brand-title">Nova Control</h1>
 
-        <div class="segmented" role="tablist" aria-label="اختيار التطبيق" id="appSwitcher">
+        <div class="segmented app-switcher app-switcher-desktop" role="tablist" aria-label="اختيار التطبيق" id="appSwitcher">
           <button type="button" class="seg-btn active" data-app-scope="anime">أنمي نوفا</button>
           <button type="button" class="seg-btn" data-app-scope="film">نوفا فيلم</button>
         </div>
@@ -693,7 +732,7 @@
         </div>
       </div>
 
-      <div class="segmented" role="tablist" aria-label="اختيار التطبيق للجوال" style="margin:0 12px 8px">
+      <div class="segmented app-switcher app-switcher-mobile" role="tablist" aria-label="اختيار التطبيق للجوال">
         <button type="button" class="seg-btn active" data-app-scope="anime">أنمي نوفا</button>
         <button type="button" class="seg-btn" data-app-scope="film">نوفا فيلم</button>
       </div>
