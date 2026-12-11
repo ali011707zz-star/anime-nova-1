@@ -201,6 +201,7 @@ type RuntimeDownload = ActiveDownload & {
   hlsAbortController?: AbortController;
   mp4AbortController?: AbortController;
   hlsLastErrorAr?: string;
+  nativeHlsTried?: boolean;
   nativeJobId?: number;
   nativeHls?: boolean;
   nativePollTimer?: ReturnType<typeof setTimeout>;
@@ -619,6 +620,7 @@ export function getActiveDownloadsSnapshot(): ActiveDownload[] {
     hlsAbortController: _hlsAbortController,
     mp4AbortController: _mp4AbortController,
     hlsLastErrorAr: _hlsLastErrorAr,
+    nativeHlsTried: _nativeHlsTried,
     resumeState: _resumeState,
     notificationAt: _notificationAt,
     notificationPromise: _notificationPromise,
@@ -1098,14 +1100,25 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
     if (record.status === "failed") {
       entry.nativePollTimer = undefined;
       await forgetNativeHlsDownload(entry.id);
+      entry.nativeHls = false;
+      entry.hlsDirect = false;
+      // Current APKs ship the older native HLS engine (no AES-128/byterange):
+      // fall through to the JS HLS downloader once before giving up, so OTA
+      // alone fixes those playlists without waiting for an APK rebuild.
+      if (!entry.nativeHlsTried) {
+        entry.nativeHlsTried = true;
+        entry.status = "downloading";
+        entry.errorMessage = undefined;
+        entry.queued = true;
+        entry.runningWorker = false;
+        notifyListeners();
+        dispatchQueuedDownloads();
+        return;
+      }
       if (record.reasonCode === "fallback_mp4" && entry.params.url.includes("/api/anime/download-mp4")) {
-        entry.nativeHls = false;
-        entry.hlsDirect = false;
         void runDownload(entry);
         return;
       }
-      entry.nativeHls = false;
-      entry.hlsDirect = false;
       if (tryNextFallbackSource(entry)) return;
       entry.status = "error";
       entry.errorMessage = record.reasonMessage || "تعذر تنزيل مقاطع البث لهذا السيرفر.";
@@ -2358,7 +2371,7 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
       hlsManifestUrl: entry.params.hlsManifestUrl,
     });
     if (isHls) {
-      if (Platform.OS === "android" && hasNativeHlsDownloader()) {
+      if (Platform.OS === "android" && hasNativeHlsDownloader() && !entry.nativeHlsTried) {
         const nativeStarted = await beginNativeHlsDownload(entry).catch(() => false);
         if (nativeStarted) {
           return;
