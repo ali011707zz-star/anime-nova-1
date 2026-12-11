@@ -322,3 +322,61 @@ export function extractDataServerEmbeds(html) {
   }
   return out;
 }
+
+/**
+ * Akwam series titles carry an explicit season ("My Demon الموسم الاول",
+ * "Çukur الجزء الاول") and sometimes a dubbed marker. Match only when
+ * the season is explicit and equals the requested one, the work is not
+ * a dubbed variant, and the remaining title matches exactly.
+ */
+export function akwamCandidateSeason(title) {
+  const marker = parseSeasonMarker(title);
+  if (marker !== null) return marker;
+  const trailing = String(title || "").trim().match(/\s(\d{1,2})$/);
+  return trailing ? Number.parseInt(trailing[1], 10) : null;
+}
+
+export function akwamTitleMatches(candidateTitle, queries, season) {
+  const t = String(candidateTitle || "");
+  if (/مدبلج/.test(t)) return false;
+  if (akwamCandidateSeason(t) !== season) return false;
+  const stripped = t
+    .replace(/(?:الموسم|الجزء)\s+\S+/g, " ")
+    .replace(/\s\d{1,2}\s*$/, " ")
+    .replace(/مدبلج[ة]?/g, " ");
+  return dramaTitleMatches(stripped, queries) || containsExactTitlePhrase(stripped, queries);
+}
+
+/** Akwam search-result series links: /series/<id>/<slug> with title text. */
+export function parseAkwamSearchResults(html, base) {
+  const out = [];
+  const seen = new Set();
+  const re = /<a\b[^>]*href=["']([^"']*\/series\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(String(html || ""))) !== null) {
+    const url = absUrl(m[1], base);
+    // Search cards are poster links; the work title lives in the slug.
+    let title = stripTags(m[2]);
+    try {
+      const slug = decodeURIComponent(new URL(url).pathname)
+        .replace(/^\/series\/\d+\//, "").replace(/\/+$/, "");
+      if (slug) title = slug.replace(/-/g, " ");
+    } catch { /* keep anchor text */ }
+    if (!url || !title || seen.has(url)) continue;
+    seen.add(url);
+    out.push({ url, title });
+  }
+  return out;
+}
+
+/** Akwam episode pages link watch pages per quality: /watch/<id>/... */
+export function extractAkwamWatchUrls(html, base) {
+  const out = [];
+  const re = /href=["']([^"']*\/watch\/\d+\/[^"']+)["']/gi;
+  let m;
+  while ((m = re.exec(String(html || ""))) !== null) {
+    const url = absUrl(m[1], base);
+    if (url && !out.includes(url)) out.push(url);
+  }
+  return out;
+}

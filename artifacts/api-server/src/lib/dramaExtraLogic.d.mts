@@ -12,3 +12,7 @@ export function isValidDramaMediaCandidate(url: string, contentType: string, siz
 export function containsExactTitlePhrase(pageTitle: string, queries: string[]): boolean;
 export function parseAsia2TvCandidates(html: string, base: string): Array<{ url: string; title: string }>;
 export function extractDataServerEmbeds(html: string): string[];
+export function akwamCandidateSeason(title: string): number | null;
+export function akwamTitleMatches(candidateTitle: string, queries: string[], season: number): boolean;
+export function parseAkwamSearchResults(html: string, base: string): Array<{ url: string; title: string }>;
+export function extractAkwamWatchUrls(html: string, base: string): string[];

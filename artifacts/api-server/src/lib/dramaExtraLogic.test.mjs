@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  akwamTitleMatches,
   containsExactTitlePhrase,
+  extractAkwamWatchUrls,
   dramaTitleMatches,
   extractDataServerEmbeds,
   extractEseekEmbedUrls,
@@ -89,4 +91,18 @@ test("asia2tv exact phrase, slug candidates, data-server embeds", () => {
     "https://www.ok.ru/videoembed/123",
     "https://vidmoly.to/embed-abc.html",
   ]);
+});
+
+
+test("akwam strict season, rejects dubbed and newer season", () => {
+  assert.ok(akwamTitleMatches("My Demon الموسم الاول", ["شيطاني", "My Demon"], 1));
+  assert.ok(akwamTitleMatches("Çukur الجزء الاول", ["الحفرة", "Çukur"], 1));
+  assert.ok(!akwamTitleMatches("Squid Game الموسم الثالث", ["Squid Game"], 1));
+  assert.ok(!akwamTitleMatches("Squid Game الموسم الاول مدبلج", ["Squid Game"], 1));
+  assert.ok(!akwamTitleMatches("Queen of the South الموسم الاول", ["Queen of Tears"], 1));
+  assert.ok(!akwamTitleMatches("Goblin", ["Goblin"], 1));
+  const html = `<a href="https://akwam.ss/watch/154440/83095/x">مشاهدة</a>
+    <a href="https://akwam.ss/watch/154439/83095/x">مشاهدة</a>
+    <a href="https://akwam.ss/watch/154440/83095/x">dup</a>`;
+  assert.equal(extractAkwamWatchUrls(html, "https://akwam.ss").length, 2);
 });

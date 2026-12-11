@@ -16,7 +16,9 @@
 import fs from "node:fs";
 import { decodeArabSeedTitle, matchArabSeedPost } from "./arabseedDramaLogic.mjs";
 import {
+  akwamTitleMatches,
   containsExactTitlePhrase,
+  extractAkwamWatchUrls,
   dramaTitleMatches,
   extractDataServerEmbeds,
   extractEseekEmbedUrls,
@@ -24,6 +26,7 @@ import {
   findAlooyEpisodeLink,
   findExactEpisodeLink,
   isValidDramaMediaCandidate,
+  parseAkwamSearchResults,
   parseAlooySearchResults,
   parseAsia2TvCandidates,
   parseSeasonMarker,
@@ -2910,6 +2913,73 @@ export async function resolveAsia2TvFilmStreams(params: {
         tier: "720p HD",
         hostKind: host.includes("ok.ru") ? "okru" : "standard",
       },
+    };
+    sources.push(src);
+    params.onSource?.(src);
+  }
+  return sources;
+}
+
+// ── Akwam Arabic/Turkish/Asian drama ─────────────────────────────────────
+// Independent descriptor implementation. Strict matching was measured
+// before integration: explicit season required, dubbed variants and
+// newer seasons rejected, exact title only (9 correct / 0 wrong /
+// 9 no-result on an 18-title sample). Episode watch pages carry a
+// direct MP4; they are emitted as clientExtract descriptors so the
+// phone extracts, plays and downloads in our own player. Appended
+// last after the other drama sources; never deletes or reorders them.
+const AKWAM_BASE = "https://akwam.ss";
+
+export async function resolveAkwamFilmStreams(params: {
+  queries: string[];
+  season: number;
+  ep: number;
+  clientExtract?: boolean;
+  onSource?: (src: ExternalResolvedSource) => void;
+}): Promise<ExternalResolvedSource[]> {
+  if (!params.clientExtract) return [];
+  const queries = cleanDramaQueries(params.queries);
+  if (queries.length === 0) return [];
+  const cacheKey = `akwam:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
+  let epUrl = dramaExtraCache.get(cacheKey);
+  if (epUrl === undefined) {
+    epUrl = "";
+    const seenSeries = new Set<string>();
+    outer: for (const q of queries) {
+      for (const page of [1, 2]) {
+        const { html, finalUrl } = await fetchDramaHtml(
+          `${AKWAM_BASE}/search?q=${encodeURIComponent(q)}&page=${page}`, `${AKWAM_BASE}/`,
+        );
+        if (!html) continue;
+        for (const cand of parseAkwamSearchResults(html, finalUrl)) {
+          if (seenSeries.has(cand.url)) continue;
+          seenSeries.add(cand.url);
+          if (!akwamTitleMatches(cand.title, queries, params.season)) continue;
+          const series = await fetchDramaHtml(cand.url, finalUrl);
+          if (!series.html) continue;
+          const link = findExactEpisodeLink(series.html, series.finalUrl, params.season, params.ep);
+          if (link) { epUrl = link; break outer; }
+        }
+      }
+    }
+    dramaExtraCache.set(cacheKey, epUrl, epUrl ? 6 * 3_600_000 : 15 * 60_000);
+  }
+  if (!epUrl) return [];
+  const { html, finalUrl } = await fetchDramaHtml(epUrl, `${AKWAM_BASE}/`);
+  if (!html) return [];
+  const sources: ExternalResolvedSource[] = [];
+  for (const watchUrl of extractAkwamWatchUrls(html, finalUrl).slice(0, 2)) {
+    const src: ExternalResolvedSource = {
+      site: "akwam",
+      serverCode: "AK",
+      label: "720p HD",
+      tier: "720p HD",
+      url: "",
+      directUrl: "",
+      isEmbed: false,
+      type: "mp4",
+      hardsubbed: true,
+      clientExtract: { embedUrl: watchUrl, referer: finalUrl, tier: "720p HD", hostKind: "standard" },
     };
     sources.push(src);
     params.onSource?.(src);

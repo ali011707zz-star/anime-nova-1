@@ -18,6 +18,7 @@ import {
   getExternalFilmDetail,
   getExternalSeasonEpisodes,
   isExternalFilmId,
+  resolveAkwamFilmStreams,
   resolveAlooyFilmStreams,
   resolveAsia2TvFilmStreams,
   resolveArabSeedFilmStreams,
@@ -2656,6 +2657,11 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
                     resolveAlooyFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
                     new Promise((r) => setTimeout(r, 8000)),
                   ])]),
+            ]);
+            // Akwam appends last for every drama section.
+            await Promise.race([
+              resolveAkwamFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
+              new Promise((r) => setTimeout(r, 10000)),
             ]);
           }
         })(),
