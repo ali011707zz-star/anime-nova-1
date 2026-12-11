@@ -1,0 +1,11 @@
+export function normalizeDramaWords(raw: string): string[];
+export function dramaTitleMatches(candidateTitle: string, queries: string[]): boolean;
+export function parseSeasonMarker(text: string): number | null;
+export function parseEpisodeMarker(text: string): number | null;
+export function parseSearchAnchors(html: string, base: string): Array<{ url: string; title: string }>;
+export function findExactEpisodeLink(html: string, base: string, season: number, ep: number): string;
+export function extractEseekEmbedUrls(html: string): string[];
+export function parseAlooySearchResults(html: string, base: string): Array<{ url: string; title: string }>;
+export function findAlooyEpisodeLink(html: string, base: string, season: number, ep: number): string;
+export function extractSourceTagUrls(html: string, base: string): string[];
+export function isValidDramaMediaCandidate(url: string, contentType: string, sizeBytes: number): boolean;

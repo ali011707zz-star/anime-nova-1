@@ -15,6 +15,16 @@
 
 import fs from "node:fs";
 import { decodeArabSeedTitle, matchArabSeedPost } from "./arabseedDramaLogic.mjs";
+import {
+  dramaTitleMatches,
+  extractEseekEmbedUrls,
+  extractSourceTagUrls,
+  findAlooyEpisodeLink,
+  findExactEpisodeLink,
+  isValidDramaMediaCandidate,
+  parseAlooySearchResults,
+  parseSearchAnchors,
+} from "./dramaExtraLogic.mjs";
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -2639,4 +2649,166 @@ export async function resolveArabSeedFilmStreams(params: {
   } catch {
     return [];
   }
+}
+
+// ── Eseek (قصة عشق) Turkish drama + AlooyTv Arabic/Turkish drama ─────────
+// Independent Nova Film implementation of the descriptor pattern: the
+// server only searches and strictly matches title/season/episode metadata.
+// Eseek emits clientExtract embed descriptors (the phone extracts the
+// direct HLS/MP4 and plays/downloads in our own player); AlooyTv emits a
+// validated direct MP4/HLS URL. Zero video traffic through the VPS.
+// These providers are appended after the existing drama sources and never
+// delete or reorder them.
+const ESEEK_BASE = "https://qeseh.net";
+const ALOOY_BASES = ["https://ch.alooy-tv.xyz"];
+const dramaExtraCache = new BoundedCache<string>(300);
+
+async function fetchDramaHtml(url: string, referer: string, timeoutMs = 7000): Promise<{ html: string; finalUrl: string }> {
+  try {
+    const r = await fetch(url, {
+      headers: { "User-Agent": BROWSER_UA, Accept: "text/html,application/xhtml+xml,*/*", Referer: referer },
+      redirect: "follow",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!r.ok) return { html: "", finalUrl: url };
+    return { html: await r.text(), finalUrl: r.url || url };
+  } catch {
+    return { html: "", finalUrl: url };
+  }
+}
+
+function cleanDramaQueries(queries: string[]): string[] {
+  return [...new Set((queries || []).map((q) => String(q || "").trim()))]
+    .filter((q) => q.length >= 3 && !/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]/.test(q))
+    .slice(0, 3);
+}
+
+export async function resolveEseekFilmStreams(params: {
+  queries: string[];
+  season: number;
+  ep: number;
+  clientExtract?: boolean;
+  onSource?: (src: ExternalResolvedSource) => void;
+}): Promise<ExternalResolvedSource[]> {
+  if (!params.clientExtract) return [];
+  const queries = cleanDramaQueries(params.queries);
+  if (queries.length === 0) return [];
+  const cacheKey = `eseek:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
+  let epUrl = dramaExtraCache.get(cacheKey);
+  if (epUrl === undefined) {
+    epUrl = "";
+    for (const q of queries) {
+      const { html, finalUrl } = await fetchDramaHtml(
+        `${ESEEK_BASE}/?s=${encodeURIComponent(q)}`, `${ESEEK_BASE}/`,
+      );
+      if (!html) continue;
+      const hit = parseSearchAnchors(html, finalUrl).find((a) => dramaTitleMatches(a.title, queries));
+      if (!hit) continue;
+      // Search hit may be the episode page itself or the series page.
+      const directEp = findExactEpisodeLink(
+        `<a href="${hit.url}" title="${hit.title}">${hit.title}</a>`, ESEEK_BASE, params.season, params.ep,
+      );
+      if (directEp) { epUrl = directEp; break; }
+      const series = await fetchDramaHtml(hit.url, finalUrl);
+      if (!series.html) continue;
+      const link = findExactEpisodeLink(series.html, series.finalUrl, params.season, params.ep);
+      if (link) { epUrl = link; break; }
+    }
+    dramaExtraCache.set(cacheKey, epUrl, epUrl ? 6 * 3_600_000 : 15 * 60_000);
+  }
+  if (!epUrl) return [];
+  const { html, finalUrl } = await fetchDramaHtml(epUrl, `${ESEEK_BASE}/`);
+  if (!html) return [];
+  const sources: ExternalResolvedSource[] = [];
+  for (const embedUrl of extractEseekEmbedUrls(html).slice(0, 4)) {
+    const src: ExternalResolvedSource = {
+      site: "eseek",
+      label: "720p HD",
+      tier: "720p HD",
+      url: "",
+      directUrl: "",
+      isEmbed: false,
+      type: "hls",
+      hardsubbed: true,
+      clientExtract: { embedUrl, referer: finalUrl, tier: "720p HD", hostKind: "standard" },
+    };
+    sources.push(src);
+    params.onSource?.(src);
+  }
+  return sources;
+}
+
+async function validateAlooyMedia(url: string, referer: string): Promise<boolean> {
+  try {
+    const r = await fetch(url, {
+      method: "GET",
+      headers: { "User-Agent": BROWSER_UA, Referer: referer, Range: "bytes=0-0" },
+      redirect: "follow",
+      signal: AbortSignal.timeout(6000),
+    });
+    const ct = r.headers.get("content-type") || "";
+    const range = r.headers.get("content-range") || "";
+    const total = Number.parseInt(range.split("/")[1] || "", 10);
+    const len = Number.parseInt(r.headers.get("content-length") || "", 10);
+    const size = Number.isFinite(total) && total > 0 ? total : (r.status === 200 && Number.isFinite(len) ? len : 0);
+    try { await r.body?.cancel(); } catch { /* metadata only */ }
+    if (!r.ok && r.status !== 206) return false;
+    return isValidDramaMediaCandidate(r.url || url, ct, size);
+  } catch {
+    return false;
+  }
+}
+
+export async function resolveAlooyFilmStreams(params: {
+  queries: string[];
+  season: number;
+  ep: number;
+  clientExtract?: boolean;
+  onSource?: (src: ExternalResolvedSource) => void;
+}): Promise<ExternalResolvedSource[]> {
+  const queries = cleanDramaQueries(params.queries);
+  if (queries.length === 0) return [];
+  const cacheKey = `alooy:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
+  let epUrl = dramaExtraCache.get(cacheKey);
+  if (epUrl === undefined) {
+    epUrl = "";
+    outer: for (const base of ALOOY_BASES) {
+      for (const q of queries) {
+        const { html, finalUrl } = await fetchDramaHtml(
+          `${base}/search?q=${encodeURIComponent(q)}`, `${base}/`,
+        );
+        if (!html) continue;
+        const hit = parseAlooySearchResults(html, finalUrl).find((a) => dramaTitleMatches(a.title, queries));
+        if (!hit) continue;
+        const watch = await fetchDramaHtml(hit.url, finalUrl);
+        if (!watch.html) continue;
+        const link = findAlooyEpisodeLink(watch.html, watch.finalUrl, params.season, params.ep);
+        if (link) { epUrl = link; break outer; }
+      }
+    }
+    dramaExtraCache.set(cacheKey, epUrl, epUrl ? 6 * 3_600_000 : 15 * 60_000);
+  }
+  if (!epUrl) return [];
+  const { html, finalUrl } = await fetchDramaHtml(epUrl, `${new URL(epUrl).origin}/`);
+  if (!html) return [];
+  const sources: ExternalResolvedSource[] = [];
+  for (const mediaUrl of extractSourceTagUrls(html, finalUrl).slice(0, 3)) {
+    if (!(await validateAlooyMedia(mediaUrl, finalUrl))) continue;
+    const isHls = /\.m3u8(?:[?#]|$)/i.test(mediaUrl);
+    const src: ExternalResolvedSource = {
+      site: "alooytv",
+      label: "720p HD",
+      tier: "720p HD",
+      url: mediaUrl,
+      directUrl: mediaUrl,
+      isEmbed: false,
+      type: isHls ? "hls" : "mp4",
+      hardsubbed: true,
+      headers: { "User-Agent": BROWSER_UA, Referer: finalUrl },
+    };
+    sources.push(src);
+    params.onSource?.(src);
+    break; // one validated direct file per episode is enough
+  }
+  return sources;
 }

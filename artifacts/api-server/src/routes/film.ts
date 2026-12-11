@@ -18,7 +18,9 @@ import {
   getExternalFilmDetail,
   getExternalSeasonEpisodes,
   isExternalFilmId,
+  resolveAlooyFilmStreams,
   resolveArabSeedFilmStreams,
+  resolveEseekFilmStreams,
   resolveExternalFilmStreams,
   searchExternalCatalog,
   type ExternalFilmSummary,
@@ -2627,6 +2629,28 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
               ]),
             ),
           ]);
+          // Eseek (Turkish) + AlooyTv (Arabic/Turkish) append AFTER the
+          // existing drama sources: never delete or reorder current
+          // servers. Phone extraction/playback only, zero VPS video.
+          if (type === "tv" && (origLangParam === "tr" || origLangParam === "ar")) {
+            const extraQueries = [titleArParam, titleParam].filter(Boolean);
+            const emitExtra = (sObj: any) => {
+              const direct = toDirectOnlySource(sObj);
+              if (direct && !res.writableEnded) emitSourceOnce(direct);
+            };
+            await Promise.allSettled([
+              ...(origLangParam === "tr"
+                ? [Promise.race([
+                    resolveEseekFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
+                    new Promise((r) => setTimeout(r, 8000)),
+                  ])]
+                : []),
+              Promise.race([
+                resolveAlooyFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
+                new Promise((r) => setTimeout(r, 8000)),
+              ]),
+            ]);
+          }
         })(),
       );
     }

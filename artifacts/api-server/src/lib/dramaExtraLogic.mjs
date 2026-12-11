@@ -1,0 +1,262 @@
+// dramaExtraLogic.mjs — strict matching helpers for the Eseek (قصة عشق)
+// and AlooyTv drama providers in Nova Film. Independent implementation
+// written for Nova Film's descriptor pattern: the server only searches and
+// matches metadata, extraction/playback/download happen on the user phone.
+
+const GENERIC_WORDS = new Set([
+  "مسلسل", "فيلم", "مدبلج", "مدبلجة", "مترجم", "مترجمة", "الموسم", "موسم",
+  "الحلقة", "حلقة", "كامل", "كاملة", "جميع", "الحلقات", "اون", "لاين",
+  "مشاهدة", "تحميل", "بجودة", "عالية", "hd", "series", "season", "episode",
+  "the", "a", "an",
+]);
+
+const ORDINALS = [
+  [/الاول|الأول|اولى|الأولى/, 1], [/الثاني|الثانى|ثانية/, 2],
+  [/الثالث|ثالثة/, 3], [/الرابع|رابعة/, 4], [/الخامس|خامسة/, 5],
+  [/السادس|سادسة/, 6], [/السابع|سابعة/, 7], [/الثامن|ثامنة/, 8],
+  [/التاسع|تاسعة/, 9], [/العاشر|عاشرة/, 10],
+];
+
+export function normalizeDramaWords(raw) {
+  return String(raw || "")
+    .toLowerCase()
+    .replace(/[ً-ٰٟ]/g, "")
+    .replace(/[إأآا]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .replace(/ؤ/g, "و")
+    .replace(/ئ/g, "ي")
+    .replace(/[^a-z0-9؀-ۿ]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => (w.startsWith("ال") && w.length > 4 ? w.slice(2) : w));
+}
+
+function meaningfulWords(raw) {
+  return normalizeDramaWords(raw).filter(
+    (w) => w.length >= 2 && !GENERIC_WORDS.has(w) && !/^\d+$/.test(w),
+  );
+}
+
+/**
+ * Strict title match: every meaningful query word must appear in the
+ * candidate, and the candidate may carry at most one extra meaningful
+ * word (guards against spin-offs / different works sharing a word).
+ */
+export function dramaTitleMatches(candidateTitle, queries) {
+  // Drop site-name suffixes like "مسلسل الطائر الرفراف - قصة عشق".
+  const head = String(candidateTitle || "").split(/\s[-|]\s/)[0];
+  const cand = meaningfulWords(head);
+  if (cand.length === 0) return false;
+  const candSet = new Set(cand);
+  for (const q of queries || []) {
+    const qw = meaningfulWords(q);
+    if (qw.length === 0) continue;
+    if (!qw.every((w) => candSet.has(w))) continue;
+    const extra = cand.filter((w) => !qw.includes(w));
+    if (extra.length === 0) return true;
+  }
+  return false;
+}
+
+export function parseSeasonMarker(text) {
+  const t = String(text || "");
+  const num = t.match(/(?:الموسم|موسم|season|s)\s*[:\-]?\s*(\d{1,2})\b/i);
+  if (num) return Number.parseInt(num[1], 10);
+  const norm = normalizeDramaWords(t).join(" ");
+  for (const [re, n] of ORDINALS) {
+    if (re.test(t) || re.test(norm)) return n;
+  }
+  return null;
+}
+
+export function parseEpisodeMarker(text) {
+  const t = String(text || "");
+  const m =
+    t.match(/(?:الحلقة|الحلقه|حلقة|حلقه|episode|ep)\s*[:#\-]?\s*(\d{1,4})(?!\d)/i) ||
+    t.match(/ep#\s*(\d{1,4})(?!\d)/i);
+  return m ? Number.parseInt(m[1], 10) : null;
+}
+
+function stripTags(html) {
+  return String(html || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;|&apos;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function absUrl(href, base) {
+  try {
+    return new URL(String(href || "").replace(/&amp;/g, "&"), base).toString();
+  } catch {
+    return "";
+  }
+}
+
+/** Search-result anchors: href + title attr / anchor text. */
+export function parseSearchAnchors(html, base) {
+  const out = [];
+  const seen = new Set();
+  const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(String(html || ""))) !== null) {
+    const attrs = m[1];
+    const href = attrs.match(/href=["']([^"']+)["']/i)?.[1];
+    if (!href) continue;
+    const url = absUrl(href, base);
+    if (!url || seen.has(url)) continue;
+    if (/\/(?:category|tag|genre|page|search|login|register|wp-content|wp-admin|feed|author)\b/i.test(url)) continue;
+    const titleAttr = attrs.match(/title=["']([^"']+)["']/i)?.[1] || "";
+    const text = stripTags(m[2]);
+    const title = titleAttr || text;
+    if (!title || title.length < 3) continue;
+    seen.add(url);
+    out.push({ url, title });
+  }
+  return out;
+}
+
+/**
+ * Find the exact episode link on a series page. Episode number must match
+ * exactly (ep 1 never matches ep 101); an explicit season marker, when
+ * present, must match the requested season.
+ */
+export function findExactEpisodeLink(html, base, season, ep) {
+  const anchors = parseSearchAnchors(html, base);
+  for (const a of anchors) {
+    const urlEp =
+      a.url.match(/episode[-_/](\d{1,4})(?!\d)/i)?.[1] ||
+      a.url.match(/-ep[-_/]?(\d{1,4})(?!\d)/i)?.[1];
+    const textEp = parseEpisodeMarker(a.title);
+    const foundEp = urlEp ? Number.parseInt(urlEp, 10) : textEp;
+    if (foundEp !== ep) continue;
+    const markerSeason = parseSeasonMarker(a.title) ?? parseSeasonMarker(a.url);
+    if (markerSeason !== null && markerSeason !== season) continue;
+    return a.url;
+  }
+  return "";
+}
+
+const ESEEK_EMBED_TEMPLATES = {
+  "arab hd": "https://arabhd.onl/embed-{id}.html",
+  estream: "https://arabveturk.com/embed-{id}.html",
+  box: "https://youdboox.com/embed-{id}.html",
+  now: "https://extreamnow.org/embed-{id}.html",
+  "red hd": "https://iplayerhls.com/e/{id}",
+  "pro hd": "https://w.larhu.website/play.php?id={id}",
+};
+
+/**
+ * Eseek episode pages carry a ?post=<base64 JSON> watch link listing
+ * server names+ids; map known names to their embed page templates.
+ * Unknown servers (e.g. dailymotion) are skipped: only hosts the phone
+ * extractor can turn into a direct stream in our own player are emitted.
+ */
+export function extractEseekEmbedUrls(html) {
+  const out = [];
+  const seen = new Set();
+  const re = /[?&]post=([A-Za-z0-9+/=%]+)/g;
+  let m;
+  while ((m = re.exec(String(html || ""))) !== null) {
+    try {
+      const json = JSON.parse(
+        Buffer.from(decodeURIComponent(m[1]), "base64").toString("utf8"),
+      );
+      for (const srv of json?.servers || []) {
+        const tpl = ESEEK_EMBED_TEMPLATES[String(srv?.name || "").toLowerCase().trim()];
+        if (!tpl || !srv?.id) continue;
+        const url = tpl.replace("{id}", encodeURIComponent(String(srv.id)));
+        if (!seen.has(url)) {
+          seen.add(url);
+          out.push(url);
+        }
+      }
+    } catch { /* skip malformed payload */ }
+  }
+  // Plain iframe embeds as a secondary path.
+  const iframeRe = /<iframe[^>]*src=["']([^"']+)["']/gi;
+  while ((m = iframeRe.exec(String(html || ""))) !== null) {
+    const url = m[1].replace(/&amp;/g, "&");
+    if (/^https?:\/\//i.test(url) && !seen.has(url) &&
+        !/(?:youtube|facebook|google|doubleclick)/i.test(url)) {
+      seen.add(url);
+      out.push(url);
+    }
+  }
+  return out;
+}
+
+/** AlooyTv search results: .movie-title blocks with title + watch link. */
+export function parseAlooySearchResults(html, base) {
+  const out = [];
+  const re = /movie-title[^>]*>[\s\S]*?<a[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(String(html || ""))) !== null) {
+    const url = absUrl(m[1], base);
+    const title = stripTags(m[2]);
+    if (url && title) out.push({ url, title });
+  }
+  return out;
+}
+
+/**
+ * AlooyTv episode links grouped by season blocks. Returns only the exact
+ * requested season+episode link; never falls back to another season or
+ * to the first episode.
+ */
+export function findAlooyEpisodeLink(html, base, season, ep) {
+  const parts = String(html || "").split(/(?=<div\s+class=["']season["'])/i);
+  const blocks = parts.length > 1 ? parts : [String(html || "")];
+  for (const block of blocks) {
+    if (blocks.length > 1 && !/^<div\s+class=["']season["']/i.test(block)) continue;
+    const heading = block.match(/movie-heading[^>]*>([\s\S]*?)<\/div>/i)?.[1] || "";
+    const blockSeason = blocks.length > 1 ? parseSeasonMarker(stripTags(heading)) ?? 1 : season;
+    if (blockSeason !== season) continue;
+    const re = /<a[^>]*href=["']([^"']+\?key=[^"']+)["'][^>]*class=["'][^"']*btn-ep[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let m;
+    while ((m = re.exec(block)) !== null) {
+      const text = stripTags(m[2]);
+      const num = text.match(/(\d{1,4})(?!\d)/);
+      if (num && Number.parseInt(num[1], 10) === ep) return absUrl(m[1], base);
+    }
+  }
+  return "";
+}
+
+export function extractSourceTagUrls(html, base) {
+  const out = [];
+  const re = /<source[^>]*src=["']([^"']+)["']/gi;
+  let m;
+  while ((m = re.exec(String(html || ""))) !== null) {
+    const url = absUrl(m[1].trim(), base);
+    if (url && !out.includes(url)) out.push(url);
+  }
+  return out;
+}
+
+/**
+ * Reject fake media: images (jpg/png/…), audio, tiny files. MP4 must be
+ * a real video content type (or octet-stream) and, when size is known,
+ * at least 5MB. HLS playlists are exempt from the size floor.
+ */
+export function isValidDramaMediaCandidate(url, contentType, sizeBytes) {
+  const u = String(url || "");
+  if (!/^https?:\/\//i.test(u)) return false;
+  if (/\.(?:jpe?g|png|gif|webp|svg|ico|bmp)(?:[?#]|$)/i.test(u)) return false;
+  if (/\.(?:mp3|m4a|aac|ogg|wav|flac)(?:[?#]|$)/i.test(u)) return false;
+  const ct = String(contentType || "").toLowerCase();
+  if (ct.startsWith("image/") || ct.startsWith("audio/")) return false;
+  const isHls = /\.m3u8(?:[?#]|$)/i.test(u) || ct.includes("mpegurl");
+  if (isHls) return true;
+  const isMp4 = /\.mp4(?:[?#]|$)/i.test(u) || ct.includes("video/mp4");
+  if (!isMp4) return false;
+  if (ct && !ct.includes("video/") && !ct.includes("octet-stream")) return false;
+  if (typeof sizeBytes === "number" && sizeBytes > 0 && sizeBytes < 5 * 1024 * 1024) return false;
+  return true;
+}
