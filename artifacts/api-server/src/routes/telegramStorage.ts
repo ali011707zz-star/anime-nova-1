@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { checkAppSecret } from "../lib/security.js";
+import { checkAppSecret, validateDownloadToken, isDirectLoopbackRequest } from "../lib/security.js";
 import { getEmailUser } from "../auth/emailAuth.js";
 import { isWebAdmin } from "./webAdmin.js";
 import {
@@ -24,7 +24,7 @@ import {
 const router = Router();
 
 async function hasAdminAccess(req: Request): Promise<boolean> {
-  const provided = (req.headers["x-relay-secret"] as string | undefined) || (req.query.s as string | undefined);
+  const provided = req.headers["x-relay-secret"] as string | undefined;
   if (checkAppSecret(provided)) return true;
   if (isWebAdmin(req)) return true;
   const eu = await getEmailUser(req);
@@ -48,6 +48,17 @@ async function handleStream(req: Request, res: Response, headOnly: boolean) {
   if (!checkSignedAccess(epId, req)) {
     res.status(401).json({ error: "invalid or expired stream signature" });
     return;
+  }
+  // Attachment download requires a download token on top of the signed
+  // stream URL, so a leaked/shared playback link cannot be turned into a
+  // bulk download. The mobile download manager sends X-Download-Token.
+  if (String(req.query.dl || "") === "1" && !isDirectLoopbackRequest(req)) {
+    const dlH = req.headers["x-download-token"];
+    const dlTok = (Array.isArray(dlH) ? dlH[0] : dlH) || String(req.query.dlToken || req.query.downloadToken || "");
+    if (!validateDownloadToken(dlTok, "anime")) {
+      res.status(403).json({ error: "download token required", code: "INVALID_TOKEN" });
+      return;
+    }
   }
 
   try {

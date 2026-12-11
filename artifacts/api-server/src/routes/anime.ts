@@ -63,7 +63,7 @@ import {
   getSubtitleCache,
   setSubtitleCache,
 } from "../lib/sourceCache.js";
-import { encryptProxyUrl, encryptParam, decryptParam, isEncrypted, isSafeExternalUrl, checkRateLimit, checkAppSecret, isTrustedInternalRequest } from "../lib/security.js";
+import { encryptProxyUrl, encryptParam, decryptParam, isEncrypted, isSafeExternalUrl, isSafeExternalUrlResolved, fetchExternalSafely, mediaAuthorizationKind, checkRateLimit, checkAppSecret, isTrustedInternalRequest } from "../lib/security.js";
 import { isWebAdmin } from "./webAdmin.js";
 import {
   fetchSafeExternalResponse,
@@ -438,6 +438,7 @@ async function cfProxyPost(
   referer?: string,
   timeoutMs = 12000,
 ): Promise<string | null> {
+  if (!(await isSafeExternalUrlResolved(url))) return null;
   const now = Date.now();
   if (_cfProxyAlive === null || now - _cfProxyCheckedAt > 60_000) {
     try {
@@ -468,10 +469,9 @@ async function cfProxyPost(
 
 async function cfGet(url: string, extraHdrs: Record<string, string> = {}): Promise<string | null> {
   try {
-    const r = await fetch(url, {
+    const r = await fetchExternalSafely(url, {
       headers: { ...BASE_HDRS, ...CF_BROWSER_HDRS, ...extraHdrs },
       signal: AbortSignal.timeout(12000),
-      redirect: "follow",
     });
     if (r.ok) {
       const html = await r.text();
@@ -487,10 +487,9 @@ async function cfGet(url: string, extraHdrs: Record<string, string> = {}): Promi
       ];
       for (const bh of bypassHdrs) {
         try {
-          const r2 = await fetch(url, {
+          const r2 = await fetchExternalSafely(url, {
             headers: { ...BASE_HDRS, ...CF_BROWSER_HDRS, ...extraHdrs, ...bh },
             signal: AbortSignal.timeout(10000),
-            redirect: "follow",
           });
           if (r2.ok) {
             const html2 = await r2.text();
@@ -538,6 +537,7 @@ async function getCycleTLS(): Promise<any> {
 }
 
 async function cycleTLSGet(url: string, referer?: string): Promise<string | null> {
+  if (!(await isSafeExternalUrlResolved(url))) return null;
   try {
     const client = await getCycleTLS();
     if (!client) return null;
@@ -585,6 +585,7 @@ async function cfProxyChainFetch(
   ref1?: string,
   timeoutMs = 20_000,
 ): Promise<string | null> {
+  if (!(await isSafeExternalUrlResolved(url1)) || !(await isSafeExternalUrlResolved(url2))) return null;
   const now = Date.now();
   if (_cfProxyAlive === null || now - _cfProxyCheckedAt > 60_000) {
     try {
@@ -612,6 +613,7 @@ async function cfProxyGet(
   referer?: string,
   timeoutMs = 18000,
 ): Promise<string | null> {
+  if (!(await isSafeExternalUrlResolved(url))) return null;
   // Health-check proxy once per 60s
   const now = Date.now();
   if (_cfProxyAlive === null || now - _cfProxyCheckedAt > 60_000) {
@@ -648,6 +650,7 @@ async function cfProxyStreamFetch(
   range?: string,
   externalSignal?: AbortSignal,
 ): Promise<Response | null> {
+  if (!(await isSafeExternalUrlResolved(url))) return null;
   try {
     const streamUrl = new URL(`${CF_PROXY_BASE}/stream`);
     streamUrl.searchParams.set("url", url);
@@ -693,6 +696,7 @@ async function fetchViaCfWorker(
   range?: string,
   externalSignal?: AbortSignal,
 ): Promise<Response | null> {
+  if (!(await isSafeExternalUrlResolved(url))) return null;
   const workerUrl = buildCfWorkerUrl(url, ref);
   if (!workerUrl) return null;
   const headers: Record<string, string> = {};
@@ -718,7 +722,7 @@ async function fetchMediaUpstream(
 ): Promise<Response> {
   const directRaceAbort = new AbortController();
   const directSignal = AbortSignal.any([signal, directRaceAbort.signal]);
-  const directPromise = fetch(url, { headers, signal: directSignal }).then(
+  const directPromise = fetchExternalSafely(url, { headers, signal: directSignal }).then(
     response => ({ kind: "direct", response } as const),
     error => ({ kind: "direct-error", error } as const),
   );
@@ -818,6 +822,7 @@ async function denoProxyGet(
   timeoutMs = 20000,
 ): Promise<string | null> {
   if (!DENO_PROXY_URL) return null;
+  if (!(await isSafeExternalUrlResolved(url))) return null;
 
   // Health-check الـ proxy مرة كل 120 ثانية
   const now = Date.now();
@@ -879,6 +884,7 @@ async function scrapingAntGet(
   opts: { browser?: boolean; timeoutMs?: number } = {},
 ): Promise<string | null> {
   if (!SCRAPINGANT_KEY) return null;
+  if (!(await isSafeExternalUrlResolved(url))) return null;
   const { browser = false, timeoutMs = 35000 } = opts;
   try {
     // browser=true → 10 كريدت (يحل JS Challenge) | browser=false → 1 كريدت (HTML فقط)
@@ -17115,12 +17121,12 @@ router.get("/anime/probe", async (req, res) => {
   if (!rawUrl) { res.status(400).json({ ok: false }); return; }
   let url: string;
   try { url = decodeURIComponent(rawUrl); } catch { url = rawUrl; }
+  if (!(await isSafeExternalUrlResolved(url))) { res.status(400).json({ ok: false, error: "unsafe url" }); return; }
   try {
-    const r = await fetch(url, {
+    const r = await fetchExternalSafely(url, {
       method: "HEAD",
       headers: { "User-Agent": BROWSER_UA, Accept: "*/*" },
       signal: AbortSignal.timeout(8000),
-      redirect: "follow",
     });
     res.json({ ok: r.ok || r.status === 206, status: r.status, contentType: r.headers.get("content-type") });
   } catch (e: any) {
@@ -17340,6 +17346,7 @@ router.get("/anime/extract-video", async (req, res) => {
   if (!rawUrl) { res.status(400).json({ error: "url required" }); return; }
   let url: string;
   try { url = decodeURIComponent(rawUrl); } catch { url = rawUrl; }
+  if (!(await isSafeExternalUrlResolved(url))) { res.status(400).json({ error: "unsafe url" }); return; }
   try {
     const result = await extractVideoDeep(url, url);
     if (result) {
@@ -17820,7 +17827,7 @@ router.get("/anime/proxy-text", async (req, res) => {
   const ref = String(req.query.ref || "").trim();
   let url = rawUrl;
   try { url = decodeURIComponent(rawUrl); } catch { /* Express already decoded it */ }
-  if (!isSafeExternalUrl(url)) {
+  if (!(await isSafeExternalUrlResolved(url))) {
     res.status(400).json({ error: "invalid external url" });
     return;
   }
@@ -18400,11 +18407,12 @@ router.get("/anime/test-embed", async (req, res) => {
   let targetUrl: string;
   try { targetUrl = decodeURIComponent(rawUrl); } catch { targetUrl = rawUrl; }
   try { new URL(targetUrl); } catch { res.status(400).json({ working: false, reason: "invalid url" }); return; }
+  if (!(await isSafeExternalUrlResolved(targetUrl))) { res.status(400).json({ working: false, reason: "unsafe url" }); return; }
   try {
-    const r = await fetch(targetUrl, {
+    const r = await fetchExternalSafely(targetUrl, {
       method: "GET",
       headers: { "User-Agent": BROWSER_UA, Accept: "text/html,*/*", Referer: targetUrl },
-      signal: AbortSignal.timeout(8000), redirect: "follow",
+      signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) { res.json({ working: false, reason: `HTTP ${r.status}` }); return; }
     const text = await r.text();
@@ -18834,7 +18842,7 @@ async function serveHlsVPS(
       const fetchStartedAt = Date.now();
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          const r = await fetch(url, { headers: hdrs, signal: AbortSignal.timeout(8000) });
+          const r = await fetchExternalSafely(url, { headers: hdrs, signal: AbortSignal.timeout(8000) });
           if (r.ok) {
             const body = decodeEncryptedHlsPlaylist(await r.text(), manifestKey);
             if (isValidManifest(body)) {
@@ -18960,7 +18968,7 @@ async function serveKawaiiMediaVPS(
     try {
       const upstream = fetchWithFallback
         ? await fetchWithFallback(url, requestHeaders, controller)
-        : await fetch(url, { headers: requestHeaders, signal: controller.signal });
+        : await fetchExternalSafely(url, { headers: requestHeaders, signal: controller.signal });
       tracePlayback(
         trace,
         "video",
@@ -19219,7 +19227,7 @@ async function serveMediaVPS(
             if (prefix.toLowerCase() === currentPrefix.toLowerCase()) continue;
             const altUrl = `https://server.sanime.net/${prefix}/${saId}/${saFile}`;
             try {
-              const altResp = await fetch(altUrl, { headers: currentHdrs, signal: sig });
+              const altResp = await fetchExternalSafely(altUrl, { headers: currentHdrs, signal: sig });
               if (altResp.ok || altResp.status === 206) {
                 return { url: altUrl, response: altResp };
               }
@@ -19239,7 +19247,7 @@ async function serveMediaVPS(
         if (cfResp?.ok || cfResp?.status === 206) return cfResp;
         try { await cfResp?.body?.cancel(); } catch {}
       }
-      return await fetch(url, { headers: hdrs, signal: upstreamAbort.signal });
+      return await fetchExternalSafely(url, { headers: hdrs, signal: upstreamAbort.signal });
     };
     let r: Response;
     try {
@@ -19262,7 +19270,7 @@ async function serveMediaVPS(
           if (prefix.toLowerCase() === currentPrefix.toLowerCase()) continue;
           const altUrl = `https://server.sanime.net/${prefix}/${saId}/${saFile}`;
           try {
-            const altResp = await fetch(altUrl, { headers: hdrs, signal: upstreamAbort.signal });
+            const altResp = await fetchExternalSafely(altUrl, { headers: hdrs, signal: upstreamAbort.signal });
             if (altResp.ok || altResp.status === 206) {
               url = altUrl;
               r = altResp;
@@ -19324,7 +19332,7 @@ router.get("/anime/hls-proxy", async (req, res) => {
   if (isEncrypted(url)) url = decryptParam(url);
   if (ref && isEncrypted(ref)) ref = decryptParam(ref);
   if (manifestKey && isEncrypted(manifestKey)) manifestKey = decryptParam(manifestKey);
-  if (!isSafeExternalUrl(url)) { res.status(400).send("invalid external url"); return; }
+  if (!(await isSafeExternalUrlResolved(url))) { res.status(400).send("invalid external url"); return; }
   // First-party signed Telegram stream URLs must never self-loop through video-proxy
   try {
     const parsedSelf = new URL(url);
@@ -19350,9 +19358,12 @@ router.get("/anime/hls-proxy", async (req, res) => {
 
   const preferredAudio = String(req.query.audio || "").trim().toLowerCase();
   const preferredQuality = normalizeTargetHlsQuality(req.query.q);
-  const directSegments = String(req.query.directSegs || "").trim() === "1";
+  // directSegs exposes raw upstream segment URLs: token/encrypted only,
+  // never the transitional IP grace. Otherwise segments stay proxied.
+  const strongAuth = mediaAuthorizationKind(req as any, { allowGrace: false }) !== null;
+  const directSegments = strongAuth && String(req.query.directSegs || "").trim() === "1";
   const noRef = String(req.query.noref || "").trim() === "1";
-  const exposeSegReferer = Boolean(req.headers["x-app-token"] || req.headers["x-download-token"] || req.headers["x-nova-client"]);
+  const exposeSegReferer = strongAuth;
   await serveHlsVPS(url, noRef ? "" : ref, manifestKey, trace, traceRoute, res, preferredAudio, directSegments, noRef, preferredQuality, exposeSegReferer);
 });
 
@@ -19365,7 +19376,7 @@ router.get("/anime/video-proxy", async (req, res) => {
   try { url = decodeURIComponent(rawUrl); } catch { url = rawUrl; }
   if (isEncrypted(url)) url = decryptParam(url);
   if (ref && isEncrypted(ref)) ref = decryptParam(ref);
-  if (!isSafeExternalUrl(url)) { res.status(400).send("invalid external url"); return; }
+  if (!(await isSafeExternalUrlResolved(url))) { res.status(400).send("invalid external url"); return; }
   const trace = readPlaybackTrace(req.query.trace);
   const startedAt = Date.now();
   tracePlayback(trace, "video", "request", safeHost(url));
@@ -20602,7 +20613,7 @@ router.get("/anime/seg-proxy", async (req, res) => {
   let url: string;
   try { url = decodeURIComponent(rawUrl); } catch { url = rawUrl; }
   if (isEncrypted(url)) url = decryptParam(url);
-  if (!isSafeExternalUrl(url)) { res.status(400).send("invalid external url"); return; }
+  if (!(await isSafeExternalUrlResolved(url))) { res.status(400).send("invalid external url"); return; }
 
   let ref = (req.query.ref as string || "").trim();
   try { if (ref) ref = decodeURIComponent(ref); } catch {}
@@ -20822,7 +20833,7 @@ router.get("/anime/seg-proxy", async (req, res) => {
     }
 
     let r = isFlix
-      ? await fetch(url, { headers: hdrs, signal: upstreamAbort.signal })
+      ? await fetchExternalSafely(url, { headers: hdrs, signal: upstreamAbort.signal })
       : await fetchMediaUpstream(
           url,
           ref,
@@ -21014,6 +21025,7 @@ const WHISPER_SVC_URL   = `http://localhost:${process.env.WHISPER_PORT || 9000}`
 router.post("/anime/whisper-transcribe", async (req, res) => {
   const { url, duration = 120 } = req.body as { url?: string; duration?: number };
   if (!url) { res.status(400).json({ error: "url required" }); return; }
+  if (!(await isSafeExternalUrlResolved(url))) { res.status(400).json({ error: "unsafe url" }); return; }
 
   const cacheKey = `w:${url.slice(0, 200)}:${duration}`;
   const hit = _whisperSubCache.get(cacheKey);
@@ -21065,6 +21077,7 @@ router.post("/anime/whisper-transcribe", async (req, res) => {
 router.get("/anime/whisper-detect", async (req, res) => {
   const url = String(req.query.url || "");
   if (!url) { res.status(400).json({ error: "url required" }); return; }
+  if (!(await isSafeExternalUrlResolved(url))) { res.status(400).json({ error: "unsafe url" }); return; }
   try {
     const r = await fetch(`${WHISPER_SVC_URL}/detect`, {
       method: "POST",

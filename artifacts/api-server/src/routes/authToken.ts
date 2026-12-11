@@ -11,6 +11,7 @@ import {
   DEFAULT_MIN_MOBILE_VERSION,
   DEFAULT_MIN_NOVA_FILM_VERSION,
   LATEST_NOVA_FILM_VERSION,
+  noteAuthenticatedClientIp,
 } from "../lib/security.js";
 
 const router = Router();
@@ -73,12 +74,13 @@ function mobileDownloadLease(req: Request) {
     : req.headers["x-nova-client"];
   return (clientId === MOBILE_CLIENT_ID || clientId === NOVA_FILM_CLIENT_ID) &&
     validateMobileAppIdentity(req.headers).ok
-    ? issueDownloadToken()
+    ? issueDownloadToken(isNovaFilmRequest(req) ? "film" : "anime")
     : null;
 }
 
 function tokenResponse(req: Request) {
-  const { token, exp } = issueAnonToken();
+  const { token, exp } = issueAnonToken(isNovaFilmRequest(req) ? "film" : "anime");
+  noteAuthenticatedClientIp(getClientIp(req));
   const download = mobileDownloadLease(req);
   return {
     token,

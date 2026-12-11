@@ -8,7 +8,7 @@ import {
   DEFAULT_MIN_NOVA_FILM_VERSION,
   LATEST_NOVA_FILM_VERSION,
 } from "../lib/security.js";
-import { issueAnonToken, validateAnonToken, validateDownloadToken } from "../lib/security.js";
+import { issueAnonToken, validateAnonToken, validateDownloadToken, fetchExternalSafely, isSafeExternalUrlResolved } from "../lib/security.js";
 import { getTelegramFilmSources } from "../lib/telegramStorage.js";
 import { pool } from "../lib/db.js";
 import {
@@ -1239,13 +1239,12 @@ router.get("/poster", async (req: Request, res: Response) => {
       res.status(403).end();
       return;
     }
-    const up = await fetch(parsed.toString(), {
+    const up = await fetchExternalSafely(parsed.toString(), {
       headers: {
         "User-Agent": BROWSER_UA,
         Referer: `${parsed.origin}/`,
         Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
       },
-      redirect: "follow",
       signal: AbortSignal.timeout(8_000),
     });
     if (!up.ok) {
@@ -3266,14 +3265,21 @@ router.get("/download-mp4", async (req: Request, res: Response) => {
   try {
     const token = String((req.headers["x-app-token"] as string) || (req.query._tok as string) || "").trim();
     const dlToken = String((req.headers["x-download-token"] as string) || (req.query.dlToken as string) || (req.query.downloadToken as string) || "").trim();
-    if (!validateAnonToken(token) && !validateDownloadToken(dlToken)) {
+    if (!validateAnonToken(token, "film") && !validateDownloadToken(dlToken, "film")) {
       res.status(403).json({ error: "Access denied", code: "INVALID_TOKEN" });
       return;
     }
     const rawUrl = String(req.query.url || "").trim();
-    const refParam = String(req.query.ref || "").trim() || undefined;
+    const refParamRaw = String(req.query.ref || "").trim() || undefined;
+    const refParam = refParamRaw && (await isSafeExternalUrlResolved(refParamRaw)) ? refParamRaw : undefined;
     const sourceUrl = buildLocalProxyUrl(rawUrl);
     if (!sourceUrl) {
+      res.status(400).send("invalid media url");
+      return;
+    }
+    // Direct external input goes to ffmpeg: require a publicly-resolving
+    // target first. Local-proxy input is validated by the proxy itself.
+    if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(sourceUrl) && !(await isSafeExternalUrlResolved(sourceUrl))) {
       res.status(400).send("invalid media url");
       return;
     }

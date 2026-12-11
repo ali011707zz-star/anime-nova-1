@@ -27,6 +27,8 @@ import {
   mergeAndDedupeMangaLatest,
 } from "../lib/mangaExtraSourcesLogic.mjs";
 
+import { fetchExternalSafely, isSafeExternalUrlResolved } from "../lib/security.js";
+
 const router = Router();
 
 // إيقاف خدمة hound-service الثقيلة ومتصفح patchright/Chrome تلقائياً عند إقلاع السيرفر لتوفير 1.4GB RAM و 100% CPU
@@ -1760,7 +1762,8 @@ async function handleMangaImageProxy(req: any, res: any) {
     let lastStatus = 502;
     for (const att of attempts) {
       try {
-        const upstream = await fetch(att.url, {
+        if (!(await isSafeExternalUrlResolved(att.url))) continue;
+        const upstream = await fetchExternalSafely(att.url, {
           headers: makeHeaders(att.ref),
           signal: AbortSignal.timeout(12000),
         });

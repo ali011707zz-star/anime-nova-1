@@ -4,7 +4,7 @@ import { getEmailUser } from "../auth/emailAuth.js";
 import { sbSelect, sbSelectAll, sbCount, sbInsert, sbPatch, sbDelete } from "../lib/supabaseClient.js";
 import { SETUP_SQL, getTableStatus } from "../lib/supabaseMigrate.js";
 import { setDbConfig, clearDbConfigCache } from "../lib/dbConfig.js";
-import { checkAppSecret } from "../lib/security.js";
+import { checkAppSecret, isDirectLoopbackRequest } from "../lib/security.js";
 import { isWebAdmin } from "./webAdmin.js";
 import { usersTable, scopedTable, type AppScope } from "../lib/accountScope.js";
 import { availabilityStats } from "../lib/filmAvailability.js";
@@ -16,8 +16,10 @@ import {
 
 // دالة مساعدة للتحقق من secret أو صلاحيات الأدمن
 async function hasRelayAccess(req: Request): Promise<boolean> {
-  const provided = (req.headers["x-relay-secret"] as string | undefined) || (req.query.s as string | undefined);
-  return checkAppSecret(provided) || (await isAdmin(req));
+  // Header secret or web-admin session only. Never a query-string secret
+  // (leaks via logs/history) and never a plan="admin" account session.
+  const provided = req.headers["x-relay-secret"] as string | undefined;
+  return checkAppSecret(provided) || isWebAdmin(req);
 }
 
 const router = Router();
@@ -97,8 +99,10 @@ async function isAdmin(req: Request): Promise<boolean> {
 
 /* GET /api/admin/env-relay — يُرجع SUPABASE + SMTP vars محمية بـ APP_SECRET */
 router.get("/admin/env-relay", async (req: Request, res: Response) => {
-  if (!(await hasRelayAccess(req)))
-    return res.status(401).json({ error: "unauthorized" });
+  // Service keys must never leave over the public network: direct loopback
+  // + header secret only (also enforced centrally in app.ts).
+  if (!isDirectLoopbackRequest(req) || !checkAppSecret(req.headers["x-relay-secret"] as string | undefined))
+    return res.status(403).json({ error: "unauthorized" });
   return res.json({
     SUPABASE_URL:         process.env.SUPABASE_URL         || "",
     SUPABASE_SERVICE_KEY: process.env.SUPABASE_SERVICE_KEY || "",

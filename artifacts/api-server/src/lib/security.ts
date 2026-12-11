@@ -6,6 +6,7 @@ import {
   timingSafeEqual,
 } from "crypto";
 import { isIP } from "node:net";
+import { lookup as dnsLookup } from "node:dns/promises";
 
 export const MOBILE_CLIENT_ID = "nova-anime-mobile-v1";
 export const MOBILE_PACKAGE_NAME = "com.nova.anime";
@@ -37,7 +38,12 @@ function isPrivateIpv4(host: string): boolean {
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 168) ||
     (a === 100 && b >= 64 && b <= 127) ||
-    (a === 198 && b >= 18 && b <= 19)
+    (a === 198 && b >= 18 && b <= 19) ||
+    (a === 192 && b === 0) ||
+    (a === 192 && b === 88) ||
+    (a === 198 && b === 51) ||
+    (a === 203 && b === 0) ||
+    a >= 240
   );
 }
 
@@ -67,45 +73,144 @@ export function isSafeExternalUrl(raw: string): boolean {
     return false;
   }
 
-  const ipVersion = isIP(host);
-  if (ipVersion === 4) {
-    if (isPrivateIpv4(host)) return false;
-  }
-  if (ipVersion === 6) {
-    if (
-      host === "::" ||
-      host === "::1" ||
-      host.startsWith("fc") ||
-      host.startsWith("fd") ||
-      host.startsWith("fe8") ||
-      host.startsWith("fe9") ||
-      host.startsWith("fea") ||
-      host.startsWith("feb")
-    ) {
-      return false;
-    }
-    if (host.startsWith("::ffff:")) {
-      const mapped = host.slice(7);
-      if (isIP(mapped) === 4) {
-        if (isPrivateIpv4(mapped)) return false;
-      } else {
-        const hexParts = mapped.split(":");
-        if (hexParts.length === 2) {
-          const hi = parseInt(hexParts[0], 16);
-          const lo = parseInt(hexParts[1], 16);
-          if (Number.isFinite(hi) && Number.isFinite(lo)) {
-            const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
-            if (isPrivateIpv4(v4)) return false;
-          } else {
-            return false;
-          }
-        } else {
-          return false;
-        }
+  if (isIP(host) && isPrivateIpAddress(host)) return false;
+  return true;
+}
+
+
+/** True for any non-public IP literal (v4/v6, incl. v4-mapped v6). */
+export function isPrivateIpAddress(raw: string): boolean {
+  const host = String(raw || "").trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  const v = isIP(host);
+  if (v === 4) return isPrivateIpv4(host);
+  if (v !== 6) return true;
+  if (host.startsWith("::ffff:")) {
+    const mapped = host.slice(7);
+    if (isIP(mapped) === 4) return isPrivateIpv4(mapped);
+    const parts = mapped.split(":");
+    if (parts.length === 2) {
+      const hi = parseInt(parts[0], 16); const lo = parseInt(parts[1], 16);
+      if (Number.isFinite(hi) && Number.isFinite(lo)) {
+        return isPrivateIpv4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`);
       }
     }
+    return true;
   }
-  return true;
+  // Expand to 8 groups for prefix checks.
+  const halves = host.split("::");
+  let groups: string[] = [];
+  if (halves.length === 2) {
+    const left = halves[0] ? halves[0].split(":") : [];
+    const right = halves[1] ? halves[1].split(":") : [];
+    groups = [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+  } else {
+    groups = host.split(":");
+  }
+  const g = groups.map((x) => parseInt(x || "0", 16));
+  if (g.length !== 8 || g.some((n) => !Number.isFinite(n))) return true;
+  if (g.every((n) => n === 0)) return true; // ::
+  if (g.slice(0, 7).every((n) => n === 0) && g[7] === 1) return true; // ::1
+  if ((g[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique-local
+  if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((g[0] & 0xff00) === 0xff00) return true; // multicast
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // documentation
+  if (g[0] === 0x0100) return true; // 100::/64 discard (first group 0100)
+  if ((g[0] & 0xe000) !== 0x2000) return true; // only global unicast 2000::/3
+  return false;
+}
+
+const _dnsSafeCache = new Map<string, { ok: boolean; exp: number }>();
+/**
+ * isSafeExternalUrl + DNS resolution: rejects hostnames resolving (even
+ * partly) to private/reserved/metadata addresses. Fail-closed on DNS error.
+ * Note: a TOCTOU DNS-rebinding window remains between check and connect;
+ * the short cache keeps it narrow and every redirect hop is re-checked.
+ */
+export async function isSafeExternalUrlResolved(raw: string): Promise<boolean> {
+  if (!isSafeExternalUrl(raw)) return false;
+  let host = "";
+  try { host = new URL(raw).hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, ""); } catch { return false; }
+  if (isIP(host)) return !isPrivateIpAddress(host);
+  const now = Date.now();
+  const hit = _dnsSafeCache.get(host);
+  if (hit && hit.exp > now) return hit.ok;
+  let ok = false;
+  try {
+    const rows = await dnsLookup(host, { all: true, verbatim: true });
+    ok = rows.length > 0 && rows.every((r) => !isPrivateIpAddress(r.address));
+  } catch { ok = false; }
+  if (_dnsSafeCache.size > 4096) _dnsSafeCache.clear();
+  _dnsSafeCache.set(host, { ok, exp: now + 60_000 });
+  return ok;
+}
+
+/**
+ * fetch() for user/provider-supplied external URLs: validates the initial
+ * URL and every redirect hop (DNS included) before connecting, follows at
+ * most 5 redirects manually, and drops credential headers cross-origin.
+ */
+export async function fetchExternalSafely(
+  rawUrl: string,
+  init: RequestInit = {},
+  maxRedirects = 5,
+): Promise<Response> {
+  let current = rawUrl;
+  let method = String(init.method || "GET").toUpperCase();
+  let body = init.body;
+  const headers = new Headers(init.headers || {});
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!(await isSafeExternalUrlResolved(current))) {
+      throw new Error("unsafe external url");
+    }
+    const res = await fetch(current, { ...init, method, body, headers, redirect: "manual" });
+    if (![301, 302, 303, 307, 308].includes(res.status)) return res;
+    const loc = res.headers.get("location");
+    if (!loc || hop === maxRedirects) return res;
+    const next = new URL(loc, current);
+    try { await res.body?.cancel(); } catch {}
+    if (next.origin !== new URL(current).origin) {
+      headers.delete("authorization"); headers.delete("cookie");
+      headers.delete("x-relay-secret"); headers.delete("x-app-secret");
+    }
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+      method = "GET"; body = undefined; headers.delete("content-type"); headers.delete("content-length");
+    }
+    current = next.toString();
+  }
+  throw new Error("too many redirects");
+}
+
+/** Direct loopback TCP request that did not pass through the reverse proxy. */
+export function isDirectLoopbackRequest(req: {
+  headers: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string };
+}): boolean {
+  if (req.headers["x-forwarded-for"]) return false;
+  const remote = (req.socket?.remoteAddress || "").trim();
+  return remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
+}
+
+// ── Transitional media grace ────────────────────────────────────────────────
+// Native players / <Image> / plain-fetch watch-src in shipped clients send no
+// token on proxy URLs. When a client IP recently proved itself (anon-token
+// issuance or a valid token on any API call), plain proxy/watch-src requests
+// from that IP are accepted for a short window. This is abuse friction of
+// the same strength as the freely-issued anon token, NOT identity proof;
+// probe/relay/dl/directSegs never accept grace.
+const _authIpGrace = new Map<string, number>();
+const AUTH_IP_GRACE_MS = 30 * 60_000;
+export function noteAuthenticatedClientIp(ip: string): void {
+  const key = String(ip || "").trim();
+  if (!key || key === "unknown") return;
+  if (_authIpGrace.size > 20000) {
+    const now = Date.now();
+    for (const [k, exp] of _authIpGrace) if (exp <= now) _authIpGrace.delete(k);
+  }
+  _authIpGrace.set(key, Date.now() + AUTH_IP_GRACE_MS);
+}
+export function hasRecentAuthenticatedClientIp(ip: string): boolean {
+  const exp = _authIpGrace.get(String(ip || "").trim());
+  return Boolean(exp && exp > Date.now());
 }
 
 /** Extract client IP safely using Express trust-proxy resolution (not spoofable XFF first entry). */
@@ -377,12 +482,13 @@ export function checkAppSecret(provided: string | undefined): boolean {
 // ═══════════════════════════════════════════════════════════════════════════════
 const TOKEN_TTL = 300; // 5 دقائق
 const USER_TOKEN_TTL = 30 * 24 * 60 * 60; // 30 يوماً — جلسة الموبايل
-const DOWNLOAD_TOKEN_TTL = 7 * 24 * 60 * 60; // أسبوع — يكفي للتنزيلات الكبيرة في الخلفية
+const DOWNLOAD_TOKEN_TTL = 72 * 60 * 60; // 3 أيام للتوكنات الجديدة
+const DOWNLOAD_TOKEN_MAX_TTL = 7 * 24 * 60 * 60; // قبول توكنات قديمة حتى انتهائها
 
-export function issueAnonToken(): { token: string; exp: number } {
+export function issueAnonToken(scope: "anime" | "film" = "anime"): { token: string; exp: number } {
   const now = Math.floor(Date.now() / 1000);
   const exp = now + TOKEN_TTL;
-  const payload = `${now}.${exp}`;
+  const payload = `anon.${scope}.${now}.${exp}`;
   const sig = createHmac("sha256", getSecret())
     .update(payload)
     .digest("base64url")
@@ -390,11 +496,19 @@ export function issueAnonToken(): { token: string; exp: number } {
   return { token: `${payload}.${sig}`, exp };
 }
 
-export function validateAnonToken(token: string): boolean {
+export function validateAnonToken(token: string, expectedScope?: "anime" | "film"): boolean {
   if (!token) return false;
   const parts = token.split(".");
-  if (parts.length !== 3) return false;
-  const [iat, exp, sig] = parts;
+  // New scoped format: anon.<scope>.<iat>.<exp>.<sig>
+  // Legacy 3-part tokens (pre-scope, 5-min TTL) stay valid until they expire;
+  // they cannot be forged without APP_SECRET.
+  let payload = ""; let iat = ""; let exp = ""; let sig = "";
+  if (parts.length === 5 && parts[0] === "anon" && (parts[1] === "anime" || parts[1] === "film")) {
+    if (expectedScope && parts[1] !== expectedScope) return false;
+    payload = parts.slice(0, 4).join("."); iat = parts[2]; exp = parts[3]; sig = parts[4];
+  } else if (parts.length === 3) {
+    [iat, exp, sig] = parts; payload = `${iat}.${exp}`;
+  } else return false;
   try {
     const iatNum = Number(iat);
     const expNum = parseInt(exp, 10);
@@ -406,39 +520,37 @@ export function validateAnonToken(token: string): boolean {
       expNum <= iatNum ||
       expNum - iatNum > TOKEN_TTL ||
       now > expNum
-    ) {
-      return false;
-    }
-    const payload = `${iat}.${exp}`;
+    ) return false;
     const expectedSig = createHmac("sha256", getSecret())
-      .update(payload)
-      .digest("base64url")
-      .slice(0, 24);
+      .update(payload).digest("base64url").slice(0, 24);
     const a = Buffer.from(sig.padEnd(36));
     const b = Buffer.from(expectedSig.padEnd(36));
-    if (a.length !== b.length) return false;
-    return timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
+    return a.length === b.length && timingSafeEqual(a, b);
+  } catch { return false; }
 }
 
 /** توكن موقّع للتنزيلات التي يملكها DownloadManager بعد إغلاق التطبيق. */
-export function issueDownloadToken(): { token: string; exp: number } {
+export function issueDownloadToken(scope: "anime" | "film" = "anime"): { token: string; exp: number } {
   const now = Math.floor(Date.now() / 1000);
   const exp = now + DOWNLOAD_TOKEN_TTL;
-  const payload = `download.${now}.${exp}`;
+  const payload = `download.${scope}.${now}.${exp}`;
   const sig = createHmac("sha256", getSecret())
     .update(payload)
     .digest("base64url");
   return { token: `${payload}.${sig}`, exp };
 }
 
-export function validateDownloadToken(token: string): boolean {
+export function validateDownloadToken(token: string, expectedScope?: "anime" | "film"): boolean {
   if (!token) return false;
   const parts = token.split(".");
-  if (parts.length !== 4 || parts[0] !== "download") return false;
-  const [, iat, exp, sig] = parts;
+  // New: download.<scope>.<iat>.<exp>.<sig>; legacy 4-part accepted until expiry.
+  let iat = ""; let exp = ""; let sig = ""; let payload = "";
+  if (parts.length === 5 && parts[0] === "download" && (parts[1] === "anime" || parts[1] === "film")) {
+    if (expectedScope && parts[1] !== expectedScope) return false;
+    payload = parts.slice(0, 4).join("."); iat = parts[2]; exp = parts[3]; sig = parts[4];
+  } else if (parts.length === 4 && parts[0] === "download") {
+    [, iat, exp, sig] = parts; payload = `download.${iat}.${exp}`;
+  } else return false;
   try {
     const iatNum = Number(iat);
     const expNum = Number(exp);
@@ -448,12 +560,11 @@ export function validateDownloadToken(token: string): boolean {
       !Number.isSafeInteger(expNum) ||
       iatNum > now + 30 ||
       expNum <= iatNum ||
-      expNum - iatNum > DOWNLOAD_TOKEN_TTL ||
+      expNum - iatNum > DOWNLOAD_TOKEN_MAX_TTL ||
       now > expNum
     ) {
       return false;
     }
-    const payload = `download.${iat}.${exp}`;
     const expected = createHmac("sha256", getSecret()).update(payload).digest("base64url");
     const a = Buffer.from(sig);
     const b = Buffer.from(expected);
@@ -673,4 +784,44 @@ export function checkRateLimit(
   if (entry.count >= limit) return false;
   entry.count++;
   return true;
+}
+
+
+export type MediaAuthKind = "token" | "download" | "encrypted" | "grace" | "internal";
+/**
+ * Authorization for proxy/media/watch-src routes. Accepts, in order:
+ * trusted internal / direct loopback, valid app token (header or _tok),
+ * valid download token (header or dlToken), a server-issued AES-GCM
+ * encrypted url parameter (unforgeable; how player segment URLs work),
+ * and — only when allowGrace — a recently-authenticated client IP
+ * (transitional, see noteAuthenticatedClientIp).
+ */
+export function mediaAuthorizationKind(
+  req: {
+    headers: Record<string, string | string[] | undefined>;
+    query?: Record<string, unknown>;
+    socket?: { remoteAddress?: string };
+    ip?: string;
+  },
+  opts: { allowGrace?: boolean } = {},
+): MediaAuthKind | null {
+  if (isTrustedInternalRequest(req) || isDirectLoopbackRequest(req)) return "internal";
+  const q = (req.query || {}) as Record<string, unknown>;
+  const header = (name: string) => {
+    const v = req.headers[name];
+    return (Array.isArray(v) ? v[0] : v) || "";
+  };
+  const appToken = header("x-app-token") || String(q._tok || "");
+  if (appToken && validateAnonToken(appToken)) return "token";
+  const dlToken = header("x-download-token") || String(q.dlToken || q.downloadToken || "");
+  if (dlToken && validateDownloadToken(dlToken)) return "download";
+  const rawUrl = String(q.url || q.u || "");
+  if (rawUrl.startsWith("g2:")) {
+    try {
+      const plain = decryptParam(rawUrl);
+      if (isSafeExternalUrl(plain)) return "encrypted";
+    } catch { /* forged/corrupt encrypted param */ }
+  }
+  if (opts.allowGrace !== false && hasRecentAuthenticatedClientIp(getClientIp(req))) return "grace";
+  return null;
 }

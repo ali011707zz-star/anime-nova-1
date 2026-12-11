@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { sbDelete, sbInsertIgnore, sbPatch, sbSelect, sbUpsert } from "../lib/supabaseClient.js";
-import { getMobileUserId, checkRateLimit, getClientIp, getRequestAppScope, type AppScope } from "../lib/security.js";
+import { getMobileUserId, checkRateLimit, getClientIp, getRequestAppScope, fetchExternalSafely, type AppScope } from "../lib/security.js";
 import { sendFcmMessage } from "../lib/fcm.js";
 import {
   DEFAULT_NOTIFICATION_POSTER_URL,
@@ -196,7 +196,9 @@ router.get(["/push/poster", "/poster"], async (req: Request, res: Response) => {
   const isSelfPublic = host === "anime-nova.top" || host === "animenovaa.duckdns.org";
   let fetchUrl = rawUrl;
   if (isSelfPublic) {
-    if (parsed.pathname === "/api/push/poster" || parsed.pathname === "/push/poster") {
+    // Only first-party poster/image routes may be fetched via loopback;
+    // never arbitrary own-API paths.
+    if (!/^\/(?:api\/(?:tg-media\/poster\/|film\/poster|dubbed\/(?:animezid\/poster|carateen\/poster|sd2\/poster|img)|avatars\/|manga\/(?:image-proxy|img-proxy))|push\/poster)/.test(parsed.pathname)) {
       return res.status(400).end();
     }
     const localPort = Number(process.env.PORT || 5000) || 5000;
@@ -219,15 +221,31 @@ router.get(["/push/poster", "/poster"], async (req: Request, res: Response) => {
     }
   }
   try {
-    const upstream = await fetch(fetchUrl, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36",
-        Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
-        ...(isSelfPublic ? {} : { Referer: `${parsed.origin}/` }),
-      },
-      redirect: "follow",
-      signal: AbortSignal.timeout(10_000),
-    });
+    let upstream = isSelfPublic
+      ? await fetch(fetchUrl, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36",
+            Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
+          },
+          redirect: "manual",
+          signal: AbortSignal.timeout(10_000),
+        })
+      : await fetchExternalSafely(fetchUrl, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36",
+            Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
+            Referer: `${parsed.origin}/`,
+          },
+          signal: AbortSignal.timeout(10_000),
+        });
+    if (isSelfPublic && upstream.status >= 300 && upstream.status < 400) {
+      const loc = upstream.headers.get("location") || "";
+      try { await upstream.body?.cancel(); } catch {}
+      upstream = await fetchExternalSafely(new URL(loc, rawUrl).toString(), {
+        headers: { Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8" },
+        signal: AbortSignal.timeout(10_000),
+      });
+    }
     if (!upstream.ok) return res.status(502).end();
     const rawCt = (upstream.headers.get("content-type") || "image/jpeg").split(";")[0].trim().toLowerCase();
     if (!rawCt.startsWith("image/") && rawCt !== "application/octet-stream") {

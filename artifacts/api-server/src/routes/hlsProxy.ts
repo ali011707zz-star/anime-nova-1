@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { isSafeExternalUrl } from "../lib/security.js";
+import { isSafeExternalUrl, isSafeExternalUrlResolved, fetchExternalSafely } from "../lib/security.js";
 
 const router = Router();
 
@@ -74,7 +74,7 @@ router.get("/proxy/hls", async (req: Request, res: Response) => {
 
   let upstreamUrl: URL;
   try {
-    if (!isSafeExternalUrl(url)) throw new Error("unsafe url");
+    if (!(await isSafeExternalUrlResolved(url))) throw new Error("unsafe url");
     upstreamUrl = new URL(url);
   } catch {
     res.status(400).send("invalid url");
@@ -96,33 +96,16 @@ router.get("/proxy/hls", async (req: Request, res: Response) => {
 
   try {
     let currentUrl = upstreamUrl.toString();
-    let upstream: globalThis.Response | null = null;
-    for (let hop = 0; hop < 4; hop++) {
-      if (!isSafeExternalUrl(currentUrl)) {
-        res.status(400).send("invalid redirect target");
-        return;
-      }
-      const r = await fetch(currentUrl, {
-        headers: {
-          ...(safeReferer ? { Referer: safeReferer } : {}),
-          "User-Agent": userAgent,
-          Accept: "*/*",
-        },
-        signal: AbortSignal.timeout(10_000),
-        redirect: "manual",
-      });
-      if (r.status >= 300 && r.status < 400) {
-        const loc = r.headers.get("location");
-        if (!loc) {
-          upstream = r;
-          break;
-        }
-        currentUrl = new URL(loc, currentUrl).toString();
-        continue;
-      }
-      upstream = r;
-      break;
-    }
+    // fetchExternalSafely re-validates (DNS included) every redirect hop.
+    const upstream: globalThis.Response = await fetchExternalSafely(currentUrl, {
+      headers: {
+        ...(safeReferer ? { Referer: safeReferer } : {}),
+        "User-Agent": userAgent,
+        Accept: "*/*",
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    currentUrl = upstream.url || currentUrl;
 
     if (!upstream) {
       res.status(502).send("Upstream redirect limit exceeded");

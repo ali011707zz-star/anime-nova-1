@@ -600,7 +600,7 @@ export default function DubbedWatchScreen() {
       try {
         const watchRes = await fetch(
           withDirectStreamParams(`${BASE}/api/dubbed/carateen/watch-src?provider=${encodeURIComponent(prov)}&showId=${encodeURIComponent(showId)}&episodeId=${encodeURIComponent(targetEpId)}`),
-          { signal, cache: "no-store", headers: getDirectRequestHeaders() },
+          { signal, cache: "no-store", headers: { ...getDirectRequestHeaders(), "X-App-Token": (await getAuthToken().catch(() => null)) || "" } },
         );
         if (watchRes.ok && (watchRes.headers.get("content-type") || "").includes("json")) {
           const d = await watchRes.json();
@@ -693,7 +693,7 @@ export default function DubbedWatchScreen() {
       if (serverId) params.set("serverId", serverId);
       if (preferMp4) params.set("preferMp4", "1");
       withDirectStreamParams(params);
-      const res = await fetch(`${BASE}/api/dubbed/sd2/watch-src?${params}`, { signal, cache: "no-store" });
+      const res = await fetch(`${BASE}/api/dubbed/sd2/watch-src?${params}`, { signal, cache: "no-store", headers: { "X-App-Token": (await getAuthToken().catch(() => null)) || "" } });
       if (signal.aborted || !res.ok) return null;
       const d = await res.json();
       if (isDirectStreamActive() && d?.clientExtract?.embedUrl) {
@@ -800,7 +800,7 @@ export default function DubbedWatchScreen() {
       const params = new URLSearchParams({ vid });
       if (serverId) params.set("sourceId", serverId);
       withDirectStreamParams(params);
-      const res = await fetch(`${BASE}/api/dubbed/animezid/watch-src?${params}`, { signal, cache: "no-store" });
+      const res = await fetch(`${BASE}/api/dubbed/animezid/watch-src?${params}`, { signal, cache: "no-store", headers: { "X-App-Token": (await getAuthToken().catch(() => null)) || "" } });
       if (signal.aborted || !res.ok) return null;
       const d = await res.json();
       if (isDirectStreamActive() && d?.clientExtract?.embedUrl) {
@@ -1131,7 +1131,7 @@ export default function DubbedWatchScreen() {
       } else if (effectiveEpUrl) {
         const atPromise = (async () => {
           const sourceUrl = withDirectStreamParams(`${BASE}/api/dubbed/watch-src?epUrl=${encodeURIComponent(effectiveEpUrl)}&trace=${encodeURIComponent(playbackTraceId)}`);
-          const r = await fetch(sourceUrl, { signal: ctrl.signal, cache: "no-store" });
+          const r = await fetch(sourceUrl, { signal: ctrl.signal, cache: "no-store", headers: { "X-App-Token": (await getAuthToken().catch(() => null)) || "" } });
           if (ctrl.signal.aborted || !mountedRef.current) return null;
           if (r.ok && (r.headers.get("content-type") || "").includes("json")) {
             const d = await r.json();
@@ -1356,7 +1356,7 @@ export default function DubbedWatchScreen() {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
           const sourceUrl = withDirectStreamParams(`${BASE}/api/dubbed/watch-src?epUrl=${encodeURIComponent(targetEpUrl)}&trace=${encodeURIComponent(playbackTraceId)}`);
-          const r = await fetch(sourceUrl, { signal, cache: "no-store" });
+          const r = await fetch(sourceUrl, { signal, cache: "no-store", headers: { "X-App-Token": (await getAuthToken().catch(() => null)) || "" } });
           if (signal.aborted) return null;
           if (r.ok && (r.headers.get("content-type") || "").includes("json")) {
             const d = await r.json();

@@ -1,4 +1,5 @@
 import { API_BASE } from "@/lib/apiBase";
+import { getAppToken } from "@/lib/appToken";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useLocation, useSearch } from "wouter";
 import { ChevronRight, RefreshCw, AlertCircle } from "lucide-react";
@@ -86,7 +87,7 @@ export default function DubbedWatch() {
       const sourceEndpoint = isCarateenSource
         ? `${API_BASE}/api/dubbed/carateen/watch-src?provider=${provider}&showId=${encodeURIComponent(showId)}&episodeId=${encodeURIComponent(episodeId)}`
         : `${API_BASE}/api/dubbed/watch-src?epUrl=${encodeURIComponent(epUrl)}`;
-      const r = await fetch(sourceEndpoint);
+      const r = await fetch(sourceEndpoint, { headers: { "X-App-Token": await getAppToken() } });
       if (!mountedRef.current) return;
       if (!r.ok) { setError("تعذّر تحميل الحلقة"); setLoading(false); return; }
       const d = await r.json();

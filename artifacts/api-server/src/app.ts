@@ -69,6 +69,10 @@ import {
   MOBILE_PACKAGE_NAME,
   OFFICIAL_ANDROID_CERT_SHA256,
   accountScopeGuard,
+  mediaAuthorizationKind,
+  noteAuthenticatedClientIp,
+  isDirectLoopbackRequest,
+  checkAppSecret,
 } from "./lib/security.js";
 
 // ── المسارات التي تتطلب توكن صالح ──
@@ -416,7 +420,7 @@ export async function createApp(): Promise<Express> {
       // identity) instead of identity headers.
       const dlHeader0 = req.headers["x-download-token"];
       const dlLease = (Array.isArray(dlHeader0) ? dlHeader0[0] : dlHeader0) || (req.query.dlToken as string) || (req.query.downloadToken as string) || "";
-      if (p === "/api/film/download-mp4" && clientId !== NOVA_FILM_CLIENT_ID && validateDownloadToken(dlLease)) {
+      if (p === "/api/film/download-mp4" && clientId !== NOVA_FILM_CLIENT_ID && validateDownloadToken(dlLease, "film")) {
         return next();
       }
       if (clientId !== NOVA_FILM_CLIENT_ID || !identity.ok) {
@@ -430,7 +434,7 @@ export async function createApp(): Promise<Express> {
       const token = (Array.isArray(tokenHeader) ? tokenHeader[0] : tokenHeader) || (req.query._tok as string) || "";
       const dlHeader = req.headers["x-download-token"];
       const downloadToken = (Array.isArray(dlHeader) ? dlHeader[0] : dlHeader) || (req.query.dlToken as string) || (req.query.downloadToken as string) || "";
-      if (!validateAnonToken(token) && !(p === "/api/film/download-mp4" && validateDownloadToken(downloadToken))) {
+      if (!validateAnonToken(token, "film") && !(p === "/api/film/download-mp4" && validateDownloadToken(downloadToken, "film"))) {
         res.status(403).json({
           error: "انتهت جلسة التطبيق المؤقتة. جارٍ تجديد الجلسة تلقائياً.",
           code: "INVALID_TOKEN",
@@ -481,7 +485,7 @@ export async function createApp(): Promise<Express> {
       (req.query._tok as string) || "";
     const downloadToken = (req.headers["x-download-token"] as string) || (req.query.dlToken as string) || (req.query.downloadToken as string);
 
-    if (!validateAnonToken(token) && !(p === "/api/anime/download-mp4" && validateDownloadToken(downloadToken || ""))) {
+    if (!validateAnonToken(token, "anime") && !(p === "/api/anime/download-mp4" && validateDownloadToken(downloadToken || "", "anime"))) {
       res.status(403).json({
         error: "Access denied. Use the official Anime NOVA app.",
         code: "INVALID_TOKEN",
@@ -489,6 +493,56 @@ export async function createApp(): Promise<Express> {
       return;
     }
 
+    next();
+  });
+
+
+  // ── Critical-surface guard (SSRF / open-proxy / VIP enumeration / relay) ──
+  // Shipped players/images send no token on proxy URLs, so media routes
+  // accept: valid app/download token (header or _tok/dlToken), a
+  // server-issued AES-GCM encrypted url param, or a recently-authenticated
+  // client IP (transitional grace, 30 min). probe/test-embed and the
+  // env/db relays never accept grace or anon tokens.
+  const ADMIN_ONLY_PATH = /^\/api\/anime\/(?:probe|test-embed)$/;
+  const RELAY_PATH = /^\/api\/(?:admin\/env-relay|db-relay(?:\/|$))/;
+  const MEDIA_AUTH_PATH =
+    /^\/api\/(?:(?:anime|animation)\/(?:hls-proxy|video-proxy|seg-proxy|proxy-text)|manga\/(?:image-proxy|img-proxy)|dubbed\/(?:[^/]+\/)?watch-src|aw-dubbed\/watch-src|dubbed\/sd2\/servers|anime\/(?:extract-video|whisper-transcribe|whisper-detect))$|^\/proxy\/hls$/;
+  app.use((req, res, next) => {
+    // Any request carrying a valid token refreshes its IP grace window.
+    const tokH = req.headers["x-app-token"];
+    const tok = (Array.isArray(tokH) ? tokH[0] : tokH) || (req.query._tok as string) || "";
+    const dlH = req.headers["x-download-token"];
+    const dlTok = (Array.isArray(dlH) ? dlH[0] : dlH) || (req.query.dlToken as string) || "";
+    if ((tok && validateAnonToken(tok)) || (dlTok && validateDownloadToken(dlTok))) {
+      noteAuthenticatedClientIp(getClientIp(req));
+    }
+    const p = req.path;
+    if (ADMIN_ONLY_PATH.test(p)) {
+      const secretH = req.headers["x-admin-secret"] || req.headers["x-relay-secret"];
+      const secret = Array.isArray(secretH) ? secretH[0] : secretH;
+      if (isTrustedInternalRequest(req) || isDirectLoopbackRequest(req) || checkAppSecret(secret)) return next();
+      res.status(403).json({ error: "Access denied.", code: "ADMIN_ONLY" });
+      return;
+    }
+    if (RELAY_PATH.test(p)) {
+      if (isDirectLoopbackRequest(req)) return next();
+      res.status(403).json({ error: "Access denied.", code: "RELAY_DISABLED" });
+      return;
+    }
+    if (MEDIA_AUTH_PATH.test(p) && req.method !== "OPTIONS") {
+      const kind = mediaAuthorizationKind(req as any);
+      if (!kind) {
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.status(403).json({
+          error: "انتهت جلسة التطبيق المؤقتة. جارٍ تجديد الجلسة تلقائياً.",
+          code: "INVALID_TOKEN",
+        });
+        return;
+      }
+      if (kind === "token" || kind === "download" || kind === "encrypted") {
+        noteAuthenticatedClientIp(getClientIp(req));
+      }
+    }
     next();
   });
 

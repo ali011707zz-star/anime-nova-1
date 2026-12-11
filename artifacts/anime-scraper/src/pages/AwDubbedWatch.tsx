@@ -1,4 +1,5 @@
 import { API_BASE } from "@/lib/apiBase";
+import { getAppToken } from "@/lib/appToken";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useLocation, useSearch } from "wouter";
 import { ChevronRight, RefreshCw, AlertCircle, Play, CheckCircle2 } from "lucide-react";
@@ -79,7 +80,7 @@ export default function AwDubbedWatch() {
     } catch {}
 
     try {
-      const r = await fetch(`${API_BASE}/api/aw-dubbed/watch-src?series=${encodeURIComponent(series)}&ep=${ep}`);
+      const r = await fetch(`${API_BASE}/api/aw-dubbed/watch-src?series=${encodeURIComponent(series)}&ep=${ep}`, { headers: { "X-App-Token": await getAppToken() } });
       if (!mountedRef.current) return;
       if (!r.ok) { setError("تعذّر تحميل الحلقة"); setPhase("error"); return; }
       const d = await r.json();

@@ -2414,7 +2414,7 @@ function isValidTelegramWebhookRequest(req: Request): boolean {
 }
 
 async function hasTelegramAdminAccess(req: Request): Promise<boolean> {
-  const provided = (req.headers["x-relay-secret"] as string | undefined) || (req.query.s as string | undefined);
+  const provided = req.headers["x-relay-secret"] as string | undefined;
   if (checkAppSecret(provided)) return true;
   if (isWebAdmin(req)) return true;
   const eu = await getEmailUser(req);

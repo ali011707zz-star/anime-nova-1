@@ -14,6 +14,7 @@
  */
 
 import * as cheerio from "cheerio";
+import { fetchExternalSafely } from "./security.js";
 
 // ─── TopCinemaa ───────────────────────────────────────────────────────────────
 
@@ -24,7 +25,7 @@ export async function extractDirectTopCinemaa(urlStr: string) {
     : `${urlStr.replace(/\/$/, "")}/watch/`;
   const targetUrl = watchUrl.replace("topcinemaa.com", "web.topcinemaa.com");
 
-  const res = await fetch(targetUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
+  const res = await fetchExternalSafely(targetUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
   if (!res.ok) throw new Error(`TopCinemaa HTTP ${res.status}`);
   const html = await res.text();
 
@@ -57,7 +58,7 @@ export async function extractDirectMyCima(urlStr: string) {
     /(mycima\.gives|wecima\.cx|mycima\.movie)/,
     "mycami.skin"
   );
-  const res = await fetch(targetUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
+  const res = await fetchExternalSafely(targetUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
   if (!res.ok) throw new Error(`MyCima HTTP ${res.status}`);
   const html = await res.text();
 
@@ -68,7 +69,7 @@ export async function extractDirectMyCima(urlStr: string) {
   );
 
   if (albaplayerMatch) {
-    const albaRes = await fetch(albaplayerMatch[0], {
+    const albaRes = await fetchExternalSafely(albaplayerMatch[0], {
       headers: { "User-Agent": "Mozilla/5.0", Referer: "https://mycami.skin/" },
     });
     const albaHtml = await albaRes.text();
@@ -104,7 +105,7 @@ export async function extractDirectMyCima(urlStr: string) {
 // ─── AnimeDar ─────────────────────────────────────────────────────────────────
 
 export async function extractDirectAnimedar(urlStr: string) {
-  const res = await fetch(urlStr, { headers: { "User-Agent": "Mozilla/5.0" } });
+  const res = await fetchExternalSafely(urlStr, { headers: { "User-Agent": "Mozilla/5.0" } });
   if (!res.ok) throw new Error(`AnimeDar HTTP ${res.status}`);
   const html = await res.text();
 
@@ -141,7 +142,7 @@ export async function extractDirectAnimedar(urlStr: string) {
 // ─── Shahiid Anime ────────────────────────────────────────────────────────────
 
 export async function extractDirectShahiid(urlStr: string) {
-  const res = await fetch(urlStr, { headers: { "User-Agent": "Mozilla/5.0" } });
+  const res = await fetchExternalSafely(urlStr, { headers: { "User-Agent": "Mozilla/5.0" } });
   if (!res.ok) throw new Error(`Shahiid HTTP ${res.status}`);
   const html = await res.text();
 
@@ -157,7 +158,7 @@ export async function extractDirectShahiid(urlStr: string) {
     if (name.includes("Okru") && frameServer) {
       try {
         // BUG 1 FIX: template literal `https://ok.ru/videoembed/${frameServer}` بدون backticks
-        const okRes = await fetch(
+        const okRes = await fetchExternalSafely(
           `https://ok.ru/videoembed/${frameServer}`
         );
         const okHtml = await okRes.text();
@@ -206,7 +207,7 @@ async function fetchKawaiiExtractorSources(
   apiUrl: string,
 ): Promise<KawaiiExtractorSource[] | null> {
   try {
-    const response = await fetch(apiUrl, {
+    const response = await fetchExternalSafely(apiUrl, {
       headers: {
         "User-Agent": "Mozilla/5.0",
         Referer: `${base}/`,
@@ -276,7 +277,7 @@ export async function extractDirectKawaiiAnime(anilistId: number, ep: number) {
 // ─── Anime Phoenix ────────────────────────────────────────────────────────────
 
 export async function extractDirectAnimePhoenix(urlStr: string) {
-  const res = await fetch(urlStr, {
+  const res = await fetchExternalSafely(urlStr, {
     headers: {
       "User-Agent":
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",

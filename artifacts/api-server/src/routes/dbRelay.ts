@@ -9,13 +9,14 @@ const router = Router();
 
 const SUPABASE_URL = process.env.SUPABASE_URL || "";
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY || "";
-import { checkAppSecret } from "../lib/security.js";
+import { checkAppSecret, isDirectLoopbackRequest } from "../lib/security.js";
 
 const SAFE_TABLE_RE = /^[a-z][a-z0-9_]{0,62}$/;
 
 function authOk(req: Request): boolean {
+  // Full CRUD with the service key: direct loopback + header secret only.
   const h = req.headers["x-relay-secret"] as string | undefined;
-  return checkAppSecret(h);
+  return isDirectLoopbackRequest(req) && checkAppSecret(h);
 }
 
 function validTable(table: string | undefined): string | null {

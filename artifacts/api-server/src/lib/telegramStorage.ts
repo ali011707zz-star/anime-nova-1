@@ -277,19 +277,19 @@ export function getPublicApiBase(): string {
   return (process.env.NOVA_PUBLIC_URL || `https://${process.env.APP_DOMAIN || "anime-nova.top"}`).replace(/\/+$/, "");
 }
 
-export function buildSignedStreamPath(episodeId: number, ttlSec = 6 * 3600): string {
+export function buildSignedStreamPath(episodeId: number, ttlSec = 2 * 3600): string {
   const secret = getStreamSigningSecret();
   const { exp, sig } = signTgStreamToken(episodeId, secret, ttlSec);
   return `/api/tg-media/stream/${episodeId}?exp=${exp}&sig=${encodeURIComponent(sig)}`;
 }
 
-export function buildSignedStreamUrl(episodeId: number, ttlSec = 6 * 3600): string {
+export function buildSignedStreamUrl(episodeId: number, ttlSec = 2 * 3600): string {
   return `${getPublicApiBase()}${buildSignedStreamPath(episodeId, ttlSec)}`;
 }
 
 export function buildSubtitleUrl(episodeId: number): string {
   const secret = getStreamSigningSecret();
-  const { exp, sig } = signTgStreamToken(episodeId, secret, 12 * 3600);
+  const { exp, sig } = signTgStreamToken(episodeId, secret, 2 * 3600);
   return `${getPublicApiBase()}/api/tg-media/subtitle/${episodeId}?exp=${exp}&sig=${encodeURIComponent(sig)}`;
 }
 
