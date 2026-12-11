@@ -51,6 +51,7 @@ import {
   toggleEpisodeWatched,
 } from "@/utils/filmCatalog";
 import { getAuthToken, getDownloadToken } from "@/utils/secureApi";
+import { isNovaVipDownloadSource } from "@/utils/downloadRoutingLogic.mjs";
 import { TvFocusGuideView, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { tvFocusStyle } from "@/utils/tvFocus";
 
@@ -674,6 +675,7 @@ export default function FilmWatchScreen() {
 
   const handleDownloadSource = useCallback(
     async (src: FilmStreamSource, idx: number) => {
+      if (isNovaVipDownloadSource(src)) return;
       const qk = normalizeQualityBucket(src);
       const siteTag = serverShortTag(src, idx);
       const stateKey = `${siteTag}:${qk}`;
@@ -696,7 +698,7 @@ export default function FilmWatchScreen() {
         // Automatic fallback servers for the same title, same quality
         // bucket first, in the visible list's original order.
         const altCandidates = sources
-          .filter((other) => other !== src && !other.isEmbed)
+          .filter((other) => other !== src && !other.isEmbed && !isNovaVipDownloadSource(other))
           .map((other) => ({ other, url: resolveFilmPlayableUrl(other), bucket: normalizeQualityBucket(other) }))
           .filter((x) => x.url && x.url !== downloadUrl);
         const alternatives = [
@@ -777,7 +779,7 @@ export default function FilmWatchScreen() {
     const matchIdx = sources.findIndex((s) => resolveFilmPlayableUrl(s) === currentPs.url);
     const srcIdxInList = matchIdx >= 0 ? matchIdx : selectedIndex;
     const src = sources[srcIdxInList];
-    if (!src) return null;
+    if (!src || isNovaVipDownloadSource(src)) return null;
     const qk = normalizeQualityBucket(src);
     const siteTag = serverShortTag(src, srcIdxInList);
     return {
@@ -1365,7 +1367,7 @@ export default function FilmWatchScreen() {
                   },
                 ]}
               >
-                {sources.map((src, idx, arr) => {
+                {sources.filter((src) => !isNovaVipDownloadSource(src)).map((src, idx, arr) => {
                   const qk = normalizeQualityBucket(src);
                   const tag = serverShortTag(src, idx);
                   const stateKey = `${tag}:${qk}`;

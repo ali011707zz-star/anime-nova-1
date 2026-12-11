@@ -20,6 +20,7 @@ import { RewardedAdPrompt } from "@/components/RewardedAdPrompt";
 import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
 import { ServerHealthGate, probeServerHealth } from "@/utils/serverHealth";
 import { getActiveDownloadsSnapshot, getDownloads, startGlobalDownload, subscribeActiveDownloads } from "@/utils/downloadManager";
+import { isNovaVipDownloadSource } from "@/utils/downloadRoutingLogic.mjs";
 import { getAuthToken, getDownloadToken } from "@/utils/secureApi";
 
 const { width: W, height: H } = Dimensions.get("window");
@@ -200,7 +201,7 @@ function getDirectDownloadUrl(src: AnimSrc, base: string): string {
     const resolved = resolveUrl(candidate, base);
     const { rawUrl } = unwrapProxyUrl(resolved, base, src.headers);
     if (!/^https?:\/\//i.test(rawUrl)) continue;
-    if (rawUrl.includes("/api/") && !rawUrl.includes("/api/tg-media/")) continue;
+    if (rawUrl.includes("/api/")) continue;
     if (/mega\.(nz|co\.nz)/i.test(rawUrl)) continue;
     if (/\.(html?|php)(?:[?#]|$)/i.test(rawUrl)) continue;
     return rawUrl;
@@ -345,7 +346,7 @@ function SrcRow({ src, idx, onPlay, onDownload, dlState, dlProgress }: {
         <View style={[w.srcQBadge, tvMode && w.tvSrcQBadge, { backgroundColor: qs.badge, borderColor: qs.border }]}>
           <Text style={[w.srcQText, tvMode && w.tvSrcQText, { color: qs.text }]}>{Q_SHORT[q]}</Text>
         </View>
-        {onDownload && !isEmbed ? (
+        {onDownload && !isEmbed && !isNovaVipDownloadSource(src) ? (
           <Pressable
             onPress={() => onDownload(src, idx)}
             focusable={tvMode}
@@ -836,6 +837,7 @@ export default function AnimationWatchScreen() {
   }, [animDownloadId, ep]);
 
   const handleDownloadSrc = useCallback(async (src: AnimSrc) => {
+    if (isNovaVipDownloadSource(src)) return;
     const base = getBaseUrl();
     const { key, site, bucket } = dlKeyFor(src);
     if (dlStates[key] === "downloading" || dlStates[key] === "done") return;
@@ -850,7 +852,7 @@ export default function AnimationWatchScreen() {
       const [authToken, downloadToken] = await Promise.all([getAuthToken(), getDownloadToken()]);
       const isHls = src.directType === "hls" || /\.m3u8(?:[?#]|$)|\/hls\d*\//i.test(url);
       const altCandidates = directSrcs
-        .filter((other) => other !== src)
+        .filter((other) => other !== src && !isNovaVipDownloadSource(other))
         .map((other) => ({ other, url: getDirectDownloadUrl(other, base), bucket: dlKeyFor(other).bucket }))
         .filter((x) => x.url && x.url !== url);
       const alternatives = [

@@ -1,3 +1,16 @@
+export function isNovaVipDownloadSource(source: string | {
+  site?: string;
+  serverId?: string;
+  sourceId?: string;
+  label?: string;
+  name?: string;
+  server?: string;
+  serverName?: string;
+  url?: string;
+  directUrl?: string;
+  proxyUrl?: string;
+  hlsManifestUrl?: string;
+} | null | undefined): boolean;
 export function isHlsDownloadCandidate(input: {
   url?: string;
   hlsManifestUrl?: string;
@@ -32,6 +45,6 @@ export function isDubbedStreamProxyUrl(rawUrl: string): boolean;
 export function prepareDownloadRequestUrl(rawUrl: string): string;
 export function unwrapVpsProxyUrl(rawUrl: string): { url: string; headers: Record<string, string> } | null;
 export function isVpsProxyWrapperUrl(rawUrl: string): boolean;
-export function pickDownloadAlternatives<T extends { url?: string; quality?: string }>(
+export function pickDownloadAlternatives<T extends { url?: string; quality?: string; site?: string; label?: string; name?: string; server?: string; serverName?: string; directUrl?: string; proxyUrl?: string; hlsManifestUrl?: string }>(
   sources: T[], chosenUrl: string, chosenQuality: string, cap?: number,
 ): T[];

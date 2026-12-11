@@ -25,6 +25,7 @@ import {
   startGlobalDownload,
   subscribeActiveDownloads,
 } from "@/utils/downloadManager";
+import { isNovaVipDownloadSource } from "@/utils/downloadRoutingLogic.mjs";
 
 type CatalogServer = {
   id?: number | string;
@@ -39,6 +40,15 @@ type CatalogServer = {
   needs_recheck?: boolean;
   page_url?: string | null;
 };
+
+function isVipCatalogServer(server: CatalogServer): boolean {
+  return isNovaVipDownloadSource({
+    site: server.server_key,
+    label: server.server_name || undefined,
+    serverName: server.source_host || undefined,
+    url: server.page_url || undefined,
+  });
+}
 
 function readParam(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] || "" : value || "";
@@ -220,6 +230,7 @@ export default function StardimaServersScreen() {
   }, [servers, numericAnimeId, numericEp]);
 
   const handleDownloadServer = useCallback(async (server: CatalogServer) => {
+    if (isVipCatalogServer(server)) return;
     const serverId = String(server.id || "");
     if (!serverId) return;
     const current = dlStates[serverId] ?? "idle";
@@ -271,8 +282,8 @@ export default function StardimaServersScreen() {
       // Fallback servers: same quality first, original order, resolved
       // lazily only on this download tap (metadata requests, no media).
       const altServers = [
-        ...servers.filter((o) => String(o.id || "") !== serverId && String(o.quality || "") === String(server.quality || "")),
-        ...servers.filter((o) => String(o.id || "") !== serverId && String(o.quality || "") !== String(server.quality || "")),
+        ...servers.filter((o) => !isVipCatalogServer(o) && String(o.id || "") !== serverId && String(o.quality || "") === String(server.quality || "")),
+        ...servers.filter((o) => !isVipCatalogServer(o) && String(o.id || "") !== serverId && String(o.quality || "") !== String(server.quality || "")),
       ].slice(0, 3);
       const altResolved = await Promise.allSettled(altServers.map((o) => resolveOne(String(o.id || ""))));
       const alternatives = altResolved
@@ -530,7 +541,7 @@ export default function StardimaServersScreen() {
           })}
 
           {/* Download Servers Section */}
-          {servers.length > 0 && (
+          {servers.some((server) => !isVipCatalogServer(server)) && (
             <View style={styles.dlSection}>
               <View style={styles.dlSectionHeader}>
                 <View style={styles.dlHeaderBadge}>
@@ -544,7 +555,7 @@ export default function StardimaServersScreen() {
               </View>
 
               <View style={styles.dlCardsContainer}>
-                {servers.map((server, idx) => {
+                {servers.filter((server) => !isVipCatalogServer(server)).map((server, idx) => {
                   const sId = String(server.id || "");
                   const serverName = String(server.server_name || server.source_host || "StarDima");
                   const qualityLabel = String(server.quality || "720p").trim();

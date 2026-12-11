@@ -11,6 +11,7 @@ import {
   unwrapVpsProxyUrl,
   isVpsProxyWrapperUrl,
   pickDownloadAlternatives,
+  isNovaVipDownloadSource,
 } from "./downloadRoutingLogic.mjs";
 
 test("shouldUseNativeDownloadManager keeps VPS proxy/converter and HLS off DownloadManager", () => {
@@ -175,6 +176,14 @@ test("unwrapVpsProxyUrl extracts direct CDN + referer from plain wrappers only",
   assert.equal(unwrapVpsProxyUrl(inner), null);
 });
 
+test("isNovaVipDownloadSource detects Telegram VIP by site, label, and stream URL", () => {
+  assert.equal(isNovaVipDownloadSource({ site: "nova_tg", url: "https://cdn.example/v.mp4" }), true);
+  assert.equal(isNovaVipDownloadSource({ label: "NOVA VIP · 1080p", url: "https://cdn.example/v.mp4" }), true);
+  assert.equal(isNovaVipDownloadSource("https://anime-nova.top/api/tg-media/stream/123?sig=x"), true);
+  assert.equal(isNovaVipDownloadSource("https://anime-nova.top/api/tg-stream/123?sig=x"), true);
+  assert.equal(isNovaVipDownloadSource({ site: "egywatch_eg", label: "EgyWatch", url: "https://cdn.example/v.mp4" }), false);
+});
+
 test("pickDownloadAlternatives keeps order, same quality first, dedupes", () => {
   const alts = pickDownloadAlternatives([
     { url: "https://a/720.m3u8", quality: "720p" },
@@ -184,4 +193,12 @@ test("pickDownloadAlternatives keeps order, same quality first, dedupes", () => 
     { url: "https://chosen/1080.m3u8", quality: "1080p" },
   ], "https://chosen/1080.m3u8", "1080p");
   assert.deepEqual(alts.map((x) => x.url), ["https://b/1080.m3u8", "https://c/1080.m3u8", "https://a/720.m3u8"]);
+});
+
+test("pickDownloadAlternatives never selects NOVA VIP as fallback", () => {
+  const alts = pickDownloadAlternatives([
+    { site: "nova_vip", url: "https://anime-nova.top/api/tg-media/stream/9", quality: "1080p" },
+    { site: "egywatch_eg", url: "https://cdn.example/1080.m3u8", quality: "1080p" },
+  ], "https://chosen/1080.m3u8", "1080p");
+  assert.deepEqual(alts.map((x) => x.url), ["https://cdn.example/1080.m3u8"]);
 });

@@ -30,6 +30,37 @@ function safeLower(value) {
   return String(value || "").trim().toLowerCase();
 }
 
+const NOVA_VIP_DOWNLOAD_SITES = new Set([
+  "nova_tg",
+  "nova_tg_dub",
+  "nova_vip",
+  "tg",
+]);
+
+/**
+ * Telegram NOVA VIP remains playable in Nova Film, but its media is served
+ * from the owner's VPS storage. Hide/block only its download path so no
+ * download or automatic fallback can route video bytes through the VPS.
+ */
+export function isNovaVipDownloadSource(source) {
+  if (!source) return false;
+  if (typeof source === "string") {
+    const value = safeLower(source);
+    return NOVA_VIP_DOWNLOAD_SITES.has(value) ||
+      value.includes("nova vip") ||
+      /(?:^|\/)api\/tg-(?:media\/stream|stream)\//.test(value) ||
+      value.startsWith("tg://");
+  }
+  const site = safeLower(source.site || source.serverId || source.sourceId);
+  if (NOVA_VIP_DOWNLOAD_SITES.has(site)) return true;
+  const labels = [source.label, source.name, source.server, source.serverName]
+    .map(safeLower)
+    .join(" ");
+  if (labels.includes("nova vip")) return true;
+  return [source.url, source.directUrl, source.proxyUrl, source.hlsManifestUrl]
+    .some((value) => isNovaVipDownloadSource(String(value || "")));
+}
+
 export function isHlsDownloadCandidate({ url, hlsManifestUrl }) {
   if (hlsManifestUrl && String(hlsManifestUrl).trim()) return true;
   const lower = safeLower(url);
@@ -229,7 +260,7 @@ export function pickDownloadAlternatives(sources, chosenUrl, chosenQuality, cap 
   const other = [];
   for (const src of list) {
     const url = String(src?.url || "").trim();
-    if (!url || seen.has(url)) continue;
+    if (!url || seen.has(url) || isNovaVipDownloadSource(src)) continue;
     seen.add(url);
     (String(src?.quality || "") === String(chosenQuality || "") ? same : other).push(src);
   }

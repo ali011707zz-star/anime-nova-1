@@ -5,7 +5,7 @@
  * - Phone-side direct HLS `.ts` segment downloader (concurrent chunks, 0% VPS ffmpeg)
  * - JS `DownloadResumable` for direct MP4s and Range-less streams
  * - Automatic fallback to another server for the same title on failure;
- *   video traffic stays phone-to-CDN (own Telegram storage excepted)
+ *   video traffic stays phone-to-CDN (Telegram NOVA VIP download blocked)
  * - Android `DownloadManager` strictly for direct external progressive MP4 CDNs
  * - Max-2 concurrent download queue, safe foreground native reconciliation, and
  *   100%-complete disk-verified finalization.
@@ -45,6 +45,7 @@ import {
   isHlsDownloadCandidate,
   pickQueuedEntriesToStart,
   prepareDownloadRequestUrl,
+  isNovaVipDownloadSource,
   isVpsProxyWrapperUrl,
   unwrapVpsProxyUrl,
   shouldFinalizeNativeDownload,
@@ -859,7 +860,9 @@ function nativeFailureReason(record: NativeDownloadRecord): string {
  * was started; the entry keeps its id/site/quality slot.
  */
 async function tryNextAlternative(entry: RuntimeDownload): Promise<boolean> {
-  const alternatives = entry.params.alternatives || [];
+  const alternatives = (entry.params.alternatives || []).filter(
+    (a) => !isNovaVipDownloadSource(a),
+  );
   const next = alternatives.find((a) => a?.url && a.url !== entry.params.url);
   if (!next || !active.has(entry.id) || isPaused(entry)) return false;
   const rest = alternatives.filter((a) => a !== next);
@@ -2034,7 +2037,9 @@ function enqueueDownload(
     hlsManifestUrl: params.hlsManifestUrl
       ? unwrapOne(params.hlsManifestUrl, params.headers).url
       : (primary.url !== params.url && /\.m3u8(?:[?#]|$)/i.test(primary.url) ? primary.url : params.hlsManifestUrl),
-    alternatives: (params.alternatives || []).map((alt) => {
+    alternatives: (params.alternatives || []).filter(
+      (alt) => !isNovaVipDownloadSource(alt),
+    ).map((alt) => {
       const u = unwrapOne(alt.url, alt.headers);
       return {
         ...alt,
@@ -2112,6 +2117,9 @@ function enqueueDownload(
  * Starts a download outside React component lifecycles.
  */
 export async function startGlobalDownload(params: StartDownloadParams): Promise<void> {
+  if (isNovaVipDownloadSource(params)) {
+    throw new Error("تنزيل NOVA VIP غير متاح؛ اختر سيرفراً آخر للتنزيل المباشر من الهاتف.");
+  }
   await ensureDownloadsDir();
   const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
   await cancelActiveDownloadAsync(id);
@@ -2142,7 +2150,7 @@ export async function restoreInterruptedDownloads(): Promise<void> {
     ]);
     for (const record of records) {
       if (!record?.id || completed.some((item) => item.id === record.id)) continue;
-      if (!record.url || !record.localPath) continue;
+      if (!record.url || !record.localPath || isNovaVipDownloadSource(record)) continue;
       if (active.has(record.id)) continue;
       const params: StartDownloadParams = {
         animeId: record.animeId,
@@ -2210,7 +2218,7 @@ async function restoreNativeHlsDownloads(): Promise<void> {
       await forgetNativeHlsDownload(record.appId);
       continue;
     }
-    if (!metadata.id || !metadata.url || !metadata.animeId || !metadata.ep) {
+    if (!metadata.id || !metadata.url || !metadata.animeId || !metadata.ep || isNovaVipDownloadSource(metadata)) {
       await forgetNativeHlsDownload(record.appId);
       continue;
     }
@@ -2371,7 +2379,7 @@ async function restoreNativeDownloads(): Promise<void> {
         await forgetNativeDownload(record.appId);
         continue;
       }
-      if (!metadata.id || !metadata.url || !metadata.animeId || !metadata.ep) {
+      if (!metadata.id || !metadata.url || !metadata.animeId || !metadata.ep || isNovaVipDownloadSource(metadata)) {
         await forgetNativeDownload(record.appId);
         continue;
       }
