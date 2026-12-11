@@ -8,6 +8,9 @@ import {
   isDubbedStreamProxyUrl,
   prepareDownloadRequestUrl,
   shouldUseNativeDownloadManager,
+  unwrapVpsProxyUrl,
+  isVpsProxyWrapperUrl,
+  pickDownloadAlternatives,
 } from "./downloadRoutingLogic.mjs";
 
 test("shouldUseNativeDownloadManager keeps VPS proxy/converter and HLS off DownloadManager", () => {
@@ -159,4 +162,26 @@ test("prepareDownloadRequestUrl strips dl=1 from /api/dubbed/stream but keeps dl
   const vpUrl = "https://anime-nova.top/api/anime/video-proxy?url=https%3A%2F%2Fcdn.example%2Fv.mp4";
   assert.equal(isDubbedStreamProxyUrl(vpUrl), false);
   assert.equal(prepareDownloadRequestUrl(vpUrl).includes("dl=1"), true);
+});
+
+test("unwrapVpsProxyUrl extracts direct CDN + referer from plain wrappers only", () => {
+  const inner = "https://cdn.example.com/master.m3u8";
+  const wrapped = `https://anime-nova.top/api/anime/download-mp4?url=${encodeURIComponent(inner)}&ref=${encodeURIComponent("https://host.example/")}`;
+  assert.equal(isVpsProxyWrapperUrl(wrapped), true);
+  const out = unwrapVpsProxyUrl(wrapped);
+  assert.equal(out.url, inner);
+  assert.equal(out.headers.Referer, "https://host.example/");
+  assert.equal(unwrapVpsProxyUrl("https://anime-nova.top/api/anime/hls-proxy?url=enc_abc"), null);
+  assert.equal(unwrapVpsProxyUrl(inner), null);
+});
+
+test("pickDownloadAlternatives keeps order, same quality first, dedupes", () => {
+  const alts = pickDownloadAlternatives([
+    { url: "https://a/720.m3u8", quality: "720p" },
+    { url: "https://b/1080.m3u8", quality: "1080p" },
+    { url: "https://c/1080.m3u8", quality: "1080p" },
+    { url: "https://b/1080.m3u8", quality: "1080p" },
+    { url: "https://chosen/1080.m3u8", quality: "1080p" },
+  ], "https://chosen/1080.m3u8", "1080p");
+  assert.deepEqual(alts.map((x) => x.url), ["https://b/1080.m3u8", "https://c/1080.m3u8", "https://a/720.m3u8"]);
 });

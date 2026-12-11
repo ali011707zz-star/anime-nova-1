@@ -302,11 +302,35 @@ export async function fetchFilmSubtitleTracks(params: {
   }
 }
 
+function unwrapPlainProxy(url: string): { url: string; referer?: string } {
+  try {
+    const parsed = new URL(url);
+    if (!/\/api\/(?:anime|animation|film)\/(?:hls-proxy|video-proxy|download-mp4|seg-proxy)/.test(parsed.pathname)) {
+      return { url };
+    }
+    const inner = (parsed.searchParams.get("url") || "").trim();
+    if (!/^https?:\/\//i.test(inner)) return { url };
+    const ref = (parsed.searchParams.get("ref") || parsed.searchParams.get("referer") || "").trim();
+    return { url: inner, referer: /^https?:\/\//i.test(ref) ? ref : undefined };
+  } catch {
+    return { url };
+  }
+}
+
 function normalizeServerFromSSE(raw: any, index: number, base: string): FilmServerLink | null {
   if (!raw || typeof raw !== "object") return null;
-  const rawUrl = resolveAbsUrl(raw.proxyUrl || raw.directUrl || raw.url, base);
-  const directUrl = resolveAbsUrl(raw.directUrl || raw.url, base);
+  // Direct CDN first: playback/download traffic stays on the phone.
+  // A plain VPS proxy wrapper is unwrapped to its inner CDN URL; the
+  // proxy form is only kept when no direct form exists at all.
+  const directCandidate = resolveAbsUrl(raw.directUrl || raw.url, base);
+  const unwrappedDirect = directCandidate ? unwrapPlainProxy(directCandidate) : { url: "" };
   const proxyUrl = resolveAbsUrl(raw.proxyUrl, base);
+  const unwrappedProxy = proxyUrl ? unwrapPlainProxy(proxyUrl) : { url: "" };
+  const directUrl = unwrappedDirect.url !== directCandidate
+    ? unwrappedDirect.url
+    : (directCandidate && !directCandidate.includes("/api/") ? directCandidate : (unwrappedProxy.url !== proxyUrl ? unwrappedProxy.url : directCandidate));
+  const rawUrl = directUrl || proxyUrl;
+  const unwrapReferer = unwrappedDirect.referer || unwrappedProxy.referer;
   if (!rawUrl || (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://"))) {
     return null;
   }
@@ -346,24 +370,33 @@ function normalizeServerFromSSE(raw: any, index: number, base: string): FilmServ
       rawUrl.includes("/hls/") ||
       rawUrl.includes("ex.divhard.com/api/media.php"));
   const kind: FilmServerLink["kind"] = isEmbed ? "embed" : isHls ? "hls" : "direct";
-  const subRaw = raw.subtitleUrl ? resolveAbsUrl(raw.subtitleUrl, base) : undefined;
+  const subRaw = raw.subtitleUrl
+    ? resolveAbsUrl(raw.subtitleUrl, base)
+    : (Array.isArray(raw.subtitles) && raw.subtitles[0]?.url
+        ? resolveAbsUrl(String(raw.subtitles[0].url), base)
+        : undefined);
 
   return {
     id: `${raw.site || "srv"}-${index}-${rawUrl.slice(-18)}`,
     name: label,
     label,
-    url: !isEmbed ? proxyUrl || directUrl || rawUrl : rawUrl,
+    url: !isEmbed ? directUrl || rawUrl : rawUrl,
     isEmbed,
     site: raw.site,
     quality,
     qualityTier,
     kind,
     type: kind,
-    directUrl: !isEmbed ? proxyUrl || directUrl || rawUrl : undefined,
-    proxyUrl: proxyUrl || undefined,
+    directUrl: !isEmbed ? directUrl || rawUrl : undefined,
+    proxyUrl: proxyUrl && proxyUrl !== directUrl ? proxyUrl : undefined,
     embedUrl: isEmbed ? rawUrl : undefined,
     subtitleUrl: subRaw,
-    headers: raw.headers && typeof raw.headers === "object" ? raw.headers : undefined,
+    headers: {
+      ...(raw.headers && typeof raw.headers === "object" ? raw.headers : {}),
+      ...(unwrapReferer && !(raw.headers?.Referer || raw.headers?.referer)
+        ? { Referer: unwrapReferer }
+        : {}),
+    },
     hardsubbed: Boolean(raw.hardsubbed),
     note: isEmbed
       ? "مشغل مضمّن احتياطي"
@@ -810,7 +843,7 @@ export async function resolveFilmSource(params: {
 export function resolveFilmPlayableUrl(srv: Partial<FilmServerLink> | null | undefined): string {
   if (!srv) return "";
   const base = getBaseUrl();
-  const target = srv.proxyUrl || srv.directUrl || srv.url || srv.embedUrl || "";
+  const target = srv.directUrl || srv.url || srv.proxyUrl || srv.embedUrl || "";
   return resolveAbsUrl(target, base);
 }
 

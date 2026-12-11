@@ -30,3 +30,8 @@ export function pickQueuedEntriesToStart<T extends {
 }>(entries: T[], maxConcurrent?: number): T[];
 export function isDubbedStreamProxyUrl(rawUrl: string): boolean;
 export function prepareDownloadRequestUrl(rawUrl: string): string;
+export function unwrapVpsProxyUrl(rawUrl: string): { url: string; headers: Record<string, string> } | null;
+export function isVpsProxyWrapperUrl(rawUrl: string): boolean;
+export function pickDownloadAlternatives<T extends { url?: string; quality?: string }>(
+  sources: T[], chosenUrl: string, chosenQuality: string, cap?: number,
+): T[];

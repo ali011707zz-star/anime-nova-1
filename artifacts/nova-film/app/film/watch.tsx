@@ -693,6 +693,23 @@ export default function FilmWatchScreen() {
         const isHardsub = Boolean(src.hardsubbed) || siteLower.startsWith("egywatch_") || siteLower === "vidhls" || siteLower === "vidhls-alt";
         // Direct client-side download straight from CDN on the user's phone (0% VPS bandwidth!)
         const downloadUrl = playUrl;
+        // Automatic fallback servers for the same title, same quality
+        // bucket first, in the visible list's original order.
+        const altCandidates = sources
+          .filter((other) => other !== src && !other.isEmbed)
+          .map((other) => ({ other, url: resolveFilmPlayableUrl(other), bucket: normalizeQualityBucket(other) }))
+          .filter((x) => x.url && x.url !== downloadUrl);
+        const alternatives = [
+          ...altCandidates.filter((x) => x.bucket === qk),
+          ...altCandidates.filter((x) => x.bucket !== qk),
+        ].slice(0, 6).map((x) => ({
+          url: x.url,
+          headers: x.other.headers,
+          hlsManifestUrl: x.url.includes(".m3u8") || x.url.includes("master.txt") ? x.url : undefined,
+          mediaType: (x.other.kind === "hls" || x.url.includes(".m3u8") ? "hls" : "mp4") as "hls" | "mp4",
+          site: x.other.site,
+          quality: x.bucket,
+        }));
         await startGlobalDownload({
           animeId: filmId,
           ep: currentEpNum,
@@ -704,16 +721,18 @@ export default function FilmWatchScreen() {
           authToken: token,
           downloadToken,
           headers: src.headers,
-          subtitleUrl: isHardsub ? undefined : arSubTrackUrl,
+          subtitleUrl: isHardsub ? undefined : (src.subtitleUrl || arSubTrackUrl),
           englishSubtitleUrl: enSubTrackUrl,
           subtitleTracks: isHardsub ? [] : externalSubTracks,
           hlsManifestUrl: isHls ? playUrl : undefined,
+          mediaType: src.kind === "hls" || isHls ? "hls" : "mp4",
+          alternatives,
         });
       } catch {
         setDownloadStates((prev) => ({ ...prev, [stateKey]: "error" }));
       }
     },
-    [downloadStates, filmId, currentEpNum, displayTitle, coverUrl, arSubTrackUrl, enSubTrackUrl, externalSubTracks],
+    [downloadStates, filmId, currentEpNum, displayTitle, coverUrl, arSubTrackUrl, enSubTrackUrl, externalSubTracks, sources],
   );
 
   // Group sources by quality bucket matching Anime NOVA watch.tsx

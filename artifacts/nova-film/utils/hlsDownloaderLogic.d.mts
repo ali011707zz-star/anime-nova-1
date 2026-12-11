@@ -10,6 +10,9 @@ export interface HlsVariant {
 export interface HlsSegment {
   uri: string;
   durationSec: number;
+  sequence?: number;
+  byteRange?: { offset: number; length: number };
+  encryption?: { method: string; keyUri: string; iv: string };
 }
 
 export interface ParsedMediaM3u8 {

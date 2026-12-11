@@ -21,5 +21,26 @@ export interface PrimaryCtaMetrics {
   maxWidth: number | undefined;
 }
 
+export interface FilmDetailLayoutMetrics {
+  device: DeviceClass;
+  coverWidth: number;
+  coverHeight: number;
+  infoGap: number;
+  titleSize: number;
+  titleLineHeight: number;
+  englishTitleSize: number;
+  englishTitleLineHeight: number;
+  malPadding: number;
+  malTitleSize: number;
+  malIdSize: number;
+  malValueSize: number;
+  malSubSize: number;
+}
+
 export function getDeviceClass(opts?: { width?: number; tvMode?: boolean }): DeviceClass;
 export function getPrimaryCtaMetrics(opts?: { width?: number; tvMode?: boolean }): PrimaryCtaMetrics;
+export function getFilmDetailLayoutMetrics(opts?: {
+  width?: number;
+  tvMode?: boolean;
+}): FilmDetailLayoutMetrics;
+export function keepTrailingNumberWithTitle(title?: string | null): string;

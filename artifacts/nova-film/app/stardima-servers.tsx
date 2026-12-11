@@ -228,34 +228,63 @@ export default function StardimaServersScreen() {
     setDlStates((p) => ({ ...p, [serverId]: "fetching" }));
     try {
       const base = getBaseUrl();
-      const response = await fetch(
-        `${base}/api/source-catalog/servers/${encodeURIComponent(serverId)}/watch`,
-      );
-      const data = await response.json().catch(() => ({})) as {
-        playable?: boolean;
-        streamUrl?: string | null;
-        mediaType?: string | null;
+      // Same resolver the player uses: returns a direct CDN URL + headers.
+      // The download itself then runs phone-to-CDN (no VPS converter/proxy).
+      const resolveOne = async (id: string) => {
+        const response = await fetch(`${base}/api/anime/stardima/resolve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ serverId: id }),
+        });
+        const data = await response.json().catch(() => ({})) as {
+          directUrl?: string;
+          type?: string;
+          quality?: string | null;
+          headers?: { Referer?: string; Origin?: string };
+          health?: { state?: string };
+        };
+        if (!response.ok || data.health?.state !== "verified" || !data.directUrl) return null;
+        if (data.type !== "hls" && data.type !== "mp4") return null;
+        const url = data.directUrl.startsWith("/") ? `${base}${data.directUrl}` : data.directUrl;
+        const headers: Record<string, string> = {};
+        for (const key of ["Referer", "Origin"] as const) {
+          const value = String(data.headers?.[key] || "");
+          if (/^https?:\/\//i.test(value)) headers[key] = value;
+        }
+        return { url, type: data.type as "hls" | "mp4", headers };
       };
-      if (!response.ok || !data.playable || !data.streamUrl) {
+
+      const resolved = await resolveOne(serverId);
+      if (!resolved) {
         setDlStates((p) => ({ ...p, [serverId]: "error" }));
         return;
       }
-
-      const rawStreamUrl = data.streamUrl.startsWith("/")
-        ? `${base}${data.streamUrl}`
-        : data.streamUrl;
 
       const [authToken, downloadToken] = await Promise.all([
         getAuthToken(),
         getDownloadToken(),
       ]);
 
-      const downloadUrl = data.mediaType === "hls" && !rawStreamUrl.includes("/api/anime/download-mp4")
-        ? `${base}/api/anime/download-mp4?url=${encodeURIComponent(rawStreamUrl)}${downloadToken ? `&dlToken=${encodeURIComponent(downloadToken)}` : ""}`
-        : rawStreamUrl;
-
       const siteKey = `stardima_${serverId}`;
       const qualityLabel = String(server.quality || "720p").trim();
+
+      // Fallback servers: same quality first, original order, resolved
+      // lazily only on this download tap (metadata requests, no media).
+      const altServers = [
+        ...servers.filter((o) => String(o.id || "") !== serverId && String(o.quality || "") === String(server.quality || "")),
+        ...servers.filter((o) => String(o.id || "") !== serverId && String(o.quality || "") !== String(server.quality || "")),
+      ].slice(0, 3);
+      const altResolved = await Promise.allSettled(altServers.map((o) => resolveOne(String(o.id || ""))));
+      const alternatives = altResolved
+        .flatMap((r, i) => (r.status === "fulfilled" && r.value ? [{ ...r.value, quality: String(altServers[i].quality || qualityLabel) }] : []))
+        .filter((a) => a.url !== resolved.url)
+        .map((a) => ({
+          url: a.url,
+          headers: a.headers,
+          hlsManifestUrl: a.type === "hls" ? a.url : undefined,
+          mediaType: a.type,
+          quality: a.quality,
+        }));
 
       setDlStates((p) => ({ ...p, [serverId]: "downloading" }));
       setDlProgress((p) => ({ ...p, [serverId]: 0 }));
@@ -267,14 +296,18 @@ export default function StardimaServersScreen() {
         cover: poster,
         site: siteKey,
         quality: qualityLabel,
-        url: downloadUrl,
+        url: resolved.url,
         authToken: authToken ?? undefined,
         downloadToken: downloadToken ?? undefined,
+        headers: resolved.headers,
+        hlsManifestUrl: resolved.type === "hls" ? resolved.url : undefined,
+        mediaType: resolved.type,
+        alternatives,
       });
     } catch {
       setDlStates((p) => ({ ...p, [serverId]: "error" }));
     }
-  }, [dlStates, numericAnimeId, numericEp, poster, title]);
+  }, [dlStates, numericAnimeId, numericEp, poster, servers, title]);
 
   const qualityGroups = useMemo(() => {
     const groups = new Map<string, CatalogServer[]>();

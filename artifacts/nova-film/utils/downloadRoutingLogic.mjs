@@ -175,3 +175,63 @@ export function prepareDownloadRequestUrl(rawUrl) {
   } catch {}
   return clean;
 }
+
+/**
+ * Unwraps a plain first-party proxy/converter URL (hls-proxy, video-proxy,
+ * download-mp4, seg-proxy) to the inner direct CDN URL + Referer so the
+ * phone downloads straight from the CDN. Opaque/encrypted wrappers and
+ * non-proxy URLs return null (caller keeps the original or falls back to
+ * another server; Nova Film never routes video through the VPS).
+ */
+export function unwrapVpsProxyUrl(rawUrl) {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) return null;
+  try {
+    const parsed = new URL(clean, "https://anime-nova.top");
+    const path = parsed.pathname;
+    const isWrapper =
+      path.includes("/api/anime/hls-proxy") ||
+      path.includes("/api/animation/hls-proxy") ||
+      path.includes("/api/anime/video-proxy") ||
+      path.includes("/api/animation/video-proxy") ||
+      path.includes("/api/anime/download-mp4") ||
+      path.includes("/api/film/download-mp4") ||
+      path.includes("/api/anime/seg-proxy");
+    if (!isWrapper) return null;
+    const inner = (parsed.searchParams.get("url") || "").trim();
+    if (!/^https?:\/\//i.test(inner)) return null;
+    const ref = (parsed.searchParams.get("ref") || parsed.searchParams.get("referer") || "").trim();
+    const headers = {};
+    if (/^https?:\/\//i.test(ref)) {
+      headers.Referer = ref;
+      try { headers.Origin = new URL(ref).origin; } catch {}
+    }
+    return { url: inner, headers };
+  } catch {
+    return null;
+  }
+}
+
+export function isVpsProxyWrapperUrl(rawUrl) {
+  const clean = String(rawUrl || "");
+  return /\/api\/(?:anime|animation|film)\/(?:hls-proxy|video-proxy|download-mp4|seg-proxy)/.test(clean);
+}
+
+/**
+ * Picks download fallback alternatives: same quality bucket first (in the
+ * caller's original server order — never reorders the visible list), then
+ * any other quality, deduped by URL and capped. Each item: {url, quality}.
+ */
+export function pickDownloadAlternatives(sources, chosenUrl, chosenQuality, cap = 6) {
+  const list = Array.isArray(sources) ? sources : [];
+  const seen = new Set([String(chosenUrl || "")]);
+  const same = [];
+  const other = [];
+  for (const src of list) {
+    const url = String(src?.url || "").trim();
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    (String(src?.quality || "") === String(chosenQuality || "") ? same : other).push(src);
+  }
+  return [...same, ...other].slice(0, Math.max(0, cap));
+}

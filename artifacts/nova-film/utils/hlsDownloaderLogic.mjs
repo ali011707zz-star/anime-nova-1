@@ -130,9 +130,12 @@ export function parseMediaM3u8(playlistText, baseUrl) {
   }
 
   let hasEndList = false;
-  let hasByteRange = false;
   let initUri = null;
   let encryptedMethod = null;
+  let encryption = null;
+  let mediaSequence = 0;
+  let nextByteRange = null;
+  let lastByteRangeEnd = 0;
   let nextDuration = 0;
   let totalDurationSec = 0;
   const segments = [];
@@ -143,8 +146,18 @@ export function parseMediaM3u8(playlistText, baseUrl) {
       hasEndList = true;
       continue;
     }
-    if (line.startsWith("#EXT-X-BYTERANGE")) {
-      hasByteRange = true;
+    if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+      mediaSequence = Number.parseInt(line.slice("#EXT-X-MEDIA-SEQUENCE:".length), 10) || 0;
+      continue;
+    }
+    if (line.startsWith("#EXT-X-BYTERANGE:")) {
+      const m = line.slice("#EXT-X-BYTERANGE:".length).trim().match(/^(\d+)(?:@(\d+))?$/);
+      if (m) {
+        const length = Number(m[1]);
+        const offset = m[2] != null ? Number(m[2]) : lastByteRangeEnd;
+        nextByteRange = { offset, length };
+        lastByteRangeEnd = offset + length;
+      }
       continue;
     }
     if (line.startsWith("#EXT-X-KEY:")) {
@@ -152,6 +165,12 @@ export function parseMediaM3u8(playlistText, baseUrl) {
       const method = String(attrs.METHOD || "").trim().toUpperCase();
       if (method && method !== "NONE") {
         encryptedMethod = method;
+        encryption = method === "AES-128" && attrs.URI
+          ? { method, keyUri: resolvePlaylistEntryUrl(attrs.URI, baseUrl), iv: String(attrs.IV || "").trim() }
+          : null;
+      } else {
+        encryptedMethod = null;
+        encryption = null;
       }
       continue;
     }
@@ -174,12 +193,16 @@ export function parseMediaM3u8(playlistText, baseUrl) {
     segments.push({
       uri: segUrl,
       durationSec: nextDuration,
+      sequence: mediaSequence + segments.length,
+      ...(nextByteRange ? { byteRange: nextByteRange } : {}),
+      ...(encryption ? { encryption } : {}),
     });
+    nextByteRange = null;
     totalDurationSec += nextDuration;
     nextDuration = 0;
   }
 
-  if (encryptedMethod) {
+  if (encryptedMethod && encryptedMethod !== "AES-128") {
     return {
       supported: false,
       reason: `encrypted_${encryptedMethod.toLowerCase()}`,
@@ -188,10 +211,10 @@ export function parseMediaM3u8(playlistText, baseUrl) {
       totalDurationSec,
     };
   }
-  if (hasByteRange) {
+  if (encryptedMethod === "AES-128" && segments.some((s) => !s.encryption?.keyUri)) {
     return {
       supported: false,
-      reason: "byterange_not_supported",
+      reason: "encrypted_aes-128_no_key",
       segments: [],
       isVod: hasEndList,
       totalDurationSec,
@@ -292,10 +315,12 @@ export function computeHlsSegmentConcurrency(mode, directSegsHeaderConfirmed = t
 }
 
 /**
- * Resolves candidate manifest sources in preference order for phone-side HLS download:
- * 1) Direct CDN manifest (0% VPS bandwidth) when URL is plain & not VPS-IP-bound.
- * 2) VPS `/api/anime/hls-proxy?directSegs=1` (manifest via VPS, `.ts` segments direct from CDN).
- * 3) Own VPS `/api/anime/hls-proxy` manifest + `/api/anime/seg-proxy` segments (full fallback).
+ * Resolves candidate manifest sources for phone-side HLS download.
+ * Nova Film boundary: extraction and segment traffic happen on the phone
+ * only, so candidates are direct CDN manifests exclusively. A plain VPS
+ * hls-proxy wrapper is unwrapped to its inner CDN URL (+Referer); an
+ * encrypted/opaque proxy wrapper yields no candidate (the caller then
+ * falls back to another server instead of routing video through the VPS).
  */
 export function buildHlsManifestCandidates({ manifestUrl, fallbackUrl, headers, baseUrl }) {
   const candidates = [];
@@ -306,10 +331,8 @@ export function buildHlsManifestCandidates({ manifestUrl, fallbackUrl, headers, 
     seen.add(clean);
     candidates.push({ url: clean, headers: hdrs, mode });
   };
-
   const isHlsProxyPath = (pathname) =>
     pathname.includes("/api/anime/hls-proxy") || pathname.includes("/api/animation/hls-proxy");
-
   const pushFromInput = (rawUrl, hdrs) => {
     if (!rawUrl) return;
     try {
@@ -317,55 +340,28 @@ export function buildHlsManifestCandidates({ manifestUrl, fallbackUrl, headers, 
       if (isHlsProxyPath(parsed.pathname)) {
         const innerUrl = (parsed.searchParams.get("url") || "").trim();
         const innerRef = (parsed.searchParams.get("ref") || "").trim();
-        const hasPlainInnerUrl = Boolean(innerUrl && /^https?:\/\//i.test(innerUrl));
-        const innerDirectAllowed = hasPlainInnerUrl ? canPhoneFetchHlsDirectly(innerUrl) : true;
-
-        if (hasPlainInnerUrl && innerDirectAllowed) {
+        if (/^https?:\/\//i.test(innerUrl) && canPhoneFetchHlsDirectly(innerUrl)) {
           let innerOrigin = "";
-          try { if (innerRef) innerOrigin = new URL(innerRef).origin; } catch {}
-          const directHdrs = {
+          try { if (innerRef && /^https?:\/\//i.test(innerRef)) innerOrigin = new URL(innerRef).origin; } catch {}
+          pushCandidate(innerUrl, {
             ...(hdrs || {}),
-            ...(innerRef ? { Referer: innerRef, ...(innerOrigin ? { Origin: innerOrigin } : {}) } : {}),
-          };
-          pushCandidate(innerUrl, directHdrs, "direct-unwrapped");
+            ...(innerRef && /^https?:\/\//i.test(innerRef)
+              ? { Referer: innerRef, ...(innerOrigin ? { Origin: innerOrigin } : {}) }
+              : {}),
+          }, "direct-unwrapped");
         }
-
-        if (innerDirectAllowed && parsed.searchParams.get("directSegs") !== "0") {
-          const directSegUrl = new URL(parsed.toString());
-          directSegUrl.searchParams.set("directSegs", "1");
-          pushCandidate(directSegUrl.toString(), hdrs, "vps-direct-segs");
-        }
-
-        const proxyOnlyUrl = new URL(parsed.toString());
-        proxyOnlyUrl.searchParams.delete("directSegs");
-        pushCandidate(proxyOnlyUrl.toString(), hdrs, "vps-hls-proxy");
-      } else if (canPhoneFetchHlsDirectly(parsed.toString())) {
+        return;
+      }
+      if (canPhoneFetchHlsDirectly(parsed.toString())) {
         pushCandidate(parsed.toString(), hdrs, "direct");
-        if (baseUrl) {
-          const ref = hdrs?.Referer || hdrs?.referer || "";
-          const cleanBase = baseUrl.replace(/\/+$/, "");
-          const proxiedBase = ref
-            ? `${cleanBase}/api/anime/hls-proxy?url=${encodeURIComponent(parsed.toString())}&ref=${encodeURIComponent(ref)}`
-            : `${cleanBase}/api/anime/hls-proxy?url=${encodeURIComponent(parsed.toString())}`;
-          pushCandidate(`${proxiedBase}&directSegs=1`, undefined, "vps-direct-segs");
-          pushCandidate(proxiedBase, undefined, "vps-hls-proxy");
-        }
-      } else {
-        pushCandidate(parsed.toString(), hdrs, "vps-hls-proxy");
       }
     } catch {}
   };
-
   const primary = String(manifestUrl || "").trim();
   const fallback = String(fallbackUrl || "").trim();
-
-  if (primary) {
-    pushFromInput(primary, headers);
-  }
-
+  if (primary) pushFromInput(primary, headers);
   if (fallback && !fallback.includes("/api/anime/download-mp4")) {
     pushFromInput(fallback, undefined);
   }
-
   return candidates;
 }

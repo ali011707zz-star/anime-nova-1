@@ -19,6 +19,8 @@ import { ensureWatchAccess } from "@/utils/adPolicy";
 import { RewardedAdPrompt } from "@/components/RewardedAdPrompt";
 import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
 import { ServerHealthGate, probeServerHealth } from "@/utils/serverHealth";
+import { getActiveDownloadsSnapshot, getDownloads, startGlobalDownload, subscribeActiveDownloads } from "@/utils/downloadManager";
+import { getAuthToken, getDownloadToken } from "@/utils/secureApi";
 
 const { width: W, height: H } = Dimensions.get("window");
 
@@ -190,6 +192,22 @@ function getPlayUrl(src: AnimSrc): string {
   return src.proxyUrl || src.directUrl || src.url || "";
 }
 
+/** Direct phone-downloadable URL for an animation source, or "" when the
+ *  only form is an opaque VPS proxy/embed (never route video via VPS). */
+function getDirectDownloadUrl(src: AnimSrc, base: string): string {
+  for (const candidate of [src.directUrl, src.url, src.proxyUrl]) {
+    if (!candidate) continue;
+    const resolved = resolveUrl(candidate, base);
+    const { rawUrl } = unwrapProxyUrl(resolved, base, src.headers);
+    if (!/^https?:\/\//i.test(rawUrl)) continue;
+    if (rawUrl.includes("/api/") && !rawUrl.includes("/api/tg-media/")) continue;
+    if (/mega\.(nz|co\.nz)/i.test(rawUrl)) continue;
+    if (/\.(html?|php)(?:[?#]|$)/i.test(rawUrl)) continue;
+    return rawUrl;
+  }
+  return "";
+}
+
 function getLabelShort(label: string): string {
   return label?.split(" ")[0] || "مصدر";
 }
@@ -295,7 +313,11 @@ function getAnimTag(label: string): string {
 }
 
 /* ── Source row ── */
-function SrcRow({ src, idx, onPlay }: { src: AnimSrc; idx: number; onPlay: (s: AnimSrc) => void }) {
+function SrcRow({ src, idx, onPlay, onDownload, dlState, dlProgress }: {
+  src: AnimSrc; idx: number; onPlay: (s: AnimSrc) => void;
+  onDownload?: (s: AnimSrc, idx: number) => void;
+  dlState?: "idle" | "downloading" | "done" | "error"; dlProgress?: number;
+}) {
   const q = getSrcQuality(src);
   const qs = QUALITY_STYLE[q];
   const tvMode = isTvDevice();
@@ -323,6 +345,21 @@ function SrcRow({ src, idx, onPlay }: { src: AnimSrc; idx: number; onPlay: (s: A
         <View style={[w.srcQBadge, tvMode && w.tvSrcQBadge, { backgroundColor: qs.badge, borderColor: qs.border }]}>
           <Text style={[w.srcQText, tvMode && w.tvSrcQText, { color: qs.text }]}>{Q_SHORT[q]}</Text>
         </View>
+        {onDownload && !isEmbed ? (
+          <Pressable
+            onPress={() => onDownload(src, idx)}
+            focusable={tvMode}
+            accessibilityRole="button"
+            accessibilityLabel={`تنزيل سيرفر ${idx + 1}`}
+            style={[w.srcDlBtn, tvMode && w.tvSrcDlBtn]}>
+            <Ionicons
+              name={dlState === "done" ? "checkmark" : dlState === "error" ? "alert-circle-outline" : "download-outline"}
+              size={tvMode ? 18 : 12} color="#22d3ee" />
+            <Text style={[w.srcDlText, tvMode && w.tvSrcDlText]}>
+              {dlState === "done" ? "تم" : dlState === "downloading" ? `${Math.round((dlProgress || 0) * 100)}%` : dlState === "error" ? "إعادة" : "تنزيل"}
+            </Text>
+          </Pressable>
+        ) : null}
         <View style={[w.srcPlayBtn, tvMode && w.tvSrcPlayBtn]}>
           <Ionicons name="play" size={tvMode ? 18 : 10} color="#fff" />
           <Text style={[w.srcPlayText, tvMode && w.tvSrcPlayText]}>تشغيل</Text>
@@ -765,6 +802,89 @@ export default function AnimationWatchScreen() {
     "720p HD":   directSrcs.filter(s => getSrcQuality(s) === "720p HD"),
     "360p SD":   directSrcs.filter(s => getSrcQuality(s) === "360p SD"),
   }), [directSrcs]);
+
+  /* ── Downloads: direct phone-to-CDN per server, same-quality fallback ── */
+  const [dlStates, setDlStates] = useState<Record<string, "idle" | "downloading" | "done" | "error">>({});
+  const [dlProgress, setDlProgress] = useState<Record<string, number>>({});
+  const animDownloadId = (Number.parseInt(tmdbId, 10) || 0) + 1_700_000_000;
+  const dlKeyFor = useCallback((src: AnimSrc) => {
+    const tag = getAnimTag(src.label || "").toLowerCase();
+    const bucket = getSrcQuality(src) === "1080p FHD" ? "1080p" : getSrcQuality(src) === "720p HD" ? "720p" : "360p";
+    return { key: `anim_${tag}:${bucket}`, site: `anim_${tag}`, bucket };
+  }, []);
+  useEffect(() => {
+    const sync = async () => {
+      const nextState: Record<string, "idle" | "downloading" | "done" | "error"> = {};
+      const nextProg: Record<string, number> = {};
+      for (const item of await getDownloads().catch(() => [])) {
+        if (item.animeId === animDownloadId && item.ep === ep) {
+          nextState[`${item.site}:${item.quality}`] = "done";
+          nextProg[`${item.site}:${item.quality}`] = 1;
+        }
+      }
+      for (const act of getActiveDownloadsSnapshot()) {
+        if (act.animeId === animDownloadId && act.ep === ep) {
+          nextState[`${act.site}:${act.quality}`] = act.status === "error" ? "error" : "downloading";
+          nextProg[`${act.site}:${act.quality}`] = act.progress || 0;
+        }
+      }
+      setDlStates((prev) => ({ ...prev, ...nextState }));
+      setDlProgress((prev) => ({ ...prev, ...nextProg }));
+    };
+    void sync();
+    return subscribeActiveDownloads(() => { void sync(); });
+  }, [animDownloadId, ep]);
+
+  const handleDownloadSrc = useCallback(async (src: AnimSrc) => {
+    const base = getBaseUrl();
+    const { key, site, bucket } = dlKeyFor(src);
+    if (dlStates[key] === "downloading" || dlStates[key] === "done") return;
+    const url = getDirectDownloadUrl(src, base);
+    if (!url) {
+      setDlStates((prev) => ({ ...prev, [key]: "error" }));
+      Alert.alert("التنزيل غير متاح لهذا السيرفر", "هذا السيرفر لا يتيح تنزيلاً مباشراً من الهاتف. جرّب سيرفراً آخر.");
+      return;
+    }
+    setDlStates((prev) => ({ ...prev, [key]: "downloading" }));
+    try {
+      const [authToken, downloadToken] = await Promise.all([getAuthToken(), getDownloadToken()]);
+      const isHls = src.directType === "hls" || /\.m3u8(?:[?#]|$)|\/hls\d*\//i.test(url);
+      const altCandidates = directSrcs
+        .filter((other) => other !== src)
+        .map((other) => ({ other, url: getDirectDownloadUrl(other, base), bucket: dlKeyFor(other).bucket }))
+        .filter((x) => x.url && x.url !== url);
+      const alternatives = [
+        ...altCandidates.filter((x) => x.bucket === bucket),
+        ...altCandidates.filter((x) => x.bucket !== bucket),
+      ].slice(0, 6).map((x) => ({
+        url: x.url,
+        headers: x.other.headers,
+        hlsManifestUrl: /\.m3u8(?:[?#]|$)/i.test(x.url) ? x.url : undefined,
+        mediaType: (/\.m3u8(?:[?#]|$)|\/hls\d*\//i.test(x.url) ? "hls" : "mp4") as "hls" | "mp4",
+        site: x.other.site,
+        quality: x.bucket,
+      }));
+      await startGlobalDownload({
+        animeId: animDownloadId,
+        ep,
+        title: titleStr || "أنيميشن",
+        cover: posterUrl,
+        site,
+        quality: bucket,
+        url,
+        authToken,
+        downloadToken,
+        headers: src.headers,
+        subtitleUrl: src.subtitleUrl ? resolveUrl(src.subtitleUrl, base) : globalArSubUrl,
+        englishSubtitleUrl: globalEnSubUrl,
+        hlsManifestUrl: isHls ? url : undefined,
+        mediaType: isHls ? "hls" : "mp4",
+        alternatives,
+      });
+    } catch {
+      setDlStates((prev) => ({ ...prev, [key]: "error" }));
+    }
+  }, [animDownloadId, directSrcs, dlKeyFor, dlStates, ep, globalArSubUrl, globalEnSubUrl, posterUrl, titleStr]);
 
   /* ── AnimHlsPlayer sources (WebView+hls.js) ──
      الجهاز يجلب الـ segments مباشرةً بـ IP سكني → CDN يسمح بدل حجب VPS datacenter.
@@ -1240,7 +1360,8 @@ export default function AnimationWatchScreen() {
               <View style={w.srcSection}>
                 {srcs.map((src, i) => {
                   const idx = globalIdx++;
-                  return <SrcRow key={idx} src={src} idx={idx} onPlay={playSrc} />;
+                  const dl = dlKeyFor(src);
+                  return <SrcRow key={idx} src={src} idx={idx} onPlay={playSrc} onDownload={handleDownloadSrc} dlState={dlStates[dl.key] || "idle"} dlProgress={dlProgress[dl.key] || 0} />;
                 })}
               </View>
             </View>
@@ -1379,6 +1500,10 @@ const w = StyleSheet.create({
   srcQText: { fontSize: 9, fontFamily: "Cairo_700Bold" },
   srcPlayBtn: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(109,40,217,0.88)", borderRadius: 10, paddingHorizontal: 11, paddingVertical: 6, borderWidth: 1, borderColor: "rgba(167,139,250,0.28)" },
   srcPlayText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
+  srcDlBtn: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(34,211,238,0.10)", borderRadius: 10, paddingHorizontal: 9, paddingVertical: 6, borderWidth: 1, borderColor: "rgba(34,211,238,0.30)" },
+  srcDlText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", color: "#22d3ee" },
+  tvSrcDlBtn: { minHeight: 42, justifyContent: "center", paddingHorizontal: 14, paddingVertical: 9, borderRadius: 11, gap: 6 },
+  tvSrcDlText: { fontSize: 14 },
   tvSrcRow: { minHeight: 74, paddingHorizontal: 16, paddingVertical: 12, gap: 14, borderRadius: 14 },
   tvSrcIcon: { width: 42, height: 42, borderRadius: 12 },
   tvSrcNum: { fontSize: 15 },

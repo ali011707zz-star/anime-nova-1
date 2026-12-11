@@ -37,6 +37,9 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 class NovaHlsForegroundService : Service() {
 
@@ -522,11 +525,19 @@ internal object NovaHlsEngine {
   private enum class CandidateOutcome { COMPLETED, INTERRUPTED, FAILED, UNSUPPORTED_PLAYLIST }
   private data class HlsCandidate(val url: String, val mode: String, val headers: Map<String, String>)
   private data class VariantInfo(val uri: String, val bandwidth: Long, val height: Int)
+  private data class HlsSegment(
+    val uri: String,
+    val sequence: Long,
+    val byteRangeOffset: Long = -1L,
+    val byteRangeLength: Long = -1L,
+    val keyUri: String? = null,
+    val keyIvHex: String? = null,
+  )
   private data class MediaPlaylist(
     val supported: Boolean,
     val reason: String,
     val initUri: String?,
-    val segments: List<String>,
+    val segments: List<HlsSegment>,
   )
   private data class ManifestFetchResult(
     val text: String,
@@ -567,7 +578,7 @@ internal object NovaHlsEngine {
 
     val media = parseMediaM3u8(playlistText, playlistUrl)
     if (!media.supported) {
-      return if (media.reason.startsWith("encrypted_") || media.reason == "byterange_not_supported") {
+      return if (media.reason.startsWith("encrypted_")) {
         CandidateOutcome.UNSUPPORTED_PLAYLIST
       } else {
         CandidateOutcome.FAILED
@@ -649,6 +660,7 @@ internal object NovaHlsEngine {
     val concurrency = min(if (isDirectMode) 10 else 6, max(1, pendingIndices.size))
 
     if (pendingIndices.isNotEmpty()) {
+      val keyCache = ConcurrentHashMap<String, ByteArray>()
       val pool = Executors.newFixedThreadPool(concurrency)
       val latch = CountDownLatch(concurrency)
       val nextPos = AtomicInteger(0)
@@ -663,8 +675,22 @@ internal object NovaHlsEngine {
                 val pos = nextPos.getAndIncrement()
                 if (pos >= pendingIndices.size) break
                 val segIdx = pendingIndices[pos]
-                val segUrl = media.segments[segIdx]
-                val rawBytes = fetchBytesWithRetry(ctrl, segUrl, segExtraHeaders, vpsBaseUrl, vpsHeaders)
+                val seg = media.segments[segIdx]
+                val segHeaders = if (seg.byteRangeLength > 0 && seg.byteRangeOffset >= 0) {
+                  LinkedHashMap(segExtraHeaders).apply {
+                    put("Range", "bytes=${seg.byteRangeOffset}-${seg.byteRangeOffset + seg.byteRangeLength - 1}")
+                  }
+                } else segExtraHeaders
+                val fetchedFull = fetchBytesWithRetry(ctrl, seg.uri, segHeaders, vpsBaseUrl, vpsHeaders)
+                // Some CDNs ignore Range and return the whole file: slice it.
+                val fetched = if (fetchedFull != null && seg.byteRangeLength > 0 &&
+                    fetchedFull.size.toLong() > seg.byteRangeLength &&
+                    seg.byteRangeOffset + seg.byteRangeLength <= fetchedFull.size.toLong()) {
+                  fetchedFull.copyOfRange(seg.byteRangeOffset.toInt(), (seg.byteRangeOffset + seg.byteRangeLength).toInt())
+                } else fetchedFull
+                val rawBytes = if (fetched != null && !seg.keyUri.isNullOrBlank()) {
+                  decryptAes128Segment(ctrl, fetched, seg, segExtraHeaders, vpsBaseUrl, vpsHeaders, keyCache)
+                } else fetched
                 if (rawBytes == null) {
                   if (!ctrl.cancelled.get() && !ctrl.paused.get()) {
                     workerFailed.set(true)
@@ -891,6 +917,42 @@ internal object NovaHlsEngine {
     }
   }
 
+  /** AES-128 HLS segment decryption (key fetched phone-to-CDN, cached per key URI). */
+  private fun decryptAes128Segment(
+    ctrl: JobControl,
+    bytes: ByteArray,
+    seg: HlsSegment,
+    extraHeaders: Map<String, String>,
+    vpsBaseUrl: String,
+    vpsHeaders: Map<String, String>,
+    keyCache: ConcurrentHashMap<String, ByteArray>,
+  ): ByteArray? {
+    val keyUri = seg.keyUri ?: return null
+    val key = keyCache[keyUri] ?: run {
+      val fetched = fetchBytesWithRetry(ctrl, keyUri, extraHeaders, vpsBaseUrl, vpsHeaders) ?: return null
+      if (fetched.size < 16) return null
+      val trimmed = fetched.copyOfRange(0, 16)
+      keyCache.putIfAbsent(keyUri, trimmed)
+      keyCache[keyUri] ?: trimmed
+    }
+    val iv = ByteArray(16)
+    val ivHex = seg.keyIvHex?.trim()?.removePrefix("0x")?.removePrefix("0X").orEmpty()
+    if (ivHex.isNotBlank()) {
+      val padded = ivHex.padStart(32, '0').takeLast(32)
+      for (i in 0 until 16) {
+        iv[i] = padded.substring(i * 2, i * 2 + 2).toIntOrNull(16)?.toByte() ?: 0
+      }
+    } else {
+      var seq = seg.sequence
+      for (i in 15 downTo 0) { iv[i] = (seq and 0xFF).toByte(); seq = seq ushr 8 }
+    }
+    return runCatching {
+      val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+      cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+      cipher.doFinal(bytes)
+    }.getOrNull()
+  }
+
   private fun fetchBytesWithRetry(
     ctrl: JobControl,
     url: String,
@@ -1002,19 +1064,40 @@ internal object NovaHlsEngine {
     }
     var initUri: String? = null
     var encryptedMethod: String? = null
-    var hasByteRange = false
-    val segs = ArrayList<String>()
+    var keyUri: String? = null
+    var keyIvHex: String? = null
+    var mediaSequence = 0L
+    var nextRangeOffset = -1L
+    var nextRangeLength = -1L
+    var lastRangeEnd = 0L
+    val segs = ArrayList<HlsSegment>()
 
     for (line in lines) {
       if (line.isBlank()) continue
-      if (line.startsWith("#EXT-X-BYTERANGE")) {
-        hasByteRange = true
+      if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+        mediaSequence = line.removePrefix("#EXT-X-MEDIA-SEQUENCE:").trim().toLongOrNull() ?: 0L
+        continue
+      }
+      if (line.startsWith("#EXT-X-BYTERANGE:")) {
+        val parts = line.removePrefix("#EXT-X-BYTERANGE:").trim().split("@")
+        val len = parts.getOrNull(0)?.toLongOrNull() ?: -1L
+        if (len > 0) {
+          nextRangeLength = len
+          nextRangeOffset = parts.getOrNull(1)?.toLongOrNull() ?: lastRangeEnd
+          lastRangeEnd = nextRangeOffset + len
+        }
         continue
       }
       if (line.startsWith("#EXT-X-KEY:")) {
         val attrs = parseAttrList(line.removePrefix("#EXT-X-KEY:"))
         val method = attrs["METHOD"]?.trim()?.uppercase().orEmpty()
-        if (method.isNotBlank() && method != "NONE") encryptedMethod = method
+        if (method.isBlank() || method == "NONE") {
+          encryptedMethod = null; keyUri = null; keyIvHex = null
+        } else {
+          encryptedMethod = method
+          keyUri = attrs["URI"]?.takeIf { it.isNotBlank() }?.let { resolveUrl(it, baseUrl) }
+          keyIvHex = attrs["IV"]?.trim()?.takeIf { it.isNotBlank() }
+        }
         continue
       }
       if (line.startsWith("#EXT-X-MAP:")) {
@@ -1024,14 +1107,24 @@ internal object NovaHlsEngine {
       }
       if (line.startsWith("#")) continue
       val resolved = resolveUrl(line, baseUrl)
-      if (resolved.isNotBlank()) segs.add(resolved)
+      if (resolved.isNotBlank()) {
+        segs.add(HlsSegment(
+          uri = resolved,
+          sequence = mediaSequence + segs.size,
+          byteRangeOffset = nextRangeOffset,
+          byteRangeLength = nextRangeLength,
+          keyUri = if (encryptedMethod == "AES-128") keyUri else null,
+          keyIvHex = if (encryptedMethod == "AES-128") keyIvHex else null,
+        ))
+        nextRangeOffset = -1L; nextRangeLength = -1L
+      }
     }
 
-    if (encryptedMethod != null) {
+    if (encryptedMethod != null && encryptedMethod != "AES-128") {
       return MediaPlaylist(false, "encrypted_${encryptedMethod.lowercase()}", null, emptyList())
     }
-    if (hasByteRange) {
-      return MediaPlaylist(false, "byterange_not_supported", null, emptyList())
+    if (encryptedMethod == "AES-128" && segs.any { it.keyUri.isNullOrBlank() }) {
+      return MediaPlaylist(false, "encrypted_aes-128_no_key", null, emptyList())
     }
     if (segs.isEmpty()) {
       return MediaPlaylist(false, "no_segments", null, emptyList())

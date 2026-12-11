@@ -28,7 +28,7 @@ https://cdn.example.com/1080/index.m3u8`;
   assert.equal(selectBestHlsVariant(parsed.variants, "480p")?.height, 720);
 });
 
-test("parseMediaM3u8 accepts unencrypted TS playlists and rejects AES-128", () => {
+test("parseMediaM3u8 accepts unencrypted TS and AES-128 playlists with key info", () => {
   const media = `#EXTM3U
 #EXT-X-TARGETDURATION:6
 #EXTINF:5.0,
@@ -48,9 +48,18 @@ seg-2.ts
 #EXTINF:5.0,
 seg-1.ts
 #EXT-X-ENDLIST`;
-  const bad = parseMediaM3u8(encrypted, "https://cdn.example.com/1080/index.m3u8");
-  assert.equal(bad.supported, false);
-  assert.equal(bad.reason, "encrypted_aes-128");
+  const enc = parseMediaM3u8(encrypted, "https://cdn.example.com/1080/index.m3u8");
+  assert.equal(enc.supported, true);
+  assert.equal(enc.segments[0].encryption.method, "AES-128");
+  assert.equal(enc.segments[0].encryption.keyUri, "https://cdn.example.com/key.bin");
+  const ranged = parseMediaM3u8(
+    "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-BYTERANGE:1000@2000\n#EXTINF:5,\nseg.m4s\n#EXT-X-BYTERANGE:500\n#EXTINF:5,\nseg.m4s\n#EXT-X-ENDLIST",
+    "https://cdn.example.com/index.m3u8",
+  );
+  assert.equal(ranged.supported, true);
+  assert.deepEqual(ranged.segments[0].byteRange, { offset: 2000, length: 1000 });
+  assert.deepEqual(ranged.segments[1].byteRange, { offset: 3000, length: 500 });
+  assert.equal(ranged.segments[1].sequence, 8);
 });
 
 test("canPhoneFetchHlsDirectly blocks VPS-IP-bound and VPS-only hosts", () => {
@@ -68,42 +77,35 @@ test("canPhoneFetchHlsDirectly blocks VPS-IP-bound and VPS-only hosts", () => {
   );
 });
 
-test("buildHlsManifestCandidates prefers direct, then vps-direct-segs, then vps-hls-proxy", () => {
+test("buildHlsManifestCandidates unwraps plain proxy to direct phone CDN only", () => {
   const candidates = buildHlsManifestCandidates({
     manifestUrl:
       "https://anime-nova.top/api/anime/hls-proxy?url=https%3A%2F%2Ffetch8.flixcloud.cc%2Fmaster.m3u8&ref=https%3A%2F%2Fflixcloud.cc%2F",
     baseUrl: "https://anime-nova.top",
   });
-  assert.equal(candidates.length, 3);
+  assert.equal(candidates.length, 1);
   assert.equal(candidates[0].mode, "direct-unwrapped");
   assert.equal(candidates[0].url, "https://fetch8.flixcloud.cc/master.m3u8");
   assert.equal(candidates[0].headers?.Referer, "https://flixcloud.cc/");
-  assert.equal(candidates[1].mode, "vps-direct-segs");
-  assert.match(candidates[1].url, /directSegs=1/);
-  assert.equal(candidates[2].mode, "vps-hls-proxy");
-  assert.doesNotMatch(candidates[2].url, /directSegs=1/);
+  assert.equal(candidates.some((c) => c.url.includes("anime-nova.top")), false);
 });
 
-test("buildHlsManifestCandidates adds vps-direct-segs before vps-hls-proxy for encrypted proxy URLs", () => {
-  const candidates = buildHlsManifestCandidates({
+test("buildHlsManifestCandidates yields nothing for opaque proxy or VPS-only hosts", () => {
+  assert.deepEqual(buildHlsManifestCandidates({
     manifestUrl: "https://anime-nova.top/api/anime/hls-proxy?url=enc_abc123&ref=enc_ref456",
     baseUrl: "https://anime-nova.top",
-  });
-  assert.equal(candidates.length, 2);
-  assert.equal(candidates[0].mode, "vps-direct-segs");
-  assert.match(candidates[0].url, /directSegs=1/);
-  assert.equal(candidates[1].mode, "vps-hls-proxy");
-  assert.doesNotMatch(candidates[1].url, /directSegs=1/);
-});
-
-test("buildHlsManifestCandidates skips directSegs for known VPS-only unwrapped URLs", () => {
-  const candidates = buildHlsManifestCandidates({
+  }), []);
+  assert.deepEqual(buildHlsManifestCandidates({
     manifestUrl:
       "https://anime-nova.top/api/anime/hls-proxy?url=https%3A%2F%2Fpegasus.5387692.xyz%2Fmaster.m3u8",
     baseUrl: "https://anime-nova.top",
+  }), []);
+  const direct = buildHlsManifestCandidates({
+    manifestUrl: "https://cdn.example.com/master.m3u8",
+    baseUrl: "https://anime-nova.top",
   });
-  assert.equal(candidates.length, 1);
-  assert.equal(candidates[0].mode, "vps-hls-proxy");
+  assert.equal(direct.length, 1);
+  assert.equal(direct[0].mode, "direct");
 });
 
 test("computeHlsSegmentConcurrency & decodeBase64Utf8 work accurately", () => {

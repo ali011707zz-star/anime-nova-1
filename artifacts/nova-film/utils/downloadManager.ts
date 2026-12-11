@@ -3,7 +3,9 @@
  *
  * Manages offline video downloads outside React screens:
  * - Phone-side direct HLS `.ts` segment downloader (concurrent chunks, 0% VPS ffmpeg)
- * - JS `DownloadResumable` for VPS proxies, Range-less streams, and fallback MP4s
+ * - JS `DownloadResumable` for direct MP4s and Range-less streams
+ * - Automatic fallback to another server for the same title on failure;
+ *   video traffic stays phone-to-CDN (own Telegram storage excepted)
  * - Android `DownloadManager` strictly for direct external progressive MP4 CDNs
  * - Max-2 concurrent download queue, safe foreground native reconciliation, and
  *   100%-complete disk-verified finalization.
@@ -43,6 +45,8 @@ import {
   isHlsDownloadCandidate,
   pickQueuedEntriesToStart,
   prepareDownloadRequestUrl,
+  isVpsProxyWrapperUrl,
+  unwrapVpsProxyUrl,
   shouldFinalizeNativeDownload,
   shouldUseNativeDownloadManager,
 } from "./downloadRoutingLogic.mjs";
@@ -135,6 +139,15 @@ export interface ActiveDownload {
   cancelFn: () => void;
 }
 
+export interface DownloadAlternative {
+  url: string;
+  headers?: Record<string, string>;
+  hlsManifestUrl?: string;
+  mediaType?: "hls" | "mp4";
+  site?: string;
+  quality?: string;
+}
+
 export interface StartDownloadParams {
   animeId: number;
   ep: number;
@@ -151,6 +164,11 @@ export interface StartDownloadParams {
   /** Original/proxied HLS manifest used to download segments directly on phone & extract embedded subtitles. */
   hlsManifestUrl?: string;
   headers?: Record<string, string>;
+  mediaType?: "hls" | "mp4";
+  /** Same-title fallback servers (original order, same quality first).
+   *  Tried automatically when this source fails/expires; the visible
+   *  server list is never deleted or reordered. */
+  alternatives?: DownloadAlternative[];
 }
 
 export class GalleryPermissionError extends Error {
@@ -183,6 +201,8 @@ type PersistedActive = Omit<ActiveDownload, "cancelFn"> & {
   subtitleTracks?: Array<{ lang: string; label?: string; url: string }>;
   hlsManifestUrl?: string;
   headers?: Record<string, string>;
+  mediaType?: "hls" | "mp4";
+  alternatives?: DownloadAlternative[];
   resumeState?: ResumeState;
 };
 
@@ -447,8 +467,12 @@ function persistActive(): void {
       url: entry.params.url,
       localPath: entry.localPath,
       subtitleUrl: entry.params.subtitleUrl,
+      englishSubtitleUrl: entry.params.englishSubtitleUrl,
+      subtitleTracks: entry.params.subtitleTracks,
       hlsManifestUrl: entry.params.hlsManifestUrl,
       headers: entry.params.headers,
+      mediaType: entry.params.mediaType,
+      alternatives: entry.params.alternatives,
       resumeState: entry.resumeState,
     }));
   persistQueue = persistQueue
@@ -829,6 +853,74 @@ function nativeFailureReason(record: NativeDownloadRecord): string {
   }
 }
 
+/**
+ * Automatic fallback to the next server for the same title when the chosen
+ * source fails or its signed link expires. Returns true when a fallback
+ * was started; the entry keeps its id/site/quality slot.
+ */
+async function tryNextAlternative(entry: RuntimeDownload): Promise<boolean> {
+  const alternatives = entry.params.alternatives || [];
+  const next = alternatives.find((a) => a?.url && a.url !== entry.params.url);
+  if (!next || !active.has(entry.id) || isPaused(entry)) return false;
+  const rest = alternatives.filter((a) => a !== next);
+  stopProgressTicker(entry);
+  if (entry.nativePollTimer) clearTimeout(entry.nativePollTimer);
+  entry.nativePollTimer = undefined;
+  entry.nativeJobId = undefined;
+  entry.nativeHls = false;
+  entry.hlsDirect = false;
+  entry.resumable = undefined;
+  entry.resumeState = undefined;
+  entry.bytesWritten = 0;
+  entry.totalBytes = 0;
+  entry.progress = 0;
+  entry.segmentsDone = undefined;
+  entry.segmentsTotal = undefined;
+  entry.retryCount = 0;
+  entry.errorMessage = undefined;
+  entry.status = "downloading";
+  entry.params = {
+    ...entry.params,
+    url: next.url,
+    headers: next.headers ?? entry.params.headers,
+    hlsManifestUrl: next.hlsManifestUrl,
+    mediaType: next.mediaType,
+    alternatives: rest,
+  };
+  entry.localPath = localFileUri(localPathFor(entry.params));
+  await FileSystem.deleteAsync(entry.localPath, { idempotent: true }).catch(() => {});
+  await FileSystem.deleteAsync(`${entry.localPath}.part`, { idempotent: true }).catch(() => {});
+  await FileSystem.deleteAsync(replaceVideoExtension(entry.localPath, ".ts"), { idempotent: true }).catch(() => {});
+  notifyListeners();
+  updateDownloadNotification(entry, true);
+  const useNative = shouldUseNativeDownloadManager({
+    platformOs: Platform.OS,
+    hasNativeModule: isNativeDownloadAvailable(),
+    url: entry.params.url,
+    hlsManifestUrl: entry.params.hlsManifestUrl,
+  });
+  if (useNative) {
+    entry.queued = false;
+    entry.pauseSupported = false;
+    void beginNativeDownload(entry);
+  } else {
+    entry.queued = true;
+    entry.pauseSupported = true;
+    dispatchQueuedDownloads();
+  }
+  return true;
+}
+
+async function failDownload(entry: RuntimeDownload, message: string): Promise<void> {
+  if (await tryNextAlternative(entry)) return;
+  if (!active.has(entry.id)) return;
+  entry.status = "error";
+  entry.errorMessage = message;
+  notifyListeners();
+  completeNotification(entry, true);
+  dispatchQueuedDownloads();
+}
+
 function resolvePlaylistUrl(value: string, base: string): string {
   try { return new URL(value, base).toString(); } catch { return value; }
 }
@@ -907,6 +999,8 @@ function nativeMetadata(entry: RuntimeDownload): Record<string, unknown> {
     subtitleTracks: entry.params.subtitleTracks,
     hlsManifestUrl: entry.params.hlsManifestUrl,
     headers: entry.params.headers,
+    mediaType: entry.params.mediaType,
+    alternatives: entry.params.alternatives,
   };
 }
 
@@ -944,9 +1038,8 @@ async function pollNativeDownload(entry: RuntimeDownload): Promise<void> {
         } catch {}
       }
       entry.nativePollTimer = undefined;
-      entry.status = "error";
-      entry.errorMessage = "اختفت مهمة التنزيل من Android قبل اكتمالها.";
-      notifyListeners();
+      entry.nativeJobId = undefined;
+      await failDownload(entry, "اختفت مهمة التنزيل من Android قبل اكتمالها.");
       return;
     }
 
@@ -1003,11 +1096,10 @@ async function pollNativeDownload(entry: RuntimeDownload): Promise<void> {
 
     if (record.status === "failed" || record.status === "unknown") {
       stopProgressTicker(entry);
-      entry.status = "error";
-      entry.errorMessage = nativeFailureReason(record);
       entry.nativePollTimer = undefined;
-      completeNotification(entry, true);
-      notifyListeners();
+      entry.nativeJobId = undefined;
+      await forgetNativeDownload(entry.id).catch(() => {});
+      await failDownload(entry, nativeFailureReason(record));
       return;
     }
 
@@ -1058,10 +1150,7 @@ async function beginNativeDownload(entry: RuntimeDownload): Promise<void> {
     void pollNativeDownload(entry);
   } catch {
     if (!active.has(entry.id)) return;
-    entry.status = "error";
-    entry.errorMessage = "تعذر بدء تنزيل Android.";
-    notifyListeners();
-    completeNotification(entry, true);
+    await failDownload(entry, "تعذر بدء تنزيل Android.");
   }
 }
 
@@ -1116,17 +1205,9 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
     if (record.status === "failed") {
       entry.nativePollTimer = undefined;
       await forgetNativeHlsDownload(entry.id);
-      if (record.reasonCode === "fallback_mp4" && entry.params.url.includes("/api/anime/download-mp4")) {
-        entry.nativeHls = false;
-        entry.hlsDirect = false;
-        void runDownload(entry);
-        return;
-      }
-      entry.status = "error";
-      entry.errorMessage = record.reasonMessage || "تعذر تنزيل مقاطع البث لهذا السيرفر.";
-      completeNotification(entry, true);
-      notifyListeners();
-      dispatchQueuedDownloads();
+      entry.nativeHls = false;
+      entry.hlsDirect = false;
+      await failDownload(entry, record.reasonMessage || "تعذر تنزيل مقاطع البث لهذا السيرفر.");
       return;
     }
 
@@ -1587,6 +1668,10 @@ async function downloadHlsDirectToPhone(
 
       const media = parseMediaM3u8(playlistText, playlistUrl);
       if (!media.supported || !media.segments.length) continue;
+      // AES-128 playlists are decrypted by the native Android HLS engine;
+      // the JS engine cannot, so fall through to the next server instead
+      // of writing encrypted segments.
+      if (media.segments.some((seg: any) => seg.encryption)) continue;
 
       const segExtraHeaders = segReferer
         ? buildRefererHeaders(segReferer, candidate.headers)
@@ -1656,9 +1741,16 @@ async function downloadHlsDirectToPhone(
           if (idx >= total) break;
           nextFetchIdx += 1;
 
-          const seg = media.segments[idx];
-          const segHdrs = requestHeaders(entry.params, seg.uri, segExtraHeaders);
-          const rawSegBytes = await fetchBinaryWithRetry(seg.uri, segHdrs, ctrl.signal);
+          const seg = media.segments[idx] as any;
+          const rangeHeaders = seg.byteRange
+            ? { ...(segExtraHeaders || {}), Range: `bytes=${seg.byteRange.offset}-${seg.byteRange.offset + seg.byteRange.length - 1}` }
+            : segExtraHeaders;
+          const segHdrs = requestHeaders(entry.params, seg.uri, rangeHeaders);
+          const fetchedSegBytes = await fetchBinaryWithRetry(seg.uri, segHdrs, ctrl.signal);
+          const rawSegBytes = seg.byteRange && fetchedSegBytes.byteLength > seg.byteRange.length &&
+              seg.byteRange.offset + seg.byteRange.length <= fetchedSegBytes.byteLength
+            ? fetchedSegBytes.subarray(seg.byteRange.offset, seg.byteRange.offset + seg.byteRange.length)
+            : fetchedSegBytes;
           if (ctrl.signal.aborted) break;
           const segBytes = media.initUri ? rawSegBytes : stripFakeImagePrefixFromTsSegment(rawSegBytes);
           buffered.set(idx, segBytes);
@@ -1829,11 +1921,10 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
       if (isPaused(entry)) return;
 
       if (resumeState) {
-        // If a resumed request errored out, clear resumeState for the next clean retry
-        resumeState = undefined;
-        entry.resumeState = undefined;
-        entry.bytesWritten = 0;
-        await FileSystem.deleteAsync(localFileUri(entry.localPath), { idempotent: true }).catch(() => {});
+        // Keep the partial file + resume state: a transient network error
+        // must not throw away downloaded bytes. A rejected Range/expired
+        // link is handled above (reset) or by server fallback below.
+        entry.resumeState = resumeState;
       } else {
         try {
           const paused = await entry.resumable.pauseAsync();
@@ -1846,12 +1937,9 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
       }
 
       if (attempt >= MAX_RETRIES) {
-        entry.status = "error";
-        entry.errorMessage = error instanceof Error && error.message
+        await failDownload(entry, error instanceof Error && error.message
           ? `فشل التنزيل: ${error.message}`
-          : "فشل التنزيل بعد عدة محاولات.";
-        notifyListeners();
-        completeNotification(entry, true);
+          : "فشل التنزيل بعد عدة محاولات.");
         return;
       }
       entry.retryCount = attempt + 1;
@@ -1875,7 +1963,11 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
 
     if (!active.has(entry.id) || isPaused(entry)) return;
 
-    const isHls = isHlsDownloadCandidate({
+    if (isVpsProxyWrapperUrl(entry.params.url) && !unwrapVpsProxyUrl(entry.params.url)) {
+      await failDownload(entry, "هذا السيرفر لا يتيح تنزيلاً مباشراً من الهاتف. جرّب سيرفراً آخر.");
+      return;
+    }
+    const isHls = entry.params.mediaType === "hls" || isHlsDownloadCandidate({
       url: entry.params.url,
       hlsManifestUrl: entry.params.hlsManifestUrl,
     });
@@ -1890,26 +1982,16 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
       if (outcome === "completed" || outcome === "interrupted") {
         return;
       }
-      // Fall back to VPS /api/anime/download-mp4 ONLY if direct/proxy HLS segments cannot run on phone
-      const fallbackUrl = entry.params.url;
-      if (!fallbackUrl || (!fallbackUrl.includes("/api/anime/download-mp4") && isHlsDownloadCandidate({ url: fallbackUrl }))) {
-        if (active.has(entry.id)) {
-          entry.status = "error";
-          entry.errorMessage = "تعذر تنزيل مقاطع البث لهذا السيرفر.";
-          notifyListeners();
-          completeNotification(entry, true);
-        }
-        return;
-      }
+      // Direct phone HLS failed: fall back to another server for the same
+      // title (never to a VPS converter/proxy).
+      await failDownload(entry, "تعذر تنزيل مقاطع البث لهذا السيرفر.");
+      return;
     }
 
     await runDownload(entry);
   } catch {
     if (active.has(entry.id) && !isPaused(entry)) {
-      entry.status = "error";
-      entry.errorMessage = "تعذر إكمال التنزيل.";
-      notifyListeners();
-      completeNotification(entry, true);
+      await failDownload(entry, "تعذر إكمال التنزيل.");
     }
   } finally {
     entry.runningWorker = false;
@@ -1938,7 +2020,30 @@ function enqueueDownload(
   localPath?: string,
   autoStart = true,
 ): void {
-  params = { ...params, url: withFastDownloadParam(params.url) };
+  const unwrapOne = (url: string, headers?: Record<string, string>) => {
+    const unwrapped = unwrapVpsProxyUrl(url);
+    return unwrapped
+      ? { url: unwrapped.url, headers: { ...unwrapped.headers, ...(headers || {}) } }
+      : { url, headers };
+  };
+  const primary = unwrapOne(params.url, params.headers);
+  params = {
+    ...params,
+    url: withFastDownloadParam(primary.url),
+    headers: primary.headers,
+    hlsManifestUrl: params.hlsManifestUrl
+      ? unwrapOne(params.hlsManifestUrl, params.headers).url
+      : (primary.url !== params.url && /\.m3u8(?:[?#]|$)/i.test(primary.url) ? primary.url : params.hlsManifestUrl),
+    alternatives: (params.alternatives || []).map((alt) => {
+      const u = unwrapOne(alt.url, alt.headers);
+      return {
+        ...alt,
+        url: u.url,
+        headers: u.headers,
+        hlsManifestUrl: alt.hlsManifestUrl ? unwrapOne(alt.hlsManifestUrl, alt.headers).url : alt.hlsManifestUrl,
+      };
+    }),
+  };
   const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
   cancelActiveDownload(id);
 
@@ -2054,6 +2159,8 @@ export async function restoreInterruptedDownloads(): Promise<void> {
         subtitleTracks: record.subtitleTracks,
         hlsManifestUrl: record.hlsManifestUrl,
         headers: record.headers,
+        mediaType: record.mediaType,
+        alternatives: record.alternatives,
       };
       const isHls = isHlsDownloadCandidate({ url: record.url, hlsManifestUrl: record.hlsManifestUrl });
       const savedResumeState = !isHls && record.resumeState
@@ -2124,6 +2231,8 @@ async function restoreNativeHlsDownloads(): Promise<void> {
       headers: metadata.headers && typeof metadata.headers === "object"
         ? metadata.headers as Record<string, string>
         : undefined,
+      mediaType: metadata.mediaType === "hls" || metadata.mediaType === "mp4" ? metadata.mediaType : undefined,
+      alternatives: Array.isArray(metadata.alternatives) ? metadata.alternatives as DownloadAlternative[] : undefined,
     };
 
     const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);

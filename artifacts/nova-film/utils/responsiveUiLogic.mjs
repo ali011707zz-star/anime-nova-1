@@ -55,25 +55,118 @@ export function getPrimaryCtaMetrics({ width = 390, tvMode = false } = {}) {
       maxWidth: 440,
     };
   }
-  // Phone: sleek, compact, proportional to mobile viewports
+  // Phone: sleek, compact, proportional to mobile viewports.
+  // The subtitle drops to 9.5 below 430px so the full sentence fits beside
+  // the episode pill at 360/390px and wraps cleanly over two lines at 320px
+  // instead of being truncated. Very narrow phones also shrink the icon box
+  // and paddings to hand that space back to the text column.
+  const narrow = Number(width) <= 340;
+  const compactSub = Number(width) < 430;
   return {
     device,
     minHeight: 46,
     paddingVertical: 7,
-    paddingHorizontal: 12,
+    paddingHorizontal: narrow ? 10 : 12,
     borderRadius: 13,
-    iconBoxSize: 30,
-    iconBoxRadius: 9,
+    iconBoxSize: narrow ? 28 : 30,
+    iconBoxRadius: narrow ? 8 : 9,
     iconSize: 15,
-    titleSize: 13.5,
-    titleLineHeight: 19,
-    subSize: 10,
-    subLineHeight: 14,
-    pillPadH: 9,
+    titleSize: narrow ? 13 : 13.5,
+    titleLineHeight: narrow ? 18 : 19,
+    subSize: compactSub ? 9.5 : 10,
+    subLineHeight: compactSub ? 14 : 15,
+    pillPadH: narrow ? 8 : 9,
     pillPadV: 4,
     pillRadius: 9,
     pillTextSize: 10,
-    gap: 9,
+    gap: narrow ? 8 : 9,
     maxWidth: undefined,
   };
+}
+
+/**
+ * Layout metrics for the film detail header (cover + title) and the global
+ * stats card. Phone widths get a smaller cover and title so a title like
+ * "مئة يوم من الخداع 100" stays on one line beside the poster instead of
+ * dropping its trailing number onto a line of its own. Tablet and TV keep
+ * the original sizes (the TV styles in the screen still override on top).
+ */
+export function getFilmDetailLayoutMetrics({ width = 390, tvMode = false } = {}) {
+  const device = getDeviceClass({ width, tvMode });
+  if (device !== "phone") {
+    return {
+      device,
+      coverWidth: 112,
+      coverHeight: 162,
+      infoGap: 14,
+      titleSize: 20,
+      titleLineHeight: 28,
+      englishTitleSize: 13,
+      englishTitleLineHeight: 19,
+      malPadding: 14,
+      malTitleSize: 12,
+      malIdSize: 10,
+      malValueSize: 16,
+      malSubSize: 10,
+    };
+  }
+  const w = Number(width);
+  if (w < 360) {
+    return {
+      device,
+      coverWidth: 88,
+      coverHeight: 128,
+      infoGap: 12,
+      titleSize: 17,
+      titleLineHeight: 24,
+      englishTitleSize: 12,
+      englishTitleLineHeight: 17,
+      malPadding: 12,
+      malTitleSize: 11.5,
+      malIdSize: 9.5,
+      malValueSize: 15,
+      malSubSize: 10,
+    };
+  }
+  if (w < 390) {
+    return {
+      device,
+      coverWidth: 96,
+      coverHeight: 139,
+      infoGap: 12,
+      titleSize: 18,
+      titleLineHeight: 25,
+      englishTitleSize: 13,
+      englishTitleLineHeight: 19,
+      malPadding: 12,
+      malTitleSize: 12,
+      malIdSize: 9.5,
+      malValueSize: 16,
+      malSubSize: 10.5,
+    };
+  }
+  return {
+    device,
+    coverWidth: 104,
+    coverHeight: 150,
+    infoGap: 12,
+    titleSize: 19,
+    titleLineHeight: 27,
+    englishTitleSize: 13,
+    englishTitleLineHeight: 19,
+    malPadding: 12,
+    malTitleSize: 12,
+    malIdSize: 9.5,
+    malValueSize: 16,
+    malSubSize: 10.5,
+  };
+}
+
+/**
+ * Join a trailing number to the word before it with a non-breaking space so
+ * line wrapping never leaves the number alone on its own line
+ * ("مئة يوم من الخداع 100" wraps as "…من" / "الخداع 100", never just "100").
+ */
+export function keepTrailingNumberWithTitle(title) {
+  return String(title || "").replace(/\s+(\d+)$/, "\u00A0$1");
 }

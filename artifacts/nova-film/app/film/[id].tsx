@@ -41,7 +41,11 @@ import {
   setFilmWatchStatus,
   toggleSavedCastMember,
 } from "@/utils/filmCatalog";
-import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
+import {
+  getFilmDetailLayoutMetrics,
+  getPrimaryCtaMetrics,
+  keepTrailingNumberWithTitle,
+} from "@/utils/responsiveUiLogic.mjs";
 import {
   type WatchlistStatus,
   getWatchlistStatusMeta,
@@ -456,6 +460,11 @@ export default function FilmDetailScreen() {
       : detail.recommendations.slice(0, 6);
   const similarList: FilmSummary[] = detail.recommendations || [];
   const isAdultRated = detail.ageRating === "R" || detail.ageRating === "TV-MA" || detail.ageRating === "+18";
+  // Phone-width-aware sizes for the cover/title header and the stats card so
+  // nothing truncates or spills on narrow screens; tablet/TV keep defaults
+  // (TV styles below still override these values).
+  const detailLayout = getFilmDetailLayoutMetrics({ width, tvMode });
+  const displayTitle = keepTrailingNumberWithTitle(detail.titleAr || detail.titleEn);
 
   return (
     <View style={[d.container, { paddingTop: topPad }]}>
@@ -505,7 +514,7 @@ export default function FilmDetailScreen() {
         </View>
 
         {/* ── Cover + Main Info ── */}
-        <View style={[d.infoRow, tvMode && d.tvInfoRow]}>
+        <View style={[d.infoRow, { gap: detailLayout.infoGap }, tvMode && d.tvInfoRow]}>
           <Pressable
             onPress={() => detail.posterUrl && setPosterZoomVisible(true)}
             focusable={tvMode && Boolean(detail.posterUrl)}
@@ -513,16 +522,40 @@ export default function FilmDetailScreen() {
           >
             <SafePosterImage
               uri={detail.posterUrl}
-              style={[d.cover, tvMode && d.tvCover]}
+              style={[
+                d.cover,
+                { width: detailLayout.coverWidth, height: detailLayout.coverHeight },
+                tvMode && d.tvCover,
+              ]}
               resizeMode="cover"
             />
           </Pressable>
           <View style={d.infoText}>
-            <Text style={[d.titleMain, d.titleArabicMain, tvMode && d.tvTitleMain]} numberOfLines={2}>
-              {detail.titleAr || detail.titleEn}
+            <Text
+              style={[
+                d.titleMain,
+                d.titleArabicMain,
+                { fontSize: detailLayout.titleSize, lineHeight: detailLayout.titleLineHeight },
+                tvMode && d.tvTitleMain,
+              ]}
+              numberOfLines={2}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+            >
+              {displayTitle}
             </Text>
             {detail.titleEn && detail.titleEn.trim() !== (detail.titleAr || "").trim() ? (
-              <Text style={[d.titleArabic, tvMode && d.tvTitleArabic]} numberOfLines={2}>
+              <Text
+                style={[
+                  d.titleArabic,
+                  {
+                    fontSize: detailLayout.englishTitleSize,
+                    lineHeight: detailLayout.englishTitleLineHeight,
+                  },
+                  tvMode && d.tvTitleArabic,
+                ]}
+                numberOfLines={2}
+              >
                 {detail.titleEn}
               </Text>
             ) : null}
@@ -638,12 +671,15 @@ export default function FilmDetailScreen() {
                       <Ionicons name="play" size={cta.iconSize} color="#fff" style={{ marginLeft: 2 }} />
                     </View>
                     <View style={d.watchBtnTextWrap}>
-                      <Text style={[d.watchBtnText, { fontSize: cta.titleSize, lineHeight: cta.titleLineHeight }]}>
+                      <Text
+                        style={[d.watchBtnText, { fontSize: cta.titleSize, lineHeight: cta.titleLineHeight }]}
+                        numberOfLines={1}
+                      >
                         مشاهدة الآن
                       </Text>
                       <Text
                         style={[d.watchBtnSub, { fontSize: cta.subSize, lineHeight: cta.subLineHeight }]}
-                        numberOfLines={1}
+                        numberOfLines={2}
                       >
                         {isSeries
                           ? "تصفح المواسم والحلقات وابدأ المشاهدة فوراً"
@@ -661,7 +697,10 @@ export default function FilmDetailScreen() {
                       },
                     ]}
                   >
-                    <Text style={[d.watchBtnEpText, { fontSize: cta.pillTextSize }]}>
+                    <Text
+                      style={[d.watchBtnEpText, { fontSize: cta.pillTextSize }]}
+                      numberOfLines={1}
+                    >
                       {isSeries ? `${totalEpisodesCount} حلقة` : "فيلم كامل"}
                     </Text>
                     <Ionicons name="chevron-back" size={13} color="#fff" />
@@ -760,29 +799,77 @@ export default function FilmDetailScreen() {
         <Pressable
           focusable={tvMode}
           onFocus={() => rememberDetailFocus("malStats")}
-          style={({ focused }) => [d.malBox, { marginHorizontal: 16 }, tvMode && tvFocusStyle(focused)]}
+          style={({ focused }) => [
+            d.malBox,
+            { marginHorizontal: 16, padding: detailLayout.malPadding },
+            tvMode && tvFocusStyle(focused),
+          ]}
         >
           <View style={d.malHeader}>
-            <Text style={d.malTitle}>الإحصائيات والتقييم العالمي</Text>
-            <Text style={d.malId}>{detail.imdbId ? `IMDb ${detail.imdbId}` : "IMDb · TMDB"}</Text>
+            <Text
+              style={[d.malTitle, { fontSize: detailLayout.malTitleSize }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+            >
+              الإحصائيات والتقييم العالمي
+            </Text>
+            <View style={d.malIdBadge}>
+              <Text
+                style={[d.malId, { fontSize: detailLayout.malIdSize }]}
+                numberOfLines={1}
+              >
+                {detail.imdbId ? `IMDb ${detail.imdbId}` : "IMDb · TMDB"}
+              </Text>
+            </View>
           </View>
           <View style={d.malStats}>
             <View style={d.malStat}>
               <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 5 }}>
-                <Text style={d.malStatVal}>{scoreStr}</Text>
+                <Text
+                  style={[d.malStatVal, { fontSize: detailLayout.malValueSize }]}
+                  numberOfLines={1}
+                >
+                  {scoreStr}
+                </Text>
                 <Ionicons name="star" size={14} color="#38BDF8" />
               </View>
-              <Text style={d.malStatSub}>التقييم العالمي</Text>
+              <Text
+                style={[d.malStatSub, { fontSize: detailLayout.malSubSize }]}
+                numberOfLines={2}
+              >
+                التقييم العالمي
+              </Text>
             </View>
             <View style={[d.malStat, d.malStatDivider]}>
-              <Text style={d.malStatVal}>{detail.year || "2025"}</Text>
-              <Text style={d.malStatSub}>سنة الإصدار</Text>
+              <Text
+                style={[d.malStatVal, { fontSize: detailLayout.malValueSize }]}
+                numberOfLines={1}
+              >
+                {detail.year || "2025"}
+              </Text>
+              <Text
+                style={[d.malStatSub, { fontSize: detailLayout.malSubSize }]}
+                numberOfLines={2}
+              >
+                سنة الإصدار
+              </Text>
             </View>
             <View style={[d.malStat, d.malStatDivider]}>
-              <Text style={d.malStatVal}>
+              <Text
+                style={[d.malStatVal, { fontSize: detailLayout.malValueSize }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+              >
                 {isSeries ? `${Math.max(1, detail.seasons.length)} مواسم` : detail.qualityBadge || "1080p"}
               </Text>
-              <Text style={d.malStatSub}>{isSeries ? `${totalEpisodesCount} حلقة متاحة` : "نسخة مترجمة كاملة"}</Text>
+              <Text
+                style={[d.malStatSub, { fontSize: detailLayout.malSubSize }]}
+                numberOfLines={2}
+              >
+                {isSeries ? `${totalEpisodesCount} حلقة متاحة` : "نسخة مترجمة كاملة"}
+              </Text>
             </View>
           </View>
         </Pressable>
@@ -1298,8 +1385,15 @@ function createDetailStyles(colors: ThemePalette) {
       borderColor: "rgba(255,255,255,0.1)",
     },
     infoRow: { flexDirection: ROW_RTL, paddingHorizontal: 16, marginTop: -76, gap: 14, alignItems: "flex-end" },
-    cover: { width: 112, height: 162, borderRadius: 16, borderWidth: 2, borderColor: "rgba(255,255,255,0.12)" },
-    infoText: { flex: 1, paddingBottom: 6, gap: 6 },
+    cover: {
+      width: 112,
+      height: 162,
+      borderRadius: 16,
+      borderWidth: 2,
+      borderColor: "rgba(255,255,255,0.12)",
+      flexShrink: 0,
+    },
+    infoText: { flex: 1, minWidth: 0, flexShrink: 1, paddingBottom: 6, gap: 6 },
     titleMain: {
       fontSize: 20,
       fontFamily: "Cairo_800ExtraBold",
@@ -1307,6 +1401,7 @@ function createDetailStyles(colors: ThemePalette) {
       lineHeight: 28,
       textAlign: "right",
       writingDirection: "rtl",
+      flexShrink: 1,
     },
     titleArabicMain: { writingDirection: "rtl", textAlign: "right" },
     titleArabic: {
@@ -1318,7 +1413,7 @@ function createDetailStyles(colors: ThemePalette) {
       writingDirection: "ltr",
     },
     tvTitleArabic: { fontSize: 14, lineHeight: 21 },
-    badgeRow: { flexDirection: ROW_RTL, gap: 6, flexWrap: "wrap", marginTop: 4 },
+    badgeRow: { flexDirection: ROW_RTL, gap: 6, flexWrap: "wrap", marginTop: 4, minWidth: 0 },
     badge: {
       borderRadius: 10,
       paddingHorizontal: 10,
@@ -1334,20 +1429,29 @@ function createDetailStyles(colors: ThemePalette) {
     badgeDefaultText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
     badgeScore: { backgroundColor: "rgba(14,165,233,0.15)", borderColor: "rgba(56,189,248,0.35)" },
     badgeScoreText: { fontSize: 11, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
-    statsRow: { flexDirection: ROW_RTL, gap: 10 },
-    statItem: { flexDirection: ROW_RTL, alignItems: "center", gap: 4 },
-    statText: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
+    statsRow: { flexDirection: ROW_RTL, gap: 10, rowGap: 4, flexWrap: "wrap", minWidth: 0 },
+    statItem: { flexDirection: ROW_RTL, alignItems: "center", gap: 4, flexShrink: 1 },
+    statText: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textPrimary, flexShrink: 1 },
     watchBtn: {
       minHeight: 62,
       borderRadius: 16,
       flexDirection: ROW_RTL,
       alignItems: "center",
       justifyContent: "space-between",
+      // Fixed gap so the episode pill can never touch/overlap the text group.
+      gap: 8,
       paddingHorizontal: 14,
       paddingVertical: 10,
       backgroundColor: "#0EA5E9",
     },
-    watchBtnRight: { flexDirection: ROW_RTL, alignItems: "center", gap: 12, flex: 1 },
+    watchBtnRight: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 12,
+      flex: 1,
+      minWidth: 0,
+      flexShrink: 1,
+    },
     watchBtnIcon: {
       width: 38,
       height: 38,
@@ -1355,15 +1459,26 @@ function createDetailStyles(colors: ThemePalette) {
       borderRadius: 12,
       alignItems: "center",
       justifyContent: "center",
+      flexShrink: 0,
     },
-    watchBtnTextWrap: { flex: 1, alignItems: "flex-end", gap: 1 },
-    watchBtnText: { fontSize: 16, fontFamily: "Cairo_800ExtraBold", color: "#fff", lineHeight: 22, textAlign: "right" },
+    watchBtnTextWrap: { flex: 1, minWidth: 0, flexShrink: 1, alignItems: "flex-end", gap: 1 },
+    watchBtnText: {
+      fontSize: 16,
+      fontFamily: "Cairo_800ExtraBold",
+      color: "#fff",
+      lineHeight: 22,
+      textAlign: "right",
+      flexShrink: 1,
+    },
     watchBtnSub: {
       fontSize: 10,
       fontFamily: "Cairo_600SemiBold",
       color: "rgba(255,255,255,0.86)",
       lineHeight: 15,
       textAlign: "right",
+      writingDirection: "rtl",
+      flexShrink: 1,
+      maxWidth: "100%",
     },
     watchBtnEpPill: {
       flexDirection: ROW_RTL,
@@ -1373,6 +1488,7 @@ function createDetailStyles(colors: ThemePalette) {
       paddingHorizontal: 12,
       paddingVertical: 6,
       borderRadius: 12,
+      flexShrink: 0,
     },
     watchBtnEpText: { fontSize: 12, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
     warnBox: {
@@ -1421,22 +1537,66 @@ function createDetailStyles(colors: ThemePalette) {
       borderColor: colors.border,
       gap: 12,
     },
-    malHeader: { flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between" },
-    malTitle: { fontSize: 12, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
+    malHeader: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 10,
+      minWidth: 0,
+    },
+    malTitle: {
+      fontSize: 12,
+      fontFamily: "Cairo_800ExtraBold",
+      color: colors.textPrimary,
+      textAlign: "right",
+      flexShrink: 1,
+      minWidth: 0,
+    },
+    // Badge is a real View (not padded Text) capped at 52% of the header so
+    // the IMDb id always stays fully inside the card.
+    malIdBadge: {
+      flexShrink: 0,
+      maxWidth: "52%",
+      backgroundColor: colors.accentSurface,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 6,
+      alignItems: "center",
+      justifyContent: "center",
+    },
     malId: {
       fontSize: 10,
       fontFamily: "Cairo_700Bold",
       color: colors.accent,
-      backgroundColor: colors.accentSurface,
-      paddingHorizontal: 8,
-      paddingVertical: 2,
-      borderRadius: 6,
+      writingDirection: "ltr",
+      textAlign: "center",
     },
-    malStats: { flexDirection: ROW_RTL, alignItems: "center" },
-    malStat: { flex: 1, alignItems: "center", gap: 2 },
+    malStats: { flexDirection: ROW_RTL, alignItems: "stretch" },
+    malStat: {
+      flex: 1,
+      minWidth: 0,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 3,
+      paddingHorizontal: 4,
+      paddingVertical: 2,
+    },
     malStatDivider: { borderRightWidth: 1, borderRightColor: colors.border },
-    malStatVal: { fontSize: 16, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
-    malStatSub: { fontSize: 10, fontFamily: "Cairo_400Regular", color: colors.textMuted },
+    malStatVal: {
+      fontSize: 16,
+      fontFamily: "Cairo_800ExtraBold",
+      color: colors.textPrimary,
+      textAlign: "center",
+      flexShrink: 1,
+    },
+    malStatSub: {
+      fontSize: 10,
+      lineHeight: 14,
+      fontFamily: "Cairo_400Regular",
+      color: colors.textMuted,
+      textAlign: "center",
+      flexShrink: 1,
+    },
     section: { marginTop: 18, paddingHorizontal: 16 },
     secHeader: { flexDirection: ROW_RTL, alignItems: "center", gap: 8, marginBottom: 10 },
     secBar: { width: 3.5, height: 16, borderRadius: 2, backgroundColor: colors.accent },
