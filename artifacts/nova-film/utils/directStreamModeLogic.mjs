@@ -356,9 +356,13 @@ export function extractMediaUrlFromHtml(html, baseUrl = "", hostKind = "standard
           .replace(/&amp;/g, "&")
           .replace(/&#39;/g, "'");
         const opts = JSON.parse(decoded);
-        const metaStr = opts?.flashvars?.metadata;
-        if (typeof metaStr === "string") {
-          const meta = JSON.parse(metaStr);
+        const metaRaw = opts?.flashvars?.metadata;
+        // OK.ru serves metadata as a JSON string on some embeds and as an
+        // already-parsed object on others. Handling only the string form
+        // dropped the signed HLS parameters (expires/sig/srcIp) and the
+        // CDN answered 400 for the truncated playlist URL.
+        const meta = typeof metaRaw === "string" ? JSON.parse(metaRaw) : metaRaw;
+        if (meta && typeof meta === "object") {
           if (typeof meta?.hlsManifestUrl === "string") {
             const url = normalizeExtractedUrl(meta.hlsManifestUrl, baseUrl);
             if (url) return { url, type: "hls" };
