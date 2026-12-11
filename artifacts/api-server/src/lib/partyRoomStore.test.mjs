@@ -98,3 +98,49 @@ test("party room enforces max rooms cap and idle TTL eviction", () => {
   const r3 = store.createRoom({ mode: "manga", mediaId: "naruto", memberName: "أحمد" }, t0 + 6000);
   assert.equal(r3.ok, true);
 });
+
+test("half-swapped code from old RTL display still joins, returns canonical code", () => {
+  const store = createPartyRoomStore();
+  const t0 = 9_000_000;
+  const created = store.createRoom({ mode: "anime", mediaId: "1", memberName: "host", episodeNumber: 2 }, t0);
+  const swapped = created.code.slice(3) + created.code.slice(0, 3);
+  if (swapped !== created.code) {
+    const preview = store.previewRoom(swapped, t0 + 100);
+    assert.equal(preview.ok, true);
+    assert.equal(preview.preview.code, created.code);
+    const joined = store.joinRoom(swapped, "guest", t0 + 200);
+    assert.equal(joined.ok, true);
+    assert.equal(joined.code, created.code);
+    assert.equal(joined.room.members.length, 2);
+  }
+});
+
+test("host silent >55s (sharing code in another app) does not kill room; empty room resurrects", () => {
+  const store = createPartyRoomStore();
+  const t0 = 20_000_000;
+  const created = store.createRoom({ mode: "anime", mediaId: "1", memberName: "host" }, t0);
+  // 2 minutes later: old 55s rule deleted the room here
+  assert.equal(store.previewRoom(created.code, t0 + 120_000).ok, true);
+  // 6 minutes: host pruned as stale, room empty but still joinable, guest becomes host
+  const joined = store.joinRoom(created.code, "late guest", t0 + 360_000);
+  assert.equal(joined.ok, true);
+  assert.equal(joined.room.hostId, joined.memberId);
+});
+
+test("ended room vs wrong code get different honest errors; snapshot/restore survives restart", () => {
+  const store = createPartyRoomStore();
+  const t0 = 30_000_000;
+  const created = store.createRoom({ mode: "anime", mediaId: "1", memberName: "host" }, t0);
+  const snap = store.snapshot();
+  const store2 = createPartyRoomStore();
+  assert.equal(store2.restore(JSON.parse(JSON.stringify(snap)), t0 + 60_000), 1);
+  assert.equal(store2.previewRoom(created.code, t0 + 61_000).ok, true);
+  // host leaves alone -> room ended -> honest ended message
+  store.leaveRoom(created.code, created.memberId, t0 + 1000);
+  const ended = store.previewRoom(created.code, t0 + 2000);
+  assert.equal(ended.ok, false);
+  assert.match(ended.error, /انتهت هذه الغرفة/);
+  const wrong = store.previewRoom("000001", t0 + 2000);
+  assert.equal(wrong.ok, false);
+  assert.match(wrong.error, /غير صحيح/);
+});

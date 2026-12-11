@@ -14,8 +14,16 @@ export const PARTY_LIMITS = {
   MAX_ROOMS: 80,
   MAX_MEMBERS_PER_ROOM: 12,
   MAX_MESSAGES_PER_ROOM: 50,
-  ROOM_IDLE_TTL_MS: 15 * 60 * 1000,
-  MEMBER_STALE_TTL_MS: 55 * 1000,
+  ROOM_IDLE_TTL_MS: 30 * 60 * 1000,
+  // Host often backgrounds the app to send the code to a friend; 55s killed
+  // the room before the guest could join. 5 min of silence = really gone.
+  MEMBER_STALE_TTL_MS: 5 * 60 * 1000,
+  // A room whose members all went silent stays joinable this long (guest
+  // arriving late resurrects it as host) instead of dying with the host.
+  EMPTY_ROOM_TTL_MS: 15 * 60 * 1000,
+  // Remember recently-ended codes so errors can honestly say "ended"
+  // instead of the ambiguous "wrong code or ended".
+  ENDED_CODE_TTL_MS: 30 * 60 * 1000,
   CHAT_RATE_LIMIT_MS: 900,
   MAX_CHAT_LENGTH: 240,
   MAX_NAME_LENGTH: 32,
@@ -89,6 +97,41 @@ export function createPartyRoomStore(overrides = {}) {
   const limits = { ...PARTY_LIMITS, ...overrides };
   /** @type {Map<string, any>} */
   const rooms = new Map();
+  /** @type {Map<string, number>} code -> when it ended */
+  const endedCodes = new Map();
+
+  function markEnded(code, now) {
+    endedCodes.set(code, now);
+    if (endedCodes.size > 500) {
+      for (const [c, at] of endedCodes) {
+        if (now - at > limits.ENDED_CODE_TTL_MS || endedCodes.size > 500) endedCodes.delete(c);
+        if (endedCodes.size <= 500) break;
+      }
+    }
+  }
+
+  function notFoundError(code, now) {
+    const endedAt = endedCodes.get(code);
+    if (endedAt && now - endedAt <= limits.ENDED_CODE_TTL_MS) {
+      return { ok: false, status: 404, error: "انتهت هذه الغرفة، اطلب من صديقك إنشاء غرفة جديدة وإرسال كودها" };
+    }
+    return { ok: false, status: 404, error: "كود الغرفة غير صحيح، تأكد من الأرقام الستة وحاول مجدداً" };
+  }
+
+  // Older app versions displayed the code as two groups ("123 456") inside an
+  // RTL screen, so it visually read as "456 123" and hosts shared the swapped
+  // halves. Accept the half-swapped form when no exact room matches.
+  function resolveRoom(rawCode) {
+    const code = normalizeRoomCode(rawCode);
+    const exact = rooms.get(code);
+    if (exact) return exact;
+    if (/^\d{6}$/.test(code)) {
+      const swapped = code.slice(3) + code.slice(0, 3);
+      const room = rooms.get(swapped);
+      if (room) return room;
+    }
+    return null;
+  }
 
   function pushSystemMsg(room, text, now) {
     room.messages.push({
@@ -113,8 +156,13 @@ export function createPartyRoomStore(overrides = {}) {
           changed = true;
         }
       }
-      if (room.members.size === 0 || now - room.lastActivityAt > limits.ROOM_IDLE_TTL_MS) {
+      const idleFor = now - room.lastActivityAt;
+      if (
+        idleFor > limits.ROOM_IDLE_TTL_MS ||
+        (room.members.size === 0 && idleFor > limits.EMPTY_ROOM_TTL_MS)
+      ) {
         rooms.delete(code);
+        markEnded(code, now);
         continue;
       }
       if (changed) {
@@ -222,10 +270,9 @@ export function createPartyRoomStore(overrides = {}) {
 
   function previewRoom(rawCode, now = Date.now()) {
     pruneStale(now);
-    const code = normalizeRoomCode(rawCode);
-    const room = rooms.get(code);
+    const room = resolveRoom(rawCode);
     if (!room) {
-      return { ok: false, status: 404, error: "كود الغرفة غير صحيح أو انتهت الغرفة" };
+      return notFoundError(normalizeRoomCode(rawCode), now);
     }
     const host = room.members.get(room.hostId);
     return {
@@ -247,16 +294,18 @@ export function createPartyRoomStore(overrides = {}) {
 
   function joinRoom(rawCode, rawMemberName, now = Date.now()) {
     pruneStale(now);
-    const code = normalizeRoomCode(rawCode);
-    const room = rooms.get(code);
+    const room = resolveRoom(rawCode);
     if (!room) {
-      return { ok: false, status: 404, error: "كود الغرفة غير صحيح أو انتهت الغرفة" };
+      return notFoundError(normalizeRoomCode(rawCode), now);
     }
+    const code = room.code;
     if (room.members.size >= limits.MAX_MEMBERS_PER_ROOM) {
       return { ok: false, status: 409, error: "الغرفة ممتلئة (الحد الأقصى 12 عضواً)" };
     }
     const name = sanitizeText(rawMemberName || "ضيف", limits.MAX_NAME_LENGTH) || "ضيف";
     const memberId = generateId(12);
+    // Resurrecting an empty (host went silent) room: joiner becomes host.
+    if (room.members.size === 0) room.hostId = memberId;
     room.members.set(memberId, { id: memberId, name, lastSeenAt: now, lastChatAt: 0 });
     pushSystemMsg(room, `انضم ${name} إلى الغرفة`, now);
     room.lastActivityAt = now;
@@ -266,8 +315,7 @@ export function createPartyRoomStore(overrides = {}) {
 
   function getRoomState(rawCode, memberId, sinceVersion = 0, now = Date.now()) {
     pruneStale(now);
-    const code = normalizeRoomCode(rawCode);
-    const room = rooms.get(code);
+    const room = resolveRoom(rawCode);
     if (!room) {
       return { ok: false, status: 404, error: "انتهت الغرفة" };
     }
@@ -283,8 +331,7 @@ export function createPartyRoomStore(overrides = {}) {
 
   function syncRoomState(rawCode, memberId, patch, now = Date.now()) {
     pruneStale(now);
-    const code = normalizeRoomCode(rawCode);
-    const room = rooms.get(code);
+    const room = resolveRoom(rawCode);
     if (!room) {
       return { ok: false, status: 404, error: "الغرفة غير موجودة" };
     }
@@ -339,8 +386,7 @@ export function createPartyRoomStore(overrides = {}) {
 
   function postChat(rawCode, memberId, rawText, now = Date.now()) {
     pruneStale(now);
-    const code = normalizeRoomCode(rawCode);
-    const room = rooms.get(code);
+    const room = resolveRoom(rawCode);
     if (!room) {
       return { ok: false, status: 404, error: "الغرفة غير موجودة" };
     }
@@ -374,14 +420,15 @@ export function createPartyRoomStore(overrides = {}) {
   }
 
   function leaveRoom(rawCode, memberId, now = Date.now()) {
-    const code = normalizeRoomCode(rawCode);
-    const room = rooms.get(code);
+    const room = resolveRoom(rawCode);
+    const code = room ? room.code : normalizeRoomCode(rawCode);
     if (!room) return { ok: true, closed: true };
     const member = room.members.get(memberId);
     if (member) {
       room.members.delete(memberId);
       if (room.members.size === 0) {
         rooms.delete(code);
+        markEnded(code, now);
         return { ok: true, closed: true };
       }
       pushSystemMsg(room, `غادر ${member.name} الغرفة`, now);
@@ -396,6 +443,40 @@ export function createPartyRoomStore(overrides = {}) {
       room.version += 1;
     }
     return { ok: true, closed: false };
+  }
+
+  // Persistence across API restarts/deploys: rooms used to vanish whenever
+  // the process restarted, stranding guests with a valid-looking code.
+  function snapshot() {
+    return {
+      savedAt: Date.now(),
+      rooms: Array.from(rooms.values()).map((r) => ({
+        ...r,
+        members: Array.from(r.members.values()),
+      })),
+      endedCodes: Array.from(endedCodes.entries()),
+    };
+  }
+
+  function restore(data, now = Date.now()) {
+    if (!data || !Array.isArray(data.rooms)) return 0;
+    let restored = 0;
+    for (const r of data.rooms) {
+      if (!r || !/^\d{6}$/.test(String(r.code || ""))) continue;
+      if (now - (r.lastActivityAt || 0) > limits.ROOM_IDLE_TTL_MS) continue;
+      const members = new Map(
+        (Array.isArray(r.members) ? r.members : [])
+          .filter((m) => m && m.id)
+          .map((m) => [m.id, m])
+      );
+      rooms.set(r.code, { ...r, members });
+      restored += 1;
+    }
+    for (const [code, at] of Array.isArray(data.endedCodes) ? data.endedCodes : []) {
+      if (now - at <= limits.ENDED_CODE_TTL_MS) endedCodes.set(code, at);
+    }
+    pruneStale(now);
+    return restored;
   }
 
   function getStats() {
@@ -414,5 +495,7 @@ export function createPartyRoomStore(overrides = {}) {
     leaveRoom,
     pruneStale,
     getStats,
+    snapshot,
+    restore,
   };
 }

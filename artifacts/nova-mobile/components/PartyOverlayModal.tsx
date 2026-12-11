@@ -841,6 +841,7 @@ const s = StyleSheet.create({
     fontSize: 19,
     letterSpacing: 5,
     textAlign: "center",
+    writingDirection: "ltr",
     textAlignVertical: "center",
     includeFontPadding: false,
   },
@@ -852,7 +853,7 @@ const s = StyleSheet.create({
   landscapeSideCol: { width: 225, gap: 8 },
   roomBar: { borderRadius: 14, borderWidth: 1, padding: 10, gap: 8, alignItems: "center" },
   codeLabel: { fontFamily: "Cairo_400Regular", fontSize: 10.5, textAlign: "right" },
-  codeVal: { fontFamily: "Cairo_700Bold", fontSize: 22, letterSpacing: 3, textAlign: "right" },
+  codeVal: { fontFamily: "Cairo_700Bold", fontSize: 22, letterSpacing: 3, textAlign: "right", writingDirection: "ltr" },
   epSyncNote: { fontFamily: "Cairo_600SemiBold", fontSize: 10.5, textAlign: "right" },
   barBtn: {
     height: 31,

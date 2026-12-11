@@ -366,6 +366,7 @@ const s = StyleSheet.create({
     fontSize: 23,
     letterSpacing: 6,
     textAlign: "center",
+    writingDirection: "ltr",
     textAlignVertical: "center",
     includeFontPadding: false,
   },

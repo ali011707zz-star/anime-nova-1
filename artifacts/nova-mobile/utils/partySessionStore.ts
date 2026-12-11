@@ -130,8 +130,12 @@ export function cleanPartyDigits(raw: string): string {
 
 export function formatPartyCode(raw: string): string {
   const clean = cleanPartyDigits(raw);
-  if (clean.length <= 3) return clean;
-  return `${clean.slice(0, 3)} ${clean.slice(3)}`;
+  // NEVER split into two groups ("123 456"): inside this RTL app (and RTL
+  // chat apps when shared) the groups visually swap to "456 123", so hosts
+  // shared a code that did not exist. One digit token + LTR isolate marks
+  // keeps the order identical everywhere; cleanPartyDigits strips the marks
+  // when the code is pasted back into the join field.
+  return clean ? `\u2066${clean}\u2069` : clean;
 }
 
 export function isSamePartyMedia(

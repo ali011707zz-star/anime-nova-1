@@ -118,3 +118,4 @@ artifacts/*/static-build/
 *.bak
 *.bak-*
 **/__pycache__/
+artifacts/api-server/data/party-rooms.json
