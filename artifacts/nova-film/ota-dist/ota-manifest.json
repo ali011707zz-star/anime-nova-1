@@ -1,13 +1,13 @@
 {
-  "id": "ddfe3ef7-dd59-478f-8a72-386488e5667e",
-  "createdAt": "2026-12-11T14:19:26.588Z",
-  "runtimeVersion": "1.1.0",
+  "id": "57dadfc2-3eca-493f-9f4f-e97d2c372956",
+  "createdAt": "2026-12-11T14:57:00.651Z",
+  "runtimeVersion": "1.1.1",
   "launchAsset": {
-    "hash": "3f4-991Zd48KcjhkiOVmfu7wSd10Em2IWrmmMAX-cSg",
-    "key": "320f7266a77f9172e04e074db909e45b",
+    "hash": "V9rfwj7K-T8fT-l9LDcpVluO2FrNQc2xnAwU3M9vny0",
+    "key": "5322c17f43c669e8666d3aea672a5dad",
     "fileExtension": ".bundle",
     "contentType": "application/javascript",
-    "relativePath": "_expo/static/js/android/entry-8321b871e93e319f773707fbffd9850b.hbc"
+    "relativePath": "_expo/static/js/android/entry-ffc438f76a2a86f2201c76ac86a3b150.hbc"
   },
   "assets": [
     {
@@ -395,10 +395,10 @@
       "name": "NOVA FILM",
       "slug": "nova-film",
       "owner": "ali011707s-team",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "orientation": "default",
       "icon": "./assets/images/icon.png",
-      "scheme": "com.googleusercontent.apps.413058110781-cbielvl5jhrf2bje392f8l9fnulvegp7",
+      "scheme": "com.googleusercontent.apps.513010503740-dgpbds7mpf57jirlgrn289pljimai3p3",
       "userInterfaceStyle": "dark",
       "backgroundColor": "#090A0C",
       "newArchEnabled": false,
@@ -426,7 +426,7 @@
           "backgroundColor": "#090A0C"
         },
         "package": "com.nova.film",
-        "versionCode": 12,
+        "versionCode": 13,
         "backgroundColor": "#090A0C",
         "usesCleartextTraffic": true,
         "permissions": [
@@ -497,7 +497,7 @@
           "projectId": "07296477-c5e8-4a47-a804-95f28b46ef7b"
         }
       },
-      "runtimeVersion": "1.1.0",
+      "runtimeVersion": "1.1.1",
       "updates": {
         "enabled": true,
         "url": "https://animenovaa.duckdns.org/api/ota-film/manifest",

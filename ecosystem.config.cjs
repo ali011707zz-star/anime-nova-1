@@ -48,6 +48,8 @@ module.exports = {
         NOVA_ASSISTANT_WORKER_URL: _e("NOVA_ASSISTANT_WORKER_URL"),
         NOVA_ASSISTANT_WORKER_KEY: _e("NOVA_ASSISTANT_WORKER_KEY"),
         MXP_SERVICE_PORT: "8002",
+        GOOGLE_FILM_ANDROID_CLIENT_ID: _e("GOOGLE_FILM_ANDROID_CLIENT_ID"),
+        GOOGLE_FILM_WEB_CLIENT_ID: _e("GOOGLE_FILM_WEB_CLIENT_ID"),
         CF_PROXY_PORT: "8000",   // cf-proxy (curl_cffi + primp) — hopx حُذف 2026-08-03
       },
     },
