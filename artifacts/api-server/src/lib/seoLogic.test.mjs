@@ -148,13 +148,13 @@ test("buildPageJsonLd includes brand entity sameAs, featureList, and scoped FAQP
   assert.equal(series.datePublished, "1999");
 });
 
-test("SITE_DISPLAY_NAME uses concise primary brand name without separators so Google does not fall back to domain", () => {
-  assert.equal(SITE_DISPLAY_NAME, "انمي نوفا");
+test("SITE_DISPLAY_NAME is one consistent full brand name matching og:site_name, titles and manifest so Google shows it instead of domain", () => {
+  assert.equal(SITE_DISPLAY_NAME, "انمي نوفا - Anime Nova");
   const homeLd = buildPageJsonLd({ cleanPath: "/", title: SEO_DEFAULTS.home.title, desc: SEO_DEFAULTS.home.description });
   const ws = homeLd["@graph"].find((n) => n["@type"] === "WebSite");
   const org = homeLd["@graph"].find((n) => n["@type"] === "Organization");
-  assert.equal(ws.name, "انمي نوفا");
-  assert.equal(org.name, "انمي نوفا");
-  assert.ok(ws.alternateName.includes("Anime Nova"));
-  assert.ok(org.alternateName.includes("Anime Nova"));
+  assert.equal(ws.name, "انمي نوفا - Anime Nova");
+  assert.equal(org.name, "انمي نوفا - Anime Nova");
+  assert.equal(ws.alternateName, "Anime Nova");
+  assert.equal(org.alternateName, "Anime Nova");
 });
