@@ -899,15 +899,21 @@ export function RiftPlayer({
   // }, [currentSrc?.subtitleUrl]);
 
   /* ─── Screen brightness — حصري للمشغل فقط ─── */
-  const origBrightnessRef = useRef<number>(0.5);
+  /* لا نمس السطوع عند الدخول، وعند الخروج نزيل تجاوز النشاط كلياً فيعود
+     سطوع النظام كما كان تماماً. السابق كان يثبّت قيمة ملتقطة عند الدخول،
+     وإن فشلت القراءة أو خرج المستخدم قبلها فرض 0.5 افتراضياً فزاد السطوع. */
+  const brightnessReadyRef = useRef(false);
   useEffect(() => {
-    /* احفظ سطوع الشاشة الأصلي عند دخول المشغّل */
-    Brightness.getBrightnessAsync()
-      .then(b => { origBrightnessRef.current = b; })
+    Brightness.getSystemBrightnessAsync()
+      .then(b => {
+        const clamped = Math.max(0.05, Math.min(1, b));
+        brightnessRef.current = clamped;
+        setBrightness(clamped);
+        brightnessReadyRef.current = true;
+      })
       .catch(() => {});
     return () => {
-      /* استعد السطوع الأصلي عند الخروج من المشغّل */
-      Brightness.setBrightnessAsync(origBrightnessRef.current).catch(() => {});
+      Brightness.restoreSystemBrightnessAsync().catch(() => {});
     };
   }, []);
 
@@ -1328,6 +1334,7 @@ export function RiftPlayer({
           setVolume(newVol);
           setFeedback({ type: "volume", value: newVol });
         } else {
+          if (!brightnessReadyRef.current) return;
           /* السطوع: سحب للأعلى يرفع — نستخدم expo-brightness لسطوع الشاشة الحقيقي */
           const delta = (gs.moveY - gestureStartY.current) / (H * 0.7);
           const newBri = Math.max(0.05, Math.min(1, gestureStartVal.current - delta));
@@ -1568,13 +1575,7 @@ export function RiftPlayer({
         playWhenInactive={false}
       />
 
-      {/* ── Brightness overlay ── */}
-      {brightness > 0 && (
-        <View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { backgroundColor: "#000", opacity: brightness, zIndex: 2 }]}
-        />
-      )}
+      {/* السطوع يُضبط عبر expo-brightness الحقيقي — لا طبقة تعتيم فوقه */}
 
       {/* ── Screenshot flash ── */}
       <ScreenshotFlash visible={screenshotFlash} />

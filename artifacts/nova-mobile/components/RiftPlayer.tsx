@@ -1099,16 +1099,20 @@ function ExpoRiftPlayer({
   }, []);
 
   /* ─── تهيئة السطوع والصوت من قيم النظام الحقيقية عند فتح المشغّل ─── */
-  const originalBrightnessRef = useRef<number | null>(null);
+  /* لا نمس السطوع عند الدخول: نقرأ سطوع النظام فقط كنقطة بداية للإيماءة،
+     ولا نضبط أي تجاوز للنشاط إلا إذا حرّك المستخدم إيماءة السطوع فعلاً.
+     عند الخروج نزيل التجاوز كلياً (restoreSystemBrightnessAsync) بدل تثبيت
+     قيمة رقمية ملتقطة عند الدخول، لأن التثبيت يبقي التطبيق على سطوع قديم
+     أعلى من سطوع النظام الحالي (خاصة مع السطوع التلقائي) بعد الخروج. */
+  const brightnessReadyRef = useRef(false);
   useEffect(() => {
-    /* اقرأ سطوع الشاشة الحقيقي ثم اضبطه كنقطة بداية */
-    Brightness.getBrightnessAsync()
+    Brightness.getSystemBrightnessAsync()
       .then(b => {
         if (!aliveRef.current) return;
         const clamped = Math.max(0.05, Math.min(1, b));
-        originalBrightnessRef.current = clamped; // احفظ لاستعادته عند الإغلاق
         setBrightness(clamped);
         brightnessRef.current = clamped;
+        brightnessReadyRef.current = true;
       })
       .catch(() => {});
 
@@ -1226,10 +1230,10 @@ function ExpoRiftPlayer({
          loadedCues قد تكون مئات/آلاف من الـ cues المترجمة — تحريرها فوراً يُقلل ضغط GC */
       urlCueCacheRef.current.clear();
 
-      /* 7. استعِد السطوع الأصلي للشاشة عند مغادرة المشغّل */
-      if (originalBrightnessRef.current !== null) {
-        Brightness.setBrightnessAsync(originalBrightnessRef.current).catch(() => {});
-      }
+      /* 7. أزِل تجاوز سطوع النشاط عند مغادرة المشغّل فيعود سطوع النظام كما
+         كان تماماً (تلقائياً أو يدوياً)، دون تثبيت قيمة رقمية ودون تراكم.
+         يُستدعى دائماً حتى لو فشلت قراءة الدخول أو حدثت إيماءة قبلها. */
+      Brightness.restoreSystemBrightnessAsync().catch(() => {});
 
       console.log("[RiftPlayer] 🧹 unmounted — all resources released");
     };
@@ -3692,6 +3696,7 @@ function ExpoRiftPlayer({
           /* player يعمل دائماً بـ 100% — النظام هو من يتحكم بالصوت الفعلي */
           try { player.volume = 1; } catch {}
         } else {
+          if (!brightnessReadyRef.current) return;
           /* السحب للأعلى يرفع السطوع — dy سالب عند الرفع → delta موجب */
           const delta = -gs.dy / (curH * 0.40);
           const newBri = Math.max(0.05, Math.min(1, gestureStartVal.current + delta));
