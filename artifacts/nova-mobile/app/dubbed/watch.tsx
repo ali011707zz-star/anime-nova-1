@@ -690,6 +690,7 @@ export default function DubbedWatchScreen() {
       const params = new URLSearchParams({ watchUrl: wUrl });
       if (serverId) params.set("serverId", serverId);
       if (preferMp4) params.set("preferMp4", "1");
+      withDirectStreamParams(params);
       const res = await fetch(`${BASE}/api/dubbed/sd2/watch-src?${params}`, { signal, cache: "no-store" });
       if (signal.aborted || !res.ok) return null;
       const d = await res.json();
@@ -796,6 +797,7 @@ export default function DubbedWatchScreen() {
     try {
       const params = new URLSearchParams({ vid });
       if (serverId) params.set("sourceId", serverId);
+      withDirectStreamParams(params);
       const res = await fetch(`${BASE}/api/dubbed/animezid/watch-src?${params}`, { signal, cache: "no-store" });
       if (signal.aborted || !res.ok) return null;
       const d = await res.json();
@@ -1124,7 +1126,7 @@ export default function DubbedWatchScreen() {
         await carPromise;
       } else if (effectiveEpUrl) {
         const atPromise = (async () => {
-          const sourceUrl = `${BASE}/api/dubbed/watch-src?epUrl=${encodeURIComponent(effectiveEpUrl)}&trace=${encodeURIComponent(playbackTraceId)}`;
+          const sourceUrl = withDirectStreamParams(`${BASE}/api/dubbed/watch-src?epUrl=${encodeURIComponent(effectiveEpUrl)}&trace=${encodeURIComponent(playbackTraceId)}`);
           const r = await fetch(sourceUrl, { signal: ctrl.signal, cache: "no-store" });
           if (ctrl.signal.aborted || !mountedRef.current) return null;
           if (r.ok && (r.headers.get("content-type") || "").includes("json")) {
@@ -1349,7 +1351,7 @@ export default function DubbedWatchScreen() {
       if (!targetEpUrl) return null;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
-          const sourceUrl = `${BASE}/api/dubbed/watch-src?epUrl=${encodeURIComponent(targetEpUrl)}&trace=${encodeURIComponent(playbackTraceId)}`;
+          const sourceUrl = withDirectStreamParams(`${BASE}/api/dubbed/watch-src?epUrl=${encodeURIComponent(targetEpUrl)}&trace=${encodeURIComponent(playbackTraceId)}`);
           const r = await fetch(sourceUrl, { signal, cache: "no-store" });
           if (signal.aborted) return null;
           if (r.ok && (r.headers.get("content-type") || "").includes("json")) {

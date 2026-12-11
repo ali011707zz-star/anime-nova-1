@@ -285,7 +285,12 @@ internal object NovaHlsEngine {
     val safeId = appId.trim().take(180)
     if (safeId.isBlank()) return false
 
-    cancel(ctx, safeId, deleteFinal = false)
+    // Stop any running job for this id WITHOUT deleting downloaded segments:
+    // pressing download again resumes from cached segments.
+    controls.remove(safeId)?.let { ctrl ->
+      ctrl.cancelled.set(true)
+      ctrl.abortInflight()
+    }
 
     val record = JSONObject()
       .put("appId", safeId)
@@ -516,7 +521,7 @@ internal object NovaHlsEngine {
       it.put("reasonCode", if (sawUnsupportedPlaylist) "fallback_mp4" else "hls_failed")
       it.put("reasonMessage", lastErrorMsg)
     }
-    runCatching { wsDir.deleteRecursively() }
+    // Keep workspace segments so a later resume continues, never from zero.
   }
 
   private enum class CandidateOutcome { COMPLETED, INTERRUPTED, FAILED, UNSUPPORTED_PLAYLIST }
@@ -588,7 +593,7 @@ internal object NovaHlsEngine {
 
     val total = media.segments.size
     val stateFile = File(wsDir, "playlist_state.json")
-    val signature = "${candIdx}:${cand.mode}:${total}:${media.initUri ?: ""}"
+    val signature = "${total}:${media.initUri ?: ""}"
     val existingState = runCatching { JSONObject(stateFile.readText()) }.getOrNull()
     if (existingState?.optString("signature") != signature) {
       segsDir.listFiles()?.forEach { runCatching { it.delete() } }
@@ -707,10 +712,8 @@ internal object NovaHlsEngine {
 
       if (ctrl.cancelled.get() || ctrl.paused.get()) return CandidateOutcome.INTERRUPTED
       if (workerFailed.get()) {
-        // Clear partial mismatched segments before falling back to next candidate
-        segsDir.listFiles()?.forEach { runCatching { it.delete() } }
-        initFile.delete()
-        stateFile.delete()
+        // Keep every downloaded segment: next candidate / resume reuses them
+        // (signature guards against a different playlist shape).
         return CandidateOutcome.FAILED
       }
     }
@@ -859,6 +862,7 @@ internal object NovaHlsEngine {
     extraHeaders: Map<String, String>,
     vpsBaseUrl: String,
     vpsHeaders: Map<String, String>,
+    attempt: Int = 0,
   ): ManifestFetchResult? {
     if (ctrl.cancelled.get() || ctrl.paused.get()) return null
     val hdrs = buildRequestHeaders(
@@ -874,7 +878,13 @@ internal object NovaHlsEngine {
     ctrl.activeCalls.add(call)
     return try {
       call.execute().use { resp ->
-        if (!resp.isSuccessful) return null
+        if (!resp.isSuccessful) {
+          if (attempt < 4 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
+            runCatching { Thread.sleep(minOf(8000L, 500L shl attempt)) }
+            return fetchManifest(ctrl, url, extraHeaders, vpsBaseUrl, vpsHeaders, attempt + 1)
+          }
+          return null
+        }
         val directHdr = resp.header("X-Nova-Direct-Segs")
         val directConfirmed = directHdr != "0"
         val encodedRef = resp.header("X-Nova-Seg-Referer").orEmpty().trim()
@@ -885,6 +895,10 @@ internal object NovaHlsEngine {
         ManifestFetchResult(text, directConfirmed, segReferer)
       }
     } catch (_: Exception) {
+      if (attempt < 4 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
+        runCatching { Thread.sleep(minOf(8000L, 500L shl attempt)) }
+        return fetchManifest(ctrl, url, extraHeaders, vpsBaseUrl, vpsHeaders, attempt + 1)
+      }
       null
     } finally {
       ctrl.activeCalls.remove(call)
@@ -899,7 +913,7 @@ internal object NovaHlsEngine {
     vpsHeaders: Map<String, String>,
   ): ByteArray? {
     val hdrs = buildRequestHeaders(url, extraHeaders, vpsBaseUrl, vpsHeaders, "*/*")
-    for (attempt in 0 until 3) {
+    for (attempt in 0 until 8) {
       if (ctrl.cancelled.get() || ctrl.paused.get()) return null
       val reqBuilder = Request.Builder().url(url).get()
       hdrs.forEach { (k, v) -> reqBuilder.header(k, v) }
@@ -917,8 +931,8 @@ internal object NovaHlsEngine {
       } finally {
         ctrl.activeCalls.remove(call)
       }
-      if (attempt < 2 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
-        runCatching { Thread.sleep(150L * (attempt + 1)) }
+      if (attempt < 7 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
+        runCatching { Thread.sleep(minOf(8000L, 500L shl attempt)) }
       }
     }
     return null

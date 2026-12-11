@@ -191,6 +191,7 @@ const DOWNLOAD_SOURCE_SITES = new Set([
   "anime4up2_hard", // AD 1 — أنمي فور أب (مدمج)
   "animerift_cr2",     // CR2 — ترجمة عربية مدمجة (MP4 مباشر)
   "animerift_cr2_dub", // CR2 DUB — دبلجة عربية (MP4 مباشر)
+  "animerift_bbz",     // NV — HLS مباشر من الهاتف
   "animewitcher",   // AW
   "sanime",         // SA
   "animeify",       // AF — direct MediaFire/FileMoon sources

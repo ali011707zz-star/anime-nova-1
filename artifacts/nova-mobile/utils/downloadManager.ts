@@ -67,9 +67,9 @@ import {
 const DOWNLOADS_KEY = "nova-downloads-v3";
 const ACTIVE_PENDING_KEY = "nova-downloads-active-v2";
 const DOWNLOADS_ROOT = `${FileSystem.documentDirectory ?? ""}downloads/`;
-const MAX_RETRIES = 3;
+const MAX_RETRIES = 10;
 const MAX_CONCURRENT_JS_DOWNLOADS = 2;
-const HLS_SEGMENT_RETRIES = 3;
+const HLS_SEGMENT_RETRIES = 8;
 const HLS_BUFFER_WINDOW_SEGMENTS = 32;
 const HLS_BUFFER_MAX_BYTES = 40 * 1024 * 1024;
 const NOTIFICATION_CHANNEL = "nova-downloads";
@@ -1413,7 +1413,7 @@ async function fetchBinaryWithRetry(
   let lastErr: unknown;
   for (let attempt = 0; attempt < HLS_SEGMENT_RETRIES; attempt += 1) {
     if (signal.aborted) throw new Error("aborted");
-    const timeoutMs = attempt === 0 ? 9_000 : 14_000;
+    const timeoutMs = attempt === 0 ? 9_000 : 20_000;
     const localCtrl = new AbortController();
     const onParentAbort = () => localCtrl.abort();
     signal.addEventListener("abort", onParentAbort);
@@ -1428,7 +1428,7 @@ async function fetchBinaryWithRetry(
       lastErr = err;
       if (signal.aborted) throw err;
       if (attempt < HLS_SEGMENT_RETRIES - 1) {
-        await wait(150 * (attempt + 1));
+        await wait(Math.min(8000, 500 * 2 ** attempt));
       }
     } finally {
       clearTimeout(timer);
@@ -1463,8 +1463,13 @@ async function downloadHlsDirectToPhone(
   const ctrl = new AbortController();
   entry.hlsAbortController = ctrl;
   const partUri = `${localFileUri(entry.localPath)}.part`;
+  const partStateUri = `${partUri}.json`;
   const finalUri = localFileUri(entry.localPath);
 
+  // Re-resolve the manifest (fresh signed URLs) for up to 3 rounds while
+  // keeping every already-written segment in .part; never restart from zero
+  // because one segment or a network drop failed.
+  for (let round = 0; round < 3; round += 1) {
   for (const candidate of candidates) {
     if (!active.has(entry.id) || isPaused(entry) || ctrl.signal.aborted) {
       return "interrupted";
@@ -1501,22 +1506,36 @@ async function downloadHlsDirectToPhone(
       const concurrency = computeHlsSegmentConcurrency(candidate.mode, directSegsConfirmed);
 
       await ensureDirectoryFor(finalUri);
-      await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
-      handle = openSequentialPartWriter(partUri);
+      const signature = `${media.segments.length}:${media.initUri || ""}`;
+      let resumeWriteIdx = 0;
+      let resumeBytes = 0;
+      try {
+        const saved = JSON.parse(await FileSystem.readAsStringAsync(partStateUri));
+        const partSize = await readDiskFileSize(partUri);
+        if (saved?.signature === signature && partSize > 0 && saved.bytesWritten <= partSize) {
+          resumeWriteIdx = Math.min(media.segments.length, Math.max(0, saved.nextWriteIdx || 0));
+          resumeBytes = Math.max(0, saved.bytesWritten || 0);
+        }
+      } catch {}
+      if (resumeWriteIdx === 0) {
+        await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
+        await FileSystem.deleteAsync(partStateUri, { idempotent: true }).catch(() => {});
+      }
+      handle = openSequentialPartWriter(partUri, resumeBytes);
       if (!handle) return "fallback";
 
       entry.hlsDirect = true;
       entry.pauseSupported = true;
-      entry.bytesWritten = 0;
-      entry.segmentsDone = 0;
+      entry.bytesWritten = resumeBytes;
+      entry.segmentsDone = resumeWriteIdx;
       entry.segmentsTotal = media.segments.length;
       entry.totalBytes = 0;
-      entry.progress = 0.02;
+      entry.progress = Math.max(0.02, resumeWriteIdx / media.segments.length);
       notifyListeners();
       updateDownloadNotification(entry, true);
 
       let firstMediaBytes: Uint8Array | null = null;
-      if (media.initUri) {
+      if (media.initUri && resumeWriteIdx === 0 && resumeBytes === 0) {
         const initHdrs = requestHeaders(entry.params, media.initUri, segExtraHeaders);
         const initBytes = await fetchBinaryWithRetry(media.initUri, initHdrs, ctrl.signal);
         firstMediaBytes = initBytes.subarray(0, Math.min(512, initBytes.byteLength));
@@ -1527,10 +1546,15 @@ async function downloadHlsDirectToPhone(
       const total = media.segments.length;
       const buffered = new Map<number, Uint8Array>();
       let bufferedBytes = 0;
-      let nextFetchIdx = 0;
-      let nextWriteIdx = 0;
-      let finishedChunks = 0;
+      let nextFetchIdx = resumeWriteIdx;
+      let nextWriteIdx = resumeWriteIdx;
+      let finishedChunks = resumeWriteIdx;
       let writeBytesTotal = entry.bytesWritten;
+      const persistPartState = () => {
+        void FileSystem.writeAsStringAsync(partStateUri, JSON.stringify({
+          signature, nextWriteIdx, bytesWritten: writeBytesTotal,
+        })).catch(() => {});
+      };
       let workerErr: unknown = null;
 
       const flushOrdered = () => {
@@ -1545,6 +1569,7 @@ async function downloadHlsDirectToPhone(
           writeBytesTotal += bytes.byteLength;
           nextWriteIdx += 1;
         }
+        persistPartState();
       };
 
       const worker = async () => {
@@ -1601,14 +1626,16 @@ async function downloadHlsDirectToPhone(
       if (!active.has(entry.id) || isPaused(entry)) {
         try { handle.close(); } catch {}
         handle = null;
-        await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
+        persistPartState();
         return "interrupted";
       }
 
       if (workerErr || nextWriteIdx < total) {
         try { handle.close(); } catch {}
         handle = null;
-        await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
+        persistPartState();
+        // Keep .part: next round re-resolves fresh segment URLs and resumes
+        // from nextWriteIdx instead of deleting all downloaded segments.
         continue;
       }
 
@@ -1625,6 +1652,7 @@ async function downloadHlsDirectToPhone(
         await FileSystem.deleteAsync(targetFinalUri, { idempotent: true }).catch(() => {});
       }
       await FileSystem.moveAsync({ from: partUri, to: targetFinalUri });
+      await FileSystem.deleteAsync(partStateUri, { idempotent: true }).catch(() => {});
       entry.localPath = targetFinalUri;
       entry.totalBytes = entry.bytesWritten;
       entry.hlsAbortController = undefined;
@@ -1638,11 +1666,14 @@ async function downloadHlsDirectToPhone(
         try { handle.close(); } catch {}
         handle = null;
       }
-      await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
+      // Preserve partial progress for resume / next press.
       if (!active.has(entry.id) || isPaused(entry)) {
         return "interrupted";
       }
     }
+  }
+  if (!active.has(entry.id) || isPaused(entry)) return "interrupted";
+  await wait(1500 * (round + 1));
   }
 
   entry.hlsDirect = false;
@@ -1713,14 +1744,21 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
       if (!result || result.status < 200 || result.status >= 300) {
         const status = result?.status ?? 0;
         // If resuming returned 416/400/401/403 or server rejected Range, reset cleanly & retry from byte 0
-        if (resumeState && (status === 416 || status === 400 || status === 401 || status === 403 || status === 404)) {
-          resumeState = undefined;
-          entry.resumeState = undefined;
-          entry.bytesWritten = 0;
-          await FileSystem.deleteAsync(localFileUri(entry.localPath), { idempotent: true }).catch(() => {});
-          if (status === 401 || status === 403) {
-            const [freshAuth, freshDl] = await Promise.all([getAuthToken(), getDownloadToken()]);
-            entry.params = { ...entry.params, authToken: freshAuth, downloadToken: freshDl };
+        if (status === 401 || status === 403) {
+          // Expired signed URL / token: refresh credentials and resume from
+          // the same byte offset; the partial file is never deleted here.
+          const [freshAuth, freshDl] = await Promise.all([getAuthToken(), getDownloadToken()]);
+          entry.params = { ...entry.params, authToken: freshAuth, downloadToken: freshDl };
+          const diskBytes = await readDiskFileSize(entry.localPath);
+          if (diskBytes > 0) {
+            entry.bytesWritten = Math.max(entry.bytesWritten, diskBytes);
+            resumeState = {
+              url: entry.params.url,
+              fileUri: localFileUri(entry.localPath),
+              options: { headers: requestHeaders(entry.params, entry.params.url, undefined, true), sessionType: FileSystem.FileSystemSessionType.BACKGROUND },
+              resumeData: String(entry.bytesWritten),
+            };
+            entry.resumeState = resumeState;
           }
         }
         throw new Error(`HTTP ${result?.status ?? "?"}`);
@@ -1736,11 +1774,19 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
       if (isPaused(entry)) return;
 
       if (resumeState) {
-        // If a resumed request errored out, clear resumeState for the next clean retry
-        resumeState = undefined;
-        entry.resumeState = undefined;
-        entry.bytesWritten = 0;
-        await FileSystem.deleteAsync(localFileUri(entry.localPath), { idempotent: true }).catch(() => {});
+        // Resume error (network drop / expired link): keep partial bytes and
+        // resume from disk size on the next attempt after backoff.
+        const diskBytes = await readDiskFileSize(entry.localPath);
+        if (diskBytes > 0) {
+          entry.bytesWritten = Math.max(entry.bytesWritten, diskBytes);
+          resumeState = {
+            url: entry.params.url,
+            fileUri: localFileUri(entry.localPath),
+            options: { headers: requestHeaders(entry.params, entry.params.url, undefined, true), sessionType: FileSystem.FileSystemSessionType.BACKGROUND },
+            resumeData: String(entry.bytesWritten),
+          };
+          entry.resumeState = resumeState;
+        }
       } else {
         try {
           const paused = await entry.resumable.pauseAsync();
@@ -1764,7 +1810,7 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
       entry.retryCount = attempt + 1;
       notifyListeners();
       updateDownloadNotification(entry, true);
-      await wait(1000 * (attempt + 1));
+      await wait(Math.min(15000, 1000 * 2 ** attempt));
     }
   }
 }
@@ -1847,7 +1893,7 @@ function enqueueDownload(
 ): void {
   params = { ...params, url: withFastDownloadParam(params.url) };
   const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
-  cancelActiveDownload(id);
+  if (active.has(id)) return;
 
   const resolvedLocalPath = localFileUri(localPath ?? localPathFor(params));
   const useNative = shouldUseNativeDownloadManager({
@@ -1916,13 +1962,36 @@ function enqueueDownload(
 export async function startGlobalDownload(params: StartDownloadParams): Promise<void> {
   await ensureDownloadsDir();
   const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
-  await cancelActiveDownloadAsync(id);
+  const activeEntry = active.get(id);
+  if (activeEntry) {
+    // Pressing download again resumes partial progress, never wipes it.
+    activeEntry.params = { ...activeEntry.params, url: params.url, hlsManifestUrl: params.hlsManifestUrl ?? activeEntry.params.hlsManifestUrl, headers: params.headers ?? activeEntry.params.headers, authToken: params.authToken, downloadToken: params.downloadToken };
+    if (activeEntry.status === "paused" || activeEntry.status === "error") {
+      activeEntry.status = "paused";
+      resumeActiveDownload(id);
+      if (activeEntry.status === "paused") {
+        activeEntry.status = "downloading";
+        activeEntry.queued = true;
+        activeEntry.runningWorker = false;
+        dispatchQueuedDownloads();
+      }
+    }
+    return;
+  }
   const existing = await getDownloads();
   const existingItem = existing.find((entry) => entry.id === id);
   if (existingItem) {
     await deleteDownload(existingItem);
   }
-  enqueueDownload(params);
+  const partialPath = localPathFor(params);
+  const partialBytes = await readDiskFileSize(partialPath);
+  const isHlsParams = isHlsDownloadCandidate({ url: params.url, hlsManifestUrl: params.hlsManifestUrl });
+  enqueueDownload(params, !isHlsParams && partialBytes > 0 ? {
+    url: params.url,
+    fileUri: localFileUri(partialPath),
+    options: { headers: requestHeaders(params, params.url, undefined, true), sessionType: FileSystem.FileSystemSessionType.BACKGROUND },
+    resumeData: String(partialBytes),
+  } : undefined, partialPath);
 }
 
 /**
