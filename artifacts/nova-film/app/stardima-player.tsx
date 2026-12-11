@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable } from "@/utils/tv";
 import { getBaseUrl } from "@/utils/api";
+import { secureFetch } from "@/utils/secureApi";
 import { RiftPlayer, type PlayerSource } from "@/components/RiftPlayer";
 import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
 import { getWatchContentId, useApp } from "@/context/AppContext";
@@ -348,7 +349,7 @@ export default function StardimaPlayerScreen() {
       return;
     }
     try {
-      const response = await fetch(`${getBaseUrl()}/api/anime/stardima/resolve`, {
+      const response = await secureFetch(`${getBaseUrl()}/api/anime/stardima/resolve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ serverId }),

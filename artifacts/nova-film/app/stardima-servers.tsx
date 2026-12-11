@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { TvPressable, isTvDevice, tvFocusStyle } from "@/utils/tv";
 import { getBaseUrl } from "@/utils/api";
+import { secureFetch } from "@/utils/secureApi";
 import { getAuthToken, getDownloadToken } from "@/utils/secureApi";
 import { ensureWatchAccess } from "@/utils/adPolicy";
 import { getWatchContentId } from "@/context/AppContext";
@@ -255,7 +256,7 @@ export default function StardimaServersScreen() {
       // Same resolver the player uses: returns a direct CDN URL + headers.
       // The download itself then runs phone-to-CDN (no VPS converter/proxy).
       const resolveOne = async (id: string) => {
-        const response = await fetch(`${base}/api/anime/stardima/resolve`, {
+        const response = await secureFetch(`${base}/api/anime/stardima/resolve`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ serverId: id }),
@@ -340,7 +341,7 @@ export default function StardimaServersScreen() {
     const serverId = String(server.id || "");
     if (!serverId) return;
     try {
-      const response = await fetch(`${getBaseUrl()}/api/anime/stardima/resolve`, {
+      const response = await secureFetch(`${getBaseUrl()}/api/anime/stardima/resolve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ serverId }),

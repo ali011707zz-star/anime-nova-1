@@ -3,7 +3,7 @@ import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 import { getBaseUrl } from "./baseUrl";
-import { getRuntimeIntegrity } from "./runtimeIntegrity";
+import { getNativeIntegrityHeaders, getRuntimeIntegrity } from "./runtimeIntegrity";
 
 const TOKEN_KEY = "nova_anon_token";
 const TOKEN_EXP_KEY = "nova_anon_token_exp";
@@ -132,6 +132,7 @@ async function doFetchFreshToken(): Promise<string | null> {
           "X-Nova-Version": APP_VERSION,
           "X-Nova-Package": APP_PACKAGE,
           "User-Agent": APP_UA,
+          ...getNativeIntegrityHeaders(),
         },
       });
       clearTimeout(timer);
@@ -252,6 +253,7 @@ export async function secureFetch(
       "X-Nova-Version": APP_VERSION,
       "X-Nova-Package": APP_PACKAGE,
       "User-Agent": APP_UA,
+      ...getNativeIntegrityHeaders(),
     };
     if (tok) h["X-App-Token"] = tok;
     if (userToken) h["X-User-Token"] = userToken;
@@ -291,6 +293,7 @@ export async function secureStreamFetch(
     "X-Nova-Version": APP_VERSION,
     "X-Nova-Package": APP_PACKAGE,
     "User-Agent": APP_UA,
+    ...getNativeIntegrityHeaders(),
   };
   if (token) headers["X-App-Token"] = token;
   const { body: _body, signal: _signal, ...restOpts } = options;

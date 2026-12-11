@@ -18,6 +18,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import { recordSuccessfulDownload } from "./adPolicy";
 import { getAuthToken, getDownloadToken } from "./secureApi";
+import { getNativeIntegrityHeaders } from "./runtimeIntegrity";
 import { getBaseUrl } from "./baseUrl";
 import {
   collectExternalSubtitleCandidates,
@@ -783,7 +784,7 @@ function requestHeaders(
   if (!isFirstParty) {
     const cleanHeaders: Record<string, string> = {};
     for (const [k, v] of Object.entries({ ...(params.headers || {}), ...(extraHeaders || {}) })) {
-      if (v && !/^(host|content-length|x-app-token|x-download-token|x-nova-client|x-nova-package|x-nova-version|authorization)$/i.test(k)) {
+      if (v && !/^(host|content-length|x-app-token|x-download-token|x-nova-client|x-nova-package|x-nova-version|x-nova-cert|x-nova-tamper|authorization)$/i.test(k)) {
         cleanHeaders[k] = v;
       }
     }
@@ -821,6 +822,7 @@ function requestHeaders(
     "X-Nova-Version": MOBILE_VERSION,
     "User-Agent": `NovaAnime/${MOBILE_VERSION} (Expo; Mobile)`,
     "Accept": "video/mp4,video/*;q=0.9,*/*;q=0.1",
+    ...getNativeIntegrityHeaders(),
   };
   if (params.authToken) headers["X-App-Token"] = params.authToken;
   if (params.downloadToken) headers["X-Download-Token"] = params.downloadToken;

@@ -29,6 +29,7 @@ import {
   loadWatchedMap,
 } from "@/utils/filmCatalog";
 import { secureFetch, setUserAuthToken } from "@/utils/secureApi";
+import { getNativeIntegrityHeaders } from "@/utils/runtimeIntegrity";
 import { CrashEntry, getCrashLog } from "@/utils/crashLogger";
 import {
   getPushNotificationsStatus,
@@ -534,7 +535,7 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
     try {
       const r = await fetchWithTimeout(`${base}/api/auth/google/token`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1" },
+        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1", ...getNativeIntegrityHeaders() },
         body: JSON.stringify({ accessToken, appScope: "film" }),
         credentials: "include",
       });
@@ -638,7 +639,7 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
     try {
       const r = await fetch(`${base}/api/auth/signin`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1" },
+        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1", ...getNativeIntegrityHeaders() },
         body: JSON.stringify({ email: email.trim().toLowerCase(), password, appScope: "film" }),
         credentials: "include",
       });
@@ -662,7 +663,7 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
     try {
       const r = await fetch(`${base}/api/auth/send-verify-code`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1" },
+        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1", ...getNativeIntegrityHeaders() },
         body: JSON.stringify({ email: email.trim().toLowerCase(), type: "signup", appScope: "film" }),
       });
       const d = await r.json();
@@ -678,7 +679,7 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
     try {
       const r = await fetch(`${base}/api/auth/send-verify-code`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1" },
+        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1", ...getNativeIntegrityHeaders() },
         body: JSON.stringify({ email: email.trim().toLowerCase(), type: "signup", appScope: "film" }),
       });
       const d = await r.json();
@@ -694,7 +695,7 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
     try {
       const r = await fetch(`${base}/api/auth/signup`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1" },
+        headers: { "Content-Type": "application/json", "X-Nova-Client": "nova-film-mobile-v1", ...getNativeIntegrityHeaders() },
         body: JSON.stringify({ email: email.trim().toLowerCase(), password, displayName: name.trim() || undefined, verifyCode: code, appScope: "film" }),
         credentials: "include",
       });
