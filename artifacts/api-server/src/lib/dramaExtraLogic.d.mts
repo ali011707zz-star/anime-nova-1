@@ -9,3 +9,6 @@ export function parseAlooySearchResults(html: string, base: string): Array<{ url
 export function findAlooyEpisodeLink(html: string, base: string, season: number, ep: number): string;
 export function extractSourceTagUrls(html: string, base: string): string[];
 export function isValidDramaMediaCandidate(url: string, contentType: string, sizeBytes: number): boolean;
+export function containsExactTitlePhrase(pageTitle: string, queries: string[]): boolean;
+export function parseAsia2TvCandidates(html: string, base: string): Array<{ url: string; title: string }>;
+export function extractDataServerEmbeds(html: string): string[];

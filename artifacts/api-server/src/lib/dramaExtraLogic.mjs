@@ -1,5 +1,5 @@
-// dramaExtraLogic.mjs — strict matching helpers for the Eseek (قصة عشق)
-// and AlooyTv drama providers in Nova Film. Independent implementation
+// dramaExtraLogic.mjs — strict matching helpers for the Eseek (قصة عشق), AlooyTv
+// and Asia2TV drama providers in Nova Film. Independent implementation
 // written for Nova Film's descriptor pattern: the server only searches and
 // matches metadata, extraction/playback/download happen on the user phone.
 
@@ -259,4 +259,66 @@ export function isValidDramaMediaCandidate(url, contentType, sizeBytes) {
   if (ct && !ct.includes("video/") && !ct.includes("octet-stream")) return false;
   if (typeof sizeBytes === "number" && sizeBytes > 0 && sizeBytes < 5 * 1024 * 1024) return false;
   return true;
+}
+
+/**
+ * Exact contiguous title phrase inside a longer page title, e.g.
+ * "صفقتي مع الشيطان My Demon حلقات كاملة" contains "My Demon".
+ * Word-boundary exact sequence only: a spin-off sharing words in a
+ * different order or with extra words between them does not match.
+ */
+export function containsExactTitlePhrase(pageTitle, queries) {
+  const hay = " " + normalizeDramaWords(pageTitle).join(" ") + " ";
+  for (const q of queries || []) {
+    const qw = normalizeDramaWords(q).filter((w) => w.length >= 2);
+    if (qw.length === 0) continue;
+    if (hay.includes(" " + qw.join(" ") + " ")) return true;
+  }
+  return false;
+}
+
+/**
+ * Asia2TV search results are poster links with empty anchor text; the
+ * work title lives in the URL slug. Return unique work-page candidates
+ * (decoded slug as title), excluding category/status/news sections.
+ */
+export function parseAsia2TvCandidates(html, base) {
+  const out = [];
+  const seen = new Set();
+  const re = /<a\b[^>]*href=["']([^"']+)["'][^>]*>/gi;
+  let m;
+  while ((m = re.exec(String(html || ""))) !== null) {
+    const url = absUrl(m[1], base);
+    if (!url || seen.has(url)) continue;
+    let slug = "";
+    try {
+      const u = new URL(url);
+      if (!/asia2tv/i.test(u.hostname)) continue;
+      slug = decodeURIComponent(u.pathname).replace(/^\/+|\/+$/g, "");
+    } catch { continue; }
+    if (!slug || slug.includes("/")) continue;
+    if (/^(?:category|status|completed-dramas|upcoming-drama|feed|wp-|star|contact|privacy|disclaimer|about|dmca|terms)/i.test(slug)) continue;
+    seen.add(url);
+    out.push({ url, title: slug.replace(/-/g, " ") });
+  }
+  return out;
+}
+
+/**
+ * Asia2TV episode pages list servers as <li data-server="embed-url">.
+ * Return embed URLs in page order, deduplicated.
+ */
+export function extractDataServerEmbeds(html) {
+  const out = [];
+  const seen = new Set();
+  const re = /data-server=["']([^"']+)["']/gi;
+  let m;
+  while ((m = re.exec(String(html || ""))) !== null) {
+    const url = m[1].replace(/&amp;/g, "&").trim();
+    if (/^https?:\/\//i.test(url) && !seen.has(url)) {
+      seen.add(url);
+      out.push(url);
+    }
+  }
+  return out;
 }

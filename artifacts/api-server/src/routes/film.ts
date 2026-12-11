@@ -19,6 +19,7 @@ import {
   getExternalSeasonEpisodes,
   isExternalFilmId,
   resolveAlooyFilmStreams,
+  resolveAsia2TvFilmStreams,
   resolveArabSeedFilmStreams,
   resolveEseekFilmStreams,
   resolveExternalFilmStreams,
@@ -2632,8 +2633,9 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
           // Eseek (Turkish) + AlooyTv (Arabic/Turkish) append AFTER the
           // existing drama sources: never delete or reorder current
           // servers. Phone extraction/playback only, zero VPS video.
-          if (type === "tv" && (origLangParam === "tr" || origLangParam === "ar")) {
-            const extraQueries = [titleArParam, titleParam].filter(Boolean);
+          if (type === "tv" && (origLangParam === "tr" || origLangParam === "ar" ||
+              ["ko", "ja", "zh", "th"].includes(origLangParam))) {
+            const extraQueries = [titleArParam, titleEnReal, titleParam].filter(Boolean);
             const emitExtra = (sObj: any) => {
               const direct = toDirectOnlySource(sObj);
               if (direct && !res.writableEnded) emitSourceOnce(direct);
@@ -2645,10 +2647,15 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
                     new Promise((r) => setTimeout(r, 8000)),
                   ])]
                 : []),
-              Promise.race([
-                resolveAlooyFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
-                new Promise((r) => setTimeout(r, 8000)),
-              ]),
+              ...(["ko", "ja", "zh", "th"].includes(origLangParam)
+                ? [Promise.race([
+                    resolveAsia2TvFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
+                    new Promise((r) => setTimeout(r, 10000)),
+                  ])]
+                : [Promise.race([
+                    resolveAlooyFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
+                    new Promise((r) => setTimeout(r, 8000)),
+                  ])]),
             ]);
           }
         })(),

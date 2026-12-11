@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  containsExactTitlePhrase,
   dramaTitleMatches,
+  extractDataServerEmbeds,
   extractEseekEmbedUrls,
   findAlooyEpisodeLink,
   findExactEpisodeLink,
   isValidDramaMediaCandidate,
   parseAlooySearchResults,
+  parseAsia2TvCandidates,
 } from "./dramaExtraLogic.mjs";
 
 test("strict title matching accepts exact work, rejects spin-off", () => {
@@ -65,4 +68,25 @@ test("alooy search parse + media validation rejects jpg/tiny/audio", () => {
   assert.ok(!isValidDramaMediaCandidate("https://cdn.example/song.mp3", "audio/mpeg", 9000000));
   assert.ok(isValidDramaMediaCandidate("https://cdn.example/ep.mp4", "video/mp4", 148000000));
   assert.ok(isValidDramaMediaCandidate("https://cdn.example/master.m3u8", "application/vnd.apple.mpegurl", 0));
+});
+
+
+test("asia2tv exact phrase, slug candidates, data-server embeds", () => {
+  assert.ok(containsExactTitlePhrase("صفقتي مع الشيطان My Demon حلقات كاملة مترجمة", ["شيطاني", "My Demon"]));
+  assert.ok(containsExactTitlePhrase("ملكة الدموع Queen of Tears حلقات كاملة", ["ملكة الدموع"]));
+  assert.ok(!containsExactTitlePhrase("ملكة الجنوب Queen of the South", ["Queen of Tears"]));
+  assert.ok(!containsExactTitlePhrase("Squid Game The Challenge", ["Game Squid"]));
+  const html = `<a href="https://ww1.asia2tv.pw/category/asian-drama/korean/"><img></a>
+    <a href="https://ww1.asia2tv.pw/%D9%85%D9%84%D9%83%D8%A9-%D8%A7%D9%84%D8%AF%D9%85%D9%88%D8%B9/"><img></a>
+    <a href="https://ww1.asia2tv.pw/%D9%85%D9%84%D9%83%D8%A9-%D8%A7%D9%84%D8%AF%D9%85%D9%88%D8%B9/"><img></a>`;
+  const cands = parseAsia2TvCandidates(html, "https://ww1.asia2tv.pw/");
+  assert.equal(cands.length, 1);
+  assert.equal(cands[0].title, "ملكة الدموع");
+  const ep = `<li data-server="https://www.ok.ru/videoembed/123">Okru</li>
+    <li data-server="https://vidmoly.to/embed-abc.html">Vidmoly</li>
+    <li data-server="https://www.ok.ru/videoembed/123">dup</li>`;
+  assert.deepEqual(extractDataServerEmbeds(ep), [
+    "https://www.ok.ru/videoembed/123",
+    "https://vidmoly.to/embed-abc.html",
+  ]);
 });

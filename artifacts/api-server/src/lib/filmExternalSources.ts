@@ -16,13 +16,17 @@
 import fs from "node:fs";
 import { decodeArabSeedTitle, matchArabSeedPost } from "./arabseedDramaLogic.mjs";
 import {
+  containsExactTitlePhrase,
   dramaTitleMatches,
+  extractDataServerEmbeds,
   extractEseekEmbedUrls,
   extractSourceTagUrls,
   findAlooyEpisodeLink,
   findExactEpisodeLink,
   isValidDramaMediaCandidate,
   parseAlooySearchResults,
+  parseAsia2TvCandidates,
+  parseSeasonMarker,
   parseSearchAnchors,
 } from "./dramaExtraLogic.mjs";
 
@@ -114,6 +118,7 @@ export interface ClientExtractDescriptor {
 
 export interface ExternalResolvedSource {
   site: string;
+  serverCode?: string;
   label: string;
   tier: string;
   url: string;
@@ -2723,6 +2728,7 @@ export async function resolveEseekFilmStreams(params: {
   for (const embedUrl of extractEseekEmbedUrls(html).slice(0, 4)) {
     const src: ExternalResolvedSource = {
       site: "eseek",
+      serverCode: "ES",
       label: "720p HD",
       tier: "720p HD",
       url: "",
@@ -2797,6 +2803,7 @@ export async function resolveAlooyFilmStreams(params: {
     const isHls = /\.m3u8(?:[?#]|$)/i.test(mediaUrl);
     const src: ExternalResolvedSource = {
       site: "alooytv",
+      serverCode: "AL",
       label: "720p HD",
       tier: "720p HD",
       url: mediaUrl,
@@ -2809,6 +2816,103 @@ export async function resolveAlooyFilmStreams(params: {
     sources.push(src);
     params.onSource?.(src);
     break; // one validated direct file per episode is enough
+  }
+  return sources;
+}
+
+// ── Asia2TV Asian drama (Korean/Japanese/Chinese/Thai) ───────────────────
+// Independent Nova Film descriptor implementation. The server only
+// searches and strictly verifies title/season/episode metadata; episode
+// pages list embed servers in data-server attributes and each is emitted
+// as a clientExtract descriptor, so extraction (including IP-bound
+// signed HLS parameters, which are issued to the extracting device),
+// playback and download all happen on the user phone in our own player.
+// Arabic subtitles are burned into the source video (no separate file).
+// Appended after existing sources; never deletes or reorders them.
+const ASIA2TV_BASE = "https://ww1.asia2tv.pw";
+
+export async function resolveAsia2TvFilmStreams(params: {
+  queries: string[];
+  season: number;
+  ep: number;
+  clientExtract?: boolean;
+  onSource?: (src: ExternalResolvedSource) => void;
+}): Promise<ExternalResolvedSource[]> {
+  if (!params.clientExtract) return [];
+  const queries = cleanDramaQueries(params.queries);
+  if (queries.length === 0) return [];
+  const cacheKey = `asia2tv:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
+  let epUrl = dramaExtraCache.get(cacheKey);
+  if (epUrl === undefined) {
+    epUrl = "";
+    const candidates: Array<{ url: string; title: string; score: number }> = [];
+    const seenCand = new Set<string>();
+    for (const q of queries) {
+      const { html, finalUrl } = await fetchDramaHtml(
+        `${ASIA2TV_BASE}/?s=${encodeURIComponent(q)}`, `${ASIA2TV_BASE}/`,
+      );
+      if (!html) continue;
+      const found = parseAsia2TvCandidates(html, finalUrl);
+      for (const cand of found) {
+        if (seenCand.has(cand.url)) continue;
+        seenCand.add(cand.url);
+        const markerSeason = parseSeasonMarker(cand.title);
+        if (markerSeason !== null && markerSeason !== params.season) continue;
+        if (params.season > 1 && markerSeason === null) continue;
+        // A lone result for an exact-title search (e.g. English title
+        // whose Arabic site title differs completely) still must pass
+        // the work-page <title> verification below before use.
+        const score = (dramaTitleMatches(cand.title, queries) ? 2
+          : containsExactTitlePhrase(cand.title, queries) ? 1 : 0)
+          + (found.length === 1 ? 1 : 0);
+        candidates.push({ ...cand, score });
+      }
+    }
+    candidates.sort((a, b) => b.score - a.score);
+    // Verify the work page itself: its <title> must contain an exact
+    // title phrase (Arabic or English) and no conflicting season marker.
+    for (const cand of candidates.slice(0, 4)) {
+      const series = await fetchDramaHtml(cand.url, `${ASIA2TV_BASE}/`);
+      if (!series.html) continue;
+      const pageTitle = (series.html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || "")
+        .replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (!containsExactTitlePhrase(pageTitle, queries) &&
+          !dramaTitleMatches(cand.title, queries)) continue;
+      const titleSeason = parseSeasonMarker(pageTitle) ?? parseSeasonMarker(cand.title);
+      if (titleSeason !== null && titleSeason !== params.season) continue;
+      if (params.season > 1 && titleSeason === null) continue;
+      const link = findExactEpisodeLink(series.html, series.finalUrl, params.season, params.ep);
+      if (link) { epUrl = link; break; }
+    }
+    dramaExtraCache.set(cacheKey, epUrl, epUrl ? 6 * 3_600_000 : 15 * 60_000);
+  }
+  if (!epUrl) return [];
+  const { html, finalUrl } = await fetchDramaHtml(epUrl, `${ASIA2TV_BASE}/`);
+  if (!html) return [];
+  const sources: ExternalResolvedSource[] = [];
+  for (const embedUrl of extractDataServerEmbeds(html).slice(0, 6)) {
+    let host = "";
+    try { host = new URL(embedUrl).hostname.toLowerCase(); } catch { continue; }
+    if (/(?:youtube|facebook|google|doubleclick)/i.test(host)) continue;
+    const src: ExternalResolvedSource = {
+      site: "asia2tv",
+      serverCode: "AT",
+      label: "720p HD",
+      tier: "720p HD",
+      url: "",
+      directUrl: "",
+      isEmbed: false,
+      type: "hls",
+      hardsubbed: true,
+      clientExtract: {
+        embedUrl,
+        referer: finalUrl,
+        tier: "720p HD",
+        hostKind: host.includes("ok.ru") ? "okru" : "standard",
+      },
+    };
+    sources.push(src);
+    params.onSource?.(src);
   }
   return sources;
 }
