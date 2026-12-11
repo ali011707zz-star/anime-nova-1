@@ -356,12 +356,16 @@ const AUTH_KEY = "nova-mobile-user";
 // generic app scheme (for example nova-mobile://) is not a registered
 // redirect for the Android client and Google rejects it with invalid_request
 // before the app receives any token.
+// Nova Film must use its OWN Google Cloud project/OAuth clients so Google
+// shows "NOVA FILM" and Android returns only to this app. Until those public
+// client IDs are supplied via EXPO_PUBLIC_GOOGLE_FILM_* build variables, the
+// legacy shared Anime Nova clients remain as a non-breaking fallback.
 // Hardcoded known valid client IDs so missing env vars can NEVER crash Android runtime
 const HARDCODED_GOOGLE_ANDROID_CLIENT_ID = "413058110781-cbielvl5jhrf2bje392f8l9fnulvegp7.apps.googleusercontent.com";
 const HARDCODED_GOOGLE_WEB_CLIENT_ID = "413058110781-r8otf4jg4v1e7akp4ujii01brj3hv8kg.apps.googleusercontent.com";
 
 const GOOGLE_NATIVE_CLIENT_ID =
-  (process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || "").trim() ||
+  ((process.env.EXPO_PUBLIC_GOOGLE_FILM_ANDROID_CLIENT_ID || process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID) || "").trim() ||
   HARDCODED_GOOGLE_ANDROID_CLIENT_ID;
 const GOOGLE_NATIVE_SCHEME = `com.googleusercontent.apps.${GOOGLE_NATIVE_CLIENT_ID.replace(
   /\.apps\.googleusercontent\.com$/,
@@ -458,9 +462,9 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
   }, [resendCooldown]);
 
   const base = getBaseUrl();
-  const googleWebClientId = (process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || "").trim() || HARDCODED_GOOGLE_WEB_CLIENT_ID;
-  const googleAndroidClientId = (process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || "").trim() || GOOGLE_NATIVE_CLIENT_ID || HARDCODED_GOOGLE_ANDROID_CLIENT_ID;
-  const googleIosClientId = (process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || "").trim() || HARDCODED_GOOGLE_WEB_CLIENT_ID;
+  const googleWebClientId = ((process.env.EXPO_PUBLIC_GOOGLE_FILM_WEB_CLIENT_ID || process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID) || "").trim() || HARDCODED_GOOGLE_WEB_CLIENT_ID;
+  const googleAndroidClientId = ((process.env.EXPO_PUBLIC_GOOGLE_FILM_ANDROID_CLIENT_ID || process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID) || "").trim() || GOOGLE_NATIVE_CLIENT_ID || HARDCODED_GOOGLE_ANDROID_CLIENT_ID;
+  const googleIosClientId = ((process.env.EXPO_PUBLIC_GOOGLE_FILM_IOS_CLIENT_ID || process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID) || "").trim() || HARDCODED_GOOGLE_WEB_CLIENT_ID;
   const [googleRequest, googleResponse, promptGoogleAsync] = Google.useAuthRequest({
     androidClientId: googleAndroidClientId,
     iosClientId: googleIosClientId,
