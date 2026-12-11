@@ -50,7 +50,8 @@ export const HeroSection = React.memo(function HeroSection({
   };
 
   useEffect(() => {
-    if (items.length <= 1) return;
+    // TV: never auto-advance the hero; a timer re-render steals frames from D-pad presses.
+    if (tvMode || items.length <= 1) return;
     const timer = setInterval(() => {
       if (AppState.currentState && AppState.currentState !== "active") return;
       if (isTouchingRef.current || Date.now() < pauseAutoUntilRef.current) return;

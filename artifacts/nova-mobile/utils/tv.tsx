@@ -306,11 +306,8 @@ export function tvFocusStyle(focused: boolean, isWhite?: boolean, forceJsRing = 
     borderColor: metrics.borderColor,
     borderWidth: metrics.borderWidth,
     transform: [{ scale: metrics.scale }],
-    shadowColor: metrics.borderColor,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.55,
-    shadowRadius: metrics.shadowRadius,
-    elevation: metrics.elevation,
+    // No shadow/elevation: on weak TV boxes the glow repaint on every
+    // focus move is a visible remote lag. Border + light scale only.
     zIndex: 12,
   };
 }
@@ -329,6 +326,7 @@ export function useTvListFocusScroll<T>(
   viewPosition = 0.35,
 ) {
   const rafRef = React.useRef<number | null>(null);
+  const lastScrollAtRef = React.useRef<number>(0);
   const lastIndexRef = React.useRef<number>(-1);
   const viewableSetRef = React.useRef<Set<number>>(new Set());
   const minViewableRef = React.useRef<number>(0);
@@ -386,17 +384,22 @@ export function useTvListFocusScroll<T>(
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
       if (!listRef?.current) return;
+      // Rapid D-pad presses: jump straight to the latest target instead of
+      // stacking scroll animations, which feels like remote lag on TV.
+      const now = Date.now();
+      const animated = now - lastScrollAtRef.current > 220;
+      lastScrollAtRef.current = now;
       try {
         listRef.current.scrollToIndex({
           index,
-          animated: true,
+          animated,
           viewPosition: plan.viewPosition,
         });
       } catch {
         try {
           listRef.current.scrollToOffset({
             offset: Math.max(0, index * 165),
-            animated: true,
+            animated,
           });
         } catch {}
       }
