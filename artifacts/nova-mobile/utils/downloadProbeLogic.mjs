@@ -121,7 +121,7 @@ export function evaluateMp4Probe({ status, contentType, contentRange, contentLen
 export function planMp4Multipart(totalBytes, { chunkBytes = MP4_CHUNK_BYTES } = {}) {
   const total = Math.floor(Number(totalBytes) || 0);
   if (total < 8 * 1024 * 1024) return { workers: 0, chunkBytes, chunkCount: 0, chunks: [] };
-  const workers = total >= 64 * 1024 * 1024 ? 6 : total >= 24 * 1024 * 1024 ? 5 : 4;
+  const workers = 4; // 4 Range streams saturate 4G without starving UI/other flows
   const chunkCount = Math.ceil(total / chunkBytes);
   const chunks = [];
   for (let i = 0; i < chunkCount; i += 1) {

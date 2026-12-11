@@ -15,9 +15,9 @@ import * as Notifications from "expo-notifications";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import { recordSuccessfulDownload } from "./adPolicy";
-import { getAuthToken, getDownloadToken, invalidateToken } from "./secureApi";
+import { getAuthToken, getDownloadToken, invalidateToken, secureStreamFetch } from "./secureApi";
 import { getNativeIntegrityHeaders } from "./runtimeIntegrity";
-import { isDirectStreamVersion } from "./directStreamModeLogic.mjs";
+import { appendDirectStreamParams, isDirectStreamVersion } from "./directStreamModeLogic.mjs";
 import { getBaseUrl } from "./baseUrl";
 import {
   ensureSizedFile,
@@ -153,7 +153,25 @@ export interface ActiveDownload {
   hlsDirect?: boolean;
   segmentsDone?: number;
   segmentsTotal?: number;
+  /** Measured (EMA) download speed, bytes/sec; 0 until measurable. */
+  speedBytesPerSec?: number;
+  /** Non-terminal status line, e.g. links are being renewed. */
+  statusText?: string;
   cancelFn: () => void;
+}
+
+export interface DownloadResolveContext {
+  sourceAnimeId?: string;
+  title?: string;
+  english?: string;
+  titles?: string[];
+  format?: string;
+  year?: string;
+  episodes?: string;
+  native?: string;
+  titleAr?: string;
+  anslayerId?: string;
+  awAnimeId?: string;
 }
 
 export interface StartDownloadParams {
@@ -177,6 +195,9 @@ export interface StartDownloadParams {
     headers?: Record<string, string>;
     site?: string;
   }>;
+  /** Everything fetch-source needs to mint FRESH signed links when the
+   * captured ones expire mid-download (262MB into an episode). */
+  resolveContext?: DownloadResolveContext;
 }
 
 export class GalleryPermissionError extends Error {
@@ -208,6 +229,8 @@ type PersistedActive = Omit<ActiveDownload, "cancelFn"> & {
   hlsManifestUrl?: string;
   headers?: Record<string, string>;
   resumeState?: ResumeState;
+  fallbackSources?: StartDownloadParams["fallbackSources"];
+  resolveContext?: DownloadResolveContext;
 };
 
 type RuntimeDownload = ActiveDownload & {
@@ -233,6 +256,10 @@ type RuntimeDownload = ActiveDownload & {
   progressTicker?: ReturnType<typeof setInterval>;
   runningWorker?: boolean;
   terminalNotified?: boolean;
+  freshResolveAttempts?: number;
+  freshSiteQueue?: string[];
+  speedSampleBytes?: number;
+  speedSampleAt?: number;
 };
 
 const active = new Map<string, RuntimeDownload>();
@@ -456,6 +483,8 @@ function persistActive(): void {
       hlsManifestUrl: entry.params.hlsManifestUrl,
       headers: entry.params.headers,
       resumeState: entry.resumeState,
+      fallbackSources: entry.params.fallbackSources,
+      resolveContext: entry.params.resolveContext,
     }));
   persistQueue = persistQueue
     .catch(() => {})
@@ -662,6 +691,10 @@ export function getActiveDownloadsSnapshot(): ActiveDownload[] {
     nativeCompleteStablePolls: _nativeCompleteStablePolls,
     startedAt: _startedAt,
     runningWorker: _runningWorker,
+    freshResolveAttempts: _freshResolveAttempts,
+    freshSiteQueue: _freshSiteQueue,
+    speedSampleBytes: _speedSampleBytes,
+    speedSampleAt: _speedSampleAt,
     ...item
   }) => item);
 }
@@ -756,8 +789,15 @@ export function resumeActiveDownload(id: string): void {
   const entry = active.get(id);
   if (!entry || entry.nativeJobId != null) return;
   if (entry.status !== "paused" && entry.status !== "error") return;
+  if (entry.status === "error") {
+    entry.freshResolveAttempts = 0;
+    entry.freshSiteQueue = undefined;
+    entry.nativeHlsTried = false;
+    entry.nativeMp4Tried = false;
+  }
   entry.status = "downloading";
   entry.errorMessage = undefined;
+  entry.statusText = undefined;
   if (entry.nativeMp4) {
     entry.queued = false;
     entry.lastProgressAt = Date.now();
@@ -1007,6 +1047,7 @@ function nativeMetadata(entry: RuntimeDownload): Record<string, unknown> {
     hlsManifestUrl: entry.params.hlsManifestUrl,
     headers: entry.params.headers,
     fallbackSources: entry.params.fallbackSources,
+    resolveContext: entry.params.resolveContext,
   };
 }
 
@@ -1058,6 +1099,7 @@ async function pollNativeDownload(entry: RuntimeDownload): Promise<void> {
 
     entry.localPath = record.localPath || entry.localPath;
     entry.bytesWritten = Math.max(entry.bytesWritten, Math.max(0, record.bytesWritten || 0));
+    updateDownloadSpeed(entry);
     entry.totalBytes = Math.max(entry.totalBytes, Math.max(0, record.totalBytes || 0));
     if (entry.totalBytes > 0) {
       entry.progress = cappedProgress(entry.bytesWritten, entry.totalBytes);
@@ -1181,6 +1223,7 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
       entry.lastProgressAt = Date.now();
     }
     entry.bytesWritten = Math.max(entry.bytesWritten, Math.max(0, record.bytesWritten || 0));
+    updateDownloadSpeed(entry);
     entry.totalBytes = Math.max(entry.totalBytes, Math.max(0, record.totalBytes || 0));
     if (record.segmentsTotal > 0) {
       entry.segmentsDone = record.segmentsDone;
@@ -1217,6 +1260,13 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
       await forgetNativeHlsDownload(entry.id);
       entry.nativeHls = false;
       entry.hlsDirect = false;
+      // Expired signed segment links: mint fresh ones and restart the
+      // native engine, whose cached segments resume at the same byte
+      // (262MB), instead of the JS engine restarting its own .part.
+      if (isExpiredOrRejectedReason(record.reasonMessage)
+          && await recoverWithFreshLinks(entry)) {
+        return;
+      }
       // Current APKs ship the older native HLS engine (no AES-128/byterange):
       // fall through to the JS HLS downloader once before giving up, so OTA
       // alone fixes those playlists without waiting for an APK rebuild.
@@ -1234,8 +1284,9 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
         void runDownload(entry);
         return;
       }
-      if (tryNextFallbackSource(entry)) return;
+      if (await recoverOrFallback(entry, record.reasonMessage)) return;
       entry.status = "error";
+      entry.statusText = undefined;
       entry.errorMessage = record.reasonMessage || "تعذر تنزيل مقاطع البث لهذا السيرفر.";
       completeNotification(entry, true);
       notifyListeners();
@@ -1331,11 +1382,8 @@ async function beginNativeHlsDownload(entry: RuntimeDownload): Promise<boolean> 
   entry.lastProgressAt = Date.now();
   entry.lastProgressValue = 0;
   entry.pauseSupported = true;
-  entry.bytesWritten = 0;
-  entry.totalBytes = 0;
-  entry.segmentsDone = 0;
-  entry.segmentsTotal = 0;
-  entry.progress = 0.02;
+  // Keep prior progress visible: cached native segments resume from it.
+  entry.progress = Math.max(entry.progress || 0, 0.02);
   notifyListeners();
   void pollNativeHlsDownload(entry);
   return true;
@@ -1361,6 +1409,7 @@ async function pollNativeMp4Download(entry: RuntimeDownload): Promise<void> {
       entry.lastProgressAt = Date.now();
     }
     entry.bytesWritten = Math.max(entry.bytesWritten, progressValue);
+    updateDownloadSpeed(entry);
     entry.totalBytes = Math.max(entry.totalBytes, Math.max(0, record.totalBytes || 0));
     if (entry.totalBytes > 0) {
       entry.progress = cappedProgress(entry.bytesWritten, entry.totalBytes);
@@ -1395,7 +1444,7 @@ async function pollNativeMp4Download(entry: RuntimeDownload): Promise<void> {
       // A proven fake/protection response must not be retried on the same
       // URL by the JS engine; go straight to the next server.
       if (record.reasonCode === "fake") {
-        if (tryNextFallbackSource(entry)) return;
+        if (await recoverOrFallback(entry, record.reasonMessage)) return;
         entry.status = "error";
         entry.errorMessage = record.reasonMessage || "أعاد السيرفر ملفاً غير صالح بدلاً من الحلقة. جرّب سيرفراً آخر.";
         completeNotification(entry, true);
@@ -1413,8 +1462,9 @@ async function pollNativeMp4Download(entry: RuntimeDownload): Promise<void> {
         dispatchQueuedDownloads();
         return;
       }
-      if (tryNextFallbackSource(entry)) return;
+      if (await recoverOrFallback(entry, record.reasonMessage)) return;
       entry.status = "error";
+      entry.statusText = undefined;
       entry.errorMessage = record.reasonMessage || "تعذر تنزيل الحلقة من هذا السيرفر.";
       completeNotification(entry, true);
       notifyListeners();
@@ -1810,6 +1860,7 @@ async function fetchBinaryWithRetry(
     sequence?: number;
     expectInit?: boolean;
     keyHeaders?: Record<string, string>;
+    onBytes?: (delta: number) => void;
   },
 ): Promise<Uint8Array> {
   let lastErr: unknown;
@@ -1853,7 +1904,38 @@ async function fetchBinaryWithRetry(
         localCtrl.abort();
         throw new SegmentFetchError("segment_too_large", res.status, "مقطع البث كبير بشكل غير طبيعي لهذا السيرفر.");
       }
-      let buf = new Uint8Array(await res.arrayBuffer());
+      // Stream the segment body so progress advances with bytes actually
+      // arriving instead of jumping a whole segment at completion.
+      let buf: Uint8Array;
+      const reader = (res as any).body?.getReader?.();
+      if (reader) {
+        const chunks: Uint8Array[] = [];
+        let received = 0;
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (value?.byteLength) {
+              chunks.push(value);
+              received += value.byteLength;
+              if (received > MAX_SEGMENT_BYTES) {
+                localCtrl.abort();
+                throw new SegmentFetchError("segment_too_large", res.status, "مقطع البث كبير بشكل غير طبيعي لهذا السيرفر.");
+              }
+              opts?.onBytes?.(value.byteLength);
+            }
+          }
+        } catch (err) {
+          if (received > 0) opts?.onBytes?.(-received);
+          throw err;
+        }
+        buf = new Uint8Array(received);
+        let offset = 0;
+        for (const chunk of chunks) { buf.set(chunk, offset); offset += chunk.byteLength; }
+      } else {
+        buf = new Uint8Array(await res.arrayBuffer());
+        if (buf.byteLength) opts?.onBytes?.(buf.byteLength);
+      }
       if (opts?.byteRange) {
         if (res.status === 206) {
           const cr = parseContentRange(res.headers?.get("content-range"));
@@ -2077,6 +2159,24 @@ async function downloadHlsDirectToPhone(
         })).catch(() => {});
       };
       let workerErr: unknown = null;
+      let inflightBytes = 0;
+      const refreshHlsProgress = () => {
+        entry.bytesWritten = writeBytesTotal + bufferedBytes + Math.max(0, inflightBytes);
+        if (finishedChunks >= 1 && finishedChunks < total) {
+          entry.totalBytes = Math.max(
+            entry.bytesWritten,
+            Math.round(((writeBytesTotal + bufferedBytes) / Math.max(1, finishedChunks)) * total),
+          );
+        } else if (finishedChunks >= total) {
+          entry.totalBytes = entry.bytesWritten;
+        }
+        entry.progress = entry.totalBytes > 0
+          ? cappedProgress(entry.bytesWritten, entry.totalBytes)
+          : Math.max(0.01, Math.min(finishedChunks / total, 0.99));
+        updateDownloadSpeed(entry);
+        notifyProgressListeners();
+        updateDownloadNotification(entry);
+      };
 
       const flushOrdered = () => {
         while (handle && buffered.has(nextWriteIdx)) {
@@ -2115,11 +2215,19 @@ async function downloadHlsDirectToPhone(
 
           const seg = media.segments[idx];
           const segHdrs = requestHeaders(entry.params, seg.uri, segExtraHeaders);
+          let segNetworkBytes = 0;
           const rawSegBytes = await fetchBinaryWithRetry(seg.uri, segHdrs, ctrl.signal, {
             byteRange: seg.byteRange || null,
             key: seg.key || null,
             sequence: seg.sequence,
             keyHeaders: segHdrs,
+            onBytes: (delta) => {
+              segNetworkBytes += delta;
+              inflightBytes += delta;
+              refreshHlsProgress();
+            },
+          }).finally(() => {
+            inflightBytes -= segNetworkBytes;
           });
           if (ctrl.signal.aborted) break;
           const segBytes = media.initUri ? rawSegBytes : stripFakeImagePrefixFromTsSegment(rawSegBytes);
@@ -2129,18 +2237,7 @@ async function downloadHlsDirectToPhone(
           flushOrdered();
 
           entry.segmentsDone = finishedChunks;
-          entry.bytesWritten = writeBytesTotal + bufferedBytes;
-          if (finishedChunks >= 1 && finishedChunks < total) {
-            entry.totalBytes = Math.max(
-              entry.bytesWritten,
-              Math.round((entry.bytesWritten / finishedChunks) * total),
-            );
-          } else if (finishedChunks >= total) {
-            entry.totalBytes = entry.bytesWritten;
-          }
-          entry.progress = Math.max(0.01, Math.min(finishedChunks / total, 0.99));
-          notifyProgressListeners();
-          updateDownloadNotification(entry);
+          refreshHlsProgress();
         }
       };
 
@@ -2333,6 +2430,17 @@ async function downloadMp4Multipart(
   persistState();
 
   const pending = plan.chunks.filter((c) => !state.done[c.index]);
+  let mp4InflightBytes = 0;
+  const refreshMp4Progress = () => {
+    entry.bytesWritten = Math.min(
+      probe.totalBytes,
+      multipartDoneBytes(state.done, probe.totalBytes, plan.chunkBytes) + Math.max(0, mp4InflightBytes),
+    );
+    entry.progress = cappedProgress(entry.bytesWritten, probe.totalBytes);
+    updateDownloadSpeed(entry);
+    notifyProgressListeners();
+    updateDownloadNotification(entry);
+  };
   let nextPos = 0;
   let rangeUnsupported = false;
   let fatalErr: unknown = null;
@@ -2368,8 +2476,35 @@ async function downloadMp4Multipart(
         if (cr && (cr.start !== chunk.start || (cr.total > 0 && cr.total !== probe.totalBytes))) {
           throw new SegmentFetchError("bad_content_range", res.status, "أعاد السيرفر نطاق بيانات غير صحيح.");
         }
-        const buf = new Uint8Array(await res.arrayBuffer());
+        let buf: Uint8Array;
+        const reader = (res as any).body?.getReader?.();
+        if (reader) {
+          const chunks: Uint8Array[] = [];
+          let received = 0;
+          try {
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (value?.byteLength) {
+                chunks.push(value);
+                received += value.byteLength;
+                mp4InflightBytes += value.byteLength;
+                refreshMp4Progress();
+              }
+            }
+          } catch (err) {
+            mp4InflightBytes -= received;
+            throw err;
+          }
+          buf = new Uint8Array(received);
+          let offset = 0;
+          for (const chunk of chunks) { buf.set(chunk, offset); offset += chunk.byteLength; }
+        } else {
+          buf = new Uint8Array(await res.arrayBuffer());
+          mp4InflightBytes += buf.byteLength;
+        }
         if (buf.byteLength !== expected) {
+          mp4InflightBytes -= buf.byteLength;
           throw new SegmentFetchError("short_chunk", res.status, "وصل جزء ناقص من السيرفر، تتم إعادة المحاولة…");
         }
         return buf;
@@ -2402,12 +2537,10 @@ async function downloadMp4Multipart(
         const buf = await fetchChunk(chunk);
         if (ctrl.signal.aborted) break;
         writer.writeBytesAt(chunk.start, buf);
+        mp4InflightBytes -= buf.byteLength;
         state.done[chunk.index] = true;
         persistState();
-        entry.bytesWritten = multipartDoneBytes(state.done, probe.totalBytes, plan.chunkBytes);
-        entry.progress = cappedProgress(entry.bytesWritten, probe.totalBytes);
-        notifyProgressListeners();
-        updateDownloadNotification(entry);
+        refreshMp4Progress();
       }
     } catch (err) {
       if (!ctrl.signal.aborted && !rangeUnsupported && !fatalErr) fatalErr = err;
@@ -2471,6 +2604,236 @@ async function runMp4Download(entry: RuntimeDownload): Promise<void> {
     entry.totalBytes = probe.totalBytes;
   }
   await runDownload(entry);
+}
+
+
+/** EMA speed from real byte deltas; never invents progress. */
+function updateDownloadSpeed(entry: RuntimeDownload): void {
+  const now = Date.now();
+  const bytes = Math.max(0, entry.bytesWritten || 0);
+  if (entry.speedSampleAt && bytes >= (entry.speedSampleBytes || 0)) {
+    const dt = (now - entry.speedSampleAt) / 1000;
+    if (dt >= 0.4) {
+      const instant = (bytes - (entry.speedSampleBytes || 0)) / dt;
+      entry.speedBytesPerSec = entry.speedBytesPerSec
+        ? Math.round(entry.speedBytesPerSec * 0.65 + instant * 0.35)
+        : Math.round(instant);
+      entry.speedSampleBytes = bytes;
+      entry.speedSampleAt = now;
+    }
+  } else {
+    entry.speedSampleBytes = bytes;
+    entry.speedSampleAt = now;
+  }
+}
+
+function qualityHeight(value: string | undefined): number {
+  const m = String(value || "").match(/(2160|1440|1080|720|480|360)/);
+  return m ? Number(m[1]) : 0;
+}
+
+function absoluteDownloadUrl(value: string, base: string): string {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  try { return new URL(raw, base).toString(); } catch { return raw; }
+}
+
+/**
+ * Mint FRESH signed links for one server via fetch-source. Captured
+ * download/fallback URLs are signed at press time and expire during a
+ * long/queued download — re-fetching the same manifest URL (the old
+ * "re-resolve" rounds) can never revive them, which is exactly how a
+ * task died at 262/344MB with «انتهت صلاحية روابط البث».
+ */
+async function freshResolveDownloadSource(
+  entry: RuntimeDownload,
+  site: string,
+): Promise<{ url: string; hlsManifestUrl?: string; headers?: Record<string, string>; site: string } | null> {
+  const base = getBaseUrl();
+  if (!base || !site) return null;
+  const ctx = entry.params.resolveContext || {};
+  const qs = new URLSearchParams({
+    site,
+    anime: ctx.sourceAnimeId || String(entry.animeId || 0),
+    ep: String(entry.ep),
+    title: ctx.title || entry.title || "",
+    english: ctx.english || "",
+    format: ctx.format || "",
+    year: ctx.year || "",
+    episodes: ctx.episodes || "",
+    native: ctx.native || "",
+    progressive: "1",
+    forDownload: "1",
+  });
+  qs.set("anilistId", ctx.sourceAnimeId || String(entry.animeId || 0));
+  if (ctx.titles?.length) qs.set("titles", JSON.stringify(ctx.titles));
+  const wanted = qualityHeight(entry.quality);
+  if (wanted) qs.set("quality", `${wanted}p`);
+  if (ctx.titleAr) qs.set("titleAr", ctx.titleAr);
+  if (site === "anslayer" && ctx.anslayerId) qs.set("anslayerId", ctx.anslayerId);
+  if (site === "animewitcher" && ctx.awAnimeId) qs.set("awAnimeId", ctx.awAnimeId);
+  appendDirectStreamParams(qs, isDirectStreamVersion(MOBILE_VERSION));
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30_000);
+  try {
+    const res = await secureStreamFetch(`${base}/api/anime/fetch-source?${qs.toString()}`, {
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return null;
+    const sources: any[] = [];
+    const contentType = (res.headers?.get("content-type") || "").toLowerCase();
+    if (contentType.includes("text/event-stream") && (res as any).body?.getReader) {
+      const reader = (res as any).body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop() || "";
+        for (const block of blocks) {
+          let eventName = "message";
+          const dataLines: string[] = [];
+          for (const line of block.split(/\r?\n/)) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+          }
+          if (eventName !== "source" || !dataLines.length) continue;
+          try {
+            const payload = JSON.parse(dataLines.join("\n"));
+            if (payload?.source) sources.push(payload.source);
+          } catch {}
+        }
+        // First exact-quality source is enough; do not wait for the tail.
+        if (sources.some((src) => qualityHeight(src.quality || src.label) === wanted)) {
+          try { await reader.cancel(); } catch {}
+          break;
+        }
+      }
+    } else {
+      const payload: any = await res.json().catch(() => null);
+      const list = Array.isArray(payload) ? payload
+        : Array.isArray(payload?.sources) ? payload.sources
+        : payload?.source ? [payload.source] : [];
+      sources.push(...list);
+    }
+
+    const usable = sources.filter((src) => {
+      if (!src || src.isEmbed || src.clientExtract) return false;
+      const candidate = [src.url, src.directUrl, src.rawUrl]
+        .find((u: unknown) => typeof u === "string" && /^(https?:\/\/|\/api\/)/.test(u.trim()));
+      if (!candidate) return false;
+      const h = qualityHeight(src.quality || src.label);
+      // Same quality only: partial segments/bytes must stay valid.
+      return !wanted || !h || h === wanted;
+    });
+    const chosen = usable.find((src) => qualityHeight(src.quality || src.label) === wanted) || usable[0];
+    if (!chosen) return null;
+
+    const readableProxy = [chosen.url, chosen.directUrl]
+      .find((u: unknown) => typeof u === "string" && /\/api\/(?:anime|animation)\/(?:hls|video)-proxy/i.test(u));
+    const rawChosen = String(readableProxy || chosen.url || chosen.directUrl || chosen.rawUrl || "");
+    const resolved = absoluteDownloadUrl(rawChosen, base);
+    if (!resolved) return null;
+    const headers = chosen.headers && typeof chosen.headers === "object"
+      ? chosen.headers as Record<string, string> : undefined;
+    const isHls = chosen.directType === "hls" || /\.m3u8(\?|$)|\/hls-proxy(\?|$)/i.test(resolved);
+    if (isHls) {
+      const proxyUrl = resolved.includes("/api/")
+        ? resolved
+        : `${base}/api/anime/hls-proxy?url=${encodeURIComponent(resolved)}${headers?.Referer ? `&ref=${encodeURIComponent(headers.Referer)}` : ""}`;
+      const query = new URLSearchParams({ site, url: proxyUrl });
+      if (entry.params.subtitleUrl) query.set("subtitleUrl", entry.params.subtitleUrl);
+      return {
+        url: `${base}/api/anime/download-mp4?${query.toString()}`,
+        hlsManifestUrl: resolved,
+        headers,
+        site,
+      };
+    }
+    return { url: resolved, headers, site };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isExpiredOrRejectedReason(reason: string | undefined): boolean {
+  return /انتهت صلاحية|رفضها السيرفر|رفض رابط|expired|HTTP (401|403|404|410)|تعذر تنزيل مقاطع البث|فشل التنزيل/i
+    .test(String(reason || ""));
+}
+
+/**
+ * Expired/rejected links: renew the SAME server first, then fresh-resolve
+ * each same-quality fallback server in turn — never the stale captured
+ * fallback URLs. Partial segments/bytes stay on disk and the restarted
+ * engine resumes from them. Returns false only when every fresh attempt
+ * is exhausted, so the caller may then show a terminal error + retry.
+ */
+async function recoverWithFreshLinks(entry: RuntimeDownload, dispatch = true): Promise<boolean> {
+  if (!active.has(entry.id) || isPaused(entry)) return false;
+  if ((entry.freshResolveAttempts || 0) >= 6) return false;
+  if (!entry.freshSiteQueue) {
+    const sites = [entry.site, ...(entry.params.fallbackSources || []).map((f) => f.site || "")]
+      .map((site) => String(site || "").trim()).filter(Boolean);
+    entry.freshSiteQueue = [...new Set(sites)];
+  }
+  while (entry.freshSiteQueue.length && (entry.freshResolveAttempts || 0) < 6) {
+    const site = entry.freshSiteQueue.shift()!;
+    entry.freshResolveAttempts = (entry.freshResolveAttempts || 0) + 1;
+    entry.status = "downloading";
+    entry.errorMessage = undefined;
+    entry.statusText = "انتهت صلاحية الروابط، تتم إعادة جلب روابط جديدة والاستئناف من نفس التقدم…";
+    entry.queued = true;
+    notifyListeners();
+    const fresh = await freshResolveDownloadSource(entry, site);
+    if (!active.has(entry.id) || isPaused(entry)) return false;
+    if (!fresh) continue;
+    entry.params = {
+      ...entry.params,
+      url: withFastDownloadParam(fresh.url),
+      hlsManifestUrl: fresh.hlsManifestUrl,
+      headers: fresh.headers ?? entry.params.headers,
+      site: fresh.site,
+      fallbackSources: (entry.params.fallbackSources || [])
+        .filter((f) => String(f.site || "").toLowerCase() !== site.toLowerCase()),
+    };
+    entry.site = fresh.site;
+    entry.status = "downloading";
+    entry.errorMessage = undefined;
+    entry.statusText = "جُددت الروابط، يُستأنف التنزيل من نفس التقدم…";
+    entry.terminalNotified = false;
+    entry.nativeHls = false;
+    entry.nativeMp4 = false;
+    entry.hlsDirect = false;
+    // Fresh links go back to the native engine first so its cached
+    // segments (e.g. 262MB) are reused instead of the JS .part restart.
+    entry.nativeHlsTried = false;
+    entry.nativeMp4Tried = false;
+    entry.resumeState = undefined;
+    entry.lastProgressAt = Date.now();
+    entry.queued = true;
+    if (dispatch) entry.runningWorker = false;
+    notifyListeners();
+    if (dispatch) dispatchQueuedDownloads();
+    return true;
+  }
+  entry.statusText = undefined;
+  return false;
+}
+
+async function recoverOrFallback(
+  entry: RuntimeDownload,
+  reason: string | undefined,
+  dispatch = true,
+): Promise<boolean> {
+  if (isExpiredOrRejectedReason(reason) && await recoverWithFreshLinks(entry, dispatch)) {
+    return true;
+  }
+  return tryNextFallbackSource(entry, dispatch);
 }
 
 /** Switch to the next alternate server for the same episode, if provided. */
@@ -2699,8 +3062,9 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
       // Fall back to VPS /api/anime/download-mp4 ONLY if direct/proxy HLS segments cannot run on phone
       const fallbackUrl = entry.params.url;
       if (!fallbackUrl || (!fallbackUrl.includes("/api/anime/download-mp4") && isHlsDownloadCandidate({ url: fallbackUrl }))) {
-        if (active.has(entry.id) && !tryNextFallbackSource(entry, false)) {
+        if (active.has(entry.id) && !await recoverOrFallback(entry, entry.hlsLastErrorAr, false)) {
           entry.status = "error";
+          entry.statusText = undefined;
           entry.errorMessage = entry.hlsLastErrorAr
             || "تعذر تنزيل مقاطع البث لهذا السيرفر. جرّب سيرفراً آخر أو أعد المحاولة.";
           notifyListeners();
@@ -2709,7 +3073,9 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
         return;
       }
       await runDownload(entry);
-      if ((entry.status as string) === "error") tryNextFallbackSource(entry, false);
+      if ((entry.status as string) === "error") {
+        await recoverOrFallback(entry, entry.errorMessage, false);
+      }
       return;
     }
 
@@ -2718,10 +3084,14 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
       if (nativeStarted) return;
     }
     await runMp4Download(entry);
-    if ((entry.status as string) === "error") tryNextFallbackSource(entry, false);
+    if ((entry.status as string) === "error") {
+      await recoverOrFallback(entry, entry.errorMessage, false);
+    }
   } catch (err) {
-    if (active.has(entry.id) && !isPaused(entry) && !tryNextFallbackSource(entry, false)) {
+    if (active.has(entry.id) && !isPaused(entry)
+        && !await recoverOrFallback(entry, err instanceof Error ? err.message : undefined, false)) {
       entry.status = "error";
+      entry.statusText = undefined;
       entry.errorMessage = err instanceof Error && err.message
         ? err.message
         : "تعذر إكمال التنزيل. أعد المحاولة أو جرّب سيرفراً آخر.";
@@ -2860,7 +3230,7 @@ export async function startGlobalDownload(params: StartDownloadParams): Promise<
     // its URL/headers mid-flight; only a paused/error resume adopts the
     // freshly resolved link.
     if (activeEntry.status === "paused" || activeEntry.status === "error") {
-      activeEntry.params = { ...activeEntry.params, url: params.url, hlsManifestUrl: params.hlsManifestUrl ?? activeEntry.params.hlsManifestUrl, headers: params.headers ?? activeEntry.params.headers, authToken: params.authToken, downloadToken: params.downloadToken, fallbackSources: params.fallbackSources ?? activeEntry.params.fallbackSources };
+      activeEntry.params = { ...activeEntry.params, url: params.url, hlsManifestUrl: params.hlsManifestUrl ?? activeEntry.params.hlsManifestUrl, headers: params.headers ?? activeEntry.params.headers, authToken: params.authToken, downloadToken: params.downloadToken, fallbackSources: params.fallbackSources ?? activeEntry.params.fallbackSources, resolveContext: params.resolveContext ?? activeEntry.params.resolveContext };
       activeEntry.status = "paused";
       resumeActiveDownload(id);
       if (activeEntry.status === "paused") {
@@ -2930,6 +3300,8 @@ export async function restoreInterruptedDownloads(): Promise<void> {
         subtitleUrl: record.subtitleUrl,
         hlsManifestUrl: record.hlsManifestUrl,
         headers: record.headers,
+        fallbackSources: record.fallbackSources,
+        resolveContext: record.resolveContext,
       };
       const isHls = isHlsDownloadCandidate({ url: record.url, hlsManifestUrl: record.hlsManifestUrl });
       const savedResumeState = !isHls && record.resumeState
@@ -2997,6 +3369,12 @@ async function restoreNativeHlsDownloads(): Promise<void> {
       hlsManifestUrl: metadata.hlsManifestUrl ? String(metadata.hlsManifestUrl) : undefined,
       headers: metadata.headers && typeof metadata.headers === "object"
         ? metadata.headers as Record<string, string>
+        : undefined,
+      fallbackSources: Array.isArray(metadata.fallbackSources)
+        ? metadata.fallbackSources as StartDownloadParams["fallbackSources"]
+        : undefined,
+      resolveContext: metadata.resolveContext && typeof metadata.resolveContext === "object"
+        ? metadata.resolveContext as StartDownloadParams["resolveContext"]
         : undefined,
     };
 
@@ -3153,6 +3531,9 @@ async function restoreNativeMp4Downloads(): Promise<void> {
       fallbackSources: Array.isArray(metadata.fallbackSources)
         ? metadata.fallbackSources as StartDownloadParams["fallbackSources"]
         : undefined,
+      resolveContext: metadata.resolveContext && typeof metadata.resolveContext === "object"
+        ? metadata.resolveContext as StartDownloadParams["resolveContext"]
+        : undefined,
     };
     const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
     if (id !== record.appId) {
@@ -3211,7 +3592,7 @@ async function restoreNativeMp4Downloads(): Promise<void> {
       if (params.fallbackSources?.length) {
         restoredEntry.status = "downloading";
         restoredEntry.errorMessage = undefined;
-        tryNextFallbackSource(restoredEntry);
+        void recoverOrFallback(restoredEntry, record.reasonMessage);
       }
       continue;
     }

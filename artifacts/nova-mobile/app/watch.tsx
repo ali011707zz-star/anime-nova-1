@@ -3656,6 +3656,13 @@ export default function WatchScreen() {
           subtitleUrl,
           hlsManifestUrl: finalHlsManifestUrl,
           fallbackSources: buildDownloadFallbackSources(sources, site, getSrcQuality(best), base, subtitleUrl),
+        resolveContext: {
+            sourceAnimeId: sourceAnimeId || String(anime || ""),
+            title: titleStr, english: englishStr, titles: titleVariants,
+            format: format || "", year: year || "", episodes: episodes || "",
+            native: native || "", titleAr: titleArStr,
+            anslayerId: anslayerId || undefined, awAnimeId: awAnimeId || undefined,
+          },
         });
       } finally {
         startingDlKeysRef.current.delete(stateKey);
@@ -4111,6 +4118,13 @@ export default function WatchScreen() {
           subtitleUrl,
           hlsManifestUrl: finalHlsManifestUrl,
           fallbackSources: buildDownloadFallbackSources([...sources, ...newSrcs], site, getSrcQuality(best), base, subtitleUrl),
+        resolveContext: {
+            sourceAnimeId: sourceAnimeId || String(anime || ""),
+            title: titleStr, english: englishStr, titles: titleVariants,
+            format: format || "", year: year || "", episodes: episodes || "",
+            native: native || "", titleAr: titleArStr,
+            anslayerId: anslayerId || undefined, awAnimeId: awAnimeId || undefined,
+          },
         });
       } finally {
         startingDlKeysRef.current.delete(stateKey);
@@ -4599,6 +4613,13 @@ export default function WatchScreen() {
           subtitleUrl,
           hlsManifestUrl: finalHlsManifestUrl,
           fallbackSources: buildDownloadFallbackSources(sources, site, quality, base, subtitleUrl),
+        resolveContext: {
+            sourceAnimeId: sourceAnimeId || String(anime || ""),
+            title: titleStr, english: englishStr, titles: titleVariants,
+            format: format || "", year: year || "", episodes: episodes || "",
+            native: native || "", titleAr: titleArStr,
+            anslayerId: anslayerId || undefined, awAnimeId: awAnimeId || undefined,
+          },
         });
       } finally {
         startingDlKeysRef.current.delete(stateKey);

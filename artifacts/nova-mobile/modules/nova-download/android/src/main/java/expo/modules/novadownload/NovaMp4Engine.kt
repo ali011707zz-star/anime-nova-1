@@ -46,7 +46,7 @@ internal object NovaMp4Engine {
   private const val MIN_VALID_BYTES = 128L * 1024L
   private const val MIN_PLAUSIBLE_BYTES = 1024L * 1024L
   private const val CHUNK_BYTES = 2L * 1024 * 1024
-  private const val WORKERS = 6
+  private const val WORKERS = 4
 
   private val client: OkHttpClient by lazy {
     OkHttpClient.Builder()
@@ -74,6 +74,8 @@ internal object NovaMp4Engine {
     @Volatile var lastErrorAr: String = ""
     @Volatile var lastReasonCode: String = ""
     val bytesWritten = AtomicLong(0L)
+    val inflightBytes = AtomicLong(0L)
+    @Volatile var lastRecordAt: Long = 0L
     val totalBytes = AtomicLong(0L)
     val chunksDone = AtomicInteger(0)
     val chunksTotal = AtomicInteger(0)
@@ -233,7 +235,7 @@ internal object NovaMp4Engine {
           "appId" to appId,
           "status" to status,
           "bytesWritten" to if (ctrl != null && status == "running")
-            max(rec.optLong("bytesWritten", 0L), ctrl.bytesWritten.get())
+            max(rec.optLong("bytesWritten", 0L), ctrl.bytesWritten.get() + ctrl.inflightBytes.get())
           else rec.optLong("bytesWritten", 0L),
           "totalBytes" to if (ctrl != null && status == "running")
             max(rec.optLong("totalBytes", 0L), ctrl.totalBytes.get())
@@ -267,7 +269,7 @@ internal object NovaMp4Engine {
         HlsActiveSummary(
           appId = appId,
           title = rec.optString("title", "جاري التنزيل"),
-          bytesWritten = ctrl?.bytesWritten?.get() ?: rec.optLong("bytesWritten", 0L),
+          bytesWritten = ctrl?.let { it.bytesWritten.get() + it.inflightBytes.get() } ?: rec.optLong("bytesWritten", 0L),
           segmentsDone = ctrl?.chunksDone?.get() ?: rec.optInt("segmentsDone", 0),
           segmentsTotal = ctrl?.chunksTotal?.get() ?: rec.optInt("segmentsTotal", 0),
         )
@@ -580,10 +582,29 @@ internal object NovaMp4Engine {
               val idx = pending[pos]
               val start = idx * CHUNK_BYTES
               val end = min(totalBytes, start + CHUNK_BYTES) - 1
-              val ok = fetchChunk(
-                ctrl, url, partFile, start, end, totalBytes,
-                sourceHeaders, vpsBaseUrl, vpsHeaders, rangeIgnored,
-              )
+              var chunkInflight = 0L
+              val ok = try {
+                fetchChunk(
+                  ctrl, url, partFile, start, end, totalBytes,
+                  sourceHeaders, vpsBaseUrl, vpsHeaders, rangeIgnored,
+                  onBytes = { delta ->
+                    chunkInflight += delta
+                    ctrl.inflightBytes.addAndGet(delta)
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - ctrl.lastRecordAt >= 500L) {
+                      ctrl.lastRecordAt = nowMs
+                      updateRecord(ctx, appId) {
+                        it.put("bytesWritten", ctrl.bytesWritten.get() + ctrl.inflightBytes.get())
+                        it.put("segmentsDone", ctrl.chunksDone.get())
+                        it.put("segmentsTotal", chunkCount)
+                      }
+                      NovaHlsForegroundService.onJobsChanged()
+                    }
+                  },
+                )
+              } finally {
+                ctrl.inflightBytes.addAndGet(-chunkInflight)
+              }
               if (!ok) {
                 if (!ctrl.cancelled.get() && !ctrl.paused.get()) workerFailed.set(true)
                 continue
@@ -593,7 +614,7 @@ internal object NovaMp4Engine {
               val doneNow = ctrl.chunksDone.incrementAndGet()
               val bytesNow = doneBytes()
               ctrl.bytesWritten.set(bytesNow)
-              if (doneNow % 2 == 0 || doneNow == chunkCount) {
+              if (true) {
                 updateRecord(ctx, appId) {
                   it.put("bytesWritten", bytesNow)
                   it.put("segmentsDone", doneNow)
@@ -650,6 +671,7 @@ internal object NovaMp4Engine {
     vpsBaseUrl: String,
     vpsHeaders: LinkedHashMap<String, String>,
     rangeIgnored: AtomicBoolean,
+    onBytes: ((Long) -> Unit)? = null,
   ): Boolean {
     val expected = end - start + 1
     var refreshed = false
@@ -686,10 +708,12 @@ internal object NovaMp4Engine {
                     if (n <= 0) break
                     raf.write(buf, 0, n)
                     written += n
+                    onBytes?.invoke(n.toLong())
                   }
                 }
               }
               if (written == expected) return true
+              if (written > 0) onBytes?.invoke(-written)
               ctrl.lastErrorAr = "وصل جزء ناقص من السيرفر، تتم إعادة المحاولة…"
             }
             (resp.code == 401 || resp.code == 403) && isFirstPartyUrl(url, vpsBaseUrl) && !refreshed -> {

@@ -255,6 +255,8 @@ internal object NovaHlsEngine {
     @Volatile var running = false
     @Volatile var lastErrorAr: String = ""
     val bytesWritten = AtomicLong(0L)
+    val inflightBytes = AtomicLong(0L)
+    @Volatile var lastRecordAt: Long = 0L
     val totalBytes = AtomicLong(0L)
     val segmentsDone = AtomicInteger(0)
     val segmentsTotal = AtomicInteger(0)
@@ -422,7 +424,7 @@ internal object NovaHlsEngine {
       if (appId.isBlank()) continue
       val ctrl = controls[appId]
       val status = rec.optString("status", "unknown")
-      val bytesWritten = if (ctrl != null && status == "running") max(rec.optLong("bytesWritten", 0L), ctrl.bytesWritten.get()) else rec.optLong("bytesWritten", 0L)
+      val bytesWritten = if (ctrl != null && status == "running") max(rec.optLong("bytesWritten", 0L), ctrl.bytesWritten.get() + ctrl.inflightBytes.get()) else rec.optLong("bytesWritten", 0L)
       val totalBytes = if (ctrl != null && status == "running") max(rec.optLong("totalBytes", 0L), ctrl.totalBytes.get()) else rec.optLong("totalBytes", 0L)
       val segmentsDone = if (ctrl != null && status == "running") max(rec.optInt("segmentsDone", 0), ctrl.segmentsDone.get()) else rec.optInt("segmentsDone", 0)
       val segmentsTotal = if (ctrl != null && status == "running") max(rec.optInt("segmentsTotal", 0), ctrl.segmentsTotal.get()) else rec.optInt("segmentsTotal", 0)
@@ -458,7 +460,7 @@ internal object NovaHlsEngine {
         HlsActiveSummary(
           appId = appId,
           title = rec.optString("title", "جاري التنزيل"),
-          bytesWritten = ctrl?.bytesWritten?.get() ?: rec.optLong("bytesWritten", 0L),
+          bytesWritten = ctrl?.let { it.bytesWritten.get() + it.inflightBytes.get() } ?: rec.optLong("bytesWritten", 0L),
           segmentsDone = ctrl?.segmentsDone?.get() ?: rec.optInt("segmentsDone", 0),
           segmentsTotal = ctrl?.segmentsTotal?.get() ?: rec.optInt("segmentsTotal", 0),
         )
@@ -746,7 +748,7 @@ internal object NovaHlsEngine {
     NovaHlsForegroundService.onJobsChanged()
 
     val isDirectMode = cand.mode == "direct" || cand.mode == "direct-unwrapped" || (cand.mode == "vps-direct-segs" && directSegsConfirmed)
-    val concurrency = min(if (isDirectMode) 8 else 5, max(1, pendingIndices.size))
+    val concurrency = min(if (isDirectMode) 4 else 3, max(1, pendingIndices.size))
 
     if (pendingIndices.isNotEmpty()) {
       val pool = Executors.newFixedThreadPool(concurrency)
@@ -764,11 +766,30 @@ internal object NovaHlsEngine {
                 if (pos >= pendingIndices.size) break
                 val segIdx = pendingIndices[pos]
                 val seg = media.segments[segIdx]
-                val rawBytes = fetchBytesWithRetry(
-                  ctrl, seg.uri, segExtraHeaders, vpsBaseUrl, vpsHeaders,
-                  byteOffset = seg.byteOffset, byteLength = seg.byteLength,
-                  keyUri = seg.keyUri, keyIvHex = seg.keyIvHex, sequence = seg.sequence,
-                )
+                var segNetworkBytes = 0L
+                val rawBytes = try {
+                  fetchBytesWithRetry(
+                    ctrl, seg.uri, segExtraHeaders, vpsBaseUrl, vpsHeaders,
+                    byteOffset = seg.byteOffset, byteLength = seg.byteLength,
+                    keyUri = seg.keyUri, keyIvHex = seg.keyIvHex, sequence = seg.sequence,
+                    onBytes = { delta ->
+                      segNetworkBytes += delta
+                      ctrl.inflightBytes.addAndGet(delta)
+                      val nowMs = System.currentTimeMillis()
+                      if (nowMs - ctrl.lastRecordAt >= 500L) {
+                        ctrl.lastRecordAt = nowMs
+                        updateRecord(ctx, appId) {
+                          it.put("bytesWritten", ctrl.bytesWritten.get() + ctrl.inflightBytes.get())
+                          it.put("segmentsDone", ctrl.segmentsDone.get())
+                          it.put("totalBytes", ctrl.totalBytes.get())
+                        }
+                        NovaHlsForegroundService.onJobsChanged()
+                      }
+                    },
+                  )
+                } finally {
+                  ctrl.inflightBytes.addAndGet(-segNetworkBytes)
+                }
                 if (rawBytes == null) {
                   // One dead segment must not cancel siblings: cached
                   // segments survive and the next round re-resolves URLs.
@@ -791,7 +812,7 @@ internal object NovaHlsEngine {
                   max(bytesNow, (bytesNow * total) / doneNow)
                 } else bytesNow
                 ctrl.totalBytes.set(estTotal)
-                if (doneNow % 4 == 0 || doneNow == total) {
+                if (true) {
                   updateRecord(ctx, appId) {
                     it.put("segmentsDone", doneNow)
                     it.put("bytesWritten", bytesNow)
@@ -1094,6 +1115,7 @@ internal object NovaHlsEngine {
     keyIvHex: String? = null,
     sequence: Long = 0L,
     expectInit: Boolean = false,
+    onBytes: ((Long) -> Unit)? = null,
   ): ByteArray? {
     var refreshedTokens = false
     for (attempt in 0 until 8) {
@@ -1115,7 +1137,24 @@ internal object NovaHlsEngine {
               ctrl.lastErrorAr = "مقطع البث كبير بشكل غير طبيعي لهذا السيرفر."
               return null
             }
-            var bytes = resp.body?.bytes()
+            var bytes: ByteArray? = resp.body?.byteStream()?.use { input ->
+              val out = java.io.ByteArrayOutputStream()
+              val buf = ByteArray(64 * 1024)
+              var received = 0L
+              try {
+                while (true) {
+                  val n = input.read(buf)
+                  if (n <= 0) break
+                  out.write(buf, 0, n)
+                  received += n
+                  onBytes?.invoke(n.toLong())
+                }
+              } catch (e: Exception) {
+                if (received > 0) onBytes?.invoke(-received)
+                throw e
+              }
+              out.toByteArray()
+            }
             if (bytes != null && bytes.isNotEmpty()) {
               if (byteOffset >= 0 && byteLength > 0) {
                 bytes = when {

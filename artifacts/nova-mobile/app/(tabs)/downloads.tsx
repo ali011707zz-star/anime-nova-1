@@ -138,18 +138,18 @@ function ActiveDownloadCard({
           style={({ focused }) => [s.activeAction, s.activeCancel, tvMode && tvFocusStyle(focused)]}>
           <Ionicons name="close" size={18} color={colors.textMuted} />
         </Pressable>
-        {canPause && (
+        {(canPause || isError) && (
           <Pressable
-            onPress={isPaused ? onResume : onPause}
+            onPress={isPaused || isError ? onResume : onPause}
             hitSlop={8}
             focusable={tvMode}
-            style={({ focused }) => [s.activeAction, isPaused && s.activeActionResume, tvMode && tvFocusStyle(focused)]}
-            accessibilityLabel={isPaused ? "استئناف التنزيل" : "إيقاف التنزيل مؤقتاً"}
+            style={({ focused }) => [s.activeAction, (isPaused || isError) && s.activeActionResume, tvMode && tvFocusStyle(focused)]}
+            accessibilityLabel={isError ? "إعادة محاولة التنزيل" : isPaused ? "استئناف التنزيل" : "إيقاف التنزيل مؤقتاً"}
           >
             <Ionicons
-              name={isPaused ? "play" : "pause"}
+              name={isError ? "refresh" : isPaused ? "play" : "pause"}
               size={18}
-              color={isPaused ? colors.accent : colors.textSecondary}
+              color={isPaused || isError ? colors.accent : colors.textSecondary}
             />
           </Pressable>
         )}
@@ -209,7 +209,7 @@ function ActiveDownloadCard({
               : isQueued
                 ? "انتظار"
                 : hasRealProgress
-                  ? `${Math.max(1, pct)}%`
+                  ? `${Math.max(1, pct)}%${item.speedBytesPerSec ? ` · ${formatFileSize(item.speedBytesPerSec)}/ث` : ""}`
                   : item.bytesWritten > 0
                     ? "جارٍ..."
                     : "تجهيز"}
@@ -218,7 +218,9 @@ function ActiveDownloadCard({
 
         <Text style={[s.activeStatus, isError && { color: colors.destructive }]}>
           {isError
-            ? `${item.errorMessage || "فشل التنزيل"} — اضغط × للإغلاق`
+            ? `${item.errorMessage || "فشل التنزيل"} — اضغط زر الإعادة للاستئناف من نفس التقدم`
+              : item.statusText
+              ? item.statusText
               : isPaused
               ? "متوقف مؤقتاً — اضغط ▶ للاستئناف"
                 : isQueued
@@ -912,7 +914,7 @@ export default function DownloadsScreen() {
             <Text style={[s.headerSub, tvMode && s.tvHeaderSub]} numberOfLines={1}>
               {selectedGroup
                 ? `${selectedGroup.items.length} حلقات محملة · ${formatFileSize(selectedGroup.totalSize)}`
-                : `${downloadGroups.length} أعمال · ${downloads.length} حلقات محملة · ${formatFileSize(totalDownloadedBytes)}`}
+                : `${downloadGroups.length} أعمال محملة · ${downloads.length} حلقات محملة${activeDownloads.length ? ` · ${activeDownloads.length} قيد التنزيل` : ""} · ${formatFileSize(totalDownloadedBytes)}`}
             </Text>
           </View>
         </View>
