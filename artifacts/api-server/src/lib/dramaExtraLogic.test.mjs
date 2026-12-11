@@ -13,6 +13,10 @@ import {
   parseAlooySearchResults,
   isProvenDeadEmbed,
   parseAsia2TvCandidates,
+  extractAkwamWatchItems,
+  prioritizeAsia2TvEmbeds,
+  rankAlooyCandidates,
+  unwrapThirdPartyProxyUrl,
 } from "./dramaExtraLogic.mjs";
 
 test("strict title matching accepts exact work, rejects spin-off", () => {
@@ -115,4 +119,58 @@ test("proven-dead asia2tv embeds are dropped, inconclusive kept", () => {
   assert.equal(isProvenDeadEmbed(404, "not found", "vidhidevip.com"), true);
   assert.equal(isProvenDeadEmbed(0, "", "uptostream.com"), false);
   assert.equal(isProvenDeadEmbed(403, "blocked", "mixdrop.sx"), false);
+});
+
+test("alooy candidate ranking prefers season 1 over season 2 sequel", () => {
+  const cands = [
+    { url: "https://ch.alooy-tv.xyz/watch/s2.html", title: "العتاولة 2" },
+    { url: "https://ch.alooy-tv.xyz/watch/s1.html", title: "العتاولة" },
+  ];
+  const s1 = rankAlooyCandidates(cands, ["العتاولة"], 1);
+  assert.equal(s1.length, 1);
+  assert.equal(s1[0].title, "العتاولة");
+  const s2 = rankAlooyCandidates(cands, ["العتاولة"], 2);
+  assert.equal(s2[0].title, "العتاولة 2");
+});
+
+test("akwam accepts Arabic season 1 without explicit marker while keeping Goblin strict", () => {
+  assert.ok(akwamTitleMatches("العتاولة", ["العتاولة"], 1));
+  assert.ok(!akwamTitleMatches("العتاولة 2", ["العتاولة"], 1));
+  assert.ok(akwamTitleMatches("العتاولة 2", ["العتاولة"], 2));
+});
+
+test("akwam watch items sort highest quality first", () => {
+  const html = `
+    <div data-quality="3"><a href="https://akwam.ss/watch/100/83/x">480</a></div>
+    <div data-quality="5"><a href="https://akwam.ss/watch/200/83/x">1080</a></div>
+    <div data-quality="4"><a href="https://akwam.ss/watch/150/83/x">720</a></div>`;
+  const items = extractAkwamWatchItems(html, "https://akwam.ss");
+  assert.deepEqual(items.map((x) => x.tier), ["1080p FHD", "720p HD", "480p SD"]);
+});
+
+test("asia2tv prioritizes reliable hosts and dead embed catches expired iplayerhls", () => {
+  assert.equal(
+    isProvenDeadEmbed(200, "<div>File is no longer available as it expired or has been deleted.</div>", "iplayerhls.com"),
+    true,
+  );
+  const prioritized = prioritizeAsia2TvEmbeds([
+    "https://vk.com/video_ext.php?oid=1",
+    "https://randomhost.xyz/e/1",
+    "https://uqload.co/embed-abc.html",
+    "https://www.ok.ru/videoembed/123",
+  ]);
+  assert.equal(prioritized[0], "https://www.ok.ru/videoembed/123");
+  assert.equal(prioritized[1], "https://uqload.co/embed-abc.html");
+  assert.ok(!prioritized.some((u) => u.includes("vk.com")));
+});
+
+test("unwrapThirdPartyProxyUrl unwraps workers.dev & m3u8-proxy cleanly", () => {
+  assert.equal(
+    unwrapThirdPartyProxyUrl("https://myproxy.workers.dev/m3u8-proxy?url=https%3A%2F%2Fcdn.example.com%2Fvideo.m3u8"),
+    "https://cdn.example.com/video.m3u8",
+  );
+  assert.equal(
+    unwrapThirdPartyProxyUrl("https://cdn.example.com/direct.mp4"),
+    "https://cdn.example.com/direct.mp4",
+  );
 });

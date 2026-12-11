@@ -1601,9 +1601,10 @@ router.get("/animation/subtitle-tracks", async (req: Request, res: Response) => 
     if (r.ok) { const d = await r.json() as any; imdbId = String(d.imdb_id || ""); }
   } catch { /* ignore */ }
 
-  // ── 2. CDN candidates (vdrk.site — v2 and v3 are live; v1 returns 404) ──
+  // ── 2. VDRK live subtitle index (sub.vdrk.site/v1/...) + cache.vdrk.site v2/v3 fallback ──
   const cdnPath = type === "tv" ? `tv/${tmdbId}/${season}/${ep}` : `movie/${tmdbId}`;
   const cdnBase = "https://cache.vdrk.site";
+  const vdrkIndexItems: Track[] = [];
   const cdnCandidates: Track[] = [
     { id: "ar-cdn-v2",   lang: "ar", label: "عربي · CDN",      url: `${cdnBase}/v2/${cdnPath}/Arabic.vtt`   },
     { id: "ar-cdn-v3",   lang: "ar", label: "عربي · CDN 2",    url: `${cdnBase}/v3/${cdnPath}/Arabic.vtt`   },
@@ -1613,12 +1614,59 @@ router.get("/animation/subtitle-tracks", async (req: Request, res: Response) => 
     { id: "en-cdn-v3",   lang: "en", label: "إنجليزي · CDN 2", url: `${cdnBase}/v3/${cdnPath}/English.vtt`  },
   ];
   const cdnFound: Track[] = [];
-  await Promise.allSettled(cdnCandidates.map(async c => {
-    try {
-      const r = await fetch(c.url, { method: "HEAD", signal: AbortSignal.timeout(5_000) });
-      if (r.ok) cdnFound.push(c);
-    } catch { /* ignore */ }
-  }));
+  await Promise.allSettled([
+    (async () => {
+      try {
+        const r = await fetch(`https://sub.vdrk.site/v1/${cdnPath}`, {
+          headers: { "User-Agent": UA, Accept: "application/json" },
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!r.ok) return;
+        const rows = await r.json() as Array<{ label?: string; file?: string }>;
+        if (!Array.isArray(rows)) return;
+        const arRows = rows
+          .filter(x => x?.file && /^arabic/i.test(String(x.label || "")))
+          .sort((a, b) => {
+            const la = String(a.label || "").toLowerCase();
+            const lb = String(b.label || "").toLowerCase();
+            const score = (l: string) => l === "arabic" ? 0 : /^arabic\d+$/.test(l) ? 1 : 2;
+            return score(la) - score(lb);
+          })
+          .slice(0, 4);
+        const enRows = rows
+          .filter(x => x?.file && /^english/i.test(String(x.label || "")))
+          .sort((a, b) => {
+            const la = String(a.label || "").toLowerCase();
+            const lb = String(b.label || "").toLowerCase();
+            const score = (l: string) => l === "english" ? 0 : /^english\d+$/.test(l) ? 1 : 2;
+            return score(la) - score(lb);
+          })
+          .slice(0, 2);
+        arRows.forEach((item, i) => {
+          vdrkIndexItems.push({
+            id: `ar-vdrk-${i}`,
+            lang: "ar",
+            label: i === 0 ? "عربي · VDRK" : `عربي · VDRK ${i + 1}`,
+            url: encodeURI(String(item.file)),
+          });
+        });
+        enRows.forEach((item, i) => {
+          vdrkIndexItems.push({
+            id: `en-vdrk-${i}`,
+            lang: "en",
+            label: i === 0 ? "إنجليزي · VDRK" : `إنجليزي · VDRK ${i + 1}`,
+            url: encodeURI(String(item.file)),
+          });
+        });
+      } catch { /* ignore */ }
+    })(),
+    ...cdnCandidates.map(async c => {
+      try {
+        const r = await fetch(c.url, { method: "HEAD", signal: AbortSignal.timeout(5_000) });
+        if (r.ok) cdnFound.push(c);
+      } catch { /* ignore */ }
+    }),
+  ]);
 
   // ── 3. wyzie.ru (Arabic + English) — run in parallel with CDN ──
   const wyzieItems: Track[] = [];
@@ -1669,8 +1717,8 @@ router.get("/animation/subtitle-tracks", async (req: Request, res: Response) => 
           if (trackUrl.startsWith("/")) trackUrl = `https://starcima.com${trackUrl}`;
           else continue; // skip unparseable URLs
         }
-        // Skip dead vdrk.site v1 CDN path — v2 and v3 are live
-        if (trackUrl.includes("cache.vdrk.site/v1/")) continue;
+        // Skip dead vdrk.site v1 path without /v1/vtt/ (v1/vtt, v2, and v3 are live)
+        if (trackUrl.includes("cache.vdrk.site/v1/") && !trackUrl.includes("cache.vdrk.site/v1/vtt/")) continue;
         const lCode = (s.languageCode || s.language || "").toLowerCase();
         // Only include Arabic or English tracks — skip Bengali, Malay, Russian, etc.
         const isAr = lCode.startsWith("ar");
@@ -1775,7 +1823,7 @@ router.get("/animation/subtitle-tracks", async (req: Request, res: Response) => 
   // CinePro subtitles (CP): أُزيلت كلياً بطلب المستخدم 2026-07-09
 
   // ── Merge, sort Arabic-first, deduplicate by URL ──
-  const all = [...adItems, ...cdnFound, ...wyzieItems, ...vidzeeItems, ...vylaItems, ...osItems, ...kitsunekkoItems];
+  const all = [...adItems, ...vdrkIndexItems, ...cdnFound, ...wyzieItems, ...vidzeeItems, ...vylaItems, ...osItems, ...kitsunekkoItems];
   all.sort((a, b) => (a.lang === "ar" && b.lang !== "ar" ? -1 : a.lang !== "ar" && b.lang === "ar" ? 1 : 0));
   const seen = new Set<string>();
   const tracks = all.filter(t => { if (seen.has(t.url)) return false; seen.add(t.url); return true; });

@@ -27,6 +27,7 @@ import {
   searchExternalCatalog,
   type ExternalFilmSummary,
 } from "../lib/filmExternalSources.js";
+import { unwrapThirdPartyProxyUrl } from "../lib/dramaExtraLogic.mjs";
 import {
   buildTmdbDiscoverSpec,
   decodeSyntheticTmdbId,
@@ -2412,6 +2413,7 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
           if (innerRef && !refHeader) refHeader = innerRef;
         } catch {}
       }
+      rawUrl = unwrapThirdPartyProxyUrl(rawUrl);
       if (!rawUrl.startsWith("http") || rawUrl.includes("/api/anime/hls-proxy") || rawUrl.includes("/api/anime/seg-proxy") || rawUrl.includes("/api/anime/video-proxy")) {
         return null;
       }
@@ -2598,6 +2600,16 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
             : origLangParam === "tr"
               ? [titleArParam, titleEnReal, titleParam]
               : [titleEnReal, titleArParam, titleParam];
+          const emitExtra = (sObj: any) => {
+            const direct = toDirectOnlySource(sObj);
+            if (direct && !res.writableEnded) emitSourceOnce(direct);
+          };
+          const extraQueries = [titleArParam, titleEnReal, titleParam].filter(Boolean);
+          const enableDramaExtras =
+            type === "tv" &&
+            (origLangParam === "tr" || origLangParam === "ar" || ["ko", "ja", "zh", "th"].includes(origLangParam));
+          // Run ALL drama providers in parallel from t=0 (no 3-stage waterfall),
+          // streaming each server via SSE as soon as it resolves.
           await Promise.allSettled([
             Promise.race([
               resolveArabSeedFilmStreams({
@@ -2606,10 +2618,7 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
                 season,
                 ep,
                 clientExtract,
-                onSource: (sObj) => {
-                  const direct = toDirectOnlySource(sObj);
-                  if (direct && !res.writableEnded) emitSourceOnce(direct);
-                },
+                onSource: emitExtra,
               }).catch(() => []),
               new Promise((r) => setTimeout(r, 7000)),
             ]),
@@ -2622,48 +2631,35 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
                   ep,
                   titleHint: hint,
                   clientExtract,
-                  onSource: (sObj) => {
-                    const direct = toDirectOnlySource(sObj);
-                    if (direct && !res.writableEnded) emitSourceOnce(direct);
-                  },
+                  onSource: emitExtra,
                 }).catch(() => []),
                 new Promise((r) => setTimeout(r, 9000)),
               ]),
             ),
-          ]);
-          // Eseek (Turkish) + AlooyTv (Arabic/Turkish) append AFTER the
-          // existing drama sources: never delete or reorder current
-          // servers. Phone extraction/playback only, zero VPS video.
-          if (type === "tv" && (origLangParam === "tr" || origLangParam === "ar" ||
-              ["ko", "ja", "zh", "th"].includes(origLangParam))) {
-            const extraQueries = [titleArParam, titleEnReal, titleParam].filter(Boolean);
-            const emitExtra = (sObj: any) => {
-              const direct = toDirectOnlySource(sObj);
-              if (direct && !res.writableEnded) emitSourceOnce(direct);
-            };
-            await Promise.allSettled([
-              ...(origLangParam === "tr"
+            ...(enableDramaExtras && origLangParam === "tr"
+              ? [Promise.race([
+                  resolveEseekFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
+                  new Promise((r) => setTimeout(r, 8500)),
+                ])]
+              : []),
+            ...(enableDramaExtras && ["ko", "ja", "zh", "th"].includes(origLangParam)
+              ? [Promise.race([
+                  resolveAsia2TvFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
+                  new Promise((r) => setTimeout(r, 10000)),
+                ])]
+              : enableDramaExtras
                 ? [Promise.race([
-                    resolveEseekFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
-                    new Promise((r) => setTimeout(r, 8000)),
+                    resolveAlooyFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
+                    new Promise((r) => setTimeout(r, 8500)),
                   ])]
                 : []),
-              ...(["ko", "ja", "zh", "th"].includes(origLangParam)
-                ? [Promise.race([
-                    resolveAsia2TvFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
-                    new Promise((r) => setTimeout(r, 10000)),
-                  ])]
-                : [Promise.race([
-                    resolveAlooyFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
-                    new Promise((r) => setTimeout(r, 8000)),
-                  ])]),
-            ]);
-            // Akwam appends last for every drama section.
-            await Promise.race([
-              resolveAkwamFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
-              new Promise((r) => setTimeout(r, 10000)),
-            ]);
-          }
+            ...(enableDramaExtras
+              ? [Promise.race([
+                  resolveAkwamFilmStreams({ queries: extraQueries, season, ep, clientExtract, onSource: emitExtra }).catch(() => []),
+                  new Promise((r) => setTimeout(r, 10000)),
+                ])]
+              : []),
+          ]);
         })(),
       );
     }
@@ -2890,6 +2886,54 @@ router.post("/source-resolve", async (req: Request, res: Response) => {
   }
 });
 
+async function fetchVdrkSubtitleIndex(tmdbId: number, type: "movie" | "tv", season: number, ep: number): Promise<SubTrack[]> {
+  if (!tmdbId || tmdbId <= 0) return [];
+  const pathStr = type === "tv" ? `tv/${tmdbId}/${season}/${ep}` : `movie/${tmdbId}`;
+  try {
+    const r = await fetch(`https://sub.vdrk.site/v1/${pathStr}`, {
+      headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) return [];
+    const rows = (await r.json()) as Array<{ label?: string; file?: string }>;
+    if (!Array.isArray(rows)) return [];
+    const out: SubTrack[] = [];
+    const arRows = rows
+      .filter((x) => x?.file && /^arabic/i.test(String(x.label || "")))
+      .sort((a, b) => {
+        const score = (l: string) => (l === "arabic" ? 0 : /^arabic\d+$/.test(l) ? 1 : 2);
+        return score(String(a.label || "").toLowerCase()) - score(String(b.label || "").toLowerCase());
+      })
+      .slice(0, 4);
+    const enRows = rows
+      .filter((x) => x?.file && /^english/i.test(String(x.label || "")))
+      .sort((a, b) => {
+        const score = (l: string) => (l === "english" ? 0 : /^english\d+$/.test(l) ? 1 : 2);
+        return score(String(a.label || "").toLowerCase()) - score(String(b.label || "").toLowerCase());
+      })
+      .slice(0, 2);
+    arRows.forEach((item, i) => {
+      out.push({
+        id: `ar-vdrk-${i}`,
+        lang: "ar",
+        label: i === 0 ? "عربي · VDRK" : `عربي · VDRK ${i + 1}`,
+        url: encodeURI(String(item.file)),
+      });
+    });
+    enRows.forEach((item, i) => {
+      out.push({
+        id: `en-vdrk-${i}`,
+        lang: "en",
+        label: i === 0 ? "إنجليزي · VDRK" : `إنجليزي · VDRK ${i + 1}`,
+        url: encodeURI(String(item.file)),
+      });
+    });
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 router.get("/subtitle-tracks", async (req: Request, res: Response) => {
   try {
     const tmdbId = Number.parseInt(String(req.query.tmdbId || "0"), 10);
@@ -2898,40 +2942,73 @@ router.get("/subtitle-tracks", async (req: Request, res: Response) => {
     const ep = Math.max(1, Number.parseInt(String(req.query.ep || "1"), 10) || 1);
     const titleParam = String(req.query.title || "").trim();
 
+    const decoded = tmdbId > 0 ? decodeSyntheticTmdbId(tmdbId) : null;
+    const preRealTmdbId = decoded?.realTmdbId ?? null;
+    const effectiveType: "movie" | "tv" = decoded?.tmdbType || type;
+
     let tracks: SubTrack[] = [];
     let lookupTitle = titleParam;
-    let realTmdbId: number | null = null;
+    let realTmdbId: number | null = preRealTmdbId;
 
-    if (tmdbId > 0) {
-      const resolved = await resolveEpisodeFromVault(tmdbId, type, season, ep);
+    const vaultPromise = tmdbId > 0
+      ? Promise.race([
+          resolveEpisodeFromVault(tmdbId, type, season, ep).catch(() => null),
+          new Promise<null>((r) => setTimeout(() => r(null), 5000)),
+        ])
+      : Promise.resolve(null);
+
+    const vdrkFastPromise = preRealTmdbId
+      ? fetchVdrkSubtitleIndex(preRealTmdbId, effectiveType, season, ep)
+      : Promise.resolve([] as SubTrack[]);
+
+    const [resolved, fastVdrk] = await Promise.all([vaultPromise, vdrkFastPromise]);
+    if (resolved) {
       tracks.push(...resolved.tracks);
       if (resolved.titleEn) lookupTitle = resolved.titleEn;
       if (resolved.tmdbId) realTmdbId = resolved.tmdbId;
     }
+    if (!realTmdbId && tmdbId > 0 && !decoded && !isExternalFilmId(tmdbId) && !resolved?.vaultId) {
+      realTmdbId = tmdbId;
+    }
+    tracks.push(...fastVdrk);
 
-    if (tracks.length === 0 && (realTmdbId || lookupTitle)) {
+    if (realTmdbId && realTmdbId !== preRealTmdbId) {
+      tracks.push(...(await fetchVdrkSubtitleIndex(realTmdbId, effectiveType, season, ep)));
+    }
+
+    if (realTmdbId || lookupTitle) {
       const port = Number(process.env.PORT || 5000);
       const qs = new URLSearchParams({
         tmdbId: String(realTmdbId || ""),
-        type,
+        type: effectiveType,
         season: String(season),
         ep: String(ep),
         title: lookupTitle,
       });
       try {
         const subRes = await fetch(`http://127.0.0.1:${port}/api/animation/subtitle-tracks?${qs.toString()}`, {
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.timeout(7000),
         });
         if (subRes.ok) {
           const data = (await subRes.json()) as { tracks?: SubTrack[] };
           if (Array.isArray(data?.tracks)) tracks.push(...data.tracks);
         }
       } catch {
-        // external subtitles optional because moviztime streams have burned-in Arabic subs
+        // external subtitles optional
       }
     }
 
-    res.json({ tracks });
+    // Deduplicate by URL and keep Arabic tracks first
+    const seenUrls = new Set<string>();
+    const deduped = tracks.filter((t) => {
+      const u = String(t?.url || "").trim();
+      if (!u || seenUrls.has(u)) return false;
+      seenUrls.add(u);
+      return true;
+    });
+    deduped.sort((a, b) => (a.lang === "ar" && b.lang !== "ar" ? -1 : a.lang !== "ar" && b.lang === "ar" ? 1 : 0));
+
+    res.json({ tracks: deduped });
   } catch (err: any) {
     res.json({ tracks: [], error: String(err?.message || err) });
   }

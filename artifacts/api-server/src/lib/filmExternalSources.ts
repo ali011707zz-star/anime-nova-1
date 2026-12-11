@@ -18,7 +18,7 @@ import { decodeArabSeedTitle, matchArabSeedPost } from "./arabseedDramaLogic.mjs
 import {
   akwamTitleMatches,
   containsExactTitlePhrase,
-  extractAkwamWatchUrls,
+  extractAkwamWatchItems,
   dramaTitleMatches,
   extractDataServerEmbeds,
   extractEseekEmbedUrls,
@@ -32,6 +32,9 @@ import {
   parseAsia2TvCandidates,
   parseSeasonMarker,
   parseSearchAnchors,
+  prioritizeAsia2TvEmbeds,
+  rankAlooyCandidates,
+  unwrapThirdPartyProxyUrl,
 } from "./dramaExtraLogic.mjs";
 
 const BROWSER_UA =
@@ -2692,6 +2695,22 @@ function cleanDramaQueries(queries: string[]): string[] {
     .slice(0, 3);
 }
 
+async function checkEmbedLiveness(embedUrl: string, referer: string): Promise<boolean> {
+  let host = "";
+  try { host = new URL(embedUrl).hostname.toLowerCase(); } catch { return false; }
+  try {
+    const r = await fetch(embedUrl, {
+      headers: { "User-Agent": BROWSER_UA, Accept: "text/html,*/*", Referer: referer },
+      redirect: "follow",
+      signal: AbortSignal.timeout(4000),
+    });
+    const body = r.ok ? (await r.text()).slice(0, 60000) : "";
+    return !isProvenDeadEmbed(r.status, body, host);
+  } catch {
+    return true;
+  }
+}
+
 export async function resolveEseekFilmStreams(params: {
   queries: string[];
   season: number;
@@ -2702,23 +2721,30 @@ export async function resolveEseekFilmStreams(params: {
   if (!params.clientExtract) return [];
   const queries = cleanDramaQueries(params.queries);
   if (queries.length === 0) return [];
+
   const cacheKey = `eseek:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
   let epUrl = dramaExtraCache.get(cacheKey);
   if (epUrl === undefined) {
     epUrl = "";
-    for (const q of queries) {
-      const { html, finalUrl } = await fetchDramaHtml(
-        `${ESEEK_BASE}/?s=${encodeURIComponent(q)}`, `${ESEEK_BASE}/`,
-      );
+    const searchPages = await Promise.all(
+      queries.map((q) => fetchDramaHtml(`${ESEEK_BASE}/?s=${encodeURIComponent(q)}`, `${ESEEK_BASE}/`)),
+    );
+    const hits: Array<{ url: string; title: string; finalUrl: string }> = [];
+    const seenHits = new Set<string>();
+    for (const { html, finalUrl } of searchPages) {
       if (!html) continue;
-      const hit = parseSearchAnchors(html, finalUrl).find((a) => dramaTitleMatches(a.title, queries));
-      if (!hit) continue;
-      // Search hit may be the episode page itself or the series page.
+      for (const a of parseSearchAnchors(html, finalUrl)) {
+        if (seenHits.has(a.url) || !dramaTitleMatches(a.title, queries)) continue;
+        seenHits.add(a.url);
+        hits.push({ ...a, finalUrl });
+      }
+    }
+    for (const hit of hits.slice(0, 4)) {
       const directEp = findExactEpisodeLink(
         `<a href="${hit.url}" title="${hit.title}">${hit.title}</a>`, ESEEK_BASE, params.season, params.ep,
       );
       if (directEp) { epUrl = directEp; break; }
-      const series = await fetchDramaHtml(hit.url, finalUrl);
+      const series = await fetchDramaHtml(hit.url, hit.finalUrl);
       if (!series.html) continue;
       const link = findExactEpisodeLink(series.html, series.finalUrl, params.season, params.ep);
       if (link) { epUrl = link; break; }
@@ -2726,10 +2752,17 @@ export async function resolveEseekFilmStreams(params: {
     dramaExtraCache.set(cacheKey, epUrl, epUrl ? 6 * 3_600_000 : 15 * 60_000);
   }
   if (!epUrl) return [];
+
   const { html, finalUrl } = await fetchDramaHtml(epUrl, `${ESEEK_BASE}/`);
   if (!html) return [];
+
+  const embedUrls = extractEseekEmbedUrls(html).slice(0, 6);
+  const alive = await Promise.all(embedUrls.map((u) => checkEmbedLiveness(u, finalUrl)));
   const sources: ExternalResolvedSource[] = [];
-  for (const embedUrl of extractEseekEmbedUrls(html).slice(0, 4)) {
+  for (const [i, embedUrl] of embedUrls.entries()) {
+    if (!alive[i]) continue;
+    let host = "";
+    try { host = new URL(embedUrl).hostname.toLowerCase(); } catch { continue; }
     const src: ExternalResolvedSource = {
       site: "eseek",
       serverCode: "ES",
@@ -2740,7 +2773,12 @@ export async function resolveEseekFilmStreams(params: {
       isEmbed: false,
       type: "hls",
       hardsubbed: true,
-      clientExtract: { embedUrl, referer: finalUrl, tier: "720p HD", hostKind: "standard" },
+      clientExtract: {
+        embedUrl,
+        referer: finalUrl,
+        tier: "720p HD",
+        hostKind: host.includes("ok.ru") ? "okru" : "standard",
+      },
     };
     sources.push(src);
     params.onSource?.(src);
@@ -2778,32 +2816,45 @@ export async function resolveAlooyFilmStreams(params: {
 }): Promise<ExternalResolvedSource[]> {
   const queries = cleanDramaQueries(params.queries);
   if (queries.length === 0) return [];
+
   const cacheKey = `alooy:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
   let epUrl = dramaExtraCache.get(cacheKey);
   if (epUrl === undefined) {
     epUrl = "";
-    outer: for (const base of ALOOY_BASES) {
-      for (const q of queries) {
-        const { html, finalUrl } = await fetchDramaHtml(
-          `${base}/search?q=${encodeURIComponent(q)}`, `${base}/`,
-        );
-        if (!html) continue;
-        const hit = parseAlooySearchResults(html, finalUrl).find((a) => dramaTitleMatches(a.title, queries));
-        if (!hit) continue;
-        const watch = await fetchDramaHtml(hit.url, finalUrl);
-        if (!watch.html) continue;
-        const link = findAlooyEpisodeLink(watch.html, watch.finalUrl, params.season, params.ep);
-        if (link) { epUrl = link; break outer; }
+    const searchJobs = ALOOY_BASES.flatMap((base) =>
+      queries.map((q) => fetchDramaHtml(`${base}/search?q=${encodeURIComponent(q)}`, `${base}/`)),
+    );
+    const searchPages = await Promise.all(searchJobs);
+    const rawCands: Array<{ url: string; title: string; finalUrl: string }> = [];
+    const seenCands = new Set<string>();
+    for (const { html, finalUrl } of searchPages) {
+      if (!html) continue;
+      for (const c of parseAlooySearchResults(html, finalUrl)) {
+        if (seenCands.has(c.url)) continue;
+        seenCands.add(c.url);
+        rawCands.push({ ...c, finalUrl });
       }
+    }
+    const ranked = rankAlooyCandidates(rawCands, queries, params.season);
+    for (const cand of ranked.slice(0, 3)) {
+      const refUrl = rawCands.find((x) => x.url === cand.url)?.finalUrl || `${ALOOY_BASES[0]}/`;
+      const watch = await fetchDramaHtml(cand.url, refUrl);
+      if (!watch.html) continue;
+      const link = findAlooyEpisodeLink(watch.html, watch.finalUrl, params.season, params.ep);
+      if (link) { epUrl = link; break; }
     }
     dramaExtraCache.set(cacheKey, epUrl, epUrl ? 6 * 3_600_000 : 15 * 60_000);
   }
   if (!epUrl) return [];
+
   const { html, finalUrl } = await fetchDramaHtml(epUrl, `${new URL(epUrl).origin}/`);
   if (!html) return [];
+
+  const candidates = extractSourceTagUrls(html, finalUrl).slice(0, 3).map(unwrapThirdPartyProxyUrl);
+  const checks = await Promise.all(candidates.map((u) => validateAlooyMedia(u, finalUrl)));
   const sources: ExternalResolvedSource[] = [];
-  for (const mediaUrl of extractSourceTagUrls(html, finalUrl).slice(0, 3)) {
-    if (!(await validateAlooyMedia(mediaUrl, finalUrl))) continue;
+  for (const [i, mediaUrl] of candidates.entries()) {
+    if (!checks[i]) continue;
     const isHls = /\.m3u8(?:[?#]|$)/i.test(mediaUrl);
     const src: ExternalResolvedSource = {
       site: "alooytv",
@@ -2819,20 +2870,12 @@ export async function resolveAlooyFilmStreams(params: {
     };
     sources.push(src);
     params.onSource?.(src);
-    break; // one validated direct file per episode is enough
+    break;
   }
   return sources;
 }
 
 // ── Asia2TV Asian drama (Korean/Japanese/Chinese/Thai) ───────────────────
-// Independent Nova Film descriptor implementation. The server only
-// searches and strictly verifies title/season/episode metadata; episode
-// pages list embed servers in data-server attributes and each is emitted
-// as a clientExtract descriptor, so extraction (including IP-bound
-// signed HLS parameters, which are issued to the extracting device),
-// playback and download all happen on the user phone in our own player.
-// Arabic subtitles are burned into the source video (no separate file).
-// Appended after existing sources; never deletes or reorders them.
 const ASIA2TV_BASE = "https://ww1.asia2tv.pw";
 
 export async function resolveAsia2TvFilmStreams(params: {
@@ -2845,16 +2888,17 @@ export async function resolveAsia2TvFilmStreams(params: {
   if (!params.clientExtract) return [];
   const queries = cleanDramaQueries(params.queries);
   if (queries.length === 0) return [];
+
   const cacheKey = `asia2tv:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
   let epUrl = dramaExtraCache.get(cacheKey);
   if (epUrl === undefined) {
     epUrl = "";
     const candidates: Array<{ url: string; title: string; score: number }> = [];
     const seenCand = new Set<string>();
-    for (const q of queries) {
-      const { html, finalUrl } = await fetchDramaHtml(
-        `${ASIA2TV_BASE}/?s=${encodeURIComponent(q)}`, `${ASIA2TV_BASE}/`,
-      );
+    const searchPages = await Promise.all(
+      queries.map((q) => fetchDramaHtml(`${ASIA2TV_BASE}/?s=${encodeURIComponent(q)}`, `${ASIA2TV_BASE}/`)),
+    );
+    for (const { html, finalUrl } of searchPages) {
       if (!html) continue;
       const found = parseAsia2TvCandidates(html, finalUrl);
       for (const cand of found) {
@@ -2863,9 +2907,6 @@ export async function resolveAsia2TvFilmStreams(params: {
         const markerSeason = parseSeasonMarker(cand.title);
         if (markerSeason !== null && markerSeason !== params.season) continue;
         if (params.season > 1 && markerSeason === null) continue;
-        // A lone result for an exact-title search (e.g. English title
-        // whose Arabic site title differs completely) still must pass
-        // the work-page <title> verification below before use.
         const score = (dramaTitleMatches(cand.title, queries) ? 2
           : containsExactTitlePhrase(cand.title, queries) ? 1 : 0)
           + (found.length === 1 ? 1 : 0);
@@ -2873,8 +2914,6 @@ export async function resolveAsia2TvFilmStreams(params: {
       }
     }
     candidates.sort((a, b) => b.score - a.score);
-    // Verify the work page itself: its <title> must contain an exact
-    // title phrase (Arabic or English) and no conflicting season marker.
     for (const cand of candidates.slice(0, 4)) {
       const series = await fetchDramaHtml(cand.url, `${ASIA2TV_BASE}/`);
       if (!series.html) continue;
@@ -2891,35 +2930,19 @@ export async function resolveAsia2TvFilmStreams(params: {
     dramaExtraCache.set(cacheKey, epUrl, epUrl ? 6 * 3_600_000 : 15 * 60_000);
   }
   if (!epUrl) return [];
+
   const { html, finalUrl } = await fetchDramaHtml(epUrl, `${ASIA2TV_BASE}/`);
   if (!html) return [];
+
   const sources: ExternalResolvedSource[] = [];
-  // Liveness metadata only (small embed HTML, no media through the
-  // VPS): drop embeds proven globally dead (copyright-blocked OK.ru,
-  // deleted Dood/YourUpload, 404) so the list shows no failing
-  // servers; inconclusive embeds stay for phone extraction. Order of
-  // the remaining servers and all other sources is untouched.
-  const embedUrls = extractDataServerEmbeds(html).slice(0, 8);
-  const alive = await Promise.all(embedUrls.map(async (embedUrl) => {
-    let host = "";
-    try { host = new URL(embedUrl).hostname.toLowerCase(); } catch { return false; }
-    try {
-      const r = await fetch(embedUrl, {
-        headers: { "User-Agent": BROWSER_UA, Accept: "text/html,*/*", Referer: finalUrl },
-        redirect: "follow",
-        signal: AbortSignal.timeout(4000),
-      });
-      const body = r.ok ? (await r.text()).slice(0, 60000) : "";
-      return !isProvenDeadEmbed(r.status, body, host);
-    } catch {
-      return true;
-    }
-  }));
+  // Filter unsupported social embeds and rank reliable phone-extractable hosts
+  // (ok.ru, uqload, filelions, flaswish, vidmoly...) BEFORE slicing to 10.
+  const embedUrls = prioritizeAsia2TvEmbeds(extractDataServerEmbeds(html)).slice(0, 10);
+  const alive = await Promise.all(embedUrls.map((u) => checkEmbedLiveness(u, finalUrl)));
   for (const [i, embedUrl] of embedUrls.entries()) {
     if (!alive[i]) continue;
     let host = "";
     try { host = new URL(embedUrl).hostname.toLowerCase(); } catch { continue; }
-    if (/(?:youtube|facebook|google|doubleclick|vk\.com|vkvideo)/i.test(host)) continue;
     const src: ExternalResolvedSource = {
       site: "asia2tv",
       serverCode: "AT",
@@ -2944,13 +2967,6 @@ export async function resolveAsia2TvFilmStreams(params: {
 }
 
 // ── Akwam Arabic/Turkish/Asian drama ─────────────────────────────────────
-// Independent descriptor implementation. Strict matching was measured
-// before integration: explicit season required, dubbed variants and
-// newer seasons rejected, exact title only (9 correct / 0 wrong /
-// 9 no-result on an 18-title sample). Episode watch pages carry a
-// direct MP4; they are emitted as clientExtract descriptors so the
-// phone extracts, plays and downloads in our own player. Appended
-// last after the other drama sources; never deletes or reorders them.
 const AKWAM_BASE = "https://akwam.ss";
 
 export async function resolveAkwamFilmStreams(params: {
@@ -2963,46 +2979,54 @@ export async function resolveAkwamFilmStreams(params: {
   if (!params.clientExtract) return [];
   const queries = cleanDramaQueries(params.queries);
   if (queries.length === 0) return [];
+
   const cacheKey = `akwam:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
   let epUrl = dramaExtraCache.get(cacheKey);
   if (epUrl === undefined) {
     epUrl = "";
     const seenSeries = new Set<string>();
-    outer: for (const q of queries) {
-      for (const page of [1, 2]) {
-        const { html, finalUrl } = await fetchDramaHtml(
-          `${AKWAM_BASE}/search?q=${encodeURIComponent(q)}&page=${page}`, `${AKWAM_BASE}/`,
-        );
+    for (const page of [1, 2]) {
+      const searchPages = await Promise.all(
+        queries.map((q) => fetchDramaHtml(`${AKWAM_BASE}/search?q=${encodeURIComponent(q)}&page=${page}`, `${AKWAM_BASE}/`)),
+      );
+      const matchedSeries: Array<{ url: string; finalUrl: string }> = [];
+      for (const { html, finalUrl } of searchPages) {
         if (!html) continue;
         for (const cand of parseAkwamSearchResults(html, finalUrl)) {
           if (seenSeries.has(cand.url)) continue;
           seenSeries.add(cand.url);
           if (!akwamTitleMatches(cand.title, queries, params.season)) continue;
-          const series = await fetchDramaHtml(cand.url, finalUrl);
-          if (!series.html) continue;
-          const link = findExactEpisodeLink(series.html, series.finalUrl, params.season, params.ep);
-          if (link) { epUrl = link; break outer; }
+          matchedSeries.push({ url: cand.url, finalUrl });
         }
       }
+      for (const cand of matchedSeries.slice(0, 4)) {
+        const series = await fetchDramaHtml(cand.url, cand.finalUrl);
+        if (!series.html) continue;
+        const link = findExactEpisodeLink(series.html, series.finalUrl, params.season, params.ep);
+        if (link) { epUrl = link; break; }
+      }
+      if (epUrl) break;
     }
     dramaExtraCache.set(cacheKey, epUrl, epUrl ? 6 * 3_600_000 : 15 * 60_000);
   }
   if (!epUrl) return [];
+
   const { html, finalUrl } = await fetchDramaHtml(epUrl, `${AKWAM_BASE}/`);
   if (!html) return [];
+
   const sources: ExternalResolvedSource[] = [];
-  for (const watchUrl of extractAkwamWatchUrls(html, finalUrl).slice(0, 2)) {
+  for (const watchItem of extractAkwamWatchItems(html, finalUrl).slice(0, 2)) {
     const src: ExternalResolvedSource = {
       site: "akwam",
       serverCode: "AK",
-      label: "720p HD",
-      tier: "720p HD",
+      label: watchItem.tier,
+      tier: watchItem.tier,
       url: "",
       directUrl: "",
       isEmbed: false,
       type: "mp4",
       hardsubbed: true,
-      clientExtract: { embedUrl: watchUrl, referer: finalUrl, tier: "720p HD", hostKind: "standard" },
+      clientExtract: { embedUrl: watchItem.url, referer: finalUrl, tier: watchItem.tier, hostKind: "standard" },
     };
     sources.push(src);
     params.onSource?.(src);

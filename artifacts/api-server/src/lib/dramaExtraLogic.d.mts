@@ -17,3 +17,7 @@ export function akwamTitleMatches(candidateTitle: string, queries: string[], sea
 export function parseAkwamSearchResults(html: string, base: string): Array<{ url: string; title: string }>;
 export function extractAkwamWatchUrls(html: string, base: string): string[];
 export function isProvenDeadEmbed(status: number, html: string, host: string): boolean;
+export function rankAlooyCandidates(candidates: Array<{ url: string; title: string }>, queries: string[], season: number): Array<{ url: string; title: string; score: number }>;
+export function extractAkwamWatchItems(html: string, base: string): Array<{ url: string; qualityScore: number; tier: string }>;
+export function prioritizeAsia2TvEmbeds(urls: string[]): string[];
+export function unwrapThirdPartyProxyUrl(rawUrl: string): string;

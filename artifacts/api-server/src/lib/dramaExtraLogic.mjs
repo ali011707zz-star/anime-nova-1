@@ -5,9 +5,12 @@
 
 const GENERIC_WORDS = new Set([
   "مسلسل", "فيلم", "مدبلج", "مدبلجة", "مترجم", "مترجمة", "الموسم", "موسم",
-  "الحلقة", "حلقة", "كامل", "كاملة", "جميع", "الحلقات", "اون", "لاين",
-  "مشاهدة", "تحميل", "بجودة", "عالية", "hd", "series", "season", "episode",
-  "the", "a", "an",
+  "الجزء", "جزء", "الحلقة", "حلقة", "كامل", "كاملة", "جميع", "الحلقات",
+  "اون", "لاين", "مشاهدة", "تحميل", "بجودة", "عالية", "hd", "series",
+  "season", "episode", "the", "a", "an",
+  "اول", "الاول", "اولى", "ثاني", "ثانية", "ثالث", "ثالثة", "رابع", "رابعة",
+  "خامس", "خامسة", "سادس", "سادسة", "سابع", "سابعة", "ثامن", "ثامنة",
+  "تاسع", "تاسعة", "عاشر", "عاشرة",
 ]);
 
 const ORDINALS = [
@@ -127,18 +130,41 @@ export function parseSearchAnchors(html, base) {
  * exactly (ep 1 never matches ep 101); an explicit season marker, when
  * present, must match the requested season.
  */
+function extractEpFromUrl(url) {
+  let decoded = String(url || "");
+  try { decoded = decodeURIComponent(decoded); } catch {}
+  const m =
+    decoded.match(/episode[-_/](\d{1,4})(?!\d)/i)?.[1] ||
+    decoded.match(/-ep[-_/]?(\d{1,4})(?!\d)/i)?.[1] ||
+    decoded.match(/(?:الحلقة|الحلقه|حلقة|حلقه)[-_/\s]+(\d{1,4})(?!\d)/i)?.[1];
+  return m ? Number.parseInt(m, 10) : null;
+}
+
 export function findExactEpisodeLink(html, base, season, ep) {
   const anchors = parseSearchAnchors(html, base);
   for (const a of anchors) {
-    const urlEp =
-      a.url.match(/episode[-_/](\d{1,4})(?!\d)/i)?.[1] ||
-      a.url.match(/-ep[-_/]?(\d{1,4})(?!\d)/i)?.[1];
+    const urlEp = extractEpFromUrl(a.url);
     const textEp = parseEpisodeMarker(a.title);
-    const foundEp = urlEp ? Number.parseInt(urlEp, 10) : textEp;
+    const foundEp = urlEp !== null ? urlEp : textEp;
     if (foundEp !== ep) continue;
-    const markerSeason = parseSeasonMarker(a.title) ?? parseSeasonMarker(a.url);
+    let decodedUrl = a.url;
+    try { decodedUrl = decodeURIComponent(a.url); } catch {}
+    const markerSeason = parseSeasonMarker(a.title) ?? parseSeasonMarker(decodedUrl);
     if (markerSeason !== null && markerSeason !== season) continue;
     return a.url;
+  }
+  // Fallback for self-closing <a href="..."/> tags where title text sits outside <a>
+  const hrefRe = /<a\b[^>]*href=["']([^"']+)["'][^>]*>/gi;
+  let m;
+  while ((m = hrefRe.exec(String(html || ""))) !== null) {
+    const url = absUrl(m[1], base);
+    if (!url || /\/(?:category|tag|genre|page|search|wp-content|wp-admin)\b/i.test(url)) continue;
+    if (extractEpFromUrl(url) !== ep) continue;
+    let decodedUrl = url;
+    try { decodedUrl = decodeURIComponent(url); } catch {}
+    const markerSeason = parseSeasonMarker(decodedUrl);
+    if (markerSeason !== null && markerSeason !== season) continue;
+    return url;
   }
   return "";
 }
@@ -192,6 +218,28 @@ export function extractEseekEmbedUrls(html) {
   return out;
 }
 
+/**
+ * Rank AlooyTv candidates by exact title & requested season so "العتاولة 2"
+ * never hijacks season 1 when "العتاولة" is also present.
+ */
+export function rankAlooyCandidates(candidates, queries, season) {
+  const scored = [];
+  for (const c of candidates || []) {
+    if (!dramaTitleMatches(c.title, queries)) continue;
+    const explicitSeason =
+      parseSeasonMarker(c.title) ??
+      (() => {
+        const m = String(c.title || "").trim().match(/\s(\d{1,2})$/);
+        return m ? Number.parseInt(m[1], 10) : null;
+      })();
+    if (explicitSeason !== null && explicitSeason !== season) continue;
+    const score = explicitSeason === season ? 2 : 1;
+    scored.push({ ...c, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored;
+}
+
 /** AlooyTv search results: .movie-title blocks with title + watch link. */
 export function parseAlooySearchResults(html, base) {
   const out = [];
@@ -218,12 +266,16 @@ export function findAlooyEpisodeLink(html, base, season, ep) {
     const heading = block.match(/movie-heading[^>]*>([\s\S]*?)<\/div>/i)?.[1] || "";
     const blockSeason = blocks.length > 1 ? parseSeasonMarker(stripTags(heading)) ?? 1 : season;
     if (blockSeason !== season) continue;
-    const re = /<a[^>]*href=["']([^"']+\?key=[^"']+)["'][^>]*class=["'][^"']*btn-ep[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi;
+    const re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
     let m;
     while ((m = re.exec(block)) !== null) {
+      const attrs = m[1];
+      if (!/btn-ep/i.test(attrs)) continue;
+      const href = attrs.match(/href=["']([^"']+\?key=[^"']+)["']/i)?.[1];
+      if (!href) continue;
       const text = stripTags(m[2]);
       const num = text.match(/(\d{1,4})(?!\d)/);
-      if (num && Number.parseInt(num[1], 10) === ep) return absUrl(m[1], base);
+      if (num && Number.parseInt(num[1], 10) === ep) return absUrl(href, base);
     }
   }
   return "";
@@ -339,7 +391,9 @@ export function akwamCandidateSeason(title) {
 export function akwamTitleMatches(candidateTitle, queries, season) {
   const t = String(candidateTitle || "");
   if (/مدبلج/.test(t)) return false;
-  if (akwamCandidateSeason(t) !== season) return false;
+  const candSeason = akwamCandidateSeason(t);
+  const hasArabic = /[\u0600-\u06FF]/.test(t) || (queries || []).some((q) => /[\u0600-\u06FF]/.test(String(q || "")));
+  if (candSeason !== season && !(season === 1 && candSeason === null && hasArabic)) return false;
   const stripped = t
     .replace(/(?:الموسم|الجزء)\s+\S+/g, " ")
     .replace(/\s\d{1,2}\s*$/, " ")
@@ -369,16 +423,29 @@ export function parseAkwamSearchResults(html, base) {
   return out;
 }
 
-/** Akwam episode pages link watch pages per quality: /watch/<id>/... */
-export function extractAkwamWatchUrls(html, base) {
-  const out = [];
+/** Akwam episode pages link watch pages per quality: /watch/<id>/... ordered highest quality first. */
+export function extractAkwamWatchItems(html, base) {
+  const items = [];
+  const seen = new Set();
+  const body = String(html || "");
   const re = /href=["']([^"']*\/watch\/\d+\/[^"']+)["']/gi;
   let m;
-  while ((m = re.exec(String(html || ""))) !== null) {
+  while ((m = re.exec(body)) !== null) {
     const url = absUrl(m[1], base);
-    if (url && !out.includes(url)) out.push(url);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const ctx = body.slice(Math.max(0, m.index - 220), m.index + 40);
+    const dqMatches = [...ctx.matchAll(/data-quality=["'](\d+)["']/gi)];
+    const dq = dqMatches.length ? (Number.parseInt(dqMatches[dqMatches.length - 1][1], 10) || 0) : 0;
+    const tier = dq >= 5 ? "1080p FHD" : dq === 3 ? "480p SD" : "720p HD";
+    items.push({ url, qualityScore: dq, tier });
   }
-  return out;
+  items.sort((a, b) => b.qualityScore - a.qualityScore);
+  return items;
+}
+
+export function extractAkwamWatchUrls(html, base) {
+  return extractAkwamWatchItems(html, base).map((i) => i.url);
 }
 
 /**
@@ -395,7 +462,88 @@ export function isProvenDeadEmbed(status, html, host) {
   if (!body) return false;
   const h = String(host || "").toLowerCase();
   if (h.includes("ok.ru") && !/data-options=/i.test(body)) return true;
-  if (/video not found/i.test(body.slice(0, 4000))) return true;
-  if (/content invalid/i.test(body.slice(0, 4000))) return true;
+  const head = body.slice(0, 5000);
+  if (/video not found|content invalid|file is no longer available|expired or has been deleted|file was deleted|file not found|this video has been deleted/i.test(head)) {
+    return true;
+  }
   return false;
+}
+
+/**
+ * Filter unsupported social/dead hosts and prioritize the most reliable
+ * phone-extractable hosts before slicing so servers like uqload/filelions
+ * are never pushed off the list by vk/dailymotion/broken entries.
+ */
+export function prioritizeAsia2TvEmbeds(urls) {
+  const rank = (host) => {
+    if (host.includes("ok.ru")) return 1;
+    if (/uqload|filelions|flaswish|streamwish|vidhide|earnvid|vidfast/i.test(host)) return 2;
+    if (/vidmoly|streamvid|upstream|youdboox|mdy48tn97|vid1shar|vadbam/i.test(host)) return 3;
+    return 4;
+  };
+  return [...(urls || [])]
+    .filter((u) => {
+      try {
+        const host = new URL(u).hostname.toLowerCase();
+        return !/(?:youtube|facebook|google|doubleclick|vk\.com|vkvideo|dailymotion|tiktok|twitter|instagram)/i.test(host);
+      } catch {
+        return false;
+      }
+    })
+    .sort((a, b) => rank(new URL(a).hostname.toLowerCase()) - rank(new URL(b).hostname.toLowerCase()));
+}
+
+function isSafePublicHttpUrl(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const h = u.hostname.toLowerCase();
+    if (!h || h === "localhost" || h.endsWith(".local") || h.endsWith(".internal")) return false;
+    if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(h)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Strip third-party workers.dev / m3u8-proxy / mp4-proxy wrappers so the
+ * mobile player hits the underlying CDN directly instead of a third-party proxy.
+ */
+export function unwrapThirdPartyProxyUrl(rawUrl) {
+  let current = String(rawUrl || "").trim();
+  if (!/^https?:\/\//i.test(current)) return current;
+  const patterns = [
+    /^https:\/\/[^/]+\.workers\.dev\/(?:m3u8|mp4)-proxy\?url=(.+?)(?:&|$)/i,
+    /^https:\/\/[^/]+\.workers\.dev\/((?:https?:\/\/|https?%3A%2F%2F).+)$/i,
+    /\/(?:m3u8|mp4)-proxy\?url=(.+?)(?:&|$)/i,
+    /\/api\/[^/]+\/proxy\?url=(.+?)(?:&|$)/i,
+    /\/proxy\?(?:[^#]*&)?url=([^&#]+)/i,
+    /\/stream\/proxy\/(https?(?::\/\/|%3A%2F%2F).+)$/i,
+  ];
+  for (let depth = 0; depth < 3; depth++) {
+    let matched = "";
+    for (const pat of patterns) {
+      const m = current.match(pat);
+      if (m?.[1]) {
+        matched = m[1];
+        break;
+      }
+    }
+    if (!matched) break;
+    let decoded = matched;
+    for (let i = 0; i < 2; i++) {
+      try {
+        const next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      } catch { break; }
+    }
+    if (isSafePublicHttpUrl(decoded)) {
+      current = decoded;
+    } else {
+      break;
+    }
+  }
+  return current;
 }
