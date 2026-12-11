@@ -41,7 +41,7 @@ function rejectBlockedMobileTokenRequest(req: Request, res: Response): boolean {
       officialDownloadRequired: true,
       minVersion: isFilm ? minFilmVer : DEFAULT_MIN_MOBILE_VERSION,
       ...(isFilm ? { latestVersion: latestFilmVer } : {}),
-      apkUrl: "https://anime-nova.top/nova.apk?v=1.0.10",
+      apkUrl: "https://anime-nova.top/nova.apk?v=1.0.12",
       officialUrl: "https://anime-nova.top/app",
     });
     return true;
@@ -59,7 +59,7 @@ function rejectBlockedMobileTokenRequest(req: Request, res: Response): boolean {
       officialDownloadRequired: true,
       minVersion: isFilm ? minFilmVer : DEFAULT_MIN_MOBILE_VERSION,
       ...(isFilm ? { latestVersion: latestFilmVer } : {}),
-      apkUrl: "https://anime-nova.top/nova.apk?v=1.0.10",
+      apkUrl: "https://anime-nova.top/nova.apk?v=1.0.12",
       officialUrl: "https://anime-nova.top/app",
     });
     return true;

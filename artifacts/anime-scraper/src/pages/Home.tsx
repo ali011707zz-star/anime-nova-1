@@ -1226,7 +1226,7 @@ export default function Home() {
             </div>
           </div>
           <h2 className="text-sm sm:text-base font-extrabold text-cyan-400 mb-1.5">
-            تحميل تطبيق انمي نوفا للأندرويد والتلفاز الذكي (Anime NOVA APK v1.0.10)
+            تحميل تطبيق انمي نوفا للأندرويد والتلفاز الذكي (Anime NOVA APK v1.0.12)
           </h2>
           <p className="text-xs sm:text-sm leading-relaxed text-zinc-400 mb-4">
             يمكنك تحميل <strong>تطبيق انمي نوفا</strong> الرسمي لهواتف الأندرويد وشاشات التلفاز الذكية (Android TV / Google TV / Fire TV) عبر صفحة التحميل الرسمية أو بإدخال كود تطبيق Downloader رقم <strong>2576388</strong> مباشرة على التلفاز.
@@ -1245,7 +1245,7 @@ export default function Home() {
                 كيف أحمّل تطبيق انمي نوفا APK للأندرويد والتلفاز الذكي؟
               </summary>
               <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-                يمكنك تحميل تطبيق انمي نوفا الرسمي (Anime Nova APK v1.0.10) مباشرة من صفحة التحميل الرسمية /app، أو عبر تطبيق Downloader على Android TV بإدخال الكود 2576388.
+                يمكنك تحميل تطبيق انمي نوفا الرسمي (Anime Nova APK v1.0.12) مباشرة من صفحة التحميل الرسمية /app، أو عبر تطبيق Downloader على Android TV بإدخال الكود 2576388.
               </p>
             </details>
           </div>

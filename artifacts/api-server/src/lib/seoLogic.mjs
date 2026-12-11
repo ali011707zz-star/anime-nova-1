@@ -1,6 +1,6 @@
 export const SITE_BASE = "https://anime-nova.top";
 export const SITE_DISPLAY_NAME = "انمي نوفا";
-export const APP_VERSION = "1.0.10";
+export const APP_VERSION = "1.0.12";
 export const OFFICIAL_TELEGRAM_URL = "https://t.me/Anime_NOVA_0";
 export const INDEXNOW_KEY = "animenova2576388indexnowkey2026";
 

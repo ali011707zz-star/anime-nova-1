@@ -24,6 +24,14 @@ const TYPE_CONFIG: Record<string, { label: string; icon: any; color: string; bg:
 
 const FALLBACK_PLATFORM_UPDATES: Update[] = [
   {
+    id: "v1-0-12-downloads-force-update",
+    type: "fix",
+    version: "v1.0.12",
+    title: "إصلاح التنزيلات والتحديث الإجباري v1.0.12",
+    body: "إصلاح تنزيل HLS وMP4 في كل الأقسام مع تجديد الروابط المنتهية والاستئناف من نفس التقدم والعمل في الخلفية دون انقطاع، وإصلاح بوسترات الأقسام ومتابعة المشاهدة. النسخ الأقدم من v1.0.12 موقوفة ويجب التحديث من صفحة /app.",
+    date: "2026-12-11",
+  },
+  {
     id: "v1-0-11-leaderboard-cartoon-ui",
     type: "feature",
     version: "v1.0.11",

@@ -16,7 +16,7 @@ test.after(() => {
   try { fs.unlinkSync(tmpFile); } catch {}
 });
 
-test("Hard kill-switch blocks outdated v1.0.2 (mobilltna) and v1.0.9 while allowing official v1.0.10", () => {
+test("Hard kill-switch blocks outdated v1.0.2, v1.0.9, v1.0.10 and v1.0.11 while allowing official v1.0.12", () => {
   const v102 = sec.validateMobileAppIdentity({
     "x-nova-client": "nova-anime-mobile-v1",
     "x-nova-package": "com.nova.anime",
@@ -36,7 +36,14 @@ test("Hard kill-switch blocks outdated v1.0.2 (mobilltna) and v1.0.9 while allow
     "x-nova-package": "com.nova.anime",
     "x-nova-version": "1.0.10",
   });
-  assert.deepEqual(v1010, { ok: true });
+  assert.deepEqual(v1010, { ok: false, code: "APP_UPDATE_REQUIRED" });
+
+  const v1011 = sec.validateMobileAppIdentity({
+    "x-nova-client": "nova-anime-mobile-v1",
+    "x-nova-package": "com.nova.anime",
+    "x-nova-version": "1.0.11",
+  });
+  assert.deepEqual(v1011, { ok: false, code: "APP_UPDATE_REQUIRED" });
 });
 
 test("Anti-tamper blocks re-signed APKs, wrong package names, tamper flag, and enforces cert on v1.0.11+", () => {
@@ -53,7 +60,7 @@ test("Anti-tamper blocks re-signed APKs, wrong package names, tamper flag, and e
     sec.validateMobileAppIdentity({
       "x-nova-client": "nova-anime-mobile-v1",
       "x-nova-package": "com.nova.anime",
-      "x-nova-version": "1.0.10",
+      "x-nova-version": "1.0.12",
       "x-nova-cert": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     }),
     { ok: false, code: "APK_TAMPERED" },
@@ -63,20 +70,20 @@ test("Anti-tamper blocks re-signed APKs, wrong package names, tamper flag, and e
     sec.validateMobileAppIdentity({
       "x-nova-client": "nova-anime-mobile-v1",
       "x-nova-package": "com.nova.anime",
-      "x-nova-version": "1.0.10",
+      "x-nova-version": "1.0.12",
       "x-nova-tamper": "1",
     }),
     { ok: false, code: "APK_TAMPERED" },
   );
 
-  // Test build v1.0.11 ONLY is exempt from cert/tamper enforcement (still requires official package/client)
+  // v1.0.11 test build is no longer exempt: force update to v1.0.12
   assert.deepEqual(
     sec.validateMobileAppIdentity({
       "x-nova-client": "nova-anime-mobile-v1",
       "x-nova-package": "com.nova.anime",
       "x-nova-version": "1.0.11",
     }),
-    { ok: true },
+    { ok: false, code: "APP_UPDATE_REQUIRED" },
   );
 
   assert.deepEqual(
@@ -109,10 +116,11 @@ test("Anti-tamper blocks re-signed APKs, wrong package names, tamper flag, and e
   );
 });
 
-test("isOutdatedMobileUserAgent blocks NovaAnime/1.0.2 image/proxy fetches without affecting v1.0.10 or web browsers", () => {
+test("isOutdatedMobileUserAgent blocks NovaAnime/1.0.2 image/proxy fetches without affecting v1.0.12 or web browsers", () => {
   assert.equal(sec.isOutdatedMobileUserAgent("NovaAnime/1.0.2 (Mobile)"), true);
   assert.equal(sec.isOutdatedMobileUserAgent("NovaAnime/1.0.9 (Mobile)"), true);
-  assert.equal(sec.isOutdatedMobileUserAgent("NovaAnime/1.0.10 (Mobile)"), false);
+  assert.equal(sec.isOutdatedMobileUserAgent("NovaAnime/1.0.10 (Mobile)"), true);
+  assert.equal(sec.isOutdatedMobileUserAgent("NovaAnime/1.0.12 (Mobile)"), false);
   assert.equal(sec.isOutdatedMobileUserAgent("Mozilla/5.0 Chrome/131.0"), false);
 });
 

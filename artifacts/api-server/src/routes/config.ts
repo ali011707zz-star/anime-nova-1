@@ -16,8 +16,8 @@ const PERMANENTLY_DISABLED_SOURCES = [
   "consumet_gogo",
 ] as const;
 
-const LATEST_APP_VERSION = "1.0.10";
-const LATEST_VERSION_CODE = 11;
+const LATEST_APP_VERSION = "1.0.12";
+const LATEST_VERSION_CODE = 13;
 
 function compareSemver(a: string, b: string): number {
   const pa = String(a || "0.0.0").replace(/[^0-9.]/g, "").split(".").map((x) => parseInt(x, 10) || 0);
@@ -38,12 +38,12 @@ const DEFAULT_CONFIG = {
   apkUrl: "https://anime-nova.top/nova.apk?v=" + LATEST_APP_VERSION,
   tvDownloaderCode: "2576388",
   forceUpdate: true,
-  updateTitle: "تحديث إجباري جديد (v1.0.10)",
-  updateMessage: "يتوفر تحديث إجباري جديد (" + LATEST_APP_VERSION + ") يتضمن قسم الأنمي المدبلج وكرتون مدبلج 2 وتحسينات شاملة للمشغل والتلفاز.",
+  updateTitle: "تحديث إجباري جديد (v1.0.12)",
+  updateMessage: "يتوفر تحديث إجباري جديد (" + LATEST_APP_VERSION + ") يصلح تنزيلات HLS وMP4 والعمل في الخلفية وبوسترات الأقسام، ويوقف النسخ الأقدم.",
   updateChangelog: [
-    "إضافة قسم الأنمي المدبلج وكرتون مدبلج 2 ومكتبة سبيستون والكرتون الكلاسيكي مع سيرفرات المشاهدة والتحميل",
-    "إصلاح متابعة المشاهدة والسجل وأزرار الحلقة التالية والسابقة وتحسين سلاسة المشغل الداخلي والقائمة الجانبية",
-    "تحسين التصفح والمؤشر على شاشات التلفاز الذكية Android TV ودعم التحديثات الهوائية السريعة",
+    "إصلاح تنزيل HLS وMP4: تجديد الروابط المنتهية والاستئناف من نفس التقدم دون إعادة من البداية",
+    "تنزيل في الخلفية دون انقطاع مع طابور انتظار واضح وتقدم سلس وسرعة حقيقية",
+    "إصلاح بوسترات كل الأقسام ومتابعة المشاهدة والسجل وسلاسة ريموت التلفاز",
   ],
   maintenanceMode: false,
   maintenanceMessage: "",

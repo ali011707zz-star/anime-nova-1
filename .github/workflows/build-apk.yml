@@ -30,7 +30,7 @@ env:
 
 jobs:
   publish-v1010-instant:
-    name: Instant Publish Signed v1.0.10 APK
+    name: Instant Publish Signed v1.0.12 APK
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish_to_website == 'true' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -38,14 +38,14 @@ jobs:
       actions: read
       contents: read
     steps:
-      - name: 🚀 Download signed v1.0.10 APK artifact & publish to VPS
+      - name: 🚀 Download signed v1.0.12 APK artifact & publish to VPS
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/14336674716/zip" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/16517217562/zip" \
             -o /tmp/apk-artifact.zip
           unzip -o /tmp/apk-artifact.zip -d /tmp/apk-extracted
           APK_FILE="$(find /tmp/apk-extracted -name '*.apk' | head -1)"

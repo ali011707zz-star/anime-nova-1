@@ -11,7 +11,7 @@ export const MOBILE_CLIENT_ID = "nova-anime-mobile-v1";
 export const MOBILE_PACKAGE_NAME = "com.nova.anime";
 export const NOVA2_CLIENT_ID = "nova2-android";
 export const NOVA2_PACKAGE_NAME = "com.nova.anime.nova2";
-export const DEFAULT_MIN_MOBILE_VERSION = "1.0.10";
+export const DEFAULT_MIN_MOBILE_VERSION = "1.0.12";
 export const TEST_EXEMPT_MOBILE_VERSION = "1.0.11";
 export const MIN_CERT_ENFORCED_VERSION = "1.0.12";
 export const OFFICIAL_ANDROID_CERT_SHA256 =
@@ -301,11 +301,6 @@ export function validateMobileAppIdentity(
         return { ok: false, code: "APK_TAMPERED" };
       }
     }
-    return { ok: true };
-  }
-
-  // Exempt ONLY the internal test build (v1.0.11) from cert/tamper checks
-  if (isLegacyMobile && version.trim() === TEST_EXEMPT_MOBILE_VERSION) {
     return { ok: true };
   }
 
