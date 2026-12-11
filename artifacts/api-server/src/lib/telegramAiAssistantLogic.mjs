@@ -624,3 +624,139 @@ export function extractAiCommandProposals({
 
   return proposals.slice(0, 4);
 }
+
+// ── Image / multi-work request understanding ─────────────────────────────
+// OCR text from a screenshot (or a typed message) often carries many
+// requested works in ONE message, Arabic names separated by // and the
+// English names in the note separated the same way. These helpers split
+// that into independent works and tell a request screenshot apart from a
+// poster photo, so a screenshot is never treated as a poster.
+
+function cleanWorkTitle(raw) {
+  return String(raw || "")
+    .replace(/[\u200e\u200f\u202a-\u202e]/g, " ")
+    .replace(/^\s*(?:\d+\s*[.)-]\s*)?[.·•\-–—:：|/\\]+\s*/u, "")
+    .replace(/\s*[.·•\-–—:：|/\\]+\s*$/u, "")
+    .replace(/^(?:الاسم|اسم العمل|العمل|ملاحظة|note|title)\s*[:：]\s*/iu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function splitWorkList(raw) {
+  const text = String(raw || "")
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\r/g, "\n");
+  const parts = text
+    .split(/\s*\/\/\.?\s*|\s*\/\.\s*|\n+|\s*؛\s*|\s*;\s*/u)
+    .map(cleanWorkTitle)
+    .filter((t) => t.length >= 2 && !/^\d+$/.test(t));
+  const seen = new Set();
+  return parts.filter((t) => {
+    const k = normalizeMediaTitle(t);
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+function sectionFromRequestText(text) {
+  const low = normalizeMediaTitle(text);
+  if (/(سبيستون|spacetoon)/.test(low)) return "spacetoon";
+  if (/(كرتون\s*2|ستارديما|sd2)/.test(low)) return "cartoon2";
+  if (/(انمي مدبلج|مدبلج)/.test(low) && !/(كرتون|انيميشن|انميشن)/.test(low)) return "dubbed";
+  if (/(كرتون|كارتون|cartoon)/.test(low)) return "cartoon";
+  if (/(انيميشن|انميشن|animation)/.test(low)) return "animation";
+  if (/(مانهوا|manhwa)/.test(low)) return "manhwa";
+  if (/(مانجا|manga)/.test(low)) return "manga";
+  if (/(فيلم|movie|film)/.test(low)) return "film";
+  if (/(انمي|anime|دونغهوا)/.test(low)) return "anime";
+  return null;
+}
+
+export function parseRequestedWorks(rawText) {
+  const text = String(rawText || "").replace(/\r/g, "\n");
+  if (!text.trim()) return [];
+  const works = [];
+
+  // Structured request blocks: طلب عمل جديد … التصنيف … الاسم: A//B//C
+  // المستخدم: … ملاحظة: X//Y//Z  (Arabic list paired with English list)
+  const blockRe = /طلب\s+(?:عمل|\S{2,12})\s+جديد([\s\S]*?)(?=طلب\s+(?:عمل|\S{2,12})\s+جديد|$)/gu;
+  let m;
+  let sawBlock = false;
+  while ((m = blockRe.exec(text)) !== null) {
+    sawBlock = true;
+    const block = m[1];
+    const section = sectionFromRequestText(block);
+    const nameMatch = block.match(/(?:الاسم|اسم العمل)\s*[:：]\s*([\s\S]*?)(?=(?:المستخدم|user)\s*[:：]|ملاحظة\s*[:：]|$)/iu);
+    const noteMatch = block.match(/ملاحظة\s*[:：]\s*([\s\S]*?)(?=\n[^\n]*(?:تم السحب|حذف الحلقة|تغيير البوستر|طلب\s+عمل)|\d{1,2}:\d{2}\s*(?:ص|م|am|pm)|$)/iu);
+    const arList = nameMatch ? splitWorkList(nameMatch[1].replace(/\n+/g, " ")) : [];
+    const enList = noteMatch
+      ? splitWorkList(noteMatch[1].replace(/\n+/g, " ")).filter((t) => /[a-z]{3}/i.test(t) && !/[©®]|\d{1,2}:\d{2}|\d{4}\//.test(t) && (t.match(/[a-z]/gi) || []).length >= Math.max(3, t.length * 0.45))
+      : [];
+    const count = Math.max(arList.length, enList.length);
+    for (let i = 0; i < count; i++) {
+      const titleAr = arList[i] && /[\u0600-\u06FF]/.test(arList[i]) ? arList[i] : null;
+      const titleEn = enList[i] || (arList[i] && !/[\u0600-\u06FF]/.test(arList[i]) ? arList[i] : null);
+      if (!titleAr && !titleEn) continue;
+      works.push({
+        titleAr,
+        titleEn,
+        title: titleAr || titleEn,
+        section: /فيلم|movie/i.test(`${titleAr || ""} ${titleEn || ""}`) ? "film" : section,
+      });
+    }
+  }
+  if (sawBlock && works.length > 0) return dedupeWorks(works).slice(0, 20);
+
+  // Generic multi-work list: A // B // C or one work per line.
+  const hasSeparator = /\/\//.test(text) || (text.match(/\n/g) || []).length >= 2;
+  if (!hasSeparator) return [];
+  const section = sectionFromRequestText(text);
+  const body = text
+    .replace(/^(?:طلب|اطلب|أطلب|ابحث عن|ابحث|هذه الأعمال|الأعمال المطلوبة|اعمال مطلوبة|أعمال مطلوبة)\s*[:：]?\s*/iu, "")
+    .replace(/(?:التصنيف|القسم|المستخدم|user)\s*[:：][^\n]*/giu, " ");
+  for (const title of splitWorkList(body)) {
+    if (/^(طلب عمل|تصنيف|مستخدم|ملاحظة)/iu.test(title)) continue;
+    const isAr = /[\u0600-\u06FF]/.test(title);
+    works.push({
+      titleAr: isAr ? title : null,
+      titleEn: isAr ? null : title,
+      title,
+      section: /فيلم|movie/i.test(title) ? "film" : section,
+    });
+  }
+  return dedupeWorks(works).slice(0, 20);
+}
+
+function dedupeWorks(works) {
+  const seen = new Set();
+  return works.filter((w) => {
+    const k = normalizeMediaTitle(w.titleEn || w.titleAr || w.title);
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+export function classifyBotImageText(rawText, caption = "") {
+  const text = `${caption}\n${rawText || ""}`;
+  const low = normalizeMediaTitle(text);
+  const works = parseRequestedWorks(text);
+  const uiMarkers = [
+    /طلب عمل جديد/,
+    /حذف الحلقة من التطبيق/,
+    /تغيير البوستر/,
+    /تم السحب والرفع/,
+    /متبق في الطابور|متبقي في الطابور/,
+    /anime nova 2/,
+    /انهاء الدردشة|إنهاء الدردشة/,
+    /التصنيف\s*[:：]/,
+    /المستخدم\s*[:：]/,
+  ].filter((re) => re.test(text) || re.test(low)).length;
+  if (works.length >= 2 && (uiMarkers >= 1 || /\/\//.test(text))) {
+    return { kind: "screenshot_requests", works, uiMarkers };
+  }
+  if (uiMarkers >= 3) return { kind: "screenshot", works, uiMarkers };
+  if (/بوستر|poster/i.test(caption)) return { kind: "poster", works: [], uiMarkers };
+  return { kind: "poster_or_other", works: [], uiMarkers };
+}

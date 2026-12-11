@@ -342,6 +342,23 @@ export async function enqueueLeechJob(
   return { queuedCount, skippedDupCount, seriesId, hasPoster, posterUrl: resolvedPoster };
 }
 
+export async function findQueueItemsByTitles(titles: string[]): Promise<Array<{title:string;section:string;status:string;episode_number:number;cnt:number}>> {
+  const clean = [...new Set(titles.map((t) => String(t || "").trim()).filter((t) => t.length >= 2))].slice(0, 40);
+  if (clean.length === 0) return [];
+  await ensureAutoUploaderSchema();
+  const r = await pool.query<{title:string;section:string;status:string;episode_number:number;cnt:string}>(
+    `SELECT title, section, status, MIN(episode_number) AS episode_number, COUNT(*)::text AS cnt
+       FROM telegram_upload_queue
+      WHERE status IN (queued,downloading,uploading,paused,awaiting_replacement)
+        AND EXISTS (SELECT 1 FROM unnest($1::text[]) AS q WHERE lower(title) LIKE % || lower(q) || % OR lower(q) LIKE % || lower(title) || %)
+      GROUP BY title, section, status
+      ORDER BY title, status
+      LIMIT 60`,
+    [clean]
+  );
+  return r.rows.map((x) => ({...x, episode_number: Number(x.episode_number), cnt: Number(x.cnt)}));
+}
+
 export async function hasAwaitingReplacementItem(): Promise<QueueRow | null> {
   await ensureAutoUploaderSchema();
   const r = await pool.query<QueueRow>(

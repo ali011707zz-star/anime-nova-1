@@ -88,3 +88,16 @@ export function sanitizeAiReplyUrls(opts: {
   inspectedPages?: AiInspectedPage[];
   proposals?: AiCommandProposal[];
 }): string;
+
+export interface RequestedWork {
+  titleAr: string | null;
+  titleEn: string | null;
+  title: string;
+  section: TgMediaSection | null;
+}
+export function parseRequestedWorks(rawText: string): RequestedWork[];
+export function classifyBotImageText(rawText: string, caption?: string): {
+  kind: "screenshot_requests" | "screenshot" | "poster" | "poster_or_other";
+  works: RequestedWork[];
+  uiMarkers: number;
+};

@@ -169,3 +169,22 @@ test("understands external-source requests in free Arabic", () => {
   assert.equal(d.wantsExternalSources, true);
   assert.deepEqual(d.rangeHint, { fromEp: 1, toEp: 12 });
 });
+
+test("parseRequestedWorks splits // lists and pairs Arabic with English", async () => {
+  const { parseRequestedWorks, classifyBotImageText } = await import("./telegramAiAssistantLogic.mjs");
+  const ocr = [
+    "طلب عمل جديد — Anime NOVA",
+    "التصنيف: كرتون / أنيميشن",
+    "الاسم: . رنين الجواهر: أحجار الضياء//. الهداف//. دي جراي مان//. سلغتيرا",
+    "المستخدم: Xstra7",
+    "ملاحظة: Jewelpet: Kira Deco!//.Akaki Chi no Eleven//.D.Gray-man//.Slugterra",
+  ].join("\n");
+  const works = parseRequestedWorks(ocr);
+  assert.equal(works.length, 4);
+  assert.equal(works[0].titleEn, "Jewelpet: Kira Deco!");
+  assert.equal(works[3].titleAr, "سلغتيرا");
+  assert.equal(classifyBotImageText(ocr).kind, "screenshot_requests");
+  assert.equal(classifyBotImageText("JEWELPET", "بوستر").kind, "poster");
+  const typed = parseRequestedWorks("طلب: بن تن // غامبول // Jewelpet");
+  assert.equal(typed.length, 3);
+});

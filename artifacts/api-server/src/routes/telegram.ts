@@ -6,6 +6,10 @@ import { recordDubbedRecentRelease } from "./dubbed.js";
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Router, type Request, type Response } from "express";
 import { checkAppSecret } from "../lib/security.js";
 import { getEmailUser } from "../auth/emailAuth.js";
@@ -62,6 +66,10 @@ import {
   parseDirectPosterCommand,
   extractAiCommandProposals,
   sanitizeAiReplyUrls,
+  parseRequestedWorks,
+  classifyBotImageText,
+  getSectionHashtag,
+  type RequestedWork,
   type AiCommandProposal,
 } from "../lib/telegramAiAssistantLogic.mjs";
 import { inspectUrlsForBotAi, runGroundedBotCatalogSearch } from "../lib/telegramAiSearch.js";
@@ -85,6 +93,7 @@ import {
   applyReplacementLinkToQueue,
   handleQueueCallback,
   getQueueStatusSummary,
+  findQueueItemsByTitles,
   kickQueueWorker,
 } from "../lib/telegramAutoUploader.js";
 
@@ -3056,6 +3065,130 @@ async function executeDirectPosterBind(
   }
 }
 
+async function downloadTelegramPhotoBuffer(fileId: string): Promise<Buffer | null> {
+  const tok = await getToken();
+  if (!tok || !fileId) return null;
+  try {
+    const metaRes = await fetch(`https://api.telegram.org/bot${tok}/getFile?file_id=${encodeURIComponent(fileId)}`, {
+      signal: AbortSignal.timeout(15_000),
+    });
+    const meta: any = await metaRes.json().catch(() => null);
+    const filePath = String(meta?.result?.file_path || "");
+    if (!metaRes.ok || !filePath) return null;
+    const fileRes = await fetch(`https://api.telegram.org/file/bot${tok}/${filePath}`, {
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!fileRes.ok) return null;
+    const buf = Buffer.from(await fileRes.arrayBuffer());
+    return buf.length > 0 && buf.length <= 15 * 1024 * 1024 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+async function ocrTelegramPhoto(fileId: string): Promise<string> {
+  const buf = await downloadTelegramPhotoBuffer(fileId);
+  if (!buf) return "";
+  const dir = await mkdtemp(join(tmpdir(), "nova-bot-ocr-"));
+  const imgPath = join(dir, "photo.jpg");
+  try {
+    await writeFile(imgPath, buf);
+    return await new Promise<string>((resolve) => {
+      execFile(
+        process.env.TESSERACT_BIN || "tesseract",
+        [imgPath, "stdout", "-l", "ara+eng", "--psm", "6"],
+        { timeout: 75_000, maxBuffer: 2 * 1024 * 1024 },
+        (err, stdout) => resolve(err ? "" : String(stdout || ""))
+      );
+    });
+  } catch {
+    return "";
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+async function cleanRequestedWorksWithAi(ocrText: string, fallback: RequestedWork[]): Promise<RequestedWork[]> {
+  if (!ocrText.trim() || fallback.length === 0) return fallback;
+  try {
+    const prompt =
+      "هذا نص OCR من لقطة شاشة بوت فيها رسالة طلب عمل جديد. استخرج الأعمال المطلوبة فقط، " +
+      "قابل الاسم العربي بالإنجليزي بالترتيب، أصلح أخطاء OCR الواضحة دون اختراع أعمال، " +
+      "وتجاهل رسائل الرفع والبوستر والطابور. أعد JSON فقط: " +
+      "{\"works\":[{\"titleAr\":\"\",\"titleEn\":\"\",\"section\":\"cartoon|anime|dubbed|spacetoon|cartoon2|animation|film|manga|manhwa\"}]}\n\nOCR:\n" +
+      ocrText.slice(0, 6000);
+    const res = await askRemoteAi({ prompt, model: "gemini:gemini-3.5-flash-lite" });
+    const reply = String(res.reply || "");
+    const jsonText = reply.match(/\{[\s\S]*\}/)?.[0];
+    if (!res.ok || !jsonText) return fallback;
+    const parsed = JSON.parse(jsonText);
+    const rows = Array.isArray(parsed?.works) ? parsed.works : [];
+    const allowed = new Set(["cartoon", "anime", "dubbed", "spacetoon", "cartoon2", "animation", "film", "manga", "manhwa", "aw_animation"]);
+    const works: RequestedWork[] = rows.slice(0, 20).map((w: any) => {
+      const titleAr = String(w?.titleAr || "").trim() || null;
+      const titleEn = String(w?.titleEn || "").trim() || null;
+      return {
+        titleAr,
+        titleEn,
+        title: titleAr || titleEn || "",
+        section: allowed.has(String(w?.section)) ? (String(w.section) as any) : null,
+      };
+    }).filter((w: RequestedWork) => w.title.length >= 2);
+    if (works.length === 0 || Math.abs(works.length - fallback.length) > 2) return fallback;
+    return works;
+  } catch {
+    return fallback;
+  }
+}
+
+async function handleRequestedWorks(chatId: number | string, works: RequestedWork[], sourceLabel: string) {
+  const list = works.slice(0, 12);
+  await sendMessage(
+    chatId,
+    `🧠 <b>فهمت ${sourceLabel}</b> — وجدت <b>${list.length}</b> عملاً مطلوباً، أبحث عن كل واحد منفصلاً الآن...`
+  );
+  const queueRows = await findQueueItemsByTitles(
+    list.flatMap((w) => [w.titleAr || "", w.titleEn || "", w.title])
+  ).catch(() => []);
+  const lines: string[] = [`📋 <b>حالة الأعمال المطلوبة (${list.length}):</b>`];
+  for (let i = 0; i < list.length; i++) {
+    const w = list[i];
+    const queries = [w.titleEn, w.titleAr].filter(Boolean) as string[];
+    const hits: any[] = await runGroundedBotCatalogSearch({
+      urls: [],
+      sectionHint: w.section,
+      rangeHint: null,
+      wantsStartAction: false,
+      wantsSearch: true,
+      queries,
+    } as any).catch(() => []);
+    const existing = hits.find((h) => h.existingSeriesId);
+    const importable = hits.find((h) => h.canAutoImport);
+    const known = hits[0];
+    const queued = queueRows.find((q) =>
+      [w.titleAr, w.titleEn, w.title].filter(Boolean).some((t) =>
+        q.title.toLowerCase().includes(String(t).toLowerCase()) ||
+        String(t).toLowerCase().includes(q.title.toLowerCase())
+      )
+    );
+    const status = queued
+      ? `⏳ في الطابور (${queued.cnt} حلقة، ${queued.status})`
+      : existing
+        ? `✅ موجود في NOVA VIP (${escapeTelegramHtml(existing.title)})`
+        : importable
+          ? `🟢 موجود في مصدر قابل للاستيراد: ${escapeTelegramHtml(importable.sourceLabel)}${importable.episodesCount ? ` · ${importable.episodesCount} حلقة` : ""}`
+          : known
+            ? `🟡 معروف في ${escapeTelegramHtml(known.sourceLabel)} لكن بلا مصدر حلقات مدمج — يحتاج رابط صفحة العمل`
+            : "🔴 غير موجود في المصادر — يحتاج رابطاً";
+    const names = [w.titleAr, w.titleEn].filter(Boolean).join(" / ");
+    lines.push(
+      `${i + 1}. <b>${escapeTelegramHtml(names || w.title)}</b>${w.section ? ` ${getSectionHashtag(w.section)}` : ""}\n   ${status}`
+    );
+  }
+  lines.push("", "أرسل رقم العمل أو رابطه لأبدأ به، ولن أرفع شيئاً دون تأكيدك عند تعدد النتائج.");
+  await sendTelegramHtmlChunks(chatId, lines.join("\n"), lines.join("\n").replace(/<[^>]+>/g, ""));
+}
+
 async function handleAiChatTurn(chatId: number | string, promptBody: string) {
   const pref = getAdminAiPref(chatId);
   pref.explicitlyExited = false;
@@ -3701,6 +3834,39 @@ async function handleUpdate(update: any) {
       return;
     }
     const photoCaption = String(msg.caption || "").trim();
+    // A screenshot of user requests is not a poster: read it first.
+    if (fileId && !/بوستر|poster/i.test(photoCaption)) {
+      const captionWorks = parseRequestedWorks(photoCaption);
+      if (captionWorks.length >= 2) {
+        await handleRequestedWorks(chatId, captionWorks, "طلبك المكتوب مع الصورة");
+        return;
+      }
+      await sendMessage(chatId, "👁️ <i>أقرأ الصورة الآن لأفهم ما بداخلها...</i>");
+      const ocrText = await ocrTelegramPhoto(fileId);
+      const classified = classifyBotImageText(ocrText, photoCaption);
+      if (classified.kind === "screenshot_requests" && classified.works.length > 0) {
+        const works = await cleanRequestedWorksWithAi(ocrText, classified.works);
+        await handleRequestedWorks(chatId, works, "لقطة الشاشة");
+        return;
+      }
+      if (classified.kind === "screenshot") {
+        await sendMessage(
+          chatId,
+          "👁️ فهمت أن هذه <b>لقطة شاشة</b> لا بوستر، لكن لم أستخرج منها أعمالاً مطلوبة بوضوح. أرسلها أوضح أو اكتب الأعمال معها مفصولة بـ <code>//</code> وسأبحث عن كل واحد منفصلاً."
+        );
+        return;
+      }
+      const ratio = Number(bestPhoto.width || 0) > 0 && Number(bestPhoto.height || 0) > 0
+        ? Number(bestPhoto.width) / Number(bestPhoto.height)
+        : 1;
+      if (!ocrText && ratio < 0.55) {
+        await sendMessage(
+          chatId,
+          "👁️ هذه تبدو <b>لقطة شاشة طويلة</b> لا بوستر، لكن تعذرت قراءتها الآن. أعد إرسالها أو اكتب الأعمال المطلوبة مفصولة بـ <code>//</code>."
+        );
+        return;
+      }
+    }
     if (photoCaption && fileId) {
       const matches = await searchTelegramSeriesByTitle(photoCaption, 5);
       if (matches.length === 1) {
@@ -3958,6 +4124,14 @@ async function handleUpdate(update: any) {
   }
 
   /* تفعيل تلقائي للمساعد الذكي في رسائل الأدمن الطبيعية (إلا إذا أغلقها الأدمن عبر /exit) */
+  if (isAdminSender && text && !text.startsWith("/") && !/https?:\/\//i.test(text)) {
+    const requestedWorks = parseRequestedWorks(text);
+    if (requestedWorks.length >= 2 && (/\/\//.test(text) || /طلب/.test(text))) {
+      await handleRequestedWorks(chatId, requestedWorks, "طلبك");
+      return;
+    }
+  }
+
   const aiPref = getAdminAiPref(chatId);
   if (text && !text.startsWith("/") && (aiPref.activeChat || (!aiPref.explicitlyExited && text.length >= 2))) {
     aiPref.activeChat = true;
