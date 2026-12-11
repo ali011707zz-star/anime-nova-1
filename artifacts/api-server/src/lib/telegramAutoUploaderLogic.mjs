@@ -568,7 +568,7 @@ export function extractCandidateEpisodeLinksFromHtml(html, baseUrl) {
 }
 
 /* ── Episode Watch Page Direct Video / HLS / Embed Extractor ──────────── */
-export function extractDirectMediaFromEpisodeHtml(html, baseUrl) {
+function extractFirstDirectMediaFromEpisodeHtml(html, baseUrl, skipUrls = new Set()) {
   const rawHtml = String(html || "");
   if (!rawHtml) return null;
 
@@ -593,7 +593,7 @@ export function extractDirectMediaFromEpisodeHtml(html, baseUrl) {
   ];
   for (const m of mp4Matches) {
     const u = normalizeCandidate(m);
-    if (u && !/(?:preview|trailer|thumb|logo|banner|ads?|intro_ad)\./i.test(u)) {
+    if (u && !skipUrls.has(u) && !/(?:preview|trailer|thumb|logo|banner|ads?|intro|theme|song|opening|ending|ost|audio)/i.test(u)) {
       return { url: u, kind: "mp4" };
     }
   }
@@ -602,14 +602,14 @@ export function extractDirectMediaFromEpisodeHtml(html, baseUrl) {
   const hlsMatches = rawHtml.match(/https?:\/\/[^\s"'<>\\]+\.m3u8(?:\?[^\s"'<>\\]*)?/gi) || [];
   for (const m of hlsMatches) {
     const u = normalizeCandidate(m);
-    if (u) return { url: u, kind: "hls" };
+    if (u && !skipUrls.has(u)) return { url: u, kind: "hls" };
   }
 
   // 3. <source src|data-src="..."> or <video src|data-src="..."> tags
   const srcTagMatches = [...rawHtml.matchAll(/<(?:source|video)\b[^>]*\b(?:src|data-src)=["']([^"']+)["']/gi)];
   for (const m of srcTagMatches) {
     const u = normalizeCandidate(m[1]);
-    if (u) {
+    if (u && !skipUrls.has(u) && !/\.(?:mp3|m4a|aac|ogg|wav|flac)(?:[?#]|$)/i.test(u)) {
       return { url: u, kind: /\.m3u8(?:[?#]|$)/i.test(u) ? "hls" : "mp4" };
     }
   }
@@ -618,19 +618,67 @@ export function extractDirectMediaFromEpisodeHtml(html, baseUrl) {
   const hostMatch = rawHtml.match(/https?:\/\/(?:www\.)?(?:mediafire\.com\/file\/[^\s"'<>]+|pixeldrain\.com\/u\/[^\s"'<>]+|drive\.google\.com\/file\/d\/[^\s"'<>]+|ok\.ru\/video\/[^\s"'<>]+)/i);
   if (hostMatch) {
     const u = normalizeCandidate(hostMatch[0]);
-    if (u) return { url: u, kind: "host" };
+    if (u && !skipUrls.has(u)) return { url: u, kind: "host" };
   }
 
   // 5. Embedded video player <iframe src="...">
   const iframeMatches = [...rawHtml.matchAll(/<iframe\b[^>]*\bsrc=["']([^"']+)["']/gi)];
   for (const m of iframeMatches) {
     const u = normalizeCandidate(m[1]);
-    if (u && !/(?:facebook|twitter|instagram|google\.com\/recaptcha|disqus|doubleclick|googlesyndication|ads)/i.test(u)) {
+    if (u && !skipUrls.has(u) && !/(?:facebook|twitter|instagram|google\.com\/recaptcha|disqus|doubleclick|googlesyndication|ads)/i.test(u)) {
       return { url: u, kind: "iframe" };
     }
   }
 
   return null;
+}
+
+
+export function extractDirectMediaFromEpisodeHtml(html, baseUrl) {
+  return extractFirstDirectMediaFromEpisodeHtml(html, baseUrl);
+}
+
+export function extractDirectMediaCandidatesFromEpisodeHtml(html, baseUrl, max = 6) {
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < max; i++) {
+    const c = extractFirstDirectMediaFromEpisodeHtml(html, baseUrl, seen);
+    if (!c) break;
+    seen.add(c.url);
+    out.push(c);
+    if (c.kind === "iframe") break;
+  }
+  return out;
+}
+
+/* ── Strict episode media gate (never upload songs/fake files) ─────────── */
+export function validateEpisodeMediaProbe(probe, section = "anime") {
+  const size = Number(probe?.size || 0);
+  const duration = Number(probe?.duration || 0);
+  const width = Number(probe?.width || 0);
+  const height = Number(probe?.height || 0);
+  const hasVideo = probe?.hasVideo === true;
+  const codec = String(probe?.videoCodec || "").toLowerCase();
+  const fps = Number(probe?.fps || 0);
+  if (!hasVideo || !codec || codec === "attached_pic" || codec === "mjpeg" || codec === "png") {
+    return { ok: false, error: "fake_media_no_video_stream" };
+  }
+  if (!(width >= 320) || !(height >= 240)) {
+    return { ok: false, error: "fake_media_bad_dimensions" };
+  }
+  if (fps > 0 && fps < 5) {
+    return { ok: false, error: "fake_media_bad_fps" };
+  }
+  const minDuration = section === "film" ? 600 : 120;
+  if (!(duration >= minDuration)) {
+    return { ok: false, error: `fake_media_too_short_${Math.round(duration)}s` };
+  }
+  // At least ~96 kbps overall and 5 MB: a real episode, not a song/intro clip.
+  const minSize = Math.max(5 * 1024 * 1024, duration * 12 * 1024);
+  if (!(size >= minSize)) {
+    return { ok: false, error: `fake_media_too_small_${size}` };
+  }
+  return { ok: true, error: null };
 }
 
 /* ── Failure Classifier & Admin Replacement Alert Formatting ──────────── */
@@ -654,6 +702,9 @@ export function classifyPullErrorArabic(rawError) {
   }
   if (/too_large|max-filesize|exceeds/.test(s)) {
     return "حجم الملف أكبر من حد تليجرام (1.95 GB)";
+  }
+  if (/fake_media/.test(s)) {
+    return "الملف المسحوب ليس حلقة حقيقية (أغنية/مقطع قصير/صوت بلا فيديو) فرفضته بوابة التحقق ولم يُرفع";
   }
   if (/not_video|html_page|invalid_media/.test(s)) {
     return "الرابط أعاد صفحة ويب (HTML) وليس ملف فيديو قابل للسحب";

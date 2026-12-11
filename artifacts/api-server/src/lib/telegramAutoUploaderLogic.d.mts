@@ -44,6 +44,8 @@ export function parseImportCommand(rawText: string): { ok: true; request: Import
 export function detectImplicitAutoCommand(rawText: string): "import" | "leech" | null;
 export function extractCandidateEpisodeLinksFromHtml(html: string, baseUrl: string): Array<{ url: string; episodeNumber: number | null; kind: "direct" | "host" | "episode_page" }>;
 export function extractDirectMediaFromEpisodeHtml(html: string, baseUrl: string): { url: string; kind: "mp4" | "hls" | "host" | "iframe" } | null;
+export function extractDirectMediaCandidatesFromEpisodeHtml(html: string, baseUrl: string, max?: number): Array<{ url: string; kind: "mp4" | "hls" | "host" | "iframe" }>;
+export function validateEpisodeMediaProbe(probe: { size?: number; duration?: number; width?: number; height?: number; hasVideo?: boolean; videoCodec?: string; fps?: number }, section?: string): { ok: boolean; error: string | null };
 export function classifyPullErrorArabic(rawError: unknown): string;
 export function formatReplacementAlertMessage(item: any, reasonAr: string, remainingCount?: number): string;
 export function buildReplacementInlineKeyboard(itemId: number): { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> };

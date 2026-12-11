@@ -8,6 +8,8 @@ import {
   detectImplicitAutoCommand,
   extractCandidateEpisodeLinksFromHtml,
   extractDirectMediaFromEpisodeHtml,
+  extractDirectMediaCandidatesFromEpisodeHtml,
+  validateEpisodeMediaProbe,
   classifyPullErrorArabic,
   formatReplacementAlertMessage,
   buildReplacementInlineKeyboard,
@@ -173,4 +175,24 @@ test("parseImportCommand parses multi-word #كرتون مدبلج 2 hashtag into
   assert.equal(res.request.title, "المنقذ والاليات الموسم الاول");
   assert.equal(res.request.fromEp, 1);
   assert.equal(res.request.toEp, 33);
+});
+
+test("strict gate rejects songs/audio/short clips and accepts a real episode", () => {
+  // The exact fake from production: 0.5 MB, 22 s, labelled 720p.
+  assert.equal(validateEpisodeMediaProbe({ size: 523004, duration: 22, width: 1280, height: 720, hasVideo: true, videoCodec: "h264", fps: 25 }, "cartoon").ok, false);
+  // Pure audio renamed .mp4: no video stream at all.
+  assert.equal(validateEpisodeMediaProbe({ size: 523004, duration: 22, width: 0, height: 0, hasVideo: false, videoCodec: "", fps: 0 }, "cartoon").error, "fake_media_no_video_stream");
+  // Long but tiny: not a real episode bitrate.
+  assert.equal(validateEpisodeMediaProbe({ size: 1024 * 1024, duration: 1300, width: 720, height: 480, hasVideo: true, videoCodec: "h264", fps: 25 }, "cartoon").ok, false);
+  // Real episode from production: 79 MB, 21:22, 480p.
+  assert.equal(validateEpisodeMediaProbe({ size: 83188360, duration: 1282, width: 720, height: 480, hasVideo: true, videoCodec: "h264", fps: 25 }, "cartoon").ok, true);
+});
+
+test("candidate extraction skips song/intro media and returns alternatives", () => {
+  const html = `<a href="https://cdn.example.com/theme-song.mp4">song</a>
+    <video src="https://cdn.example.com/ep4.mp4"></video>
+    <source src="https://cdn.example.com/ep4-alt.m3u8">`;
+  const cands = extractDirectMediaCandidatesFromEpisodeHtml(html, "https://example.com/ep4.html");
+  assert.ok(cands.length >= 2);
+  assert.ok(!cands.some((c) => /song/.test(c.url)));
 });

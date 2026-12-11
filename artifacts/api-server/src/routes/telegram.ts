@@ -3060,6 +3060,17 @@ async function handleAiChatTurn(chatId: number | string, promptBody: string) {
   const pref = getAdminAiPref(chatId);
   pref.explicitlyExited = false;
   const intents = extractAiSearchIntents(promptBody);
+  // Context: "ابحث في مصادر خارجية" with no title means the episode that is
+  // currently waiting for a replacement link.
+  if (intents.wantsExternalSources && intents.queries.length === 0) {
+    const awaiting = await hasAwaitingReplacementItem().catch(() => null);
+    if (awaiting?.title) {
+      intents.queries = [awaiting.title.replace(/[:：]\s*$/, "").trim()];
+      if (!intents.sectionHint) intents.sectionHint = awaiting.section as any;
+      if (!intents.episodeHint) intents.episodeHint = awaiting.episode_number;
+      if (!intents.seasonHint) intents.seasonHint = awaiting.season_number;
+    }
+  }
   const statusMsg = intents.urls.length > 0 && intents.queries.length > 0
     ? `🔍 <i>جارٍ فحص الرابط والبحث عن المصادر والبوستر عبر ${escapeTelegramHtml(formatAiModelShort(pref.model))}...</i>`
     : intents.urls.length > 0
@@ -3137,6 +3148,26 @@ async function handleAiChatTurn(chatId: number | string, promptBody: string) {
     htmlReply += `\n\n⚡ <b>أوامر جاهزة للنسخ أو التنفيذ الفوري بالأزرار:</b>\n${cmdSnippets}`;
   } else if (searchResults[0]?.posterUrl && !htmlReply.includes(searchResults[0].posterUrl)) {
     htmlReply += `\n\n🖼️ <b>البوستر الموثق:</b> <code>${escapeTelegramHtml(searchResults[0].posterUrl)}</code>`;
+  }
+
+  // External-source requests get a deterministic, grounded summary first:
+  // what was understood, what was actually found, and no upload on ambiguity.
+  if (intents.wantsExternalSources) {
+    const understood = [
+      intents.queries[0] ? `العمل: <b>${escapeTelegramHtml(intents.queries[0])}</b>` : null,
+      intents.seasonHint ? `الموسم ${intents.seasonHint}` : null,
+      intents.episodeHint ? `الحلقة ${intents.episodeHint}` : null,
+      intents.qualityHint ? `الجودة ${intents.qualityHint}` : null,
+    ].filter(Boolean).join(" · ");
+    const foundLines = searchResults.slice(0, 5).map((h, i) =>
+      `${i + 1}. <b>${escapeTelegramHtml(h.title)}</b> — ${escapeTelegramHtml(h.sourceLabel)}${h.episodesCount ? ` · ${h.episodesCount} حلقة` : ""}${h.canAutoImport ? " · قابل للاستيراد التلقائي" : " · يحتاج رابط صفحة أو /دفعة"}`
+    );
+    const header =
+      `🌐 <b>بحثت في المصادر الخارجية فعلاً</b>${understood ? `\nفهمت طلبك: ${understood}` : ""}\n` +
+      (foundLines.length
+        ? `وجدت:\n${foundLines.join("\n")}\n${searchResults.length > 1 ? "⚠️ أكثر من نتيجة محتملة، فلن أرفع شيئاً حتى تختار أو تؤكد بالأزرار أدناه." : "اختر التنفيذ بالأزرار أدناه إن أردت الرفع."}`
+        : "لم أجد نتيجة مطابقة في المصادر الخارجية المتاحة للبوت. أرسل الاسم الإنجليزي أو رابط صفحة العمل وسأفحصه فوراً.");
+    htmlReply = `${header}\n\n${htmlReply}`;
   }
 
   const keyboard = buildAiChatKeyboard(chatId, proposals);

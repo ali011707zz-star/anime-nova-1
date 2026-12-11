@@ -83,6 +83,15 @@ export function extractAiSearchIntents(rawPrompt) {
 
   // 4. Action intent
   const wantsStartAction = /(ابد[أا]|بدء|شغل|نفذ|استيراد|استورد|اسحب|سحب|ارفع|رفع|دفعة|دفعه|اضف|أضف|الصيغة|صيغة|البوستر|بوستر|import|leech|batch|start)/i.test(original);
+  const wantsExternalSources = /(مصادر\s*(خارجية|خارجيه|برا|بره|أخرى|اخرى|ثانية|ثانيه|بديلة|بديله)|(?:ابحث|بحث|دور|شوف|فتش)[^؟?]{0,20}?(?:برا|بره)|من\s*برا|من\s*الانترنت|من\s*الإنترنت|مواقع\s*(خارجية|أخرى|اخرى|ثانية)|موقع\s*(خارجي|آخر|اخر|ثاني)|external\s*sources?|outside\s*sources?)/i.test(original);
+  const wantsSearch = /(ابحث|بحث|دور|شوف|فتش|search|find)/i.test(original);
+  const wantsRetry = /(اعد|أعد|إعادة|اعادة|حاول\s*ثانية|حاول\s*مرة|retry|again)/i.test(original);
+  const seasonMatch = normalizedDigits.match(/(?:الموسم|موسم|الجزء|جزء|season|s)\s*[:#-]?\s*(\d{1,2})\b/i);
+  const seasonHint = seasonMatch ? Math.max(1, Number.parseInt(seasonMatch[1], 10)) : null;
+  const episodeMatch = normalizedDigits.match(/(?:الحلقة|الحلقه|حلقة|حلقه|episode|ep|e)\s*[:#-]?\s*(\d{1,4})\b/i);
+  const episodeHint = episodeMatch ? Math.max(1, Number.parseInt(episodeMatch[1], 10)) : null;
+  const qualityMatch = normalizedDigits.match(/\b(360|480|720|1080|2160)\s*p?\b/i);
+  const qualityHint = qualityMatch ? `${qualityMatch[1]}p` : null;
 
   // 5. Quoted titles take highest priority
   const queries = [];
@@ -106,6 +115,11 @@ export function extractAiSearchIntents(rawPrompt) {
   let stripped = normalizedDigits;
   for (const u of urls) stripped = stripped.replace(u, " ");
   stripped = stripped
+    .replace(/(?:ابحث|بحث|دور|فتش)?\s*(?:لي)?\s*(?:في|من)?\s*(?:مصادر|مواقع)\s*(?:خارجية|خارجيه|برا|بره|أخرى|اخرى|ثانية|ثانيه|بديلة|بديله)/giu, " ")
+    .replace(/(?:من\s*برا|من\s*الانترنت|من\s*الإنترنت|external\s*sources?)/giu, " ")
+    .replace(/(?:الموسم|موسم|الجزء|جزء|season)\s*[:#-]?\s*\d{1,2}\b/giu, " ")
+    .replace(/(?:الحلقة|الحلقه|حلقة|حلقه|episode|ep)\s*[:#-]?\s*\d{1,4}\b/giu, " ")
+    .replace(/\b(?:360|480|720|1080|2160)\s*p\b/giu, " ")
     .replace(/#[\p{L}\p{N}_-]+/gu, " ")
     .replace(/(?:من|from)\s*(?:الحلقة|الحلقه|حلقة|حلقه|ح)?\s*\d{1,4}\s*(?:الى|إلى|الي|إلي|حتى|to|-)\s*\d{1,4}/gi, " ")
     .replace(/(?:^|\s)(?:صديقي|اخي|أخي|يا\s*صديقي|مرحبا|أهلا|اهلا|السلام\s*عليكم|لو\s*سمحت|من\s*فضلك|ممكن|ساعدني|تقدر|هل\s*يمكن|في\s*البوت|بالبوت|للبوت|على\s*التطبيق|في\s*التطبيق)(?=$|\s|[،,.!؟?])/giu, " ")
@@ -125,6 +139,12 @@ export function extractAiSearchIntents(rawPrompt) {
     sectionHint,
     rangeHint,
     wantsStartAction,
+    wantsExternalSources,
+    wantsSearch,
+    wantsRetry,
+    seasonHint,
+    episodeHint,
+    qualityHint,
     queries: queries.slice(0, 3),
   };
 }
@@ -212,7 +232,7 @@ export function buildNovaBotAiContext({
   if (intents?.sectionHint || intents?.queries?.length) {
     lines.push(
       "",
-      `تحليل طلب الأدمن: استعلامات البحث=[${(intents.queries || []).join(" ، ") || "—"}]، القسم المرجّح=${intents.sectionHint ? getSectionHashtag(intents.sectionHint) : "غير محدد"}`
+      `تحليل طلب الأدمن: استعلامات البحث=[${(intents.queries || []).join(" ، ") || "—"}]، القسم المرجّح=${intents.sectionHint ? getSectionHashtag(intents.sectionHint) : "غير محدد"}${intents.wantsExternalSources ? "، يريد مصادر خارجية فعلاً: اعرض نتائج المصادر الخارجية الموجودة في نتائج البحث ولا تكتفِ بالكلام" : ""}${intents.episodeHint ? `، الحلقة=${intents.episodeHint}` : ""}${intents.seasonHint ? `، الموسم=${intents.seasonHint}` : ""}${intents.qualityHint ? `، الجودة=${intents.qualityHint}` : ""}`
     );
   }
 

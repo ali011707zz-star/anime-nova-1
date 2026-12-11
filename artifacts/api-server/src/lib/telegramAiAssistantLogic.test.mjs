@@ -146,3 +146,26 @@ test("extractAiCommandProposals and sanitizeAiReplyUrls replace AI-hallucinated 
   assert.ok(!cleanReply.includes(fakeUrl));
   assert.ok(cleanReply.includes(verifiedUrl));
 });
+
+test("understands external-source requests in free Arabic", () => {
+  const a = extractAiSearchIntents("ابحث في مصادر خارجية عن الجاسوسات الحلقة 4 موسم 1 بجودة 720p كرتون");
+  assert.equal(a.wantsExternalSources, true);
+  assert.equal(a.episodeHint, 4);
+  assert.equal(a.seasonHint, 1);
+  assert.equal(a.qualityHint, "720p");
+  assert.equal(a.sectionHint, "cartoon");
+  assert.ok(a.queries[0].includes("الجاسوسات"));
+  assert.ok(!/خارجية|720/.test(a.queries[0]));
+
+  const b = extractAiSearchIntents("دور لي برا على هانتر الحلقة ١٠");
+  assert.equal(b.wantsExternalSources, true);
+  assert.equal(b.episodeHint, 10);
+
+  const c = extractAiSearchIntents("ابحث في مصادر خارجية");
+  assert.equal(c.wantsExternalSources, true);
+  assert.equal(c.queries.length, 0);
+
+  const d = extractAiSearchIntents("شوف لي من مواقع ثانية ناروتو من 1 الى 12");
+  assert.equal(d.wantsExternalSources, true);
+  assert.deepEqual(d.rangeHint, { fromEp: 1, toEp: 12 });
+});

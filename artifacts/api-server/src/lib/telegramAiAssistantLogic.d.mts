@@ -5,6 +5,12 @@ export interface AiSearchIntents {
   sectionHint: TgMediaSection | null;
   rangeHint: { fromEp: number; toEp: number } | null;
   wantsStartAction: boolean;
+  wantsExternalSources?: boolean;
+  wantsSearch?: boolean;
+  wantsRetry?: boolean;
+  seasonHint?: number | null;
+  episodeHint?: number | null;
+  qualityHint?: string | null;
   queries: string[];
 }
 

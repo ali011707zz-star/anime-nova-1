@@ -19,6 +19,8 @@ import {
   buildReplacementInlineKeyboard,
   extractCandidateEpisodeLinksFromHtml,
   extractDirectMediaFromEpisodeHtml,
+  extractDirectMediaCandidatesFromEpisodeHtml,
+  validateEpisodeMediaProbe,
   type BatchSessionSpec,
   type LeechJobSpec,
   type ImportRequestSpec,
@@ -109,6 +111,7 @@ export async function ensureAutoUploaderSchema(): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_tg_queue_status_id
       ON telegram_upload_queue (status, id ASC);
+    ALTER TABLE telegram_upload_queue ADD COLUMN IF NOT EXISTS next_retry_at TIMESTAMPTZ;
   `);
   _schemaReady = true;
 }
@@ -258,10 +261,11 @@ export interface QueueRow {
   audio_lang: TgAudioLang;
   poster_url: string | null;
   source_url: string;
-  status: "queued" | "downloading" | "uploading" | "done" | "awaiting_replacement" | "skipped" | "cancelled";
+  status: "queued" | "downloading" | "uploading" | "done" | "awaiting_replacement" | "skipped" | "cancelled" | "paused";
   last_error: string | null;
   attempts: number;
   uploaded_episode_id: number | null;
+  next_retry_at?: string | null;
 }
 
 export async function enqueueLeechJob(
@@ -852,17 +856,33 @@ export async function kickQueueWorker(): Promise<void> {
         `UPDATE telegram_upload_queue
             SET status = 'downloading',
                 attempts = attempts + 1,
+                next_retry_at = NULL,
                 updated_at = NOW()
           WHERE id = (
             SELECT id FROM telegram_upload_queue
              WHERE status = 'queued'
+               AND (next_retry_at IS NULL OR next_retry_at <= NOW())
              ORDER BY id ASC
              LIMIT 1
           )
           RETURNING *`
       );
       const item = nextRes.rows[0];
-      if (!item) break;
+      if (!item) {
+        // Nothing due now: if a retry is scheduled soon, wait for it here so
+        // failed episodes really do retry automatically without a new command.
+        const soon = await pool.query<{ wait_s: string }>(
+          `SELECT EXTRACT(EPOCH FROM (MIN(next_retry_at) - NOW()))::text AS wait_s
+             FROM telegram_upload_queue
+            WHERE status = 'queued' AND next_retry_at > NOW()`
+        );
+        const waitS = Number(soon.rows[0]?.wait_s || 0);
+        if (waitS > 0 && waitS <= 900) {
+          await new Promise((r) => setTimeout(r, Math.min(900, waitS + 1) * 1000));
+          continue;
+        }
+        break;
+      }
 
       await processSingleQueueItem(item);
       // Small breathing gap between episodes to respect Telegram rate limits & keep VPS cool
@@ -885,34 +905,83 @@ function checkFreeDiskOk(): boolean {
   }
 }
 
+const MAX_AUTO_ATTEMPTS = 4;
+const RETRY_BACKOFF_SECONDS = [20, 60, 180];
+
+async function findRealExistingEpisodeId(item: QueueRow): Promise<number | null> {
+  const r = await pool.query<{ id: number }>(
+    `SELECT e.id FROM telegram_media_episodes e
+       JOIN telegram_media_series s ON s.id = e.series_id
+      WHERE s.section = $1 AND s.normalized_title = $2
+        AND e.season_number = $3 AND e.episode_number = $4
+        AND e.audio_lang = $5 AND e.is_active = TRUE
+        AND e.duration >= 120 AND e.file_size >= 5242880
+      ORDER BY e.id ASC LIMIT 1`,
+    [item.section, normalizeMediaTitle(item.title), item.season_number, item.episode_number, item.audio_lang]
+  );
+  return r.rows[0]?.id ?? null;
+}
+
+async function tryAlternativeSourceForItem(item: QueueRow): Promise<string | null> {
+  const sections = ["cartoon", "cartoon2", "spacetoon", "dubbed"] as const;
+  const ordered = [item.section, ...sections.filter((x) => x !== item.section)];
+  for (const section of ordered) {
+    if (!sections.includes(section as any)) continue;
+    const resolved = await resolveFromBuiltInAppSource({
+      section: section as any,
+      title: item.title.replace(/[:：]\s*$/, "").trim(),
+      season: item.season_number,
+      quality: item.quality,
+      explicitQuality: item.explicit_quality,
+      audioLang: item.audio_lang,
+      fromEp: item.episode_number,
+      toEp: item.episode_number,
+    } as ImportRequestSpec).catch(() => null);
+    const hit = resolved?.ok ? resolved.items.find((x) => x.episodeNumber === item.episode_number) : null;
+    if (hit?.url && hit.url !== item.source_url) return hit.url;
+  }
+  return null;
+}
+
 async function processSingleQueueItem(item: QueueRow): Promise<void> {
   const workDir = path.join(TMP_ROOT, `job-${item.id}-${Date.now()}`);
   fs.mkdirSync(workDir, { recursive: true });
   const outMp4 = path.join(workDir, `ep-${item.episode_number}.mp4`);
 
   try {
+    const existingRealId = await findRealExistingEpisodeId(item).catch(() => null);
+    if (existingRealId) {
+      await pool.query(
+        `UPDATE telegram_upload_queue SET status = 'done', uploaded_episode_id = $1, last_error = NULL, updated_at = NOW() WHERE id = $2`,
+        [existingRealId, item.id]
+      );
+      console.log(`[tg-auto] item #${item.id} skipped: real episode already exists (#${existingRealId})`);
+      return;
+    }
     if (!checkFreeDiskOk()) {
       throw new Error("disk_space_low");
     }
 
-    // 1. Download / Pull to local MP4
-    const dlResult = await downloadSourceToMp4(item.source_url, outMp4, workDir);
+    // 1. Download / Pull to local MP4, validating every candidate as a real
+    // episode (video stream, duration, dimensions, size) before any upload.
+    const dlResult = await downloadSourceToMp4(item.source_url, outMp4, workDir, async (fp) => {
+      const pr = await probeVideoFile(fp);
+      const st = fs.statSync(fp);
+      const gate = validateEpisodeMediaProbe({ ...pr, size: st.size }, item.section);
+      if (!gate.ok) throw new Error(gate.error || "fake_media_rejected");
+      return pr;
+    });
     if (!fs.existsSync(dlResult.filePath)) {
       throw new Error("empty_download_file");
     }
     const stat = fs.statSync(dlResult.filePath);
-    if (stat.size < 100 * 1024) {
-      throw new Error("not_video_file_too_small");
-    }
     if (stat.size > MAX_UPLOAD_BYTES) {
       throw new Error("too_large_exceeds_2gb");
     }
-
-    // 2. Probe real resolution & duration via ffprobe
-    const probe = await probeVideoFile(dlResult.filePath);
-    const resolvedQuality = item.explicit_quality
-      ? item.quality
-      : normalizeQuality("", probe.height || 720);
+    const probe = dlResult.probe || (await probeVideoFile(dlResult.filePath));
+    // Quality label always from the real file, never the requested label:
+    // a 480p file must not be registered as 720p.
+    const resolvedQuality = normalizeQuality("", probe.height);
 
     // 3. Upload via MTProto to Private Storage Channel (supports up to 2 GB!)
     await pool.query(`UPDATE telegram_upload_queue SET status = 'uploading', updated_at = NOW() WHERE id = $1`, [item.id]);
@@ -1002,7 +1071,27 @@ async function processSingleQueueItem(item: QueueRow): Promise<void> {
   } catch (err: any) {
     const rawMsg = err?.message || String(err || "unknown");
     const reasonAr = classifyPullErrorArabic(rawMsg);
-    console.error(`[tg-auto] item #${item.id} (${item.title} ep ${item.episode_number}) failed:`, rawMsg);
+    console.error(`[tg-auto] item #${item.id} (${item.title} ep ${item.episode_number}) failed attempt ${item.attempts}:`, rawMsg);
+
+    if (item.attempts < MAX_AUTO_ATTEMPTS && !_stopRequested) {
+      // Automatic retry: fresh/alternative source first, then backoff.
+      let altUrl: string | null = null;
+      if (item.attempts >= 2) {
+        altUrl = await tryAlternativeSourceForItem(item).catch(() => null);
+      }
+      const backoff = RETRY_BACKOFF_SECONDS[Math.min(item.attempts - 1, RETRY_BACKOFF_SECONDS.length - 1)] || 60;
+      await pool.query(
+        `UPDATE telegram_upload_queue
+            SET status = 'queued', last_error = $1,
+                source_url = COALESCE($2, source_url),
+                next_retry_at = NOW() + ($3 || ' seconds')::interval,
+                updated_at = NOW()
+          WHERE id = $4`,
+        [rawMsg.slice(0, 400), altUrl, String(backoff), item.id]
+      );
+      console.log(`[tg-auto] item #${item.id} auto-retry ${item.attempts + 1}/${MAX_AUTO_ATTEMPTS} in ${backoff}s${altUrl ? " with alternative source" : ""}`);
+      return;
+    }
 
     await pool.query(
       `UPDATE telegram_upload_queue
@@ -1018,7 +1107,7 @@ async function processSingleQueueItem(item: QueueRow): Promise<void> {
 
     await notifyAdmin(
       item.admin_chat_id,
-      formatReplacementAlertMessage(item, reasonAr, remaining),
+      formatReplacementAlertMessage(item, `${reasonAr} (بعد ${item.attempts} محاولات تلقائية)`, remaining),
       buildReplacementInlineKeyboard(item.id)
     );
   } finally {
@@ -1132,67 +1221,112 @@ async function resolveInternalOrHostUrl(sourceUrl: string): Promise<{ url: strin
   };
 }
 
+type EpisodeProbe = { width: number; height: number; duration: number; hasVideo: boolean; videoCodec: string; fps: number };
+type ValidateDownloaded = (filePath: string) => Promise<EpisodeProbe>;
+
 async function downloadSourceToMp4(
   sourceUrl: string,
   outMp4: string,
-  workDir: string
-): Promise<{ filePath: string }> {
+  workDir: string,
+  validate?: ValidateDownloaded
+): Promise<{ filePath: string; probe?: EpisodeProbe }> {
   const resolved = await resolveInternalOrHostUrl(sourceUrl);
+  const accept = async (fp: string): Promise<{ filePath: string; probe?: EpisodeProbe }> => {
+    if (!validate) return { filePath: fp };
+    try {
+      const probe = await validate(fp);
+      return { filePath: fp, probe };
+    } catch (err) {
+      try { fs.unlinkSync(fp); } catch {}
+      throw err;
+    }
+  };
 
   // Strategy A: HLS (.m3u8) -> instant ffmpeg stream-copy to MP4 (zero re-encoding)
   if (resolved.isHls) {
     await runFfmpegHlsToMp4(resolved.url, outMp4, resolved.referer);
-    return { filePath: outMp4 };
+    return accept(outMp4);
   }
 
   // Strategy B: Try direct HTTP(S) video download first
-  const directErr = await tryDirectHttpDownload(resolved.url, outMp4, resolved.referer);
+  let directErr: string | null = await tryDirectHttpDownload(resolved.url, outMp4, resolved.referer);
   if (directErr === null) {
-    return { filePath: outMp4 };
+    try {
+      return await accept(outMp4);
+    } catch (err: any) {
+      directErr = err?.message || "fake_media_rejected";
+    }
   }
 
   // If it failed with a fatal HTTP status (404/410/too_large) on a direct file URL, don't waste time on yt-dlp
-  if (/404|410|too_large/i.test(directErr) && /\.(mp4|mkv|webm)(?:[?#]|$)/i.test(resolved.url)) {
+  if (/404|410|too_large/i.test(directErr || "") && /\.(mp4|mkv|webm)(?:[?#]|$)/i.test(resolved.url)) {
     throw new Error(directErr);
   }
 
   // Strategy B.5: HTML/JS/Protected watch page extraction (direct HTML + anime0 ad-free browser fallback)
   let ytTargetUrl = sourceUrl.startsWith("nova-internal://") ? resolved.url : sourceUrl;
-  if (/not_video_html_page|403/i.test(directErr) && !sourceUrl.startsWith("nova-internal://")) {
+  if (/not_video_html_page|403|fake_media/i.test(directErr || "") && !sourceUrl.startsWith("nova-internal://")) {
     let pageHtml = "";
     let pageBaseUrl = resolved.url;
-    let needsRemoteBrowser = /403/i.test(directErr);
+    let needsRemoteBrowser = /403/i.test(directErr || "");
 
+    let acceptedProbe: EpisodeProbe | undefined;
+    let remoteDownloadError: string | null = null;
     const tryDownloadExtracted = async (
       extracted: ReturnType<typeof extractDirectMediaFromEpisodeHtml>,
       baseRef: string,
       cookieStr?: string
     ): Promise<boolean> => {
       if (!extracted) return false;
+      const check = async (): Promise<boolean> => {
+        try {
+          const acc = await accept(outMp4);
+          acceptedProbe = acc.probe;
+          return true;
+        } catch (err: any) {
+          remoteDownloadError = err?.message || "fake_media_rejected";
+          return false;
+        }
+      };
       if (extracted.kind === "hls") {
         await runFfmpegHlsToMp4(extracted.url, outMp4, baseRef);
-        return true;
+        return check();
       }
       if (extracted.kind === "mp4") {
         const subErr = await tryDirectHttpDownload(extracted.url, outMp4, baseRef, cookieStr);
-        if (subErr === null) return true;
+        if (subErr === null) return check();
+        remoteDownloadError = subErr;
       }
       if (extracted.kind === "host") {
         const hostRes = await resolveInternalOrHostUrl(extracted.url);
         if (hostRes.isHls) {
           await runFfmpegHlsToMp4(hostRes.url, outMp4, hostRes.referer || baseRef);
-          return true;
+          return check();
         }
         const hostErr = await tryDirectHttpDownload(hostRes.url, outMp4, hostRes.referer || baseRef, cookieStr);
-        if (hostErr === null) return true;
+        if (hostErr === null) return check();
+        remoteDownloadError = hostErr;
       }
       if (extracted.kind === "iframe") {
         ytTargetUrl = extracted.url;
       }
       return false;
     };
+    const tryDownloadCandidates = async (
+      candidates: ReturnType<typeof extractDirectMediaCandidatesFromEpisodeHtml>,
+      baseRef: string,
+      cookieStr?: string
+    ): Promise<boolean> => {
+      for (const c of candidates) {
+        try {
+          if (await tryDownloadExtracted(c, baseRef, cookieStr)) return true;
+        } catch (err: any) {
+          remoteDownloadError = err?.message || "candidate_failed";
+        }
+      }
+      return false;
+    };
 
-    let remoteDownloadError: string | null = null;
     const tryRemoteBrowserForUrl = async (targetUrl: string): Promise<boolean> => {
       const remoteRes = await fetchViaRemoteWorker(targetUrl, { includeHtml: true, waitMs: 2200 });
       if (!remoteRes?.ok) return false;
@@ -1204,19 +1338,31 @@ async function downloadSourceToMp4(
           if (/\.m3u8(\?|$|#)/i.test(mUrl)) {
             try {
               await runFfmpegHlsToMp4(mUrl, outMp4, baseRef);
+              const acc = await accept(outMp4);
+              acceptedProbe = acc.probe;
               return true;
             } catch (err: any) {
               remoteDownloadError = err?.message || "hls_failed";
+              continue;
             }
           }
           const subErr = await tryDirectHttpDownload(mUrl, outMp4, baseRef, cookieStr);
-          if (subErr === null) return true;
+          if (subErr === null) {
+            try {
+              const acc = await accept(outMp4);
+              acceptedProbe = acc.probe;
+              return true;
+            } catch (err: any) {
+              remoteDownloadError = err?.message || "fake_media_rejected";
+              continue;
+            }
+          }
           remoteDownloadError = subErr;
         }
       }
       if (remoteRes.html && !/just a moment|cf-browser-verification/i.test(remoteRes.html)) {
-        const ext = extractDirectMediaFromEpisodeHtml(remoteRes.html, baseRef);
-        if (await tryDownloadExtracted(ext, baseRef, cookieStr)) return true;
+        const cands = extractDirectMediaCandidatesFromEpisodeHtml(remoteRes.html, baseRef);
+        if (await tryDownloadCandidates(cands, baseRef, cookieStr)) return true;
       }
       if (remoteRes.iframes?.length) {
         const preferred = remoteRes.iframes.find((u) => !/hyperwatching\.com/i.test(u)) || remoteRes.iframes[0];
@@ -1253,19 +1399,20 @@ async function downloadSourceToMp4(
     let downloaded = false;
     let initialExtracted: ReturnType<typeof extractDirectMediaFromEpisodeHtml> = null;
     if (pageHtml) {
-      initialExtracted = extractDirectMediaFromEpisodeHtml(pageHtml, pageBaseUrl);
-      downloaded = await tryDownloadExtracted(initialExtracted, pageBaseUrl);
-      if (downloaded) return { filePath: outMp4 };
+      const cands = extractDirectMediaCandidatesFromEpisodeHtml(pageHtml, pageBaseUrl);
+      initialExtracted = cands[0] || null;
+      downloaded = await tryDownloadCandidates(cands, pageBaseUrl);
+      if (downloaded) return { filePath: outMp4, probe: acceptedProbe };
     }
 
     // If raw HTML had Cloudflare/403 OR yielded no direct video (e.g. DooPlay JS tabs / protected embeds), run via anime0 ad-free browser
     if (needsRemoteBrowser || !pageHtml || !initialExtracted || initialExtracted.kind === "iframe") {
       const targetForBrowser = initialExtracted?.kind === "iframe" ? initialExtracted.url : resolved.url;
       downloaded = await tryRemoteBrowserForUrl(targetForBrowser);
-      if (downloaded) return { filePath: outMp4 };
+      if (downloaded) return { filePath: outMp4, probe: acceptedProbe };
       if (targetForBrowser !== resolved.url) {
         downloaded = await tryRemoteBrowserForUrl(resolved.url);
-        if (downloaded) return { filePath: outMp4 };
+        if (downloaded) return { filePath: outMp4, probe: acceptedProbe };
       }
       if (remoteDownloadError) {
         throw new Error(remoteDownloadError);
@@ -1279,11 +1426,15 @@ async function downloadSourceToMp4(
   // Strategy C: Fallback to yt-dlp for web video pages / embeds / hosts
   const ytPath = await runYtDlpToMp4(ytTargetUrl, workDir);
   if (ytPath) {
-    return { filePath: ytPath };
+    try {
+      return await accept(ytPath);
+    } catch (err: any) {
+      directErr = err?.message || directErr;
+    }
   }
   if (ytTargetUrl !== sourceUrl && !sourceUrl.startsWith("nova-internal://")) {
     const ytOrig = await runYtDlpToMp4(sourceUrl, workDir);
-    if (ytOrig) return { filePath: ytOrig };
+    if (ytOrig) return accept(ytOrig);
   }
 
   throw new Error(directErr || "unsupported_url");
@@ -1400,6 +1551,10 @@ async function tryDirectHttpDownload(url: string, destPath: string, referer?: st
   }
   if (ct.includes("text/html") || ct.includes("text/plain") || ct.includes("application/json")) {
     return "not_video_html_page";
+  }
+  if (ct.startsWith("audio/")) {
+    await resp.body?.cancel().catch(() => {});
+    return "fake_media_no_video_stream";
   }
 
   const contentLen = Number(resp.headers.get("content-length") || 0);
@@ -1560,24 +1715,26 @@ async function extractPlaylistWithYtDlp(url: string): Promise<Array<{ url: strin
   }
 }
 
-async function probeVideoFile(filePath: string): Promise<{ width: number; height: number; duration: number }> {
-  try {
-    const res = await runProcess(
-      "ffprobe",
-      ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", filePath],
-      15000
-    );
-    if (res.code === 0 && res.stdout) {
-      const data = JSON.parse(res.stdout);
-      const stream = Array.isArray(data?.streams) ? data.streams[0] : null;
-      return {
-        width: Number(stream?.width || 1280),
-        height: Number(stream?.height || 720),
-        duration: Math.round(Number(data?.format?.duration || 0)),
-      };
-    }
-  } catch {}
-  return { width: 1280, height: 720, duration: 0 };
+async function probeVideoFile(filePath: string): Promise<EpisodeProbe> {
+  const res = await runProcess(
+    "ffprobe",
+    ["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate:format=duration", "-of", "json", filePath],
+    15000
+  );
+  if (res.code !== 0 || !res.stdout) throw new Error("fake_media_probe_failed");
+  const data = JSON.parse(res.stdout);
+  const streams = Array.isArray(data?.streams) ? data.streams : [];
+  const v = streams.find((st: any) => st?.codec_type === "video" && st?.codec_name !== "attached_pic");
+  const fpsRaw = String(v?.avg_frame_rate || v?.r_frame_rate || "0/1");
+  const [num, den] = fpsRaw.split("/").map(Number);
+  return {
+    width: Number(v?.width || 0),
+    height: Number(v?.height || 0),
+    duration: Math.round(Number(data?.format?.duration || 0)),
+    hasVideo: Boolean(v),
+    videoCodec: String(v?.codec_name || ""),
+    fps: den ? num / den : 0,
+  };
 }
 
 async function uploadMp4ViaMtproto(opts: {
