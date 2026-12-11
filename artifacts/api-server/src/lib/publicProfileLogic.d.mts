@@ -20,7 +20,7 @@ export declare function sanitizePublicPrefs(raw: any): {
   updatedAt: number;
 };
 export declare function mergePublicPrefs(existing: any, incoming: any): ReturnType<typeof sanitizePublicPrefs>;
-export declare function computePublicRankBadge(animeCount: number, mangaCount: number): { minTotal: number; title: string; icon: string };
+export declare function computePublicRankBadge(animeCount: number, mangaCount: number, scope?: string): { minTotal: number; title: string; icon: string };
 export declare function decomposeWatchMinutes(totalMinutes: number): {
   months: number;
   days: number;
@@ -37,9 +37,13 @@ export declare function computeServerProfileStats(input: {
   historyRows?: any[];
   favoritesRows?: any[];
   mangaReadsValue?: any;
+  scope?: string;
 }): {
   stats: {
     animeCount: number;
+    worksCount: number;
+    seriesCount: number;
+    animationCount: number;
     episodesWatched: number;
     moviesWatched: number;
     favoritesCount: number;
@@ -62,4 +66,5 @@ export declare function buildPublicProfilePayload(input: {
   favoritesRows?: any[];
   historyRows?: any[];
   mangaReadsValue?: any;
+  scope?: string;
 }): any;

@@ -158,6 +158,7 @@ router.get("/user/profile-stats", async (req: Request, res: Response) => {
       historyRows,
       favoritesRows,
       mangaReadsValue,
+      scope,
     });
     res.json({ stats: computed.stats });
   } catch (err) {
@@ -199,7 +200,7 @@ router.get("/users/:userId/public-profile", async (req: Request, res: Response) 
 
     const prefs = await loadUserPublicPrefs(userId, getScope(req));
     if (!prefs.isPublic) {
-      const hiddenPayload = buildPublicProfilePayload({ user, prefs });
+      const hiddenPayload = buildPublicProfilePayload({ user, prefs, scope });
       cacheSet(publicProfileCache, cacheKey, hiddenPayload, PUBLIC_PROFILE_TTL_MS, 500);
       res.setHeader("Cache-Control", "public, max-age=60");
       res.json({ profile: hiddenPayload });
@@ -212,7 +213,7 @@ router.get("/users/:userId/public-profile", async (req: Request, res: Response) 
       scope === "film" ? Promise.resolve([] as any[]) : sbSelect("app_config", { key: `eq.user_manga_reads:${userId}` }, { select: "value", limit: 1 }).catch(() => []),
     ]);
     const mangaReadsValue = mangaRows?.[0]?.value ?? null;
-    const profile = buildPublicProfilePayload({ user, prefs, favoritesRows, historyRows, mangaReadsValue });
+    const profile = buildPublicProfilePayload({ user, prefs, favoritesRows, historyRows, mangaReadsValue, scope });
     cacheSet(publicProfileCache, cacheKey, profile, PUBLIC_PROFILE_TTL_MS, 500);
     res.setHeader("Cache-Control", "public, max-age=60");
     res.json({ profile });

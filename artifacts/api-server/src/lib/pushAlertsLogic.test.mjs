@@ -189,3 +189,14 @@ test("news category, tg-media/news poster proxy, and buildNewsPushPayload work c
   const fallbackNews = buildNewsPushPayload({ id: "n2", title: "خبر بدون صورة" });
   assert.equal(fallbackNews.posterUrl, DEFAULT_NOTIFICATION_POSTER_URL);
 });
+
+test("film push categories are scope-separated from anime categories", () => {
+  assert.equal(normalizePushCategory("animation"), "dubbed");
+  assert.equal(normalizePushCategory("animation", "film"), "animation");
+  assert.equal(normalizePushCategory("movie", "film"), "film");
+  assert.equal(normalizePushCategory("stardima", "film"), "drama");
+  assert.equal(normalizePushCategory("manga", "film"), null);
+  assert.deepEqual(sanitizeMutedCategories(["film", "animation", "manga", "film"], "film"), ["film", "animation"]);
+  assert.equal(isTokenMutedForCategory(["animation"], "animation_new", "film"), true);
+  assert.equal(isTokenMutedForCategory(["film"], "animation_new", "film"), false);
+});

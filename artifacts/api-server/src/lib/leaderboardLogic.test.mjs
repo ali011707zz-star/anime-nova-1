@@ -84,3 +84,21 @@ test("rank helpers expose shortTitle for podium cards", () => {
   assert.equal(getRankForEpisodes(200).id, "pro");
   assert.equal(getRankForChapters(150).id, "m_manhwa");
 });
+
+test("film scope ranks use FILM_LEADERBOARD_RANKS titles", async () => {
+  const { FILM_LEADERBOARD_RANKS, getRankForCount } = await import("./leaderboardLogic.mjs");
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const users = [{ id: "f1", display_name: "Film Fan", username: "ff", profile_image_url: null, avatar_color: 0 }];
+  const historyRows = Array.from({ length: 30 }, (_, i) => ({
+    user_id: "f1",
+    anime_id: 7000000 + i,
+    season_number: 1,
+    episode_number: 1,
+    anime_type: "film:movie%3A1",
+    watched_at: new Date(now - i * 3600_000).toISOString(),
+  }));
+  const res = computeLeaderboard({ historyRows, users, nowMs: now, ranksList: FILM_LEADERBOARD_RANKS });
+  assert.equal(res.allTime.entries[0].episodesCount, 30);
+  assert.equal(res.allTime.entries[0].rankTitle, "متابع نشط");
+  assert.equal(getRankForCount(600, FILM_LEADERBOARD_RANKS).title, "مخضرم الشاشة");
+});

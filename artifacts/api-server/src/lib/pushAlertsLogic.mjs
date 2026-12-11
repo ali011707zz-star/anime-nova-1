@@ -3,7 +3,13 @@ export const UPGRADED_ALERT_CHANNEL_ID = "nova-alerts-v3";
 export const LIGHT_VIBRATION_TIMINGS = ["0s", "0.11s", "0.07s", "0.11s"];
 export const DEFAULT_NOTIFICATION_POSTER_URL = "https://anime-nova.top/opengraph.jpg";
 export const PUSH_CATEGORIES = ["anime", "donghua", "dubbed", "manga", "news"];
+export const FILM_PUSH_CATEGORIES = ["film", "drama", "animation"];
 const PUSH_CATEGORY_SET = new Set(PUSH_CATEGORIES);
+const FILM_PUSH_CATEGORY_SET = new Set(FILM_PUSH_CATEGORIES);
+
+export function pushCategoriesForScope(scope) {
+  return scope === "film" ? FILM_PUSH_CATEGORIES : PUSH_CATEGORIES;
+}
 const CHANNEL_ID_RE = /^[a-z0-9_-]{3,48}$/i;
 
 const OPEN_IMAGE_HOSTS = new Set([
@@ -27,10 +33,16 @@ export function resolveDeviceChannelId(deviceChannelId, fallback = DEFAULT_LEGAC
   return sanitizeChannelId(deviceChannelId) || sanitizeChannelId(fallback) || DEFAULT_LEGACY_CHANNEL_ID;
 }
 
-export function normalizePushCategory(raw) {
+export function normalizePushCategory(raw, scope = "anime") {
   if (typeof raw !== "string") return null;
   const k = raw.trim().toLowerCase();
   if (!k) return null;
+  if (scope === "film") {
+    if (k === "film" || k === "movie" || k === "film_new" || k === "movies") return "film";
+    if (k === "drama" || k === "series" || k === "drama_episode" || k === "stardima" || k === "sd2") return "drama";
+    if (k === "animation" || k === "animation_new" || k === "animation_episode") return "animation";
+    return FILM_PUSH_CATEGORY_SET.has(k) ? k : null;
+  }
   if (k === "anime_episode" || k === "anime") return "anime";
   if (k === "donghua" || k === "donghua_episode") return "donghua";
   if (
@@ -56,12 +68,12 @@ export function normalizePushCategory(raw) {
   return PUSH_CATEGORY_SET.has(k) ? k : null;
 }
 
-export function sanitizeMutedCategories(raw) {
+export function sanitizeMutedCategories(raw, scope = "anime") {
   const arr = Array.isArray(raw) ? raw : [];
   const out = [];
   const seen = new Set();
   for (const item of arr) {
-    const cat = normalizePushCategory(item);
+    const cat = normalizePushCategory(item, scope);
     if (cat && !seen.has(cat)) {
       seen.add(cat);
       out.push(cat);
@@ -70,10 +82,10 @@ export function sanitizeMutedCategories(raw) {
   return out;
 }
 
-export function isTokenMutedForCategory(mutedCategories, category) {
-  const cat = normalizePushCategory(category);
+export function isTokenMutedForCategory(mutedCategories, category, scope = "anime") {
+  const cat = normalizePushCategory(category, scope);
   if (!cat || !Array.isArray(mutedCategories) || mutedCategories.length === 0) return false;
-  return mutedCategories.some((item) => normalizePushCategory(item) === cat);
+  return mutedCategories.some((item) => normalizePushCategory(item, scope) === cat);
 }
 
 export function resolvePublicNotificationPosterUrl(rawUrl, publicBase = "https://anime-nova.top") {

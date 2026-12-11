@@ -1,7 +1,9 @@
 import { Router, type Request, type Response } from "express";
 import { sbSelect, sbSelectAll, sbUpsert } from "../lib/supabaseClient.js";
-import { checkRateLimit, getClientIp, getMobileUserId, getRequestAppScope } from "../lib/security.js";
+import { checkRateLimit, getClientIp, getMobileUserAuth, getMobileUserId, getRequestAppScope, type AppScope } from "../lib/security.js";
+import { scopedTable, usersTable } from "../lib/accountScope.js";
 import {
+  FILM_LEADERBOARD_RANKS,
   LEADERBOARD_RANKS,
   MANGA_LEADERBOARD_RANKS,
   computeLeaderboard,
@@ -25,8 +27,14 @@ interface CachedSnapshot {
   userMap: Map<string, any>;
 }
 
-let cachedSnapshot: CachedSnapshot | null = null;
-let inflightRefresh: Promise<CachedSnapshot> | null = null;
+// Separate cache per account scope: film reads film_* tables + film_public_prefs
+// only, anime keeps its existing tables/keys. Nothing crosses scopes.
+const cachedSnapshots: Record<AppScope, CachedSnapshot | null> = { anime: null, film: null };
+const inflightRefreshes: Record<AppScope, Promise<CachedSnapshot> | null> = { anime: null, film: null };
+
+function getScope(req: Request): AppScope {
+  return getMobileUserAuth(req)?.scope || ((req.session as any)?.appScope === "film" ? "film" : getRequestAppScope(req));
+}
 
 function getAuthUserId(req: Request): string | null {
   const mobileUserId = getMobileUserId(req);
@@ -34,10 +42,12 @@ function getAuthUserId(req: Request): string | null {
   return (req.session as any)?.userId || (req.session as any)?.emailUserId || null;
 }
 
-async function computeFreshSnapshot(): Promise<CachedSnapshot> {
+async function computeFreshSnapshot(scope: AppScope): Promise<CachedSnapshot> {
+  const isFilm = scope === "film";
+  const prefsPrefix = isFilm ? "film_public_prefs:" : "user_public_prefs:";
   const [historyRows, users, prefsRows, mangaConfigRows] = await Promise.all([
     sbSelectAll(
-      "watch_history",
+      scopedTable(scope, "watch_history"),
       { order: "watched_at.desc" },
       {
         select: "user_id,anime_id,anime_type,season_number,episode_number,anime_cover,watched_at",
@@ -49,7 +59,7 @@ async function computeFreshSnapshot(): Promise<CachedSnapshot> {
       return [] as any[];
     }),
     sbSelectAll(
-      "users",
+      usersTable(scope),
       {},
       {
         select: "id,display_name,username,profile_image_url,profile_image_custom,avatar_color",
@@ -62,14 +72,14 @@ async function computeFreshSnapshot(): Promise<CachedSnapshot> {
     }),
     sbSelectAll(
       "app_config",
-      { key: "like.user_public_prefs:%" },
+      { key: `like.${prefsPrefix}%` },
       {
         select: "key,value",
         maxRows: 5000,
         pageSize: 1000,
       },
     ).catch(() => [] as any[]),
-    sbSelectAll(
+    isFilm ? Promise.resolve([] as any[]) : sbSelectAll(
       "app_config",
       { key: "like.user_manga_reads:%" },
       {
@@ -83,8 +93,8 @@ async function computeFreshSnapshot(): Promise<CachedSnapshot> {
   const hiddenUserIds = new Set<string>();
   for (const row of prefsRows || []) {
     const key = String(row?.key || "");
-    if (!key.startsWith("user_public_prefs:")) continue;
-    const uid = key.slice("user_public_prefs:".length);
+    if (!key.startsWith(prefsPrefix)) continue;
+    const uid = key.slice(prefsPrefix.length);
     try {
       const parsed = typeof row.value === "string" ? JSON.parse(row.value) : row.value;
       if (parsed && parsed.isPublic === false) {
@@ -100,14 +110,21 @@ async function computeFreshSnapshot(): Promise<CachedSnapshot> {
     hiddenUserIds,
     nowMs,
     limit: 50,
+    ranksList: isFilm ? FILM_LEADERBOARD_RANKS : LEADERBOARD_RANKS,
   });
-  const computedManga = computeMangaLeaderboard({
-    mangaConfigRows,
-    users,
-    hiddenUserIds,
-    nowMs,
-    limit: 50,
-  });
+  const emptyPair: RankedPair = {
+    allTime: { entries: [], fullRanked: [] },
+    weekly: { entries: [], fullRanked: [] },
+  };
+  const computedManga = isFilm
+    ? emptyPair
+    : computeMangaLeaderboard({
+        mangaConfigRows,
+        users,
+        hiddenUserIds,
+        nowMs,
+        limit: 50,
+      });
 
   const userMap = new Map<string, any>();
   for (const u of users || []) {
@@ -120,20 +137,21 @@ async function computeFreshSnapshot(): Promise<CachedSnapshot> {
     manga: computedManga,
     userMap,
   };
-  cachedSnapshot = snapshot;
+  cachedSnapshots[scope] = snapshot;
   return snapshot;
 }
 
-async function getLeaderboardSnapshot(forceRefresh = false): Promise<CachedSnapshot> {
-  if (!forceRefresh && cachedSnapshot && Date.now() - cachedSnapshot.computedAt < CACHE_TTL_MS) {
-    return cachedSnapshot;
+async function getLeaderboardSnapshot(scope: AppScope, forceRefresh = false): Promise<CachedSnapshot> {
+  const cached = cachedSnapshots[scope];
+  if (!forceRefresh && cached && Date.now() - cached.computedAt < CACHE_TTL_MS) {
+    return cached;
   }
-  if (!inflightRefresh) {
-    inflightRefresh = computeFreshSnapshot().finally(() => {
-      inflightRefresh = null;
+  if (!inflightRefreshes[scope]) {
+    inflightRefreshes[scope] = computeFreshSnapshot(scope).finally(() => {
+      inflightRefreshes[scope] = null;
     });
   }
-  return inflightRefresh;
+  return inflightRefreshes[scope] as Promise<CachedSnapshot>;
 }
 
 function sanitizeChapterCompositeKey(mangaId: unknown, chapterKey: unknown): string | null {
@@ -150,7 +168,7 @@ function sanitizeChapterCompositeKey(mangaId: unknown, chapterKey: unknown): str
  * without polluting video watch_history.
  */
 router.post("/leaderboard/manga-read", async (req: Request, res: Response) => {
-  if (getRequestAppScope(req) === "film") return res.status(403).json({ ok: false, error: "لوحة الصدارة خاصة بأنمي نوفا" });
+  if (getScope(req) === "film") return res.status(403).json({ ok: false, error: "فئة المانجا غير متاحة في نوفا فيلم" });
   const authUid = getAuthUserId(req);
   if (!authUid) {
     return res.status(401).json({ ok: false, error: "يجب تسجيل الدخول لتسجيل فصول القراءة" });
@@ -231,7 +249,7 @@ router.post("/leaderboard/manga-read", async (req: Request, res: Response) => {
         "key",
       );
       // Always invalidate cached leaderboard snapshot when new chapters are recorded
-      cachedSnapshot = null;
+      cachedSnapshots.anime = null;
     }
 
     return res.json({
@@ -249,7 +267,7 @@ router.post("/leaderboard/manga-read", async (req: Request, res: Response) => {
  * GET /api/leaderboard?category=watch|manga&period=all|weekly&limit=50
  */
 router.get("/leaderboard", async (req: Request, res: Response) => {
-  if (getRequestAppScope(req) === "film") return res.status(403).json({ ok: false, error: "لوحة الصدارة خاصة بأنمي نوفا" });
+  const scope = getScope(req);
   const ip = getClientIp(req);
   const allowed = checkRateLimit(`leaderboard:${ip}`, 180, 60_000);
   if (!allowed) {
@@ -257,14 +275,14 @@ router.get("/leaderboard", async (req: Request, res: Response) => {
   }
 
   try {
-    const category = String(req.query.category || "watch").toLowerCase() === "manga" ? "manga" : "watch";
+    const category = scope !== "film" && String(req.query.category || "watch").toLowerCase() === "manga" ? "manga" : "watch";
     const period = String(req.query.period || "all").toLowerCase() === "weekly" ? "weekly" : "all";
     const rawLimit = Number(req.query.limit || 50);
     const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.floor(rawLimit), 5), 50) : 50;
 
-    const snapshot = await getLeaderboardSnapshot();
+    const snapshot = await getLeaderboardSnapshot(scope);
     const categoryData = category === "manga" ? snapshot.manga : snapshot.watch;
-    const ranksList = category === "manga" ? MANGA_LEADERBOARD_RANKS : LEADERBOARD_RANKS;
+    const ranksList = category === "manga" ? MANGA_LEADERBOARD_RANKS : scope === "film" ? FILM_LEADERBOARD_RANKS : LEADERBOARD_RANKS;
     const activeBundle = period === "weekly" ? categoryData.weekly : categoryData.allTime;
     const entries = activeBundle.entries.slice(0, limit);
 
@@ -274,7 +292,7 @@ router.get("/leaderboard", async (req: Request, res: Response) => {
       let userRecord = snapshot.userMap.get(String(authUid));
       if (!userRecord) {
         const rows = await sbSelect(
-          "users",
+          usersTable(scope),
           { id: `eq.${authUid}` },
           { select: "id,display_name,username,profile_image_url,profile_image_custom,avatar_color", limit: 1 },
         ).catch(() => []);
@@ -289,11 +307,12 @@ router.get("/leaderboard", async (req: Request, res: Response) => {
       });
     }
 
-    res.json({
+    return res.json({
       ok: true,
+      scope,
       category,
       period,
-      unitLabel: category === "manga" ? "فصل" : "حلقة",
+      unitLabel: category === "manga" ? "فصل" : scope === "film" ? "حلقة/فيلم" : "حلقة",
       updatedAt: snapshot.computedAt,
       totalRankedUsers: activeBundle.fullRanked.length,
       counts: {
@@ -306,7 +325,7 @@ router.get("/leaderboard", async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error("[leaderboard] GET error:", err?.message || err);
-    res.status(500).json({ ok: false, error: "تعذر تحميل قائمة أبرز المستخدمين" });
+    return res.status(500).json({ ok: false, error: "تعذر تحميل قائمة أبرز المستخدمين" });
   }
 });
 

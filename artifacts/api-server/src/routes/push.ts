@@ -8,7 +8,7 @@ import { getMobileUserId, checkRateLimit, getClientIp, getRequestAppScope, type 
 import { sendFcmMessage } from "../lib/fcm.js";
 import {
   DEFAULT_NOTIFICATION_POSTER_URL,
-  PUSH_CATEGORIES,
+  pushCategoriesForScope,
   buildAnimeOrDonghuaPushPayload,
   buildDubbedPushPayload,
   buildMangaPushPayload,
@@ -28,7 +28,8 @@ const EXPO_TOKEN_RE = /^(?:Expo|Exponent)PushToken\[[A-Za-z0-9_-]+\]$/;
 const PUSH_DELIVERIES_TABLE = "mobile_push_deliveries";
 const EPISODE_ALERTS_TABLE = "mobile_episode_alerts";
 const PUSH_PREFS_PREFIX = "push_prefs:";
-const ALLOWED_ALERT_KINDS = new Set(["anime", "donghua", "dubbed-anime", "dubbed", "aw-dubbed", "stardima", "animation", "manga"]);
+const FILM_PUSH_PREFS_PREFIX = "film_push_prefs:";
+const ALLOWED_ALERT_KINDS = new Set(["anime", "donghua", "dubbed-anime", "dubbed", "aw-dubbed", "stardima", "animation", "manga", "film", "drama"]);
 
 type EpisodeAlertRow = {
   id: number;
@@ -59,42 +60,43 @@ function normalizeAlertContentKey(kind: string, raw: unknown): string {
   return val.toLowerCase();
 }
 
-function tokenPrefKey(token: string): string {
-  return `${PUSH_PREFS_PREFIX}${createHash("sha1").update(token).digest("hex")}`;
+function tokenPrefKey(token: string, scope: AppScope = "anime"): string {
+  const prefix = scope === "film" ? FILM_PUSH_PREFS_PREFIX : PUSH_PREFS_PREFIX;
+  return `${prefix}${createHash("sha1").update(token).digest("hex")}`;
 }
 
-async function getMutedCategoriesForToken(token: string): Promise<string[]> {
+async function getMutedCategoriesForToken(token: string, scope: AppScope = "anime"): Promise<string[]> {
   try {
     const rows = await sbSelect<{ key: string; value: string }>(
       "app_config",
-      { key: `eq.${tokenPrefKey(token)}` },
+      { key: `eq.${tokenPrefKey(token, scope)}` },
       { limit: 1 },
     );
     if (!rows[0]?.value) return [];
     const parsed = JSON.parse(rows[0].value);
-    return sanitizeMutedCategories(Array.isArray(parsed) ? parsed : parsed?.mutedCategories);
+    return sanitizeMutedCategories(Array.isArray(parsed) ? parsed : parsed?.mutedCategories, scope);
   } catch {
     return [];
   }
 }
 
-async function setMutedCategoriesForToken(token: string, rawCategories: unknown): Promise<string[]> {
-  const clean = sanitizeMutedCategories(rawCategories);
+async function setMutedCategoriesForToken(token: string, rawCategories: unknown, scope: AppScope = "anime"): Promise<string[]> {
+  const clean = sanitizeMutedCategories(rawCategories, scope);
   await sbUpsert(
     "app_config",
-    { key: tokenPrefKey(token), value: JSON.stringify({ mutedCategories: clean, updatedAt: new Date().toISOString() }) },
+    { key: tokenPrefKey(token, scope), value: JSON.stringify({ mutedCategories: clean, updatedAt: new Date().toISOString() }) },
     "key",
   );
   return clean;
 }
 
-async function loadMutedCategoriesMap(tokens: string[]): Promise<Map<string, string[]>> {
+async function loadMutedCategoriesMap(tokens: string[], scope: AppScope = "anime"): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
   if (!tokens.length) return out;
   const keyToToken = new Map<string, string>();
   const keys: string[] = [];
   for (const token of tokens) {
-    const k = tokenPrefKey(token);
+    const k = tokenPrefKey(token, scope);
     if (!keyToToken.has(k)) {
       keyToToken.set(k, token);
       keys.push(k);
@@ -113,7 +115,7 @@ async function loadMutedCategoriesMap(tokens: string[]): Promise<Map<string, str
         if (!tok || !row.value) continue;
         try {
           const parsed = JSON.parse(row.value);
-          out.set(tok, sanitizeMutedCategories(Array.isArray(parsed) ? parsed : parsed?.mutedCategories));
+          out.set(tok, sanitizeMutedCategories(Array.isArray(parsed) ? parsed : parsed?.mutedCategories, scope));
         } catch {
           out.set(tok, []);
         }
@@ -266,8 +268,9 @@ router.get(["/push/preferences", "/preferences"], async (req: Request, res: Resp
   if (!validToken(token)) {
     return res.status(400).json({ error: "Invalid push token" });
   }
-  const mutedCategories = await getMutedCategoriesForToken(token);
-  return res.json({ ok: true, mutedCategories, categories: PUSH_CATEGORIES });
+  const scope = getRequestAppScope(req);
+  const mutedCategories = await getMutedCategoriesForToken(token, scope);
+  return res.json({ ok: true, scope, mutedCategories, categories: pushCategoriesForScope(scope) });
 });
 
 router.post(["/push/preferences", "/preferences"], async (req: Request, res: Response) => {
@@ -276,8 +279,9 @@ router.post(["/push/preferences", "/preferences"], async (req: Request, res: Res
     return res.status(400).json({ error: "Invalid push token" });
   }
   try {
-    const mutedCategories = await setMutedCategoriesForToken(token, req.body?.mutedCategories);
-    return res.json({ ok: true, mutedCategories, categories: PUSH_CATEGORIES });
+    const scope = getRequestAppScope(req);
+    const mutedCategories = await setMutedCategoriesForToken(token, req.body?.mutedCategories, scope);
+    return res.json({ ok: true, scope, mutedCategories, categories: pushCategoriesForScope(scope) });
   } catch (err) {
     console.warn("[push] preferences update failed:", err instanceof Error ? err.message : String(err));
     return res.status(500).json({ error: "Failed to save preferences" });
@@ -459,7 +463,10 @@ router.post(["/push/register", "/register"], async (req: Request, res: Response)
         console.warn("[push] episode alerts token migration warning:", migrateErr?.message || String(migrateErr));
       }
     }
-    console.log(`[push] registered device platform=${platform} version=${appVersion || "unknown"}${resolvedUserId ? ` user=${resolvedUserId.slice(0, 8)}` : ""}`);
+    if (Array.isArray(req.body?.mutedCategories)) {
+      await setMutedCategoriesForToken(token, req.body.mutedCategories, scope).catch(() => {});
+    }
+    console.log(`[push] registered device platform=${platform} scope=${scope} version=${appVersion || "unknown"}${resolvedUserId ? ` user=${resolvedUserId.slice(0, 8)}` : ""}`);
   } catch (error: any) {
     console.error("[push] registration failed:", error?.message || String(error));
     return res.status(503).json({ error: "Push registration unavailable" });
@@ -686,8 +693,11 @@ router.post(["/push/test-delayed", "/test-delayed"], async (req: Request, res: R
   const channelId = resolveDeviceChannelId(reqChannel || storedChannel);
   const sendNow = async () => {
     const testPoster = DEFAULT_NOTIFICATION_POSTER_URL;
+    const isFilmScope = getRequestAppScope(req) === "film";
     const payload = {
-      title: "🔔 اختبار إشعارات الخلفية · Anime NOVA",
+      title: isFilmScope
+        ? "🔔 اختبار إشعارات الخلفية · NOVA FILM"
+        : "🔔 اختبار إشعارات الخلفية · Anime NOVA",
       body: "ممتاز! الإشعارات تعمل بنغمة واهتزاز خفيف مع البوستر حتى عند إغلاق التطبيق 🎉",
       channelId,
       sound: "default",
@@ -1083,10 +1093,11 @@ export async function sendMobilePushDetailed(input: {
     if (excludeSet && excludeSet.has(row.token)) return false;
     return true;
   });
-  const pushCategory = normalizePushCategory(input.category);
+  const pushScope: AppScope = input.appScope || "anime";
+  const pushCategory = normalizePushCategory(input.category, pushScope);
   if (pushCategory && filteredRows.length > 0) {
-    const mutedMap = await loadMutedCategoriesMap(filteredRows.map((r) => r.token));
-    filteredRows = filteredRows.filter((row) => !isTokenMutedForCategory(mutedMap.get(row.token), pushCategory));
+    const mutedMap = await loadMutedCategoriesMap(filteredRows.map((r) => r.token), pushScope);
+    filteredRows = filteredRows.filter((row) => !isTokenMutedForCategory(mutedMap.get(row.token), pushCategory, pushScope));
   }
   const validRows = filteredRows.filter((row) => validToken(row.token));
   const invalidRows = rows.filter((row) => !validToken(row.token));
@@ -1276,7 +1287,7 @@ export async function sendSubscribedAlertPush(input: {
   const displayTitle = String(input.titleAr || input.title || "عملك المفضّل").trim();
   const isManga = kind === "manga";
   const resolvedPoster = resolvePublicNotificationPosterUrl(input.posterUrl);
-  const category = normalizePushCategory(kind) || "anime";
+  const category = normalizePushCategory(kind, input.appScope || "anime") || (input.appScope === "film" ? "film" : "anime");
   const body = isManga
     ? `📖 ${input.sectionLabel ? `${input.sectionLabel} · ` : ""}الفصل ${input.episode} متاح الآن — اضغط للقراءة`
     : input.isMovie

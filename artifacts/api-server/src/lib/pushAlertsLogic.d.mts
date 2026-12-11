@@ -4,13 +4,15 @@ export declare const LIGHT_VIBRATION_TIMINGS: readonly string[];
 export declare const DEFAULT_NOTIFICATION_POSTER_URL: string;
 export declare const PUSH_CATEGORIES: readonly ["anime", "donghua", "dubbed", "manga", "news"];
 
-export type PushCategory = "anime" | "donghua" | "dubbed" | "manga" | "news";
+export type PushCategory = "anime" | "donghua" | "dubbed" | "manga" | "news" | "film" | "drama" | "animation";
+export declare const FILM_PUSH_CATEGORIES: readonly ["film", "drama", "animation"];
+export declare function pushCategoriesForScope(scope?: string): readonly string[];
 
 export declare function sanitizeChannelId(raw: unknown): string | null;
 export declare function resolveDeviceChannelId(deviceChannelId: unknown, fallback?: string): string;
-export declare function normalizePushCategory(raw: unknown): PushCategory | null;
-export declare function sanitizeMutedCategories(raw: unknown): PushCategory[];
-export declare function isTokenMutedForCategory(mutedCategories: unknown, category: unknown): boolean;
+export declare function normalizePushCategory(raw: unknown, scope?: string): PushCategory | null;
+export declare function sanitizeMutedCategories(raw: unknown, scope?: string): PushCategory[];
+export declare function isTokenMutedForCategory(mutedCategories: unknown, category: unknown, scope?: string): boolean;
 export declare function resolvePublicNotificationPosterUrl(rawUrl: unknown, publicBase?: string): string | undefined;
 
 export declare function parseCartoonAlertKey(

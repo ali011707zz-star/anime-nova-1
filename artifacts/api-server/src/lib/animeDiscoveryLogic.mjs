@@ -657,14 +657,17 @@ export function normalizeCustomListItem(raw) {
   if (!itemId || !title) {
     return { ok: false, error: "بيانات العمل غير مكتملة" };
   }
-  const allowedTypes = new Set(["anime", "manga", "manhwa", "dubbed", "film", "animation"]);
+  const allowedTypes = new Set(["anime", "manga", "manhwa", "dubbed", "film", "drama", "animation", "movie", "series"]);
   const mediaType = allowedTypes.has(String(raw?.mediaType || "anime"))
     ? String(raw.mediaType || "anime")
     : "anime";
   const titleAr = raw?.titleAr ? String(raw.titleAr).replace(/[\r\n<>]+/g, " ").trim().slice(0, 160) : undefined;
   const cover = typeof raw?.cover === "string" && raw.cover.trim().length <= 1024 ? raw.cover.trim() : "";
   const score = typeof raw?.score === "number" && Number.isFinite(raw.score) ? Number(raw.score.toFixed(1)) : null;
-  const route = typeof raw?.route === "string" && raw.route.startsWith("/") && raw.route.length <= 256 ? raw.route : undefined;
+  const routeRaw = typeof raw?.route === "string" ? raw.route.trim() : "";
+  const route = routeRaw.length <= 300 && /^\/(film|animation|stardima-title|stardima-servers|anime|dubbed|aw-dubbed|manga)(\/|\?|$)/.test(routeRaw)
+    ? routeRaw
+    : undefined;
   return {
     ok: true,
     item: {

@@ -162,3 +162,30 @@ test("computeServerProfileStats counts >100 episodes and full manga chapters + w
   assert.equal(res.stats.mangaCount, 3);
   assert.ok(res.stats.watchTime.totalHours >= 81);
 });
+
+test("film scope stats count works/series/animation and film Top5 route", () => {
+  const prefs = sanitizePublicPrefs({
+    top5Works: [
+      { id: "42", mediaType: "movie", title: "Film A", route: "/film/42?type=movie&title=Film%20A" },
+      { id: "43", mediaType: "animation", title: "Anim B", route: "https://evil.example/x" },
+    ],
+  });
+  assert.equal(prefs.top5Works[0].mediaType, "movie");
+  assert.equal(prefs.top5Works[0].route, "/film/42?type=movie&title=Film%20A");
+  assert.equal(prefs.top5Works[1].route, undefined);
+
+  const { stats, watched } = computeServerProfileStats({
+    scope: "film",
+    historyRows: [
+      { anime_id: 11, anime_type: "film:movie%3A11", season_number: 1, episode_number: 1, anime_title: "Movie" },
+      { anime_id: 12, anime_type: "film:tv%3A12", season_number: 1, episode_number: 3, anime_title: "Drama" },
+      { anime_id: 13, anime_type: "animation:tv%3A13", season_number: 1, episode_number: 2, anime_title: "Anim" },
+    ],
+    favoritesRows: [],
+  });
+  assert.equal(stats.worksCount, 3);
+  assert.equal(stats.moviesWatched, 1);
+  assert.equal(stats.seriesCount, 2);
+  assert.equal(stats.animationCount, 1);
+  assert.equal(watched.find((w) => w.id === "13").mediaType, "animation");
+});

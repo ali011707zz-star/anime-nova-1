@@ -99,3 +99,23 @@ test("sanitizeCustomListInput & normalizeCustomListItem enforce bounds and clean
   assert.equal(okItem.ok, true);
   assert.equal(okItem.item.mediaType, "anime");
 });
+
+test("normalizeCustomListItem accepts film media types and safe film routes", () => {
+  const ok = normalizeCustomListItem({
+    itemId: "42",
+    title: "Film A",
+    mediaType: "movie",
+    route: "/film/42?type=movie",
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.item.mediaType, "movie");
+  assert.equal(ok.item.route, "/film/42?type=movie");
+  const bad = normalizeCustomListItem({
+    itemId: "43",
+    title: "Drama B",
+    mediaType: "drama",
+    route: "https://evil.example/x",
+  });
+  assert.equal(bad.item.mediaType, "drama");
+  assert.equal(bad.item.route, undefined);
+});

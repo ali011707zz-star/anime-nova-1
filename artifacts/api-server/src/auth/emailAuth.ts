@@ -479,7 +479,7 @@ export function registerEmailAuthRoutes(app: Express): void {
     if (!userId) return res.status(401).json({ error: "غير مصرّح" });
     try {
       await sbDelete(usersTable(scope), { id: `eq.${userId}` });
-      for (const key of [`user_custom_lists:${userId}`, `film_custom_lists:${userId}`, `user_public_prefs:${userId}`, `admin_entitlement:${userId}`, `film_admin_entitlement:${userId}`]) {
+      for (const key of [`user_custom_lists:${userId}`, `film_custom_lists:${userId}`, `user_public_prefs:${userId}`, `film_public_prefs:${userId}`, `admin_entitlement:${userId}`, `film_admin_entitlement:${userId}`]) {
         await sbDelete("app_config", { key: `eq.${key}` }).catch(() => false);
       }
       req.session.destroy(() => {});

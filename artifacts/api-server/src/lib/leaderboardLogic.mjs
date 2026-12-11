@@ -10,6 +10,16 @@ export const LEADERBOARD_RANKS = [
   { id: "legend",  minEpisodes: 2500, title: "أسطورة NOVA",    shortTitle: "أسطورة",      icon: "💎", color: "#22D3EE" },
 ];
 
+export const FILM_LEADERBOARD_RANKS = [
+  { id: "f_novice",  minEpisodes: 0,    title: "مبتدئ NOVA FILM", shortTitle: "مبتدئ",       icon: "🌱", color: "#94A3B8" },
+  { id: "f_active",  minEpisodes: 20,   title: "متابع نشط",       shortTitle: "متابع نشط",   icon: "⚡", color: "#38BDF8" },
+  { id: "f_cinephile", minEpisodes: 75, title: "عاشق سينما",      shortTitle: "عاشق سينما",  icon: "🎬", color: "#FB923C" },
+  { id: "f_pro",     minEpisodes: 200,  title: "محترف المشاهدة",  shortTitle: "محترف",       icon: "🚀", color: "#A855F7" },
+  { id: "f_veteran", minEpisodes: 500,  title: "مخضرم الشاشة",    shortTitle: "مخضرم",       icon: "🍿", color: "#EC4899" },
+  { id: "f_king",    minEpisodes: 1000, title: "ملك المشاهدة",    shortTitle: "ملك المشاهدة", icon: "👑", color: "#F59E0B" },
+  { id: "f_legend",  minEpisodes: 2500, title: "أسطورة NOVA FILM", shortTitle: "أسطورة",     icon: "💎", color: "#22D3EE" },
+];
+
 export const MANGA_LEADERBOARD_RANKS = [
   { id: "m_novice",  minEpisodes: 0,    title: "قارئ جديد",      shortTitle: "قارئ جديد",   icon: "🌱", color: "#94A3B8" },
   { id: "m_active",  minEpisodes: 15,   title: "قارئ نشط",       shortTitle: "قارئ نشط",    icon: "📖", color: "#38BDF8" },
@@ -147,6 +157,7 @@ export function computeLeaderboard({
   hiddenUserIds = new Set(),
   nowMs = Date.now(),
   limit = 50,
+  ranksList = LEADERBOARD_RANKS,
 }) {
   const weekCutoff = nowMs - WEEKLY_WINDOW_MS;
   const userMap = new Map();
@@ -211,14 +222,14 @@ export function computeLeaderboard({
       countsMap: allTimeByUser,
       allTimeByUser,
       userMap,
-      ranksList: LEADERBOARD_RANKS,
+      ranksList,
       limit,
     }),
     weekly: buildRankedBundle({
       countsMap: weeklyByUser,
       allTimeByUser,
       userMap,
-      ranksList: LEADERBOARD_RANKS,
+      ranksList,
       limit,
     }),
   };

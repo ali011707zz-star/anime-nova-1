@@ -847,7 +847,17 @@ function ExpoRiftPlayer({
 
   /* ─── New UI state ─── */
   const [isMuted, setIsMuted]             = useState(false);
-  const [isPortrait, setIsPortrait]       = useState(() => !tvMode && winHeight > winWidth);
+  const [requestedPortrait, setRequestedPortrait] = useState(() => !tvMode && winHeight > winWidth);
+  // Layout orientation follows the ACTUAL window geometry, never the toggle
+  // request: flipping isPortrait optimistically on tap applied the other
+  // orientation's paddings (center overlay, subtitle offset, top/bottom bars)
+  // in the old geometry for a few hundred ms, so the content visibly jumped
+  // up/down before the native rotation even started. Deriving it from
+  // winWidth/winHeight makes every portrait-dependent style change in the
+  // same layout pass as the window resize itself — no pre-rotation jump.
+  const isPortrait = !tvMode && winWidth > 0 && winHeight > 0
+    ? winHeight > winWidth
+    : requestedPortrait;
   /* showSpeedMenu / showFitMenu / showSubPanel hoisted above for BackHandler */
   const [subLang, setSubLang]             = useState<"ar" | "en">("ar");
   const userSelectedSubLangRef            = useRef(false);
@@ -2185,8 +2195,8 @@ function ExpoRiftPlayer({
       rotationAnimTimerRef.current = null;
     }
     isRotatingRef.current = false;
-    const nextPortrait = !isPortrait;
-    setIsPortrait(nextPortrait);
+    const nextPortrait = !requestedPortrait;
+    setRequestedPortrait(nextPortrait);
 
     // Ensure controls remain crisp at full opacity across the orientation transition.
     isHidingControlsRef.current = false;
@@ -2206,7 +2216,7 @@ function ExpoRiftPlayer({
       );
     }
     schedHideRef.current?.();
-  }, [isPortrait, onToggleOrientation, requestOrientation, controlsOpacity]);
+  }, [requestedPortrait, onToggleOrientation, requestOrientation, controlsOpacity]);
 
   /* ─── Screenshot ─── */
   const rootViewRef = useRef<View>(null);
@@ -2267,8 +2277,6 @@ function ExpoRiftPlayer({
   /* ─── Orientation change listener + live geometry sync ─── */
   useLayoutEffect(() => {
     if (tvMode || !winWidth || !winHeight) return;
-    const geomPortrait = winHeight > winWidth;
-    setIsPortrait(prev => (prev === geomPortrait ? prev : geomPortrait));
     if (controlsVisibleRef.current && !isHidingControlsRef.current && !controlsAtFullOpacityRef.current) {
       controlsAtFullOpacityRef.current = true;
       controlsOpacity.stopAnimation();
@@ -2290,7 +2298,7 @@ function ExpoRiftPlayer({
     const detect = async () => {
       try {
         const o = await ScreenOrientation.getOrientationAsync();
-        setIsPortrait(
+        setRequestedPortrait(
           o === ScreenOrientation.Orientation.PORTRAIT_UP ||
           o === ScreenOrientation.Orientation.PORTRAIT_DOWN
         );
@@ -2302,7 +2310,7 @@ function ExpoRiftPlayer({
       const nextP =
         o === ScreenOrientation.Orientation.PORTRAIT_UP ||
         o === ScreenOrientation.Orientation.PORTRAIT_DOWN;
-      setIsPortrait(prev => (prev === nextP ? prev : nextP));
+      setRequestedPortrait(prev => (prev === nextP ? prev : nextP));
       // Re-sync seekbar & gesture bounds after 180° landscape flips (notch side swap)
       seekBarMeasureGenerationRef.current += 1;
       seekBarBoundsRef.current = null;

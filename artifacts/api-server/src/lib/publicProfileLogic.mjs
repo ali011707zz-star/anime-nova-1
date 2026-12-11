@@ -16,6 +16,15 @@ export const ALLOWED_BANNER_PRESETS = [
   "custom",
 ];
 
+const FILM_RANK_LADDER = [
+  { minTotal: 80, title: "أسطورة نوفا فيلم", icon: "crown" },
+  { minTotal: 45, title: "حكيم السينما", icon: "star" },
+  { minTotal: 25, title: "ناقد محترف", icon: "flame" },
+  { minTotal: 10, title: "متابع شغوف", icon: "sparkles" },
+  { minTotal: 3, title: "مستكشف واعد", icon: "compass" },
+  { minTotal: 0, title: "بداية الرحلة", icon: "leaf" },
+];
+
 const RANK_LADDER = [
   { minTotal: 80, title: "أسطورة نوفا", icon: "crown" },
   { minTotal: 45, title: "حكيم الأنمي", icon: "star" },
@@ -70,9 +79,13 @@ export function sanitizeTop5Works(raw) {
     const title = cleanStr(item.title || item.titleAr || "", 140);
     if (!id || !title) continue;
     const mediaTypeRaw = cleanStr(String(item.mediaType || "anime").toLowerCase(), 24);
-    const mediaType = ["anime", "manga", "manhwa", "dubbed"].includes(mediaTypeRaw)
+    const mediaType = ["anime", "manga", "manhwa", "dubbed", "film", "drama", "animation", "movie", "series"].includes(mediaTypeRaw)
       ? mediaTypeRaw
       : "anime";
+    const routeRaw = cleanStr(String(item.route || ""), 300);
+    const route = /^\/(film|animation|stardima-title|stardima-servers|anime|dubbed|aw-dubbed)(\/|\?|$)/.test(routeRaw)
+      ? routeRaw
+      : undefined;
     const dedupeKey = `${mediaType}:${id}`;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
@@ -84,6 +97,7 @@ export function sanitizeTop5Works(raw) {
       titleAr: cleanStr(item.titleAr || "", 140) || undefined,
       cover: cleanUrl(item.cover || ""),
       score: Number.isFinite(scoreNum) && scoreNum > 0 ? Math.min(100, Math.round(scoreNum)) : null,
+      ...(route ? { route } : {}),
     });
     if (out.length >= MAX_TOP5_ITEMS) break;
   }
@@ -155,12 +169,13 @@ export function mergePublicPrefs(existing, incoming) {
   return sanitizePublicPrefs(merged);
 }
 
-export function computePublicRankBadge(animeCount, mangaCount) {
+export function computePublicRankBadge(animeCount, mangaCount, scope = "anime") {
   const total = Math.max(0, Number(animeCount) || 0) + Math.max(0, Number(mangaCount) || 0);
-  for (const tier of RANK_LADDER) {
+  const ladder = scope === "film" ? FILM_RANK_LADDER : RANK_LADDER;
+  for (const tier of ladder) {
     if (total >= tier.minTotal) return tier;
   }
-  return RANK_LADDER[RANK_LADDER.length - 1];
+  return ladder[ladder.length - 1];
 }
 
 export function decomposeWatchMinutes(totalMinutes) {
@@ -206,10 +221,14 @@ export function computeServerProfileStats({
   historyRows = [],
   favoritesRows = [],
   mangaReadsValue = null,
+  scope = "anime",
 } = {}) {
+  const isFilmScope = scope === "film";
   const seenEpisodes = new Set();
   const uniqueAnimeMap = new Map();
   const movieIdSet = new Set();
+  const animationIdSet = new Set();
+  const seriesIdSet = new Set();
   let episodesWatched = 0;
   let totalMinutes = 0;
 
@@ -230,9 +249,16 @@ export function computeServerProfileStats({
     const isMovie =
       resolvedType === "film" ||
       resolvedType === "movie" ||
+      /^(film|animation):movie(%3a|:)/.test(resolvedType) ||
+      (resolvedType.startsWith("stardima:") && totalEps === 1) ||
       (totalEps === 1 && durSec >= 2700);
     if (isMovie) {
       movieIdSet.add(animeId);
+    } else {
+      seriesIdSet.add(animeId);
+    }
+    if (resolvedType.startsWith("animation:")) {
+      animationIdSet.add(animeId);
     }
 
     const epKey = `${animeId}:${season}:${ep}`;
@@ -254,10 +280,16 @@ export function computeServerProfileStats({
     if (!existing) {
       uniqueAnimeMap.set(animeId, {
         id: animeId,
-        title: cleanStr(meta.english || row.anime_title || "عمل أنمي", 140) || "عمل أنمي",
+        title: cleanStr(meta.english || row.anime_title || (isFilmScope ? "عمل سينمائي" : "عمل أنمي"), 140) || (isFilmScope ? "عمل سينمائي" : "عمل أنمي"),
         titleAr: cleanStr(meta.titleAr || row.title_ar || "", 140) || undefined,
         cover: cleanUrl(cleanCover),
-        mediaType: resolvedType.includes("dub") ? "dubbed" : "anime",
+        mediaType: resolvedType.startsWith("animation:")
+          ? "animation"
+          : resolvedType.startsWith("film:")
+            ? (isMovie ? "movie" : "series")
+            : resolvedType.startsWith("stardima:")
+              ? (isMovie ? "movie" : "drama")
+              : resolvedType.includes("dub") ? "dubbed" : "anime",
         lastEpisode: ep,
         totalEps,
         watchedAt,
@@ -296,7 +328,13 @@ export function computeServerProfileStats({
         title: cleanStr(meta.english || row.anime_title || "عمل مفضل", 140) || "عمل مفضل",
         titleAr: cleanStr(meta.titleAr || row.title_ar || "", 140) || undefined,
         cover: cleanUrl(cleanCover),
-        mediaType: isManga ? "manga" : rawType.includes("dub") ? "dubbed" : "anime",
+        mediaType: isManga
+          ? "manga"
+          : rawType.startsWith("animation:")
+            ? "animation"
+            : rawType.startsWith("film:")
+              ? (/^(film|animation):movie(%3a|:)/.test(rawType) ? "movie" : "series")
+              : rawType.includes("dub") ? "dubbed" : "anime",
         score: Number.isFinite(Number(meta.score ?? row.score)) ? Number(meta.score ?? row.score) : null,
         watchStatus: watchStatus || undefined,
       });
@@ -312,6 +350,9 @@ export function computeServerProfileStats({
   return {
     stats: {
       animeCount,
+      worksCount: animeCount,
+      seriesCount: seriesIdSet.size,
+      animationCount: animationIdSet.size,
       episodesWatched,
       moviesWatched: movieIdSet.size,
       favoritesCount: seenFavs.size,
@@ -325,7 +366,7 @@ export function computeServerProfileStats({
   };
 }
 
-export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], historyRows = [], mangaReadsValue = null }) {
+export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], historyRows = [], mangaReadsValue = null, scope = "anime" }) {
   const safePrefs = sanitizePublicPrefs(prefs);
   const displayName =
     cleanStr(user?.display_name || user?.displayName || user?.username || "مستخدم نوفا", 80) || "مستخدم نوفا";
@@ -349,8 +390,13 @@ export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], his
     historyRows,
     favoritesRows,
     mangaReadsValue,
+    scope,
   });
-  const rankBadge = computePublicRankBadge(computed.stats.animeCount, computed.stats.mangaCount);
+  const rankBadge = computePublicRankBadge(
+    scope === "film" ? computed.stats.worksCount : computed.stats.animeCount,
+    scope === "film" ? 0 : computed.stats.mangaCount,
+    scope,
+  );
 
   return {
     id,
