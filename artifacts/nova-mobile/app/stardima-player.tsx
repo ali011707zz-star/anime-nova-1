@@ -95,6 +95,8 @@ export default function StardimaPlayerScreen() {
   const [resumeReady, setResumeReady] = useState(false);
   const [episodeSequence, setEpisodeSequence] = useState<CatalogEpisode[]>([]);
   const progressRef = useRef({ position: 0, duration: 0 });
+  const startedHistoryKeyRef = useRef<string>("");
+  const lastHistorySaveAtRef = useRef(0);
   const analyticsRef = useRef<ReturnType<typeof startMobileWatchAnalytics> | null>(null);
   useEffect(() => {
     const key = providerTitleId || episodeId || title;
@@ -243,8 +245,9 @@ export default function StardimaPlayerScreen() {
     (episode) => String(episode.id) === episodeId,
   );
 
-  const saveProgress = useCallback(async (position = progressRef.current.position) => {
-    if (position <= 10 || !providerTitleId || !episodeId) return;
+  const saveProgress = useCallback(async (position = progressRef.current.position, forceStart = false) => {
+    if (forceStart) position = Math.max(1, position);
+    if ((!forceStart && position <= 10) || !providerTitleId || !episodeId) return;
     const duration = progressRef.current.duration;
     try {
       await AsyncStorage.setItem(progressKey, JSON.stringify({ position: Math.floor(position), duration }));
@@ -480,6 +483,15 @@ export default function StardimaPlayerScreen() {
         onProgress={(position, duration) => {
           progressRef.current = { position, duration };
           analyticsRef.current?.markProgress(position);
+          const startKey = `${providerTitleId}:${episodeId}`;
+          if (position > 0 && startedHistoryKeyRef.current !== startKey) {
+            startedHistoryKeyRef.current = startKey;
+            lastHistorySaveAtRef.current = Date.now();
+            void saveProgress(position, true);
+          } else if (position > 10 && Date.now() - lastHistorySaveAtRef.current >= 20_000) {
+            lastHistorySaveAtRef.current = Date.now();
+            void saveProgress(position);
+          }
         }}
         onPrevEpisode={hasPrevEpisode
           ? () => { void openAdjacentEpisode("prev"); }

@@ -1922,10 +1922,11 @@ export default function DubbedWatchScreen() {
     }, 500);
   }, [extractPlayableSource, isSd2Source]);
 
-  const saveProgress = useCallback(async () => {
-    const position = lastTimeRef.current;
+  const saveProgress = useCallback(async (forceStart = false) => {
+    const rawPosition = lastTimeRef.current;
+    const position = forceStart ? Math.max(1, rawPosition) : rawPosition;
     if (position > 1) setResumeTime(Math.floor(position));
-    if (!contentKey || position <= 2) return;
+    if (!contentKey || (!forceStart && position <= 2)) return;
     const duration = lastDurationRef.current || undefined;
     const savedEpUrl =
       effectiveEpUrl ||
@@ -1989,18 +1990,32 @@ export default function DubbedWatchScreen() {
     };
   }, [showId, series, title, episodeNumber, provider]);
 
+  const startedHistoryKeyRef = useRef<string>("");
+  const lastHistorySaveAtRef = useRef(0);
   const onProgress = useCallback((position: number, duration: number) => {
     lastTimeRef.current = position;
     if (duration > 0) lastDurationRef.current = duration;
     analyticsRef.current?.markProgress(position);
-  }, []);
+    const startKey = `${contentKey}:${episodeNumber}:${effectiveEpisodeId || effectiveEpUrl}`;
+    if (position > 0 && startedHistoryKeyRef.current !== startKey) {
+      startedHistoryKeyRef.current = startKey;
+      lastHistorySaveAtRef.current = Date.now();
+      void saveProgress(true);
+    } else if (position > 2 && Date.now() - lastHistorySaveAtRef.current >= 20_000) {
+      lastHistorySaveAtRef.current = Date.now();
+      void saveProgress();
+    }
+  }, [contentKey, effectiveEpUrl, effectiveEpisodeId, episodeNumber, saveProgress]);
 
+  useEffect(() => {
+    savedOnExitRef.current = false;
+  }, [contentKey, effectiveEpUrl, effectiveEpisodeId, episodeNumber]);
   useEffect(() => () => {
     if (!savedOnExitRef.current) {
       savedOnExitRef.current = true;
-      void saveProgress();
+      void saveProgressRef.current?.();
     }
-  }, [saveProgress]);
+  }, []);
 
   /* ── Auto-play next episode directly on the same server when navigating from RiftPlayer ── */
   useEffect(() => {

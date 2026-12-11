@@ -32,6 +32,7 @@ const SEASON_AR: Record<string, string> = {
 };
 
 import { historyRoute, useApp } from "@/context/AppContext";
+import { latestHistoryByWork } from "@/utils/watchHistoryLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics , TvFocusGuideView } from "@/utils/tv";
 import { useTvFocusMemory } from "@/utils/tvFocus";
@@ -440,7 +441,7 @@ export default function HomeScreen() {
     heroSampleRef.current = sampled;
     return sampled;
   }, [trendingList, airingList, popularList, isTvLayout]);
-  const recentHistory = watchHistory.slice(0, 10);
+  const recentHistory = latestHistoryByWork(watchHistory, 10);
   const railCardWidth = getRailCardWidth(width, isTvLayout ? 5 : 3);
   const railSidePadding = getRailSidePadding(width);
   const railGap = 10;

@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useColors } from "@/hooks/useColors";
 import { FavoriteAnime, historyRoute, resolveFavoriteRouteTarget, useApp } from "@/context/AppContext";
+import { latestHistoryByWork } from "@/utils/watchHistoryLogic.mjs";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { getGridColumnCount, getRailCardWidth } from "@/components/AnimeCard";
@@ -135,8 +136,8 @@ export default function LibraryScreen() {
   /* ── History items with progress (متابعة) ── */
   const continueItems = useMemo(() => {
     const sq = search.toLowerCase();
-    const animeItems = watchHistory
-      .filter(h => (h.position ?? 0) > 30)
+    const animeItems = latestHistoryByWork(watchHistory, 100)
+      .filter(h => (h.position ?? 0) > 0)
       .map(h => {
         const isAnimeKind = h.contentKind === "anime" || !h.contentKind;
         const en = h.english || h.title;

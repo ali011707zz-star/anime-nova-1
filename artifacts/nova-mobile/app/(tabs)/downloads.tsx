@@ -24,6 +24,7 @@ import {
   saveDownloadToGallery, GalleryPermissionError,
 } from "@/utils/downloadManager";
 import { RiftPlayer, PlayerSource } from "@/components/RiftPlayer";
+import { useApp } from "@/context/AppContext";
 import { MIN_VALID_VIDEO_BYTES } from "@/utils/downloadIntegrityLogic.mjs";
 import * as FileSystem from "expo-file-system";
 import { setTvFullScreenOverlayActive, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
@@ -465,6 +466,24 @@ function LocalPlayer({
   onClose: () => void;
   onPlaybackError?: (failedItem: DownloadItem) => void;
 }) {
+  const { addToHistory } = useApp();
+  const startedHistoryRef = useRef(false);
+  const lastHistorySaveAtRef = useRef(0);
+  const lastPositionRef = useRef(0);
+  const lastDurationRef = useRef(0);
+  const saveLocalHistory = useCallback((position: number, duration: number) => {
+    if (!item.animeId || position <= 0) return;
+    void addToHistory({
+      animeId: item.animeId,
+      ep: item.ep,
+      title: item.title,
+      english: item.title,
+      thumbnail: item.cover,
+      position: Math.max(1, Math.floor(position)),
+      duration: duration > 0 ? Math.floor(duration) : undefined,
+      updatedAt: Date.now(),
+    }).catch(() => {});
+  }, [addToHistory, item.animeId, item.cover, item.ep, item.title]);
   const src: PlayerSource = {
     url: toFileUri(item.localPath),
     label: `${item.quality} · ${item.site}`,
@@ -478,7 +497,22 @@ function LocalPlayer({
       initialSourceIndex={0}
       title={item.title}
       episode={item.ep}
-      onBack={onClose}
+      onBack={() => {
+        if (lastPositionRef.current > 0) saveLocalHistory(lastPositionRef.current, lastDurationRef.current);
+        onClose();
+      }}
+      onProgress={(position, duration) => {
+        lastPositionRef.current = position;
+        if (duration > 0) lastDurationRef.current = duration;
+        if (position > 0 && !startedHistoryRef.current) {
+          startedHistoryRef.current = true;
+          lastHistorySaveAtRef.current = Date.now();
+          saveLocalHistory(position, duration);
+        } else if (position > 3 && Date.now() - lastHistorySaveAtRef.current >= 20_000) {
+          lastHistorySaveAtRef.current = Date.now();
+          saveLocalHistory(position, duration);
+        }
+      }}
       onError={() => {
         if (onPlaybackError) onPlaybackError(item);
         else onClose();

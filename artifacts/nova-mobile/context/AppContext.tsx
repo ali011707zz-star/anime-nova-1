@@ -8,6 +8,7 @@ import { setActiveThemeIsWhite } from "@/utils/tv";
 import { syncLocalMangaReadsToLeaderboard } from "@/utils/achievements";
 import { resolveDubbedHistoryParams } from "@/utils/carateenEpisodeRef.mjs";
 import { normalizeWatchlistStatus, resolveWatchlistStatus, WatchlistStatus } from "@/utils/watchlistStatus";
+import { historyEpisodeKey, mergeHistorySnapshots, prependHistoryItem } from "@/utils/watchHistoryLogic.mjs";
 
 export type Theme = "white" | "black" | "amoled";
 
@@ -159,9 +160,7 @@ export function getWatchContentId(kind: WatchContentKind, key: string): number {
 }
 
 function historyKey(item: Pick<WatchProgress, "animeId" | "ep" | "season" | "contentKind" | "contentKey">): string {
-  const kind = item.contentKind || "anime";
-  const key = item.contentKey || String(item.animeId);
-  return `${kind}:${key}:${item.ep}:${item.season || 1}`;
+  return historyEpisodeKey(item);
 }
 
 function serverAnimeType(item: WatchProgress): string {
@@ -597,8 +596,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const stored = await AsyncStorage.getItem("nova-mobile-user");
       if (stored) {
-        try { setCurrentUser(JSON.parse(stored) as MobileUser); } catch { await AsyncStorage.removeItem("nova-mobile-user"); }
+        try {
+          const localUser = JSON.parse(stored) as MobileUser;
+          currentUserRef.current = localUser;
+          setCurrentUser(localUser);
+        } catch { await AsyncStorage.removeItem("nova-mobile-user"); }
       }
+      // Local account history/favorites are already the first paint. Do not
+      // make Continue Watching wait for /auth/me or account sync; server
+      // verification and sync continue in the background below.
+      setAuthReady(true);
       const response = await secureFetch(`${getBaseUrl()}/api/auth/me`);
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
@@ -876,7 +883,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (currentUserRef.current?.id !== userId) return false;
       syncedUserIdRef.current = userId;
       lastSyncedAtRef.current = Date.now();
-      setWatchHistory([...mergedHistory.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 100));
+      // A sync started before the user opened/auto-advanced to a new episode
+      // must never overwrite that newer local write with its stale snapshot.
+      const finalHistory = mergeHistorySnapshots(
+        [...mergedHistory.values()],
+        watchHistoryRef.current,
+        pendingHistoryKeysRef.current,
+      );
+      watchHistoryRef.current = finalHistory;
+      setWatchHistory(finalHistory);
       setFavorites([...mergedFavorites.values()].sort((a, b) => b.addedAt - a.addedAt).slice(0, MAX_FAVORITES));
       return historyDeletesSucceeded && favoriteDeletesSucceeded &&
         historyUploadsSucceeded && favoriteUploadsSucceeded;
@@ -1027,11 +1042,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       cleanOldCacheKeys().catch(() => {});
     }, 8_000);
 
+    const storedUserRaw = await AsyncStorage.getItem("nova-mobile-user").catch(() => null);
+    let storedUser: MobileUser | null = null;
+    try {
+      const parsedUser = storedUserRaw ? JSON.parse(storedUserRaw) : null;
+      if (parsedUser?.id) storedUser = parsedUser as MobileUser;
+    } catch {}
     const [themeVal, historyVal, favVal] = await Promise.all([
       AsyncStorage.getItem("nova-theme").catch(() => null),
-      AsyncStorage.getItem(ANONYMOUS_HISTORY_KEY).catch(() => null),
-      AsyncStorage.getItem(ANONYMOUS_FAVORITES_KEY).catch(() => null),
+      AsyncStorage.getItem(storedUser ? ACCOUNT_HISTORY_KEY(String(storedUser.id)) : ANONYMOUS_HISTORY_KEY).catch(() => null),
+      AsyncStorage.getItem(storedUser ? ACCOUNT_FAVORITES_KEY(String(storedUser.id)) : ANONYMOUS_FAVORITES_KEY).catch(() => null),
     ]);
+    if (storedUser) {
+      currentUserRef.current = storedUser;
+      dataOwnerRef.current = String(storedUser.id);
+      setCurrentUser(storedUser);
+    }
     if (themeVal) {
       const nextTheme: Theme =
         themeVal === "white" || themeVal === "light"
@@ -1052,26 +1078,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const parsed = JSON.parse(historyVal);
         if (Array.isArray(parsed)) {
+          watchHistoryRef.current = parsed;
           setWatchHistory(parsed);
-        } else {
+        } else if (!storedUser) {
           await AsyncStorage.removeItem("nova-history").catch(() => {});
         }
       } catch {
-        await AsyncStorage.removeItem("nova-history").catch(() => {});
+        if (!storedUser) await AsyncStorage.removeItem("nova-history").catch(() => {});
       }
     }
     if (favVal) {
       try {
         const parsed = JSON.parse(favVal);
         if (Array.isArray(parsed)) {
+          favoritesRef.current = parsed;
           setFavorites(parsed);
-        } else {
+        } else if (!storedUser) {
           await AsyncStorage.removeItem("nova-favorites").catch(() => {});
         }
       } catch {
-        await AsyncStorage.removeItem("nova-favorites").catch(() => {});
+        if (!storedUser) await AsyncStorage.removeItem("nova-favorites").catch(() => {});
       }
     }
+    // Continue Watching must not wait for custom-list storage either.
+    setHistoryHydrated(true);
+    setFavoritesHydrated(true);
     const localListsVal = await AsyncStorage.getItem(CUSTOM_LISTS_STORAGE_KEY).catch(() => null);
     if (localListsVal) {
       try {
@@ -1079,8 +1110,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (Array.isArray(parsedLists)) setCustomLists(parsedLists);
       } catch {}
     }
-    setHistoryHydrated(true);
-    setFavoritesHydrated(true);
   };
 
   const refreshConfig = useCallback(async () => {
@@ -1120,19 +1149,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await writeDeletedIds(key, deleted.filter(id => id !== item.animeId));
       }
     }
-    setWatchHistory((prev) => {
-      const withoutCurrent = prev.filter(
-        (historyItem) =>
-          !(historyKey(historyItem) === historyKey(item) &&
-            historyItem.ep === item.ep &&
-            (historyItem.season || 1) === (item.season || 1)),
-      );
-      // Keep the most recently exited episode at index 0. Home renders this
-      // list from the right, so the latest item must be the first item.
-      return [item, ...withoutCurrent].slice(0, 100);
-    });
-    // The caller invokes this when leaving the episode. Keep the network
-    // write at that boundary; onProgress only updates an in-memory ref.
+    const nextHistory = prependHistoryItem(watchHistoryRef.current, item, 100);
+    watchHistoryRef.current = nextHistory;
+    setWatchHistory(nextHistory);
+    // Persist immediately as well as through the state effect. Auto-next and
+    // rapid back navigation can unmount before a later render/effect writes.
+    const owner = dataOwnerRef.current;
+    if (owner !== "loading") {
+      const storageKey = owner ? ACCOUNT_HISTORY_KEY(owner) : ANONYMOUS_HISTORY_KEY;
+      void AsyncStorage.setItem(storageKey, JSON.stringify(nextHistory)).catch(() => {});
+    }
     if (userId) {
       const hKey = historyKey(item);
       pendingHistoryKeysRef.current.add(hKey);

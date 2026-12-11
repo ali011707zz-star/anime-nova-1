@@ -1525,7 +1525,9 @@ export default function WatchScreen() {
   const lastServerSaveRef = useRef<{ key: string; sec: number; at: number }>({ key: "", sec: -1, at: 0 });
   const screenRef         = useRef<Screen>(screen);
   screenRef.current = screen;
-  const saveProgressRef   = useRef<(() => Promise<void>) | null>(null);
+  const saveProgressRef   = useRef<((forceStart?: boolean) => Promise<void>) | null>(null);
+  const startedHistoryKeyRef = useRef<string>("");
+  const lastHistorySaveAtRef = useRef(0);
   const autoRetriedAvailabilityRef = useRef(false);
   const [scanSlow, setScanSlow] = useState(false);
   const [mangaBridgeInfo, setMangaBridgeInfo] = useState<{
@@ -2429,9 +2431,10 @@ export default function WatchScreen() {
   }, [isAwDubbed, anime, anilistId, sourceAnimeId, epNum, titleStr, englishStr, titleArStr, format, year, episodes, native, anslayerId, awAnimeId, isFromLatest, latestSource, availabilityAttempt, availabilityHintKey, playbackTraceId]);
 
   /* ── Progress save (الخادم يُحدَّث هنا فقط عند الخروج/التبديل/الخلفية — صفر ضغط إضافي) ── */
-  const saveProgress = useCallback(async () => {
-    const t = lastTimeRef.current;
-    if (!Number.isFinite(t) || t <= 3) return;
+  const saveProgress = useCallback(async (forceStart = false) => {
+    const rawTime = lastTimeRef.current;
+    const t = forceStart ? Math.max(1, rawTime) : rawTime;
+    if (!Number.isFinite(t) || (!forceStart && t <= 3)) return;
     const floored = Math.floor(t);
     if (isMountedRef.current) setResumeTime(floored);
     await AsyncStorage.setItem(progressKey, String(floored)).catch(() => {});
@@ -4215,6 +4218,17 @@ export default function WatchScreen() {
   const onRiftProgress = useCallback((pos: number, dur: number) => {
     if (Number.isFinite(pos) && pos >= 0) {
       lastTimeRef.current = pos;
+      if (pos > 0 && startedHistoryKeyRef.current !== progressKey) {
+        // Record the episode as soon as playback actually starts. This is
+        // what makes auto-next/server-page navigation show the last episode
+        // even if the user leaves within the old 3-second save threshold.
+        startedHistoryKeyRef.current = progressKey;
+        lastHistorySaveAtRef.current = Date.now();
+        void saveProgressRef.current?.(true);
+      } else if (pos > 3 && Date.now() - lastHistorySaveAtRef.current >= 20_000) {
+        lastHistorySaveAtRef.current = Date.now();
+        void saveProgressRef.current?.();
+      }
       if (pos > 3) {
         const now = Date.now();
         if (now - lastLocalSaveAtRef.current >= 12_000) {

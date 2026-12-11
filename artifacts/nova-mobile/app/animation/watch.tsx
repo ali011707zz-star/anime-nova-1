@@ -411,6 +411,7 @@ export default function AnimationWatchScreen() {
   const { addToHistory } = useApp();
   const lastSaveTs       = useRef(0);
   const lastCloudSaveTs  = useRef(0);
+  const startedHistoryKeyRef = useRef<string>("");
   const lastTimeRef      = useRef(0);
   const seenKeys         = useRef(new Set<string>());
   const autoPlayFiredRef  = useRef(false);
@@ -490,10 +491,12 @@ export default function AnimationWatchScreen() {
     lastTimeRef.current = t;
     analyticsRef.current?.markProgress(t);
     const now = Date.now();
-    if (now - lastSaveTs.current < 5000) return;
+    const isFirstPlayback = t > 0 && startedHistoryKeyRef.current !== progressKey;
+    if (isFirstPlayback) startedHistoryKeyRef.current = progressKey;
+    if (!isFirstPlayback && now - lastSaveTs.current < 5000) return;
     lastSaveTs.current = now;
     if (t > 3) AsyncStorage.setItem(progressKey, String(Math.floor(t))).catch(() => {});
-    if (t > 3 && tmdbId && now - lastCloudSaveTs.current >= 15000) {
+    if ((isFirstPlayback || t > 3) && tmdbId && (isFirstPlayback || now - lastCloudSaveTs.current >= 15000)) {
       lastCloudSaveTs.current = now;
       const animKey = `${type === "movie" ? "movie" : "tv"}:${tmdbId}`;
       void addToHistory({
@@ -507,7 +510,7 @@ export default function AnimationWatchScreen() {
         title: titleStr || "أنيميشن مدبلج",
         english: titleStr || "Animation",
         thumbnail: posterUrl || "",
-        position: Math.floor(t),
+        position: Math.max(1, Math.floor(t)),
         updatedAt: now,
       }).catch(() => {});
     }
