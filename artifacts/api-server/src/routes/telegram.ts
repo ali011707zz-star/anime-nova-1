@@ -2473,8 +2473,8 @@ export async function syncAdminTelegramCommands(targetChatIds?: (string | number
     { command: "import",    description: "استيراد مسلسل كامل تلقائياً 📥" },
     { command: "poster",    description: "إضافة أو تغيير بوستر عمل 🖼️" },
     { command: "queue",     description: "حالة طابور السحب والرفع 📊" },
-    { command: "ai",        description: "تفعيل الدردشة الذكية (Gemini / Groq) 🤖" },
-    { command: "models",    description: "التبديل بين نماذج Gemini و Groq 🎛️" },
+    { command: "ai",        description: "تفعيل الدردشة الذكية (DeepSeek مجاني / Gemini / Groq) 🤖" },
+    { command: "models",    description: "التبديل بين نماذج DeepSeek المجاني وGemini وGroq 🎛️" },
     { command: "grab",      description: "فحص رابط محمي بدون إعلانات 🌐" },
     { command: "exit",      description: "إنهاء الدردشة الذكية 🛑" },
     { command: "ai_new",    description: "بدء محادثة ذكية جديدة 🔄" },
@@ -2899,14 +2899,22 @@ function registerAiActionProposal(chatId: number | string, proposal: AiCommandPr
 
 function formatAiModelShort(modelId: string): string {
   return String(modelId || "gemini:gemini-3.5-flash-lite")
+    .replace(/^runcomputer:/, "DeepSeek مجاني ")
     .replace(/^gemini:/, "Gemini ")
     .replace(/^groq:/, "Groq ");
 }
 function getAdminAiPref(chatId: string | number) {
   const key = String(chatId);
   let cur = adminAiPrefs.get(key);
-  if (!cur || (!cur.model.startsWith("gemini:") && !cur.model.startsWith("groq:"))) {
-    cur = { model: "gemini:gemini-3.5-flash-lite", sessionId: null, activeChat: false, explicitlyExited: false };
+  if (!cur || (!cur.model.startsWith("runcomputer:") && !cur.model.startsWith("gemini:") && !cur.model.startsWith("groq:"))) {
+    cur = {
+      model: process.env.RUNCOMPUTER_API_KEY
+        ? "runcomputer:deepseek-v4.1-flash-1017"
+        : "gemini:gemini-3.5-flash-lite",
+      sessionId: null,
+      activeChat: false,
+      explicitlyExited: false,
+    };
     adminAiPrefs.set(key, cur);
   }
   return cur;
@@ -2920,7 +2928,7 @@ function buildAiChatKeyboard(chatId?: number | string, proposals: AiCommandPropo
     }
   }
   rows.push([
-    { text: "🎛️ تبديل النموذج (Gemini / Groq)", callback_data: "tg_ai_open_models" },
+    { text: "🎛️ تبديل النموذج (DeepSeek مجاني / Gemini / Groq)", callback_data: "tg_ai_open_models" },
     { text: "🛑 إنهاء الدردشة", callback_data: "tg_ai_exit" },
   ]);
   return { inline_keyboard: rows };
@@ -3117,7 +3125,7 @@ async function cleanRequestedWorksWithAi(ocrText: string, fallback: RequestedWor
       "وتجاهل رسائل الرفع والبوستر والطابور. أعد JSON فقط: " +
       "{\"works\":[{\"titleAr\":\"\",\"titleEn\":\"\",\"section\":\"cartoon|anime|dubbed|spacetoon|cartoon2|animation|film|manga|manhwa\"}]}\n\nOCR:\n" +
       ocrText.slice(0, 6000);
-    const res = await askRemoteAi({ prompt, model: "gemini:gemini-3.5-flash-lite" });
+    const res = await askRemoteAi({ prompt, model: "runcomputer:deepseek-v4.1-flash-1017" });
     const reply = String(res.reply || "");
     const jsonText = reply.match(/\{[\s\S]*\}/)?.[0];
     if (!res.ok || !jsonText) return fallback;
@@ -3437,7 +3445,7 @@ async function handleUpdate(update: any) {
             }))
           );
         }
-        await sendMessage(cId, `🤖 <b>اختر نموذج Gemini أو Groq</b> (النشط: <code>${escapeTelegramHtml(formatAiModelShort(pref.model))}</code>):`, {
+        await sendMessage(cId, `🤖 <b>اختر نموذج DeepSeek المجاني أو Gemini أو Groq</b> (النشط: <code>${escapeTelegramHtml(formatAiModelShort(pref.model))}</code>):`, {
           reply_markup: { inline_keyboard: rows },
         });
       }
@@ -3614,9 +3622,9 @@ async function handleUpdate(update: any) {
 • /بوستر أو /poster — إضافة أو تغيير بوستر عمل 🖼️\n` +
       `• /الادمن أو /admins — قائمة الأدمن المصرّح لهم\n` +
       `• /today — حلقات اليوم\n\n` +
-      `🤖 <b>المساعد الذكي (Gemini + Groq) والمتصفح الخفيف (على الخادم الجديد):</b>\n` +
-      `• /ai &lt;سؤالك&gt; — الدردشة مع Gemini أو Groq للمساعدة في جلب المصادر والترتيب\n` +
-      `• /models — عرض وتبديل نماذج Gemini و Groq بالأزرار\n` +
+      `🤖 <b>المساعد الذكي (DeepSeek المجاني + Gemini + Groq) والمتصفح الخفيف (على الخادم الجديد):</b>\n` +
+      `• /ai &lt;سؤالك&gt; — الدردشة مع DeepSeek المجاني أو Gemini أو Groq للمساعدة في جلب المصادر والترتيب\n` +
+      `• /models — عرض وتبديل نماذج DeepSeek المجاني وGemini وGroq بالأزرار\n` +
       `• /model &lt;اسم النموذج&gt; — تغيير النموذج مباشرة\n` +
       `• /ai_new — بدء محادثة جديدة\n` +
       `• /grab &lt;رابط&gt; — فحص رابط محمي بـ Cloudflare بدون صور أو إعلانات`
@@ -3721,9 +3729,9 @@ async function handleUpdate(update: any) {
     return;
   }
 
-  /* /models أو /النماذج — عرض وتبديل نماذج Gemini و Groq على الخادم الجديد */
+  /* /models أو /النماذج — عرض وتبديل نماذج DeepSeek المجاني وGemini وGroq على الخادم الجديد */
   if (/^\/(models|النماذج)(\s|$)/i.test(text)) {
-    await sendMessage(chatId, "⏳ جارٍ جلب قائمة نماذج Gemini و Groq...");
+    await sendMessage(chatId, "⏳ جارٍ جلب قائمة نماذج DeepSeek المجاني وGemini وGroq...");
     const res = await fetchRemoteAiModels(true);
     if (!res.ok || res.items.length === 0) {
       await sendMessage(chatId, `⚠️ تعذر جلب النماذج من الخادم الجديد: <code>${escapeTelegramHtml(res.error || "غير متصل")}</code>`);
@@ -3742,7 +3750,7 @@ async function handleUpdate(update: any) {
     }
     await sendMessage(
       chatId,
-      `🤖 <b>اختر نموذج Gemini أو Groq</b> (النشط حالياً: <code>${escapeTelegramHtml(formatAiModelShort(pref.model))}</code>):`,
+      `🤖 <b>اختر نموذج DeepSeek المجاني أو Gemini أو Groq</b> (النشط حالياً: <code>${escapeTelegramHtml(formatAiModelShort(pref.model))}</code>):`,
       { reply_markup: { inline_keyboard: rows } }
     );
     return;
@@ -3766,7 +3774,7 @@ async function handleUpdate(update: any) {
   if (/^\/(ai_new|محادثة_جديدة)(\s|$)/i.test(text)) {
     const pref = getAdminAiPref(chatId);
     pref.sessionId = null;
-    await sendMessage(chatId, "🔄 تم بدء محادثة جديدة مع المساعد الذكي (Gemini / Groq).");
+    await sendMessage(chatId, "🔄 تم بدء محادثة جديدة مع المساعد الذكي (DeepSeek مجاني / Gemini / Groq).");
     return;
   }
 
@@ -3949,7 +3957,7 @@ async function handleUpdate(update: any) {
     if (!promptBody) {
       await sendMessage(
         chatId,
-        `🤖 <b>تم تفعيل وضع الدردشة الذكية (Gemini / Groq)!</b>\n` +
+        `🤖 <b>تم تفعيل وضع الدردشة الذكية (DeepSeek مجاني / Gemini / Groq)!</b>\n` +
         `النموذج النشط: <code>${escapeTelegramHtml(formatAiModelShort(pref.model))}</code>\n\n` +
         `💬 اكتب سؤالك، اطلب ترتيب روابط، أو الصق رابط موقع/حلقة وسأفتحه تلقائياً بالمتصفح الخفيف وأرتب لك أمر السحب أو الاستيراد.\n` +
         `🛑 للخروج أرسل /exit أو اضغط الزر بالأسفل.`,
@@ -4145,7 +4153,7 @@ async function handleUpdate(update: any) {
     `ℹ️ لا توجد حلقة معلّقة أو رابط بديل مطلوب حالياً.\n\n` +
     `• أرسل /تلقائي لشرح الرفع السريع (دفعة + سحب + استيراد)\n` +
     `• أرسل /الطابور لمتابعة حالة السحب والرفع\n` +
-    `• أرسل /ai لتفعيل الدردشة الذكية (Gemini / Groq)\n` +
+    `• أرسل /ai لتفعيل الدردشة الذكية (DeepSeek مجاني / Gemini / Groq)\n` +
     `• أرسل /grab متبوعاً بالرابط لفحص رابط محمي بدون إعلانات`
   );
 }

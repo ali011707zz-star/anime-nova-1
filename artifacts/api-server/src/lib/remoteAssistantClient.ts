@@ -1,4 +1,13 @@
 import { getEnvOrDb } from "./dbConfig.js";
+import {
+  RUNCOMPUTER_API_URL,
+  RUNCOMPUTER_MODEL_ID,
+  RUNCOMPUTER_TIMEOUT_MS,
+  buildRuncomputerRequest,
+  isRuncomputerModelId,
+  parseRuncomputerReply,
+  runcomputerFailure,
+} from "./runcomputerLogic.mjs";
 
 export interface RemoteFetchResult {
   ok: boolean;
@@ -29,8 +38,17 @@ async function getWorkerConfig(): Promise<{ baseUrl: string; secret: string } | 
   return { baseUrl, secret };
 }
 
+function getRuncomputerApiKey(): string {
+  // Environment only: never read this secret from the database or code.
+  return String(process.env.RUNCOMPUTER_API_KEY || "").trim();
+}
+
+export function isRuncomputerConfigured(): boolean {
+  return Boolean(getRuncomputerApiKey());
+}
+
 export async function isRemoteAssistantConfigured(): Promise<boolean> {
-  return Boolean(await getWorkerConfig());
+  return isRuncomputerConfigured() || Boolean(await getWorkerConfig());
 }
 
 export async function getRemoteAssistantHealth(): Promise<any | null> {
@@ -87,8 +105,17 @@ export interface RemoteAiModelItem {
 export async function fetchRemoteAiModels(
   refresh = false,
 ): Promise<{ ok: boolean; defaultModel: string; models: string[]; items: RemoteAiModelItem[]; error?: string }> {
+  const freeItem: RemoteAiModelItem = {
+    id: RUNCOMPUTER_MODEL_ID,
+    label: "DeepSeek V4.1 Flash (مجاني)",
+    provider: "runcomputer",
+  };
   const cfg = await getWorkerConfig();
-  if (!cfg) return { ok: false, defaultModel: "", models: [], items: [], error: "assistant_not_configured" };
+  if (!cfg) {
+    return isRuncomputerConfigured()
+      ? { ok: true, defaultModel: RUNCOMPUTER_MODEL_ID, models: [RUNCOMPUTER_MODEL_ID], items: [freeItem] }
+      : { ok: false, defaultModel: "", models: [], items: [], error: "assistant_not_configured" };
+  }
   try {
     const res = await fetch(`${cfg.baseUrl}/ai/models${refresh ? "?refresh=1" : ""}`, {
       headers: { "X-Worker-Key": cfg.secret },
@@ -96,7 +123,9 @@ export async function fetchRemoteAiModels(
     });
     const data = (await res.json().catch(() => null)) as any;
     if (!res.ok || !data?.ok) {
-      return { ok: false, defaultModel: "", models: [], items: [], error: data?.error || `HTTP ${res.status}` };
+      return isRuncomputerConfigured()
+        ? { ok: true, defaultModel: RUNCOMPUTER_MODEL_ID, models: [RUNCOMPUTER_MODEL_ID], items: [freeItem] }
+        : { ok: false, defaultModel: "", models: [], items: [], error: data?.error || `HTTP ${res.status}` };
     }
     const models = Array.isArray(data.models) ? data.models.map(String) : [];
     const items: RemoteAiModelItem[] = Array.isArray(data.items)
@@ -106,18 +135,26 @@ export async function fetchRemoteAiModels(
           provider: String(x?.provider || ""),
         })).filter((x: RemoteAiModelItem) => x.id)
       : models.map((id: string) => ({ id, label: id.replace(/^(?:gemini|groq):/, ""), provider: id.split(":")[0] || "" }));
+    if (isRuncomputerConfigured() && !items.some((x) => x.id === RUNCOMPUTER_MODEL_ID)) {
+      items.unshift(freeItem);
+      models.unshift(RUNCOMPUTER_MODEL_ID);
+    }
     return {
       ok: true,
-      defaultModel: String(data.defaultModel || "gemini:gemini-3.5-flash-lite"),
+      defaultModel: isRuncomputerConfigured()
+        ? RUNCOMPUTER_MODEL_ID
+        : String(data.defaultModel || "gemini:gemini-3.5-flash-lite"),
       models,
       items,
     };
   } catch (err: any) {
-    return { ok: false, defaultModel: "", models: [], items: [], error: String(err?.message || err) };
+    return isRuncomputerConfigured()
+      ? { ok: true, defaultModel: RUNCOMPUTER_MODEL_ID, models: [RUNCOMPUTER_MODEL_ID], items: [freeItem] }
+      : { ok: false, defaultModel: "", models: [], items: [], error: String(err?.message || err) };
   }
 }
 
-export async function askRemoteAi(params: {
+async function askRemoteWorkerAi(params: {
   prompt: string;
   model?: string;
   sessionId?: string | null;
@@ -148,4 +185,59 @@ export async function askRemoteAi(params: {
   } catch (err: any) {
     return { ok: false, error: String(err?.message || err) };
   }
+}
+
+
+async function askRuncomputerFreeAi(params: {
+  prompt: string;
+  contextSummary?: string | null;
+}): Promise<RemoteAiAskResult> {
+  const apiKey = getRuncomputerApiKey();
+  if (!apiKey) return { ok: false, error: "runcomputer_not_configured" };
+  try {
+    const res = await fetch(RUNCOMPUTER_API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      // Locked in runcomputerLogic to deepseek-v4.1-flash-1017 only.
+      body: JSON.stringify(buildRuncomputerRequest(params)),
+      signal: AbortSignal.timeout(RUNCOMPUTER_TIMEOUT_MS),
+    });
+    const data = (await res.json().catch(() => null)) as any;
+    if (!res.ok) return { ok: false, error: runcomputerFailure(res.status, data) };
+    const reply = parseRuncomputerReply(data);
+    if (!reply) return { ok: false, error: "runcomputer_empty_reply" };
+    return { ok: true, model: RUNCOMPUTER_MODEL_ID, sessionId: null, reply };
+  } catch (err: any) {
+    return { ok: false, error: String(err?.message || err || "runcomputer_unreachable") };
+  }
+}
+
+/**
+ * Bot AI routing: the free Runcomputer model is first for internal work
+ * (OCR cleanup, multi-work requests, external-source understanding) and
+ * when selected in /models. Any failure (including 429) or a missing key
+ * falls back to the existing Gemini/Groq worker, so the bot never breaks.
+ * An explicitly selected Gemini/Groq model is respected for chat.
+ */
+export async function askRemoteAi(params: {
+  prompt: string;
+  model?: string;
+  sessionId?: string | null;
+  contextSummary?: string | null;
+}): Promise<RemoteAiAskResult> {
+  const wantsRuncomputer = !params.model || isRuncomputerModelId(params.model);
+  if (wantsRuncomputer) {
+    const free = await askRuncomputerFreeAi(params);
+    if (free.ok) return free;
+    const fallback = await askRemoteWorkerAi({
+      ...params,
+      model: "gemini:gemini-3.5-flash-lite",
+      sessionId: null,
+    });
+    return fallback.ok ? fallback : { ok: false, error: fallback.error || free.error };
+  }
+  return askRemoteWorkerAi(params);
 }
