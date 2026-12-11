@@ -16,3 +16,4 @@ export function akwamCandidateSeason(title: string): number | null;
 export function akwamTitleMatches(candidateTitle: string, queries: string[], season: number): boolean;
 export function parseAkwamSearchResults(html: string, base: string): Array<{ url: string; title: string }>;
 export function extractAkwamWatchUrls(html: string, base: string): string[];
+export function isProvenDeadEmbed(status: number, html: string, host: string): boolean;

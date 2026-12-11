@@ -25,6 +25,7 @@ import {
   extractSourceTagUrls,
   findAlooyEpisodeLink,
   findExactEpisodeLink,
+  isProvenDeadEmbed,
   isValidDramaMediaCandidate,
   parseAkwamSearchResults,
   parseAlooySearchResults,
@@ -2893,10 +2894,32 @@ export async function resolveAsia2TvFilmStreams(params: {
   const { html, finalUrl } = await fetchDramaHtml(epUrl, `${ASIA2TV_BASE}/`);
   if (!html) return [];
   const sources: ExternalResolvedSource[] = [];
-  for (const embedUrl of extractDataServerEmbeds(html).slice(0, 6)) {
+  // Liveness metadata only (small embed HTML, no media through the
+  // VPS): drop embeds proven globally dead (copyright-blocked OK.ru,
+  // deleted Dood/YourUpload, 404) so the list shows no failing
+  // servers; inconclusive embeds stay for phone extraction. Order of
+  // the remaining servers and all other sources is untouched.
+  const embedUrls = extractDataServerEmbeds(html).slice(0, 8);
+  const alive = await Promise.all(embedUrls.map(async (embedUrl) => {
+    let host = "";
+    try { host = new URL(embedUrl).hostname.toLowerCase(); } catch { return false; }
+    try {
+      const r = await fetch(embedUrl, {
+        headers: { "User-Agent": BROWSER_UA, Accept: "text/html,*/*", Referer: finalUrl },
+        redirect: "follow",
+        signal: AbortSignal.timeout(4000),
+      });
+      const body = r.ok ? (await r.text()).slice(0, 60000) : "";
+      return !isProvenDeadEmbed(r.status, body, host);
+    } catch {
+      return true;
+    }
+  }));
+  for (const [i, embedUrl] of embedUrls.entries()) {
+    if (!alive[i]) continue;
     let host = "";
     try { host = new URL(embedUrl).hostname.toLowerCase(); } catch { continue; }
-    if (/(?:youtube|facebook|google|doubleclick)/i.test(host)) continue;
+    if (/(?:youtube|facebook|google|doubleclick|vk\.com|vkvideo)/i.test(host)) continue;
     const src: ExternalResolvedSource = {
       site: "asia2tv",
       serverCode: "AT",

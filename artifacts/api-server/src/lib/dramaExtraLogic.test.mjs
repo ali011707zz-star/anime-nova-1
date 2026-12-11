@@ -11,6 +11,7 @@ import {
   findExactEpisodeLink,
   isValidDramaMediaCandidate,
   parseAlooySearchResults,
+  isProvenDeadEmbed,
   parseAsia2TvCandidates,
 } from "./dramaExtraLogic.mjs";
 
@@ -105,4 +106,13 @@ test("akwam strict season, rejects dubbed and newer season", () => {
     <a href="https://akwam.ss/watch/154439/83095/x">مشاهدة</a>
     <a href="https://akwam.ss/watch/154440/83095/x">dup</a>`;
   assert.equal(extractAkwamWatchUrls(html, "https://akwam.ss").length, 2);
+});
+
+test("proven-dead asia2tv embeds are dropped, inconclusive kept", () => {
+  assert.equal(isProvenDeadEmbed(200, "<div>stub</div>", "ok.ru"), true);
+  assert.equal(isProvenDeadEmbed(200, '<div data-options="{}">', "www.ok.ru"), false);
+  assert.equal(isProvenDeadEmbed(200, "<title>Video not found | DoodStream</title>", "dooood.com"), true);
+  assert.equal(isProvenDeadEmbed(404, "not found", "vidhidevip.com"), true);
+  assert.equal(isProvenDeadEmbed(0, "", "uptostream.com"), false);
+  assert.equal(isProvenDeadEmbed(403, "blocked", "mixdrop.sx"), false);
 });

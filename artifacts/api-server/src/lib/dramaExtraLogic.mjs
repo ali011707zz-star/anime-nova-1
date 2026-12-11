@@ -380,3 +380,22 @@ export function extractAkwamWatchUrls(html, base) {
   }
   return out;
 }
+
+/**
+ * Asia2TV lists old embed mirrors, many globally dead: OK.ru videos
+ * blocked for copyright or whose author was blocked (embed page has no
+ * data-options metadata), DoodStream "Video not found", YourUpload
+ * "Content Invalid", and plain 404/410 embeds. Those fail on every
+ * phone, so they are not emitted. Anything inconclusive from the
+ * server (timeout, 403, bot wall) is kept: phone extraction decides.
+ */
+export function isProvenDeadEmbed(status, html, host) {
+  if (status === 404 || status === 410) return true;
+  const body = String(html || "");
+  if (!body) return false;
+  const h = String(host || "").toLowerCase();
+  if (h.includes("ok.ru") && !/data-options=/i.test(body)) return true;
+  if (/video not found/i.test(body.slice(0, 4000))) return true;
+  if (/content invalid/i.test(body.slice(0, 4000))) return true;
+  return false;
+}
