@@ -526,7 +526,11 @@ export async function streamFilmSources(params: {
 
   if (!params.forceRefresh) {
     try {
-      const rawCache = await AsyncStorage.getItem(cacheKey);
+      // Cap the cache read: a slow AsyncStorage must not delay the SSE scan.
+      const rawCache = await Promise.race([
+        AsyncStorage.getItem(cacheKey),
+        new Promise<null>((r) => setTimeout(() => r(null), 150)),
+      ]);
       if (rawCache) {
         const parsed = JSON.parse(rawCache) as { ts: number; items: FilmServerLink[]; realTmdbId?: number | null };
         if (parsed?.items?.length > 0 && Date.now() - parsed.ts < SOURCES_CACHE_TTL) {
@@ -568,6 +572,19 @@ export async function streamFilmSources(params: {
   });
 
   let idxCounter = 0;
+  // Bound phone-extraction concurrency: a batch of descriptors arriving
+  // together otherwise congests the phone network and delays the first
+  // playable server. Arrival order is preserved in the queue.
+  let extractRunning = 0;
+  const extractQueue: Array<() => void> = [];
+  const runExtractBounded = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    if (extractRunning >= 4) await new Promise<void>((r) => extractQueue.push(r));
+    extractRunning += 1;
+    try { return await fn(); } finally {
+      extractRunning -= 1;
+      extractQueue.shift()?.();
+    }
+  };
   let discoveredRealTmdbId: number | null = params.realTmdbId ? Number(params.realTmdbId) : null;
   const pendingExtracts: Promise<void>[] = [];
 
@@ -610,7 +627,7 @@ export async function streamFilmSources(params: {
           if (data.clientExtract && typeof data.clientExtract.embedUrl === "string" && data.clientExtract.embedUrl) {
             const desc: ClientExtractDescriptor = data.clientExtract;
             const extractIdx = idxCounter++;
-            const job = extractDirectStreamOnPhone(desc, params.signal)
+            const job = runExtractBounded(() => extractDirectStreamOnPhone(desc, params.signal))
               .then((extracted) => {
                 if (!extracted?.url || params.signal?.aborted) return;
                 const mergedRaw = {
