@@ -3,12 +3,7 @@ import { sbSelect, sbInsert, sbPatch } from "../lib/supabaseClient.js";
 import { issueUserToken, checkRateLimit, getClientIp } from "../lib/security.js";
 import { authScopeFromRequest, usersTable, type AppScope } from "../lib/accountScope.js";
 
-const ALLOWED_GOOGLE_CLIENT_IDS = new Set([
-  process.env.GOOGLE_CLIENT_ID || "",
-  process.env.GOOGLE_ANDROID_CLIENT_ID || "",
-  "413058110781-r8otf4jg4v1e7akp4ujii01brj3hv8kg.apps.googleusercontent.com",
-  "413058110781-cbielvl5jhrf2bje392f8l9fnulvegp7.apps.googleusercontent.com",
-].map((s) => s.trim()).filter(Boolean));
+import { isGoogleAudienceAllowed } from "../lib/googleClientScope.mjs";
 import { approveTvSessionForUser, recordPendingTvCodeFromRequest } from "../routes/deviceLink.js";
 
 async function generateUniqueUsername(base: string, scope: AppScope = "anime"): Promise<string> {
@@ -78,7 +73,7 @@ export function registerGoogleAuthRoutes(app: Express): void {
 
       const tokenInfo = await infoRes.json() as any;
       const tokenAud = String(tokenInfo?.aud || tokenInfo?.azp || "").trim();
-      if (ALLOWED_GOOGLE_CLIENT_IDS.size > 0 && (!tokenAud || !ALLOWED_GOOGLE_CLIENT_IDS.has(tokenAud))) {
+      if (!isGoogleAudienceAllowed(scope, tokenAud)) {
         console.warn("[google-auth] Rejected Google token with unexpected audience");
         return res.status(401).json({ error: "رمز Google غير صالح لهذا التطبيق" });
       }
