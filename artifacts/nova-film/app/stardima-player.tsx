@@ -18,6 +18,7 @@ import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
 import { getWatchContentId, useApp } from "@/context/AppContext";
 import { getStardimaProgressKey } from "@/utils/stardimaProgress";
 import { startMobileWatchAnalytics } from "@/utils/analytics";
+import { getAutoNextSameServer } from "@/utils/autoNextSetting";
 
 type CatalogEpisode = {
   id: string | number;
@@ -316,8 +317,19 @@ export default function StardimaPlayerScreen() {
       targetParams.nextEpisodeTitle = next.title || `الحلقة ${next.episode_number}`;
       targetParams.nextEpisodeIndex = String(targetPosition + 1);
     }
+    if (direction === "next" && !tvMode) {
+      const enabled = await getAutoNextSameServer().catch(() => true);
+      if (enabled) {
+        targetParams.autoPlayNext = "1";
+        if (serverName) targetParams.autoServerName = serverName;
+        if (selectedQuality) targetParams.autoQuality = selectedQuality;
+      }
+    }
     router.replace({ pathname: "/stardima-servers" as any, params: targetParams });
   }, [
+    tvMode,
+    serverName,
+    selectedQuality,
     currentEpisodeIndex,
     episodeSequence,
     mediaType,

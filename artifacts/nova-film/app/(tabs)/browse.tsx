@@ -770,7 +770,7 @@ export default function BrowseScreen() {
           initialNumToRender={12}
           maxToRenderPerBatch={8}
           windowSize={5}
-          removeClippedSubviews={Platform.OS === "android"}
+          removeClippedSubviews={Platform.OS === "android" && !tvMode}
           renderItem={({ item }) => (
             <GenreCard
               item={item}
@@ -803,10 +803,10 @@ export default function BrowseScreen() {
               columnWrapperStyle={{ gap: 10, marginBottom: 10 }}
               showsVerticalScrollIndicator={false}
               overScrollMode="never"
-              initialNumToRender={15}
-              maxToRenderPerBatch={15}
-              updateCellsBatchingPeriod={25}
-              windowSize={9}
+              initialNumToRender={tvMode ? 12 : 15}
+              maxToRenderPerBatch={tvMode ? 6 : 15}
+              updateCellsBatchingPeriod={tvMode ? 40 : 25}
+              windowSize={tvMode ? 5 : 9}
               getItemLayout={getItemLayout}
               removeClippedSubviews={false}
               onEndReachedThreshold={0.7}

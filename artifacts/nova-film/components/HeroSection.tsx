@@ -41,7 +41,8 @@ export function HeroSection({
   const initialFocusDoneRef = useRef(false);
 
   useEffect(() => {
-    if (items.length <= 1) return;
+    // TV: never auto-advance the hero; a timer re-render steals frames from D-pad presses.
+    if (tvMode || items.length <= 1) return;
     const timer = setInterval(() => {
       if (AppState.currentState && AppState.currentState !== "active") return;
       setActiveIdx((i) => {

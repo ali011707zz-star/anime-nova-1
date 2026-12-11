@@ -26,6 +26,16 @@ import {
   subscribeActiveDownloads,
 } from "@/utils/downloadManager";
 import { isNovaVipDownloadSource } from "@/utils/downloadRoutingLogic.mjs";
+import { getPlaybackQualityPref, pickPreferredQualityIndex } from "@/utils/playbackQualitySetting";
+import {
+  getDownloadMethodPref,
+  isAdmAvailableOnDevice,
+  launchAdmDownload,
+  resolveStrictAdmUrlForClient,
+  showAdmIneligibleAlert,
+} from "@/utils/admDownloader";
+import { DownloadMethodModal } from "@/components/DownloadMethodModal";
+import { pickAutoNextStardimaServer } from "@/utils/nextEpisodeLogic.mjs";
 
 type CatalogServer = {
   id?: number | string;
@@ -90,6 +100,9 @@ export default function StardimaServersScreen() {
     nextSeasonNumber?: string | string[];
     nextEpisodeTitle?: string | string[];
     nextEpisodeIndex?: string | string[];
+    autoPlayNext?: string | string[];
+    autoServerName?: string | string[];
+    autoQuality?: string | string[];
   }>();
   const providerTitleId = readParam(params.providerTitleId);
   const episodeId = readParam(params.episodeId);
@@ -229,7 +242,7 @@ export default function StardimaServersScreen() {
     return subscribeActiveDownloads(sync);
   }, [servers, numericAnimeId, numericEp]);
 
-  const handleDownloadServer = useCallback(async (server: CatalogServer) => {
+  const handleInternalDownloadServer = useCallback(async (server: CatalogServer) => {
     if (isVipCatalogServer(server)) return;
     const serverId = String(server.id || "");
     if (!serverId) return;
@@ -320,6 +333,76 @@ export default function StardimaServersScreen() {
     }
   }, [dlStates, numericAnimeId, numericEp, poster, servers, title]);
 
+
+  const [downloadMethodChoice, setDownloadMethodChoice] = useState<CatalogServer | null>(null);
+  const handleAdmDownloadServer = useCallback(async (server: CatalogServer) => {
+    if (isVipCatalogServer(server)) return;
+    const serverId = String(server.id || "");
+    if (!serverId) return;
+    try {
+      const response = await fetch(`${getBaseUrl()}/api/anime/stardima/resolve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serverId }),
+      });
+      const data = await response.json().catch(() => ({})) as {
+        directUrl?: string;
+        type?: string;
+        headers?: { Referer?: string; Origin?: string };
+        health?: { state?: string };
+      };
+      const directUrl = data.directUrl
+        ? (data.directUrl.startsWith("/") ? `${getBaseUrl()}${data.directUrl}` : data.directUrl)
+        : "";
+      const headers: Record<string, string> = {};
+      for (const key of ["Referer", "Origin"] as const) {
+        const value = String(data.headers?.[key] || "");
+        if (/^https?:\/\//i.test(value)) headers[key] = value;
+      }
+      const resolved = response.ok && data.health?.state === "verified" && directUrl
+        ? await resolveStrictAdmUrlForClient({
+            url: directUrl,
+            directUrl,
+            mediaType: data.type,
+            site: server.server_key,
+            headers,
+          }).catch(() => null)
+        : null;
+      if (!resolved?.eligible || !resolved.directUrl) {
+        showAdmIneligibleAlert(
+          resolved?.messageAr || "هذا السيرفر لا يقدّم ملف MP4 مباشراً صالحاً لـ ADM.",
+          () => void handleInternalDownloadServer(server),
+        );
+        return;
+      }
+      await launchAdmDownload({
+        directUrl: resolved.directUrl,
+        title,
+        ep: isMovie ? undefined : numericEp,
+        quality: String(server.quality || "720p"),
+        headers,
+        onFallbackInternal: () => void handleInternalDownloadServer(server),
+      });
+    } catch {
+      showAdmIneligibleAlert(
+        "تعذّر التحقق من رابط هذا السيرفر لـ ADM.",
+        () => void handleInternalDownloadServer(server),
+      );
+    }
+  }, [handleInternalDownloadServer, isMovie, numericEp, title]);
+
+  const handleDownloadServer = useCallback(async (server: CatalogServer) => {
+    if (isVipCatalogServer(server)) return;
+    if (!isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode })) {
+      await handleInternalDownloadServer(server);
+      return;
+    }
+    const pref = await getDownloadMethodPref().catch(() => "ask" as const);
+    if (pref === "internal") await handleInternalDownloadServer(server);
+    else if (pref === "adm") await handleAdmDownloadServer(server);
+    else setDownloadMethodChoice(server);
+  }, [tvMode, handleInternalDownloadServer, handleAdmDownloadServer]);
+
   const qualityGroups = useMemo(() => {
     const groups = new Map<string, CatalogServer[]>();
     for (const server of servers) {
@@ -336,8 +419,11 @@ export default function StardimaServersScreen() {
     pickerOpenedAtRef.current = Date.now();
   }, [episodeId, providerTitleId]);
 
-  const chooseServer = useCallback(async (server: CatalogServer) => {
-    if (tvMode && Date.now() - pickerOpenedAtRef.current < 750) return;
+  const chooseServer = useCallback(async (
+    server: CatalogServer,
+    options?: { bypassTvGuard?: boolean; useReplace?: boolean },
+  ) => {
+    if (!options?.bypassTvGuard && tvMode && Date.now() - pickerOpenedAtRef.current < 750) return;
     const serverId = String(server.id || "");
     if (!serverId || !safePageUrl(server.page_url) || openingServerId) return;
     setOpeningServerId(serverId);
@@ -347,7 +433,8 @@ export default function StardimaServersScreen() {
         setActionError("لم يتم فتح المشاهدة. اختر الخادم والجودة ثم أعد المحاولة.");
         return;
       }
-      router.push({
+      const navigate = options?.useReplace ? router.replace : router.push;
+      navigate({
         pathname: "/stardima-player" as any,
         params: {
           serverId,
@@ -380,7 +467,41 @@ export default function StardimaServersScreen() {
     } finally {
       setOpeningServerId("");
     }
-  }, [episodeId, episodeSubheading, openingServerId, params, providerTitleId, router, title]);
+  }, [episodeId, episodeSubheading, openingServerId, params, providerTitleId, router, title, tvMode]);
+
+  /* ── Auto-next: same server name first, then preferred quality, then
+     first server. The visible list order is never changed. ── */
+  const autoNextFiredRef = useRef("");
+  useEffect(() => {
+    if (readParam(params.autoPlayNext) !== "1" || loading || !servers.length) return;
+    const fireKey = `${episodeId}:${readParam(params.autoServerName)}`;
+    if (autoNextFiredRef.current === fireKey) return;
+    autoNextFiredRef.current = fireKey;
+    const autoName = readParam(params.autoServerName).trim();
+    const picked = autoName
+      ? pickAutoNextStardimaServer(servers, {
+          autoServerName: autoName,
+          autoQuality: readParam(params.autoQuality),
+        })
+      : null;
+    const sameServer =
+      picked &&
+      (String(picked.server_name || "").trim().toLowerCase() === autoName.toLowerCase() ||
+        String(picked.source_host || "").trim().toLowerCase() === autoName.toLowerCase())
+        ? picked
+        : undefined;
+    if (sameServer) {
+      void chooseServer(sameServer, { bypassTvGuard: true, useReplace: true });
+      return;
+    }
+    void getPlaybackQualityPref().then((pref) => {
+      const idx = pickPreferredQualityIndex(servers.map((s) => s.quality || ""), pref);
+      const target = idx >= 0 ? servers[idx] : servers[0];
+      if (target) void chooseServer(target, { bypassTvGuard: true, useReplace: true });
+    }).catch(() => {
+      if (servers[0]) void chooseServer(servers[0], { bypassTvGuard: true, useReplace: true });
+    });
+  }, [params, loading, servers, episodeId, chooseServer]);
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
@@ -638,6 +759,22 @@ export default function StardimaServersScreen() {
           {actionError ? <Text style={[styles.message, { color: colors.destructive }]}>{actionError}</Text> : null}
         </ScrollView>
       )}
+      <DownloadMethodModal
+        visible={Boolean(downloadMethodChoice)}
+        serverLabel={downloadMethodChoice ? String(downloadMethodChoice.server_name || downloadMethodChoice.source_host || "StarDima") : undefined}
+        qualityLabel={downloadMethodChoice ? String(downloadMethodChoice.quality || "") : undefined}
+        onClose={() => setDownloadMethodChoice(null)}
+        onChooseInternal={() => {
+          const choice = downloadMethodChoice;
+          setDownloadMethodChoice(null);
+          if (choice) void handleInternalDownloadServer(choice);
+        }}
+        onChooseAdm={() => {
+          const choice = downloadMethodChoice;
+          setDownloadMethodChoice(null);
+          if (choice) void handleAdmDownloadServer(choice);
+        }}
+      />
     </View>
   );
 }

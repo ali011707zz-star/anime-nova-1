@@ -516,9 +516,10 @@ export default function FilmEpisodesScreen() {
           keyExtractor={(item) => item.id || String(item.episodeNumber)}
           showsVerticalScrollIndicator={false}
           removeClippedSubviews={false}
-          initialNumToRender={12}
-          maxToRenderPerBatch={12}
-          windowSize={9}
+          initialNumToRender={tvMode ? 8 : 12}
+          maxToRenderPerBatch={tvMode ? 6 : 12}
+          updateCellsBatchingPeriod={40}
+          windowSize={tvMode ? 5 : 9}
           contentContainerStyle={[{ paddingTop: 6, paddingBottom: 100 }, tvMode && ep_s.tvListContent]}
           ListHeaderComponent={
             <View>

@@ -464,7 +464,7 @@ export default function LibraryScreen() {
           initialNumToRender={9}
           maxToRenderPerBatch={6}
           windowSize={5}
-          removeClippedSubviews={Platform.OS === "android"}
+          removeClippedSubviews={Platform.OS === "android" && !tvMode}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -499,7 +499,7 @@ export default function LibraryScreen() {
           initialNumToRender={9}
           maxToRenderPerBatch={6}
           windowSize={5}
-          removeClippedSubviews={Platform.OS === "android"}
+          removeClippedSubviews={Platform.OS === "android" && !tvMode}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -536,7 +536,7 @@ export default function LibraryScreen() {
           initialNumToRender={9}
           maxToRenderPerBatch={6}
           windowSize={5}
-          removeClippedSubviews={Platform.OS === "android"}
+          removeClippedSubviews={Platform.OS === "android" && !tvMode}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -638,7 +638,7 @@ export default function LibraryScreen() {
           initialNumToRender={9}
           maxToRenderPerBatch={6}
           windowSize={5}
-          removeClippedSubviews={Platform.OS === "android"}
+          removeClippedSubviews={Platform.OS === "android" && !tvMode}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}

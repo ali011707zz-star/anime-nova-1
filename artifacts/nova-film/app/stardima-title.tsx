@@ -587,9 +587,10 @@ export default function StardimaTitleScreen() {
             keyExtractor={(episode) => String(episode.id || episode.provider_episode_id)}
             renderItem={renderEpisode}
             contentContainerStyle={styles.listContent}
-            initialNumToRender={tvMode ? 12 : 8}
-            maxToRenderPerBatch={tvMode ? 10 : 6}
-            windowSize={tvMode ? 7 : 5}
+            initialNumToRender={8}
+            maxToRenderPerBatch={6}
+            updateCellsBatchingPeriod={40}
+            windowSize={5}
             removeClippedSubviews={false}
             ListHeaderComponent={(
               <View>

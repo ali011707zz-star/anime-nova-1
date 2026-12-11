@@ -158,6 +158,7 @@ async function registerPushNotificationsOnce(forceTokenRefresh = false): Promise
             ...(storedUserId ? { userId: storedUserId } : {}),
             platform: Platform.OS,
             appVersion: Constants.expoConfig?.version || "1.0.0",
+            mutedCategories: await getMutedPushCategories().catch(() => []),
           }),
         });
         if (response.ok || (response.status < 500 && response.status !== 429)) break;
@@ -276,4 +277,119 @@ export function subscribeToPushTokenChanges(): () => void {
     tokenListener?.remove();
     tokenListener = null;
   };
+}
+/* ── NOVA FILM notification categories (film scope only) ── */
+export type PushCategory = "film" | "drama" | "animation";
+export const PUSH_CATEGORIES: Array<{ id: PushCategory; label: string; hint: string }> = [
+  { id: "film", label: "أفلام جديدة", hint: "إشعار عند إضافة فيلم جديد" },
+  { id: "drama", label: "حلقات الدراما والمسلسلات", hint: "إشعار عند نزول حلقة دراما أو مسلسل جديد" },
+  { id: "animation", label: "حلقات الأنيميشن", hint: "إشعار عند نزول حلقة أنيميشن جديدة" },
+];
+const PUSH_MUTED_CATEGORIES_KEY = "film_push_muted_categories_v1";
+
+function normalizePushCategories(value: unknown): PushCategory[] {
+  if (!Array.isArray(value)) return [];
+  const allowed = new Set<PushCategory>(["film", "drama", "animation"]);
+  return Array.from(new Set(value.filter((v): v is PushCategory => allowed.has(v as PushCategory))));
+}
+
+export async function getMutedPushCategories(): Promise<PushCategory[]> {
+  try {
+    const raw = await AsyncStorage.getItem(PUSH_MUTED_CATEGORIES_KEY);
+    return normalizePushCategories(raw ? JSON.parse(raw) : []);
+  } catch {
+    return [];
+  }
+}
+
+async function saveMutedPushCategories(muted: PushCategory[]): Promise<void> {
+  await AsyncStorage.setItem(PUSH_MUTED_CATEGORIES_KEY, JSON.stringify(muted)).catch(() => {});
+}
+
+/** Pull the server-side mute list for this device token (film scope). */
+export async function syncMutedPushCategoriesFromServer(): Promise<PushCategory[]> {
+  try {
+    const token = await AsyncStorage.getItem(PUSH_TOKEN_KEY);
+    if (!token) return getMutedPushCategories();
+    const response = await secureFetch(
+      `${getBaseUrl()}/api/push/preferences?token=${encodeURIComponent(token)}`,
+    );
+    if (!response.ok) return getMutedPushCategories();
+    const data: any = await response.json().catch(() => null);
+    const muted = normalizePushCategories(data?.mutedCategories);
+    await saveMutedPushCategories(muted);
+    return muted;
+  } catch {
+    return getMutedPushCategories();
+  }
+}
+
+/** Mute/unmute one film category locally and on the server (film scope). */
+export async function setPushCategoryMuted(
+  category: PushCategory,
+  muted: boolean,
+): Promise<PushCategory[]> {
+  const current = await getMutedPushCategories();
+  const next = muted
+    ? Array.from(new Set([...current, category]))
+    : current.filter((c) => c !== category);
+  await saveMutedPushCategories(next);
+  try {
+    const token = await AsyncStorage.getItem(PUSH_TOKEN_KEY);
+    if (token) {
+      const response = await secureFetch(`${getBaseUrl()}/api/push/preferences`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, mutedCategories: next }),
+      });
+      if (response.ok) {
+        const data: any = await response.json().catch(() => null);
+        const serverMuted = normalizePushCategories(data?.mutedCategories ?? next);
+        await saveMutedPushCategories(serverMuted);
+        return serverMuted;
+      }
+    }
+  } catch {}
+  return next;
+}
+
+/**
+ * Schedule a local test notification 10 seconds ahead so the user can
+ * background the app and verify background delivery + battery behavior.
+ */
+export async function sendDelayedTestPush(): Promise<boolean> {
+  if (Platform.OS === "web") return false;
+  try {
+    const permission = await Notifications.getPermissionsAsync();
+    if (!permission.granted) {
+      const requested = await Notifications.requestPermissionsAsync();
+      if (!requested.granted) return false;
+    }
+    if (Platform.OS === "android") {
+      await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
+        name: "حلقات جديدة",
+        importance: Notifications.AndroidImportance.MAX,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        enableVibrate: true,
+        sound: "default",
+        showBadge: true,
+      });
+    }
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: "NOVA FILM 🎬",
+        body: "إشعار اختبار: الإشعارات تعمل في الخلفية بنجاح ✓",
+        sound: "default",
+        data: { filmTestPush: true },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: 10,
+        channelId: CHANNEL_ID,
+      } as any,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }

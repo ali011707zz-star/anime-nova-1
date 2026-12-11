@@ -34,7 +34,28 @@ import {
   getPushNotificationsStatus,
   setPushNotificationsEnabled,
   registerPushNotifications,
+  PUSH_CATEGORIES,
+  getMutedPushCategories,
+  syncMutedPushCategoriesFromServer,
+  setPushCategoryMuted,
+  sendDelayedTestPush,
+  type PushCategory,
 } from "@/utils/pushNotifications";
+import {
+  getAutoNextSameServer,
+  setAutoNextSameServer,
+} from "@/utils/autoNextSetting";
+import {
+  getPlaybackQualityPref,
+  setPlaybackQualityPref,
+  PLAYBACK_QUALITY_OPTIONS,
+  type PlaybackQualityPref,
+} from "@/utils/playbackQualitySetting";
+import {
+  getDownloadMethodPref,
+  setDownloadMethodPref,
+  type DownloadMethodPref,
+} from "@/utils/admDownloader";
 
 const THEMES: { label: string; value: string; dot: string; desc: string }[] = [
   { label: "أبيض", value: "white", dot: paletteColors.white.background, desc: "خلفيات عاجية مريحة ونصوص واضحة" },
@@ -1582,7 +1603,7 @@ function ProfileSheet({ open, onClose, user, onUpdate, onLogout, onLinkTv }: {
 }
 
 /* ══════════════════════ TV LINK SHEET ══════════════════════ */
-function TvLinkSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+function TvLinkSheet({ open, onClose, initialTvCode }: { open: boolean; onClose: () => void; initialTvCode?: string }) {
   const colors = useColors();
   const base = getBaseUrl();
   const tvMode = isTvDevice();
@@ -1612,10 +1633,10 @@ function TvLinkSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
     setCode("");
     setExpiresAt("");
     setError("");
-    setTvInputCode("");
+    setTvInputCode(initialTvCode || "");
     setApproveSuccess("");
     void loadDevices();
-  }, [open, loadDevices]);
+  }, [open, loadDevices, initialTvCode]);
 
   const approveTvCodeFromPhone = async () => {
     const cleaned = tvInputCode.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, "").slice(0, 6);
@@ -1883,7 +1904,7 @@ function TvLinkSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { openPremium } = useLocalSearchParams<{ openPremium?: string }>();
+  const { openPremium, openTvLink, tvCode } = useLocalSearchParams<{ openPremium?: string; openTvLink?: string; tvCode?: string }>();
   const {
     theme,
     setTheme,
@@ -1913,6 +1934,11 @@ export default function SettingsScreen() {
   const [showDonation, setShowDonation] = useState(false);
   const [selectedDonationTier, setSelectedDonationTier] = useState<"1" | "3" | "5">("1");
   const [showCrashLog, setShowCrashLog] = useState(false);
+  const [autoNextSameServer, setAutoNextSameServerState] = useState(true);
+  const [qualityPref, setQualityPrefState] = useState<PlaybackQualityPref>("auto");
+  const [downloadMethod, setDownloadMethodState] = useState<DownloadMethodPref>("ask");
+  const [mutedCategories, setMutedCategories] = useState<PushCategory[]>([]);
+  const [testPushBusy, setTestPushBusy] = useState(false);
   const [crashEntries, setCrashEntries] = useState<CrashEntry[]>([]);
   const [currentUser, setCurrentUser] = useState<MobileUser | null>(globalUser || null);
 
@@ -1926,10 +1952,12 @@ export default function SettingsScreen() {
     let storedUser: MobileUser | null = null;
     let overrideData: Partial<MobileUser> = {};
     try {
-      const [stored, rawOverride] = await Promise.all([
+      const [stored, rawOverrideNew, rawOverrideLegacy] = await Promise.all([
         AsyncStorage.getItem(AUTH_KEY),
+        AsyncStorage.getItem("film_profile_override_v1"),
         AsyncStorage.getItem("nova-profile-override"),
       ]);
+      const rawOverride = rawOverrideNew || rawOverrideLegacy;
       if (stored) storedUser = JSON.parse(stored) as MobileUser;
       if (rawOverride) overrideData = JSON.parse(rawOverride);
     } catch {}
@@ -2000,6 +2028,10 @@ export default function SettingsScreen() {
     if (openPremium === "1") setShowPremium(true);
   }, [openPremium]);
 
+  useEffect(() => {
+    if (openTvLink === "1" || tvCode) setShowTvLink(true);
+  }, [openTvLink, tvCode]);
+
   // Re-check when returning from Google OAuth or the profile screen. This
   // keeps the already-mounted settings page authoritative and avoids making
   // the user press Back through duplicate settings routes.
@@ -2010,6 +2042,26 @@ export default function SettingsScreen() {
   useFocusEffect(useCallback(() => {
     void refreshPushStatus();
   }, [refreshPushStatus]));
+
+  useFocusEffect(useCallback(() => {
+    let alive = true;
+    void (async () => {
+      const [autoNext, quality, method, mutedLocal] = await Promise.all([
+        getAutoNextSameServer().catch(() => true),
+        getPlaybackQualityPref().catch(() => "auto" as PlaybackQualityPref),
+        getDownloadMethodPref().catch(() => "ask" as DownloadMethodPref),
+        getMutedPushCategories().catch(() => [] as PushCategory[]),
+      ]);
+      if (!alive) return;
+      setAutoNextSameServerState(autoNext);
+      setQualityPrefState(quality);
+      setDownloadMethodState(method);
+      setMutedCategories(mutedLocal);
+      const mutedServer = await syncMutedPushCategoriesFromServer().catch(() => mutedLocal);
+      if (alive) setMutedCategories(mutedServer);
+    })();
+    return () => { alive = false; };
+  }, []));
 
   useEffect(() => {
     getCrashLog().then(setCrashEntries).catch(() => {});
@@ -2413,6 +2465,119 @@ export default function SettingsScreen() {
           </Card>
         </View>
 
+
+        {/* ══════ المشغل والتشغيل والتنزيل ══════ */}
+        <SectionHeader title="المشغل والتشغيل" icon="المشغل" />
+        <View style={{ paddingHorizontal: 16 }}>
+          <Card>
+            <View style={[ts.navRow, { borderBottomColor: colors.border }]}>
+              <View style={[ts.navIcon, { backgroundColor: "rgba(56,189,248,0.12)", borderColor: colors.border }]}>
+                <Ionicons name="play-skip-forward" size={16} color="#38BDF8" />
+              </View>
+              <View style={[ts.navText, { alignItems: "flex-end" }]}>
+                <Text style={[ts.navLabel, { color: colors.textPrimary }]}>تشغيل الحلقة التالية تلقائياً</Text>
+                <Text style={[ts.navSub, { color: colors.textSecondary }]}>
+                  عند انتهاء الحلقة تُشغَّل التالية على السيرفر نفسه إن توفر، وإلا أقرب جودة لتفضيلك
+                </Text>
+              </View>
+              <Switch
+                testID="settings-auto-next-switch"
+                value={autoNextSameServer}
+                onValueChange={(value) => {
+                  setAutoNextSameServerState(value);
+                  void setAutoNextSameServer(value);
+                  showToast(value ? "تم تفعيل التشغيل التلقائي للحلقة التالية" : "تم إيقاف التشغيل التلقائي للحلقة التالية");
+                }}
+                trackColor={{ false: colors.border, true: colors.accent }}
+                thumbColor={autoNextSameServer ? colors.accent : colors.surfaceElevated}
+                ios_backgroundColor={colors.border}
+              />
+            </View>
+            <View style={{ padding: 16, gap: 10 }}>
+              <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 12 }}>
+                <View style={[ts.navIcon, { backgroundColor: "rgba(167,139,250,0.12)", borderColor: colors.border }]}>
+                  <Ionicons name="videocam-outline" size={16} color="#A78BFA" />
+                </View>
+                <View style={{ flex: 1, alignItems: "flex-end" }}>
+                  <Text style={[ts.navLabel, { color: colors.textPrimary }]}>جودة التشغيل المفضلة</Text>
+                  <Text style={[ts.navSub, { color: colors.textSecondary }]}>
+                    تُطبَّق عند اختيار التطبيق للمصدر تلقائياً فقط، دون تغيير ترتيب السيرفرات
+                  </Text>
+                </View>
+              </View>
+              <View style={ts.themesRow}>
+                {PLAYBACK_QUALITY_OPTIONS.map((opt) => {
+                  const active = qualityPref === opt.value;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      onPress={() => {
+                        setQualityPrefState(opt.value);
+                        void setPlaybackQualityPref(opt.value);
+                        showToast(`جودة التشغيل المفضلة: ${opt.label}`);
+                      }}
+                      style={[
+                        ts.themeBtn,
+                        {
+                          paddingVertical: 10,
+                          backgroundColor: active ? "rgba(167,139,250,0.16)" : colors.surface,
+                          borderColor: active ? "#A78BFA" : colors.border,
+                        },
+                      ]}
+                    >
+                      <Text style={[ts.themeLabel, { color: active ? "#A78BFA" : colors.textMuted }]}>{opt.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+            {!tvMode && Platform.OS === "android" ? (
+              <View style={{ padding: 16, paddingTop: 0, gap: 10 }}>
+                <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 12 }}>
+                  <View style={[ts.navIcon, { backgroundColor: "rgba(52,211,153,0.12)", borderColor: colors.border }]}>
+                    <Ionicons name="download-outline" size={16} color="#34D399" />
+                  </View>
+                  <View style={{ flex: 1, alignItems: "flex-end" }}>
+                    <Text style={[ts.navLabel, { color: colors.textPrimary }]}>طريقة التنزيل</Text>
+                    <Text style={[ts.navSub, { color: colors.textSecondary }]}>
+                      ADM للملفات المباشرة المؤهلة فقط، وإلا التنزيل الداخلي من هاتفك مباشرة
+                    </Text>
+                  </View>
+                </View>
+                <View style={ts.themesRow}>
+                  {([
+                    { value: "ask" as DownloadMethodPref, label: "اسألني كل مرة" },
+                    { value: "internal" as DownloadMethodPref, label: "داخلي" },
+                    { value: "adm" as DownloadMethodPref, label: "ADM" },
+                  ]).map((opt) => {
+                    const active = downloadMethod === opt.value;
+                    return (
+                      <Pressable
+                        key={opt.value}
+                        onPress={() => {
+                          setDownloadMethodState(opt.value);
+                          void setDownloadMethodPref(opt.value);
+                          showToast(`طريقة التنزيل: ${opt.label}`);
+                        }}
+                        style={[
+                          ts.themeBtn,
+                          {
+                            paddingVertical: 10,
+                            backgroundColor: active ? "rgba(52,211,153,0.16)" : colors.surface,
+                            borderColor: active ? "#34D399" : colors.border,
+                          },
+                        ]}
+                      >
+                        <Text style={[ts.themeLabel, { color: active ? "#34D399" : colors.textMuted }]}>{opt.label}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
+          </Card>
+        </View>
+
         {/* ══════ الإشعارات ══════ */}
         <SectionHeader title="الإشعارات" icon="الإشعارات" />
         <View style={{ paddingHorizontal: 16 }}>
@@ -2457,6 +2622,53 @@ export default function SettingsScreen() {
                 ios_backgroundColor={colors.border}
               />
             </View>
+            {PUSH_CATEGORIES.map((cat) => {
+              const muted = mutedCategories.includes(cat.id);
+              return (
+                <View key={cat.id} style={[ts.navRow, { borderBottomColor: colors.border }]}>
+                  <View style={[ts.navIcon, { backgroundColor: muted ? colors.surfaceElevated : "rgba(56,189,248,0.10)", borderColor: colors.border }]}>
+                    <Ionicons name={muted ? "notifications-off-outline" : "notifications-outline"} size={16} color={muted ? colors.textMuted : "#38BDF8"} />
+                  </View>
+                  <View style={[ts.navText, { alignItems: "flex-end" }]}>
+                    <Text style={[ts.navLabel, { color: colors.textPrimary }]}>{cat.label}</Text>
+                    <Text style={[ts.navSub, { color: colors.textSecondary }]}>{muted ? "مكتومة على هذا الجهاز" : cat.hint}</Text>
+                  </View>
+                  <Switch
+                    value={!muted}
+                    onValueChange={(value) => {
+                      void setPushCategoryMuted(cat.id, !value).then(setMutedCategories).catch(() => {});
+                    }}
+                    trackColor={{ false: colors.border, true: colors.accent }}
+                    thumbColor={!muted ? colors.accent : colors.surfaceElevated}
+                    ios_backgroundColor={colors.border}
+                  />
+                </View>
+              );
+            })}
+            <NavRow
+              icon="paper-plane-outline" iconColor="#38BDF8" iconBg="rgba(56,189,248,0.10)"
+              label="اختبار إشعار في الخلفية"
+              sub={testPushBusy ? "جارٍ جدولة إشعار الاختبار…" : "يصل بعد 10 ثوانٍ · اخرج من التطبيق للتحقق من الخلفية"}
+              onPress={() => {
+                if (testPushBusy) return;
+                setTestPushBusy(true);
+                void sendDelayedTestPush()
+                  .then((ok) => showToast(ok ? "سيصلك إشعار الاختبار بعد 10 ثوانٍ" : "تعذّر جدولة إشعار الاختبار، تحقق من إذن الإشعارات", ok))
+                  .finally(() => setTestPushBusy(false));
+              }}
+            />
+            <NavRow
+              icon="settings-outline" iconColor="#A78BFA" iconBg="rgba(167,139,250,0.10)"
+              label="إعدادات إشعارات الهاتف"
+              sub="إذن الإشعارات وقنوات التنبيه من نظام الهاتف"
+              onPress={() => { if (Platform.OS !== "web") void Linking.openSettings().catch(() => {}); }}
+            />
+            <NavRow
+              icon="battery-charging-outline" iconColor="#F59E0B" iconBg="rgba(245,158,11,0.10)"
+              label="بطارية الهاتف والعمل في الخلفية"
+              sub="اسمح لنوفا فيلم بالعمل في الخلفية حتى لا تتأخر الإشعارات والتنزيلات"
+              onPress={() => { if (Platform.OS !== "web") void Linking.openSettings().catch(() => {}); }}
+            />
           </Card>
         </View>
 
@@ -2669,7 +2881,7 @@ export default function SettingsScreen() {
         onLinkTv={() => { setShowProfile(false); setShowTvLink(true); }}
       />
 
-      <TvLinkSheet open={showTvLink} onClose={() => setShowTvLink(false)} />
+      <TvLinkSheet open={showTvLink} onClose={() => setShowTvLink(false)} initialTvCode={typeof tvCode === "string" ? tvCode : undefined} />
 
       {/* Premium Sheet */}
       <PremiumSheet

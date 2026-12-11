@@ -59,6 +59,14 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
 
   if (!items.length) return null;
 
+  const safeIdx = ((idx % items.length) + items.length) % items.length;
+  // TV: mount only the current slide. The hero never auto-advances or
+  // scrolls on TV, so keeping every slide (full-screen image + gradient +
+  // badges) mounted only costs memory and focus-search time on weak boxes.
+  const visibleSlides = tvMode
+    ? [{ item: items[safeIdx], slideIdx: safeIdx }]
+    : items.map((item, slideIdx) => ({ item, slideIdx }));
+
   const lastHeroNavAtRef = useRef(0);
   const openDetails = (item: FilmSummary) => {
     const now = Date.now();
@@ -103,7 +111,7 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
             }
           }}
         >
-          {items.map((item, slideIdx) => (
+          {visibleSlides.map(({ item, slideIdx }) => (
             <View key={item.id} style={{ width: slideWidth, height: heroHeight, position: "relative" }}>
               <Image
                 source={getImageSource(item.backdropUrl || item.posterUrl)}
@@ -192,7 +200,7 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
                 <View style={[styles.btnRow, { gap: isNarrowPhone ? 8 : 10 }]}>
                   <Pressable
                     onPress={() => quickWatch(item)}
-                    focusable={tvMode && tvFocusable && slideIdx === idx}
+                    focusable={tvMode && tvFocusable && slideIdx === safeIdx}
                     style={({ focused, pressed }) => [
                       styles.watchBtn,
                       {
@@ -217,7 +225,7 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
 
                   <Pressable
                     onPress={() => openDetails(item)}
-                    focusable={tvMode && tvFocusable && slideIdx === idx}
+                    focusable={tvMode && tvFocusable && slideIdx === safeIdx}
                     style={({ focused, pressed }) => [
                       styles.detailBtn,
                       {
@@ -258,13 +266,15 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
                 onPress={() => {
                   idxRef.current = i;
                   setIdx(i);
-                  scrollRef.current?.scrollTo({ x: i * slideWidth, animated: true });
+                  if (!tvMode) {
+                    scrollRef.current?.scrollTo({ x: i * slideWidth, animated: true });
+                  }
                 }}
                 style={[
                   styles.dot,
                   {
-                    width: i === idx ? 22 : 7,
-                    backgroundColor: i === idx ? "#0EA5E9" : "rgba(255,255,255,0.36)",
+                    width: i === safeIdx ? 22 : 7,
+                    backgroundColor: i === safeIdx ? "#0EA5E9" : "rgba(255,255,255,0.36)",
                   },
                 ]}
               />

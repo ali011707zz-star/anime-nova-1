@@ -21,6 +21,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PosterZoomModal } from "@/components/PosterZoomModal";
 import { SafePosterImage } from "@/components/SafePosterImage";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
+import { CustomListPickerModal } from "@/components/CustomListPickerModal";
 import { YoutubeTrailerModal } from "@/components/YoutubeTrailerModal";
 import type { ThemePalette } from "@/constants/colors";
 import { useColors } from "@/hooks/useColors";
@@ -141,6 +142,7 @@ export default function FilmDetailScreen() {
 
   const [favorites, setFavorites] = useState<FilmSummary[]>([]);
   const [showWatchlist, setShowWatchlist] = useState(false);
+  const [showCustomLists, setShowCustomLists] = useState(false);
   const [watchedMap, setWatchedMap] = useState<Record<string, boolean>>({});
   const [myRating, setMyRating] = useState<number>(0);
   const [savedCastIds, setSavedCastIds] = useState<Set<number>>(new Set());
@@ -165,9 +167,11 @@ export default function FilmDetailScreen() {
   );
 
   useEffect(() => {
-    if (!showRating && !showTrailer && !showWatchlist) return;
+    if (!showRating && !showTrailer && !showWatchlist && !showCustomLists) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (showWatchlist) {
+      if (showCustomLists) {
+        setShowCustomLists(false);
+      } else if (showWatchlist) {
         setShowWatchlist(false);
         return true;
       }
@@ -182,7 +186,7 @@ export default function FilmDetailScreen() {
       return false;
     });
     return () => sub.remove();
-  }, [showRating, showTrailer, showWatchlist]);
+  }, [showRating, showTrailer, showWatchlist, showCustomLists]);
 
   useEffect(() => {
     let active = true;
@@ -764,6 +768,14 @@ export default function FilmDetailScreen() {
               activeColor: "#FBBF24",
               onPress: () => setShowRating(true),
             },
+            {
+              icon: "folder-outline",
+              activeIcon: "folder",
+              label: "قوائمي",
+              active: false,
+              activeColor: "#06B6D4",
+              onPress: () => setShowCustomLists(true),
+            },
           ].map(({ icon, activeIcon, label, active, activeColor, onPress }) => (
             <Pressable
               key={label}
@@ -1317,6 +1329,25 @@ export default function FilmDetailScreen() {
         }}
         onRemove={isFav ? () => { void handleRemoveFromWatchlist(); } : undefined}
         onClose={() => setShowWatchlist(false)}
+      />
+
+      <CustomListPickerModal
+        visible={showCustomLists}
+        onClose={() => setShowCustomLists(false)}
+        item={{
+          itemId: String(detail.id),
+          mediaType:
+            detail.categoryLabel && /أنيميشن|انيميشن/.test(detail.categoryLabel)
+              ? "animation"
+              : detail.tmdbType === "tv"
+                ? "series"
+                : "movie",
+          title: detail.titleEn || detail.titleAr,
+          titleAr: detail.titleAr || detail.titleEn,
+          cover: detail.posterUrl || detail.backdropUrl || "",
+          score: detail.imdbRating ? Number(detail.imdbRating) : null,
+          route: `/film/${detail.id}?type=${detail.tmdbType}&title=${encodeURIComponent(detail.titleAr || detail.titleEn)}`,
+        }}
       />
     </View>
   );

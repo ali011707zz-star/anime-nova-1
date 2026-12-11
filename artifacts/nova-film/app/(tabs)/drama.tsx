@@ -641,9 +641,10 @@ export default function DramaTabScreen() {
           numColumns={gridColumns}
           keyExtractor={(item, idx) => `${activeTab}-${item.tmdbType}-${item.id}-${idx}`}
           removeClippedSubviews={false}
-          initialNumToRender={15}
-          maxToRenderPerBatch={15}
-          windowSize={9}
+          initialNumToRender={tvMode ? 12 : 15}
+          maxToRenderPerBatch={tvMode ? 6 : 15}
+          updateCellsBatchingPeriod={40}
+          windowSize={tvMode ? 5 : 9}
           getItemLayout={(_, index) => ({
             length: rowStride,
             offset: rowStride * index,

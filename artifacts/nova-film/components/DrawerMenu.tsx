@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
   BackHandler,
@@ -28,9 +28,22 @@ import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
 import { isTvDevice, toggleTvMode, tvFocusStyle, TvPressable as Pressable, useTvModeOverride } from "@/utils/tv";
 import { loadAllPlaybackProgress, loadFavoriteFilms } from "@/utils/filmCatalog";
+import {
+  clampDrawerDragX,
+  computeDrawerBackdropOpacity,
+  computeDrawerWidth,
+  computeRemainingCloseDuration,
+  DRAWER_CLOSE_MS_PHONE,
+  DRAWER_CLOSE_MS_TV,
+  DRAWER_OPEN_MS_TV,
+  DRAWER_SECTION_STAGGER_MS,
+  getDrawerHiddenTranslateX,
+  shouldCaptureDrawerPan,
+  shouldCloseDrawerOnSwipe,
+} from "@/utils/drawerMotionLogic.mjs";
 
 const { width: W } = Dimensions.get("window");
-const DRAWER_W = Math.min(Math.round(W * 0.85), 336);
+const DRAWER_W = Math.min(W * 0.84, 315);
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 const AUTH_KEY = "nova-mobile-user";
 const PROFILE_OVERRIDE_KEY = "nova-profile-override";
@@ -89,11 +102,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
   useTvModeOverride();
   const { width: winW, height: winH } = useWindowDimensions();
   const tvMode = isTvDevice(winW, winH);
-  const drawerWidth = tvMode && winW >= 700
-    ? Math.min(Math.round(winW * 0.42), 360)
-    : winW >= 600
-      ? Math.min(Math.round(winW * 0.48), 350)
-      : Math.min(Math.round(winW * 0.85), 336);
+  const drawerWidth = computeDrawerWidth(winW, tvMode);
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   const { theme, currentUser } = useApp();
   const [filmFavCount, setFilmFavCount] = React.useState(0);
@@ -101,75 +110,126 @@ export function DrawerMenu({ visible, onClose }: Props) {
   const colors = useColors();
   const [userData, setUserData] = React.useState<UserData | null>(null);
   const lastAuthSyncRef = useRef(0);
-  const closingRef = useRef(false);
 
-  const slideX = useRef(new Animated.Value(drawerWidth)).current;
-  const opacity = useRef(new Animated.Value(0)).current;
+  // Same mechanism as Anime Nova: panel is anchored to the physical LEFT edge
+  // (under the ☰ button). In RTL, RN swaps left/right style props, so the
+  // anchor below uses right:0 in RTL / left:0 in LTR; transforms are always
+  // physical, so the hidden offset is -drawerWidth and swipe-to-close is
+  // leftward (dx < 0). See utils/drawerMotionLogic.mjs.
+  const [mounted, setMounted] = useState(visible);
+  const hiddenX = getDrawerHiddenTranslateX(drawerWidth);
+  const slideX = useRef(new Animated.Value(visible ? 0 : hiddenX)).current;
+  const opacity = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const sectionAnims = useRef(DRAWER_SECTION_STAGGER_MS.map(() => new Animated.Value(visible ? 1 : 0))).current;
+  const currentDragXRef = useRef(0);
+  const isAnimatingCloseRef = useRef(false);
 
   const animateAndClose = useCallback(
     (after?: () => void) => {
-      if (closingRef.current) return;
-      closingRef.current = true;
+      if (isAnimatingCloseRef.current) return;
+      isAnimatingCloseRef.current = true;
       Animated.parallel([
         Animated.timing(slideX, {
-          toValue: drawerWidth,
-          duration: 150,
+          toValue: getDrawerHiddenTranslateX(drawerWidth),
+          duration: tvMode ? DRAWER_CLOSE_MS_TV : DRAWER_CLOSE_MS_PHONE,
           easing: Easing.in(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.timing(opacity, {
           toValue: 0,
-          duration: 130,
+          duration: tvMode ? 155 : 175,
+          easing: Easing.in(Easing.quad),
           useNativeDriver: true,
         }),
-      ]).start(() => {
-        closingRef.current = false;
-        onClose();
-        if (after) after();
+      ]).start(({ finished }) => {
+        isAnimatingCloseRef.current = false;
+        if (finished) {
+          setMounted(false);
+          onClose();
+          if (after) after();
+        }
       });
     },
-    [drawerWidth, onClose, opacity, slideX],
+    [drawerWidth, onClose, opacity, slideX, tvMode],
   );
 
   const panResponder = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: (_, g) =>
-          !tvMode && g.dx > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.35,
-        onPanResponderMove: (_, g) => {
-          if (g.dx > 0) {
-            const clamped = Math.min(g.dx, drawerWidth);
-            slideX.setValue(clamped);
-            opacity.setValue(Math.max(0.1, 1 - clamped / drawerWidth));
-          }
+        onMoveShouldSetPanResponder: (_, gs) => shouldCaptureDrawerPan({ dx: gs.dx, dy: gs.dy, tvMode }),
+        onMoveShouldSetPanResponderCapture: (_, gs) => shouldCaptureDrawerPan({ dx: gs.dx, dy: gs.dy, tvMode }),
+        onPanResponderGrant: () => {
+          currentDragXRef.current = 0;
+          slideX.stopAnimation();
+          opacity.stopAnimation();
         },
-        onPanResponderRelease: (_, g) => {
-          if (g.dx > drawerWidth * 0.24 || g.vx > 0.35) {
-            animateAndClose();
-          } else {
+        onPanResponderMove: (_, gs) => {
+          const nextX = clampDrawerDragX(gs.dx, drawerWidth);
+          currentDragXRef.current = nextX;
+          slideX.setValue(nextX);
+          opacity.setValue(computeDrawerBackdropOpacity(nextX, drawerWidth));
+        },
+        onPanResponderRelease: (_, gs) => {
+          if (shouldCloseDrawerOnSwipe({ dx: gs.dx, vx: gs.vx, drawerWidth })) {
+            const closeMs = computeRemainingCloseDuration(currentDragXRef.current, drawerWidth, tvMode);
+            isAnimatingCloseRef.current = true;
             Animated.parallel([
-              Animated.spring(slideX, {
-                toValue: 0,
-                bounciness: 0,
-                speed: 24,
+              Animated.timing(slideX, {
+                toValue: getDrawerHiddenTranslateX(drawerWidth),
+                duration: closeMs,
+                easing: Easing.in(Easing.cubic),
                 useNativeDriver: true,
               }),
               Animated.timing(opacity, {
-                toValue: 1,
-                duration: 120,
+                toValue: 0,
+                duration: Math.max(85, closeMs - 15),
+                easing: Easing.in(Easing.quad),
                 useNativeDriver: true,
               }),
-            ]).start();
+            ]).start(({ finished }) => {
+              isAnimatingCloseRef.current = false;
+              if (finished) {
+                setMounted(false);
+                onClose();
+              }
+            });
+            return;
           }
+          Animated.parallel([
+            Animated.spring(slideX, {
+              toValue: 0,
+              damping: 26,
+              stiffness: 290,
+              mass: 0.82,
+              useNativeDriver: true,
+            }),
+            Animated.timing(opacity, {
+              toValue: 1,
+              duration: 160,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+            }),
+          ]).start();
         },
         onPanResponderTerminate: () => {
           Animated.parallel([
-            Animated.timing(slideX, { toValue: 0, duration: 120, useNativeDriver: true }),
-            Animated.timing(opacity, { toValue: 1, duration: 120, useNativeDriver: true }),
+            Animated.spring(slideX, {
+              toValue: 0,
+              damping: 26,
+              stiffness: 290,
+              mass: 0.82,
+              useNativeDriver: true,
+            }),
+            Animated.timing(opacity, {
+              toValue: 1,
+              duration: 160,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+            }),
           ]).start();
         },
       }),
-    [animateAndClose, drawerWidth, opacity, slideX, tvMode],
+    [drawerWidth, onClose, opacity, slideX, tvMode],
   );
 
   useEffect(() => {
@@ -261,27 +321,69 @@ export function DrawerMenu({ visible, onClose }: Props) {
       : null;
 
   useEffect(() => {
+    const offscreenX = getDrawerHiddenTranslateX(drawerWidth);
     if (visible) {
-      closingRef.current = false;
-      slideX.setValue(drawerWidth);
+      isAnimatingCloseRef.current = false;
+      setMounted(true);
+      slideX.setValue(offscreenX);
       opacity.setValue(0);
+      sectionAnims.forEach((a) => a.setValue(0));
+      const raf = requestAnimationFrame(() => {
+        const panelAnim = tvMode
+          ? Animated.timing(slideX, {
+              toValue: 0,
+              duration: DRAWER_OPEN_MS_TV,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+            })
+          : Animated.spring(slideX, {
+              toValue: 0,
+              damping: 26,
+              stiffness: 270,
+              mass: 0.84,
+              useNativeDriver: true,
+            });
+        const staggerAnims = sectionAnims.map((anim, idx) =>
+          Animated.timing(anim, {
+            toValue: 1,
+            duration: tvMode ? 170 : 210,
+            delay: DRAWER_SECTION_STAGGER_MS[idx] ?? 0,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        );
+        Animated.parallel([
+          panelAnim,
+          Animated.timing(opacity, {
+            toValue: 1,
+            duration: tvMode ? 185 : 225,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          ...staggerAnims,
+        ]).start();
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    if (mounted && !isAnimatingCloseRef.current) {
       Animated.parallel([
         Animated.timing(slideX, {
-          toValue: 0,
-          duration: 195,
-          easing: Easing.out(Easing.cubic),
+          toValue: offscreenX,
+          duration: tvMode ? DRAWER_CLOSE_MS_TV : DRAWER_CLOSE_MS_PHONE,
+          easing: Easing.in(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.timing(opacity, {
-          toValue: 1,
-          duration: 165,
+          toValue: 0,
+          duration: tvMode ? 155 : 175,
+          easing: Easing.in(Easing.quad),
           useNativeDriver: true,
         }),
-      ]).start();
-    } else {
-      opacity.setValue(0);
+      ]).start(({ finished }) => {
+        if (finished) setMounted(false);
+      });
     }
-  }, [drawerWidth, opacity, slideX, visible]);
+  }, [drawerWidth, mounted, opacity, sectionAnims, slideX, tvMode, visible]);
 
   useEffect(() => {
     if (!visible || Platform.OS !== "android") return;
@@ -296,7 +398,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
     animateAndClose(() => router.push(route as any));
   }
 
-  if (!visible) return null;
+  if (!mounted) return null;
 
   const content = (
     <View style={[StyleSheet.absoluteFillObject, { zIndex: 9999, elevation: 9999 }]}>
@@ -305,18 +407,25 @@ export function DrawerMenu({ visible, onClose }: Props) {
         <Pressable style={StyleSheet.absoluteFill} focusable={false} accessible={false} onPress={() => animateAndClose()} />
       </Animated.View>
 
-      {/* Drawer panel — slides from RIGHT (RTL) with swipe-to-close */}
+      {/* Drawer panel — slides smoothly from physical LEFT edge (right beneath ☰), same as Anime Nova */}
       <Animated.View
         {...(!tvMode ? panResponder.panHandlers : {})}
+        renderToHardwareTextureAndroid={!tvMode}
+        shouldRasterizeIOS={true}
         style={[
           s.drawer,
           tvMode && s.tvDrawer,
+          I18nManager.isRTL
+            ? { right: 0, left: undefined, borderLeftWidth: tvMode ? 1.5 : 1, borderLeftColor: colors.border }
+            : { left: 0, right: undefined, borderRightWidth: tvMode ? 1.5 : 1, borderRightColor: colors.border },
           {
             width: drawerWidth,
             transform: [{ translateX: slideX }],
             paddingTop: topPad,
             backgroundColor: colors.surface,
-            borderLeftColor: colors.border,
+            borderTopRightRadius: 24,
+            borderBottomRightRadius: 24,
+            overflow: "hidden",
           },
         ]}
       >
@@ -358,6 +467,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
           </View>
 
           {/* ── Enhanced User Profile Card ── */}
+          <Animated.View style={{ opacity: sectionAnims[0], transform: [{ translateX: sectionAnims[0].interpolate({ inputRange: [0, 1], outputRange: [-14, 0] }) }] }}>
           <Pressable
             onPress={() => nav(isLogged ? "/profile" : "/settings")}
             focusable={tvMode}
@@ -418,8 +528,10 @@ export function DrawerMenu({ visible, onClose }: Props) {
               </View>
             </LinearGradient>
           </Pressable>
+          </Animated.View>
 
           {/* ── Main navigation ── */}
+          <Animated.View style={{ opacity: sectionAnims[1], transform: [{ translateX: sectionAnims[1].interpolate({ inputRange: [0, 1], outputRange: [-14, 0] }) }] }}>
           <SectionHeading label="القائمة الرئيسية" colors={colors} />
           {NAV_MAIN.map((item, idx) => (
             <DrawerItem
@@ -432,7 +544,10 @@ export function DrawerMenu({ visible, onClose }: Props) {
             />
           ))}
 
+          </Animated.View>
+
           {/* ── Library ── */}
+          <Animated.View style={{ opacity: sectionAnims[2], transform: [{ translateX: sectionAnims[2].interpolate({ inputRange: [0, 1], outputRange: [-14, 0] }) }] }}>
           <SectionHeading label="مكتبتي" colors={colors} />
           {NAV_LIBRARY.map((item) => (
             <DrawerItem
@@ -445,7 +560,10 @@ export function DrawerMenu({ visible, onClose }: Props) {
             />
           ))}
 
+          </Animated.View>
+
           {/* ── Other ── */}
+          <Animated.View style={{ opacity: sectionAnims[3], transform: [{ translateX: sectionAnims[3].interpolate({ inputRange: [0, 1], outputRange: [-14, 0] }) }] }}>
           <SectionHeading label="أخرى" colors={colors} />
           <DrawerItem
             item={{
@@ -489,6 +607,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
               <Text style={[s.footerStatus, { color: colors.success }]}>متصل</Text>
             </View>
           </View>
+          </Animated.View>
         </ScrollView>
       </Animated.View>
     </View>
@@ -499,7 +618,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
   }
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={() => animateAndClose()}>
+    <Modal visible={mounted} transparent animationType="none" statusBarTranslucent onRequestClose={() => animateAndClose()}>
       {content}
     </Modal>
   );
@@ -576,13 +695,12 @@ const s = StyleSheet.create({
     position: "absolute",
     top: 0,
     bottom: 0,
-    right: 0,
     width: DRAWER_W,
     backgroundColor: "#0E0E12",
     borderLeftWidth: 1,
     borderLeftColor: "rgba(255,255,255,0.08)",
     shadowColor: "#000",
-    shadowOffset: { width: -4, height: 0 },
+    shadowOffset: { width: 6, height: 0 },
     shadowOpacity: 0.45,
     shadowRadius: 16,
     elevation: 20,

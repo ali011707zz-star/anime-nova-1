@@ -22,6 +22,17 @@ import { ServerHealthGate, probeServerHealth } from "@/utils/serverHealth";
 import { getActiveDownloadsSnapshot, getDownloads, startGlobalDownload, subscribeActiveDownloads } from "@/utils/downloadManager";
 import { isNovaVipDownloadSource } from "@/utils/downloadRoutingLogic.mjs";
 import { getAuthToken, getDownloadToken } from "@/utils/secureApi";
+import { getWatchContentId, useApp } from "@/context/AppContext";
+import { getAutoNextSameServer } from "@/utils/autoNextSetting";
+import { getPlaybackQualityPref, pickPreferredQualityIndex } from "@/utils/playbackQualitySetting";
+import {
+  getDownloadMethodPref,
+  isAdmAvailableOnDevice,
+  launchAdmDownload,
+  resolveStrictAdmUrlForClient,
+  showAdmIneligibleAlert,
+} from "@/utils/admDownloader";
+import { DownloadMethodModal } from "@/components/DownloadMethodModal";
 
 const { width: W, height: H } = Dimensions.get("window");
 
@@ -322,6 +333,7 @@ function SrcRow({ src, idx, onPlay, onDownload, dlState, dlProgress }: {
   const q = getSrcQuality(src);
   const qs = QUALITY_STYLE[q];
   const tvMode = isTvDevice();
+  const { addToHistory } = useApp();
   const label = src.label || `مصدر ${idx + 1}`;
   const isEmbed = isEmbedSrc(src);
   const tag = getAnimTag(label);
@@ -373,11 +385,12 @@ function SrcRow({ src, idx, onPlay, onDownload, dlState, dlProgress }: {
 /* ══════════════════════════════════════════════════════════════ */
 export default function AnimationWatchScreen() {
   const params = useLocalSearchParams<{
-    id: string; type: string; ep: string; season: string; title: string; poster: string; etitle?: string; autoplay?: string; totalEps?: string;
+    id: string; type: string; ep: string; season: string; title: string; poster: string; etitle?: string; autoplay?: string; autoSite?: string; autoQuality?: string; totalEps?: string;
   }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const tvMode = isTvDevice();
+  const { addToHistory } = useApp();
   const topPad = insets.top > 0 ? insets.top : (Platform.OS === "ios" ? 44 : 24);
 
   const tmdbId    = params.id     || "";
@@ -529,8 +542,25 @@ export default function AnimationWatchScreen() {
         const filtered = hist.filter((h: any) => !(h.id === tmdbId && h.type === type));
         AsyncStorage.setItem("anim-watch-history", JSON.stringify([item, ...filtered].slice(0, 50))).catch(() => {});
       }).catch(() => {});
+      void addToHistory({
+        animeId: getWatchContentId("animation", `${type}:${tmdbId}`),
+        ep,
+        totalEps: totalEps || undefined,
+        season,
+        contentKind: "animation",
+        contentKey: `${type}:${tmdbId}`,
+        catalogMediaType: type === "movie" ? "movie" : "series",
+        episodeTitle: epTitle || (type === "movie" ? "الفيلم الكامل" : `الحلقة ${ep}`),
+        seasonLabel: `الموسم ${season}`,
+        title: titleStr || "أنيميشن",
+        titleAr: titleStr || "أنيميشن",
+        english: titleStr || "Animation",
+        thumbnail: posterUrl,
+        position: Math.floor(t),
+        updatedAt: Date.now(),
+      }).catch(() => {});
     }
-  }, [progressKey, tmdbId, type, ep, season, titleStr, posterUrl]);
+  }, [progressKey, tmdbId, type, ep, season, titleStr, posterUrl, addToHistory, totalEps, epTitle]);
 
   /* ── SSE fetch ── */
   const fetchSources = useCallback(async () => {
@@ -769,6 +799,24 @@ export default function AnimationWatchScreen() {
     setScreen("embed");
   }, [titleStr, type, tmdbId, season, ep]);
 
+
+  const goNextEpisode = useCallback(async () => {
+    if (!canGoNextEpisode) return;
+    const t = encodeURIComponent(titleStr);
+    const p = encodeURIComponent(posterUrl);
+    const base = `/animation/watch?id=${tmdbId}&type=${type}&ep=${ep + 1}&season=${season}&totalEps=${totalEps}&title=${t}&poster=${p}`;
+    const enabled = await getAutoNextSameServer().catch(() => true);
+    if (!enabled || tvMode) {
+      router.replace(base as any);
+      return;
+    }
+    const site = encodeURIComponent(playingSrc?.site || "");
+    const quality = playingSrc ? getSrcQuality(playingSrc) : "";
+    router.replace(
+      `${base}&autoplay=1${site ? `&autoSite=${site}` : ""}${quality ? `&autoQuality=${encodeURIComponent(quality)}` : ""}` as any,
+    );
+  }, [canGoNextEpisode, titleStr, posterUrl, tmdbId, type, ep, season, totalEps, tvMode, playingSrc, router]);
+
   /* ── نتيجة استخراج WebView المخفي ── */
   const handleHiddenResolved = useCallback((stream: ResolvedStream) => {
     setPlayingSrc(prev => {
@@ -804,6 +852,34 @@ export default function AnimationWatchScreen() {
     "360p SD":   directSrcs.filter(s => getSrcQuality(s) === "360p SD"),
   }), [directSrcs]);
 
+
+  /* ── Autoplay next episode on the same server (settings-gated via the
+     autoplay param set by goNextEpisode). Visible list order is untouched. ── */
+  useEffect(() => {
+    if (params.autoplay !== "1" || autoPlayFiredRef.current) return;
+    if (screen !== "picker" && screen !== "loading") return;
+    if (!directSrcs.length) return;
+    const autoSite = params.autoSite ? decodeURIComponent(params.autoSite) : "";
+    const sameServer = autoSite
+      ? directSrcs.find((s) => s.site === autoSite)
+      : undefined;
+    if (sameServer) {
+      autoPlayFiredRef.current = true;
+      void playSrc(sameServer);
+      return;
+    }
+    if (loading) return;
+    autoPlayFiredRef.current = true;
+    void getPlaybackQualityPref().then((pref) => {
+      const qualities = directSrcs.map((s) => getSrcQuality(s));
+      const idx = pickPreferredQualityIndex(qualities, pref);
+      const target = idx >= 0 ? directSrcs[idx] : directSrcs[0];
+      if (target) void playSrc(target);
+    }).catch(() => {
+      if (directSrcs[0]) void playSrc(directSrcs[0]);
+    });
+  }, [params.autoplay, params.autoSite, directSrcs, loading, screen, playSrc]);
+
   /* ── Downloads: direct phone-to-CDN per server, same-quality fallback ── */
   const [dlStates, setDlStates] = useState<Record<string, "idle" | "downloading" | "done" | "error">>({});
   const [dlProgress, setDlProgress] = useState<Record<string, number>>({});
@@ -836,7 +912,7 @@ export default function AnimationWatchScreen() {
     return subscribeActiveDownloads(() => { void sync(); });
   }, [animDownloadId, ep]);
 
-  const handleDownloadSrc = useCallback(async (src: AnimSrc) => {
+  const handleInternalDownloadSrc = useCallback(async (src: AnimSrc) => {
     if (isNovaVipDownloadSource(src)) return;
     const base = getBaseUrl();
     const { key, site, bucket } = dlKeyFor(src);
@@ -887,6 +963,48 @@ export default function AnimationWatchScreen() {
       setDlStates((prev) => ({ ...prev, [key]: "error" }));
     }
   }, [animDownloadId, directSrcs, dlKeyFor, dlStates, ep, globalArSubUrl, globalEnSubUrl, posterUrl, titleStr]);
+
+
+  const [downloadMethodChoice, setDownloadMethodChoice] = useState<AnimSrc | null>(null);
+  const handleAdmDownloadSrc = useCallback(async (src: AnimSrc) => {
+    if (isNovaVipDownloadSource(src)) return;
+    const url = getDirectDownloadUrl(src, getBaseUrl());
+    const resolved = await resolveStrictAdmUrlForClient({
+      url,
+      directUrl: src.directUrl || url,
+      mediaType: src.directType,
+      site: src.site,
+      isEmbed: src.isEmbed,
+      headers: src.headers,
+    }).catch(() => null);
+    if (!resolved?.eligible || !resolved.directUrl) {
+      showAdmIneligibleAlert(
+        resolved?.messageAr || "هذا السيرفر لا يقدّم ملف MP4 مباشراً صالحاً لـ ADM.",
+        () => void handleInternalDownloadSrc(src),
+      );
+      return;
+    }
+    await launchAdmDownload({
+      directUrl: resolved.directUrl,
+      title: titleStr || "أنيميشن",
+      ep: type !== "movie" ? ep : undefined,
+      quality: dlKeyFor(src).bucket,
+      headers: src.headers,
+      onFallbackInternal: () => void handleInternalDownloadSrc(src),
+    });
+  }, [titleStr, type, ep, dlKeyFor, handleInternalDownloadSrc]);
+
+  const handleDownloadSrc = useCallback(async (src: AnimSrc) => {
+    if (isNovaVipDownloadSource(src)) return;
+    if (!isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode })) {
+      await handleInternalDownloadSrc(src);
+      return;
+    }
+    const pref = await getDownloadMethodPref().catch(() => "ask" as const);
+    if (pref === "internal") await handleInternalDownloadSrc(src);
+    else if (pref === "adm") await handleAdmDownloadSrc(src);
+    else setDownloadMethodChoice(src);
+  }, [tvMode, handleInternalDownloadSrc, handleAdmDownloadSrc]);
 
   /* ── AnimHlsPlayer sources (WebView+hls.js) ──
      الجهاز يجلب الـ segments مباشرةً بـ IP سكني → CDN يسمح بدل حجب VPS datacenter.
@@ -1071,11 +1189,7 @@ export default function AnimationWatchScreen() {
           seenKeys.current.clear();
           setScreen("picker");
         }}
-        onNextEpisode={canGoNextEpisode ? () => {
-          const t = encodeURIComponent(titleStr);
-          const p = encodeURIComponent(posterUrl);
-          router.replace(`/animation/watch?id=${tmdbId}&type=${type}&ep=${ep + 1}&season=${season}&totalEps=${totalEps}&title=${t}&poster=${p}${tvMode ? "" : "&autoplay=1"}` as any);
-        } : undefined}
+        onNextEpisode={canGoNextEpisode ? () => { void goNextEpisode(); } : undefined}
         onPrevEpisode={type === "tv" && ep > 1 ? () => {
           const t = encodeURIComponent(titleStr);
           const p = encodeURIComponent(posterUrl);
@@ -1123,11 +1237,7 @@ export default function AnimationWatchScreen() {
           seenKeys.current.clear();
           setScreen("picker");
         }}
-        onNextEpisode={canGoNextEpisode ? () => {
-          const t = encodeURIComponent(titleStr);
-          const p = encodeURIComponent(posterUrl);
-          router.replace(`/animation/watch?id=${tmdbId}&type=${type}&ep=${ep + 1}&season=${season}&totalEps=${totalEps}&title=${t}&poster=${p}&autoplay=1`);
-        } : undefined}
+        onNextEpisode={canGoNextEpisode ? () => { void goNextEpisode(); } : undefined}
         onPrevEpisode={type === "tv" && ep > 1 ? () => {
           const t = encodeURIComponent(titleStr);
           const p = encodeURIComponent(posterUrl);
@@ -1274,12 +1384,7 @@ export default function AnimationWatchScreen() {
               </Pressable>
               <Pressable
                 disabled={!canGoNextEpisode}
-                onPress={() => {
-                  if (!canGoNextEpisode) return;
-                  const t = encodeURIComponent(titleStr);
-                  const p = encodeURIComponent(posterUrl);
-                  router.replace(`/animation/watch?id=${tmdbId}&type=${type}&ep=${ep + 1}&season=${season}&totalEps=${totalEps}&title=${t}&poster=${p}`);
-                }}
+                onPress={() => { void goNextEpisode(); }}
                 style={[w.epNavBtn, w.epNavBtnNext, !canGoNextEpisode && { opacity: 0.22 }]}
               >
                 <Text style={[w.epNavText, { color: "#c4b5fd" }]}>التالية</Text>
@@ -1414,6 +1519,22 @@ export default function AnimationWatchScreen() {
         )}
       </ScrollView>
 
+      <DownloadMethodModal
+        visible={Boolean(downloadMethodChoice)}
+        serverLabel={downloadMethodChoice?.label || undefined}
+        qualityLabel={downloadMethodChoice ? getSrcQuality(downloadMethodChoice) : undefined}
+        onClose={() => setDownloadMethodChoice(null)}
+        onChooseInternal={() => {
+          const choice = downloadMethodChoice;
+          setDownloadMethodChoice(null);
+          if (choice) void handleInternalDownloadSrc(choice);
+        }}
+        onChooseAdm={() => {
+          const choice = downloadMethodChoice;
+          setDownloadMethodChoice(null);
+          if (choice) void handleAdmDownloadSrc(choice);
+        }}
+      />
     </View>
   );
 }

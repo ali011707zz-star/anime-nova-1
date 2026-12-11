@@ -328,7 +328,8 @@ export function MediaCatalogGrid({
         ) : null
       }
       initialNumToRender={12}
-      maxToRenderPerBatch={12}
+      maxToRenderPerBatch={tvMode ? 6 : 12}
+      updateCellsBatchingPeriod={40}
       windowSize={5}
       removeClippedSubviews={false}
     />

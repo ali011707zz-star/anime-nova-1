@@ -31,6 +31,7 @@ type Props = {
   watchedCount?: number;
   progress?: number;
   tvFocusable?: boolean;
+  onFocus?: () => void;
 };
 
 export const FilmPosterCard = React.memo(function FilmPosterCard({
@@ -39,6 +40,7 @@ export const FilmPosterCard = React.memo(function FilmPosterCard({
   watchedCount = 0,
   progress = 0,
   tvFocusable = true,
+  onFocus,
 }: Props) {
   const router = useRouter();
   const colors = useColors();
@@ -73,6 +75,7 @@ export const FilmPosterCard = React.memo(function FilmPosterCard({
   return (
     <Pressable
       onPress={openDetail}
+      onFocus={onFocus}
       focusable={tvMode && tvFocusable}
       accessibilityRole="button"
       accessibilityLabel={item.titleAr}

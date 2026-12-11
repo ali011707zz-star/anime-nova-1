@@ -1,28 +1,70 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  I18nManager,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useRouter } from "expo-router";
-import * as ImagePicker from "expo-image-picker";
-import React, { useEffect, useState, useCallback } from "react";
-import {
-  ActivityIndicator, Image, Platform, ScrollView,
-  StyleSheet, Text, TextInput, View, useWindowDimensions, I18nManager,
-} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as ImagePicker from "expo-image-picker";
+import { AchievementsPanel } from "@/components/AchievementsPanel";
+import { SavedClipsAlbumPanel } from "@/components/SavedClipsAlbumPanel";
+import { WrappedCardPanel } from "@/components/WrappedCardPanel";
+import { Top5ShelfPanel } from "@/components/Top5ShelfPanel";
+import { ProfileShowcaseHeader } from "@/components/ProfileShowcaseHeader";
 import { useColors } from "@/hooks/useColors";
+import {
+  fetchAndSyncPublicPrefs,
+  type PublicProfilePrefs,
+  savePublicPrefs,
+} from "@/utils/top5Store";
+import { loadAutoAchievementState } from "@/utils/achievements";
+import { CustomListsTabPanel } from "@/components/CustomListsTabPanel";
+import {
+  type BannerPresetId,
+  DEFAULT_BANNER_PRESET,
+  PROFILE_BANNER_PRESETS,
+  resolveProfileBannerSource,
+} from "@/utils/profileBannerPresets";
+import {
+  loadFilmProfileStats,
+  mergeProfileStats,
+  type ProfileWatchStats,
+  type ServerProfileStatsInput,
+} from "@/utils/profileWatchStats";
+import {
+  loadFavoriteFilms,
+  removeFavoriteFilm,
+  type FilmSummary,
+} from "@/utils/filmCatalog";
+import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { useApp } from "@/context/AppContext";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch, setUserAuthToken } from "@/utils/secureApi";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable } from "@/utils/tv";
-import { loadFavoriteFilms, removeFavoriteFilm, type FilmSummary } from "@/utils/filmCatalog";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 
 const AUTH_KEY = "nova-mobile-user";
-const PROFILE_OVERRIDE_KEY = "nova-profile-override";
-const USER_COMMENTS_KEY = "nova-user-comments-log";
+// Film-scope keys; legacy keys are read once as a fallback so existing
+// on-device profile overrides/comments are not lost in the rename.
+const PROFILE_OVERRIDE_KEY = "film_profile_override_v1";
+const LEGACY_PROFILE_OVERRIDE_KEY = "nova-profile-override";
+const USER_COMMENTS_KEY = "film_user_comments_log_v1";
+const LEGACY_USER_COMMENTS_KEY = "nova-user-comments-log";
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
-const ALIGN_RIGHT = I18nManager.isRTL ? "flex-start" : "flex-end";
 
-const AVATAR_COLORS = [
+const AVATAR_COLORS: [string, string][] = [
   ["#7c3aed", "#4c1d95"],
   ["#2563eb", "#1e3a8a"],
   ["#db2777", "#831843"],
@@ -31,6 +73,17 @@ const AVATAR_COLORS = [
   ["#dc2626", "#7f1d1d"],
   ["#0891b2", "#164e63"],
   ["#6d28d9", "#2e1065"],
+];
+
+const QUICK_COUNTRIES = [
+  "السعودية",
+  "مصر",
+  "العراق",
+  "الأردن",
+  "المغرب",
+  "الجزائر",
+  "الإمارات",
+  "الكويت",
 ];
 
 export type UserCommentEntry = {
@@ -53,53 +106,151 @@ type MobileUser = {
   profileImageUrl?: string | null;
 };
 
-type ProfileTab = "username" | "avatar" | "favorites" | "comments";
+type ProfileTab =
+  | "favorites"
+  | "lists"
+  | "top5"
+  | "achievements"
+  | "wrapped"
+  | "comments"
+  | "clips";
+
+function resolveInitialTab(tab?: string): ProfileTab {
+  if (tab === "achievements") return "achievements";
+  if (tab === "clips") return "clips";
+  if (tab === "wrapped") return "wrapped";
+  if (tab === "top5") return "top5";
+  if (tab === "lists") return "lists";
+  if (tab === "comments") return "comments";
+  return "favorites";
+}
 
 export default function ProfileScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { width, height } = useWindowDimensions();
-  const tvMode = isTvDevice(width, height);
+  const { tv: tvMode } = useTvMetrics();
   const base = getBaseUrl();
-  const topPad = Platform.OS === "web" ? 0 : Math.max(insets.top, Platform.OS === "android" ? 28 : 44);
+  const topPad =
+    Platform.OS === "web" ? 0 : Math.max(insets.top, Platform.OS === "android" ? 24 : 44);
 
-  const { currentUser: globalUser, setCurrentUser: setGlobalUser } = useApp();
+  const {
+    favorites,
+    watchHistory,
+    currentUser: globalUser,
+    setCurrentUser: setGlobalUser,
+  } = useApp();
   const [filmFavorites, setFilmFavorites] = useState<FilmSummary[]>([]);
+  const [localStats, setLocalStats] = useState<ProfileWatchStats | null>(null);
 
-  const [activeTab, setActiveTab] = useState<ProfileTab>("username");
+  const routeParams = useLocalSearchParams<{ tab?: string }>();
+  const [activeTab, setActiveTab] = useState<ProfileTab>(() => resolveInitialTab(routeParams.tab));
+  const [equippedBadge, setEquippedBadge] = useState<string | null>(null);
+  const [serverStats, setServerStats] = useState<ServerProfileStatsInput | null>(null);
+
+  const [prefs, setPrefs] = useState<PublicProfilePrefs>({
+    isPublic: true,
+    bio: "",
+    country: "",
+    birthDate: "",
+    showBirthDate: true,
+    bannerPreset: DEFAULT_BANNER_PRESET,
+    bannerUrl: "",
+    top5Works: [],
+    top5Characters: [],
+  });
+
   const [user, setUser] = useState<MobileUser | null>(globalUser || null);
+  const [editOpen, setEditOpen] = useState(
+    routeParams.tab === "username" || routeParams.tab === "avatar"
+  );
+
+  // Edit modal form states
   const [displayName, setDisplayName] = useState(globalUser?.displayName || "");
   const [usernameInput, setUsernameInput] = useState(
     globalUser?.username ? `@${globalUser.username.replace(/^@/, "")}` : ""
   );
-  const [loading, setLoading] = useState(false);
+  const [bioInput, setBioInput] = useState("");
+  const [countryInput, setCountryInput] = useState("");
+  const [birthDateInput, setBirthDateInput] = useState("");
+  const [showBirthDateInput, setShowBirthDateInput] = useState(true);
+  const [isPublicInput, setIsPublicInput] = useState(true);
+  const [bannerPresetInput, setBannerPresetInput] = useState<BannerPresetId>(DEFAULT_BANNER_PRESET);
+  const [bannerUrlInput, setBannerUrlInput] = useState("");
+
+  const [saving, setSaving] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
+  const [uploadingBanner, setUploadingBanner] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [userComments, setUserComments] = useState<UserCommentEntry[]>([]);
 
   useEffect(() => {
+    if (routeParams.tab === "username" || routeParams.tab === "avatar") {
+      setEditOpen(true);
+    } else if (routeParams.tab) {
+      setActiveTab(resolveInitialTab(routeParams.tab));
+    }
+  }, [routeParams.tab]);
+
+  useEffect(() => {
+    loadAutoAchievementState(watchHistory, favorites)
+      .then((res) => setEquippedBadge(res.activeBadgeTitle))
+      .catch(() => {});
+  }, [watchHistory, favorites]);
+
+  const refreshFilmProfileStats = useCallback(async () => {
+    try {
+      const [stats, favs] = await Promise.all([
+        loadFilmProfileStats({ watchHistory, favorites }),
+        loadFavoriteFilms().catch(() => [] as FilmSummary[]),
+      ]);
+      setLocalStats(stats);
+      setFilmFavorites(favs);
+    } catch {}
+    try {
+      const r = await secureFetch(base + "/api/user/profile-stats");
+      if (r.ok) {
+        const d: any = await r.json().catch(() => null);
+        if (d?.stats) setServerStats(d.stats);
+      }
+    } catch {}
+  }, [base, favorites, watchHistory]);
+
+  useEffect(() => {
+    void refreshFilmProfileStats();
+  }, [refreshFilmProfileStats, user?.id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refreshFilmProfileStats();
+    }, [refreshFilmProfileStats])
+  );
+
+  useEffect(() => {
     let isMounted = true;
-    loadFavoriteFilms().then((list) => {
-      if (isMounted) setFilmFavorites(list);
-    }).catch(() => {});
     (async () => {
       let storedUser: MobileUser | null = null;
       let overrideData: Partial<MobileUser> = {};
       try {
-        const [rawAuth, rawOverride, rawComments] = await Promise.all([
-          AsyncStorage.getItem(AUTH_KEY),
-          AsyncStorage.getItem(PROFILE_OVERRIDE_KEY),
-          AsyncStorage.getItem(USER_COMMENTS_KEY),
-        ]);
+        const [rawAuth, rawOverrideNew, rawOverrideLegacy, rawCommentsNew, rawCommentsLegacy] =
+          await Promise.all([
+            AsyncStorage.getItem(AUTH_KEY),
+            AsyncStorage.getItem(PROFILE_OVERRIDE_KEY),
+            AsyncStorage.getItem(LEGACY_PROFILE_OVERRIDE_KEY),
+            AsyncStorage.getItem(USER_COMMENTS_KEY),
+            AsyncStorage.getItem(LEGACY_USER_COMMENTS_KEY),
+          ]);
+        const rawOverride = rawOverrideNew || rawOverrideLegacy;
+        const rawComments = rawCommentsNew || rawCommentsLegacy;
         if (rawAuth) storedUser = JSON.parse(rawAuth);
         if (rawOverride) overrideData = JSON.parse(rawOverride);
         if (rawComments) {
           const parsed = JSON.parse(rawComments);
           if (Array.isArray(parsed) && isMounted) {
-            // Filter out any legacy hardcoded mock ids ("c-1", "c-2", "c-3")
-            setUserComments(parsed.filter((c: any) => c && !["c-1", "c-2", "c-3"].includes(String(c.id))));
+            setUserComments(
+              parsed.filter((c: any) => c && !["c-1", "c-2", "c-3"].includes(String(c.id)))
+            );
           }
         }
       } catch {}
@@ -131,8 +282,13 @@ export default function ProfileScreen() {
         if (r.ok && isMounted) {
           const d: any = await r.json();
           if (d && d.id) {
-            setUser(prev => {
-              const baseObj: Partial<MobileUser> = prev || initialBase || { id: String(d.id), email: d.email || "", displayName: "مستخدم" };
+            setUser((prev) => {
+              const baseObj: Partial<MobileUser> = prev ||
+                initialBase || {
+                  id: String(d.id),
+                  email: d.email || "",
+                  displayName: "مستخدم",
+                };
               const nextUsername =
                 overrideData.username ||
                 baseObj.username ||
@@ -143,13 +299,18 @@ export default function ProfileScreen() {
                 ...baseObj,
                 id: String(d.id),
                 email: d.email || baseObj.email || "",
-                displayName: overrideData.displayName || baseObj.displayName || d.displayName || d.display_name || "مستخدم",
+                displayName:
+                  overrideData.displayName ||
+                  baseObj.displayName ||
+                  d.displayName ||
+                  d.display_name ||
+                  "مستخدم",
                 username: nextUsername,
                 avatarColor: overrideData.avatarColor ?? baseObj.avatarColor ?? d.avatarColor ?? 0,
                 profileImageUrl:
                   overrideData.profileImageUrl !== undefined
                     ? overrideData.profileImageUrl
-                    : (baseObj.profileImageUrl || d.profileImageUrl || d.profile_image_custom || null),
+                    : baseObj.profileImageUrl || d.profileImageUrl || d.profile_image_custom || null,
               };
               setDisplayName(next.displayName || "");
               setUsernameInput(`@${String(nextUsername).replace(/^@/, "")}`);
@@ -159,16 +320,37 @@ export default function ProfileScreen() {
         }
       } catch {}
     })();
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+    };
   }, [base]);
 
-  const colorIdx = Math.min((user?.avatarColor ?? 0) % AVATAR_COLORS.length, AVATAR_COLORS.length - 1);
-  const [g1, g2] = AVATAR_COLORS[colorIdx];
-  const letter = (user?.displayName || user?.email || "N").charAt(0).toUpperCase();
+  const applyPrefsToForm = useCallback((p: PublicProfilePrefs) => {
+    setPrefs(p);
+    setBioInput(p.bio || "");
+    setCountryInput(p.country || "");
+    setBirthDateInput(p.birthDate || "");
+    setShowBirthDateInput(p.showBirthDate);
+    setIsPublicInput(p.isPublic);
+    setBannerPresetInput(p.bannerPreset);
+    setBannerUrlInput(p.bannerUrl || "");
+  }, []);
+
+  useEffect(() => {
+    fetchAndSyncPublicPrefs()
+      .then((p) => applyPrefsToForm(p))
+      .catch(() => {});
+  }, [user?.id, applyPrefsToForm]);
 
   const showMsg = useCallback((msg: string, ok: boolean) => {
-    if (ok) { setSuccess(msg); setError(""); setTimeout(() => setSuccess(""), 2500); }
-    else { setError(msg); setSuccess(""); }
+    if (ok) {
+      setSuccess(msg);
+      setError("");
+      setTimeout(() => setSuccess(""), 2600);
+    } else {
+      setError(msg);
+      setSuccess("");
+    }
   }, []);
 
   const persistUserUpdate = async (updated: MobileUser) => {
@@ -188,33 +370,81 @@ export default function ProfileScreen() {
     setGlobalUser(updated);
   };
 
-  const handleSave = async () => {
-    if (!displayName.trim()) { showMsg("الاسم الظاهر مطلوب", false); return; }
+  const openEditModal = () => {
+    if (!user) {
+      router.push("/settings" as any);
+      return;
+    }
+    setError("");
+    setSuccess("");
+    setDisplayName(user.displayName || "");
+    setUsernameInput(user.username ? `@${user.username.replace(/^@/, "")}` : "@user");
+    setBioInput(prefs.bio || "");
+    setCountryInput(prefs.country || "");
+    setBirthDateInput(prefs.birthDate || "");
+    setShowBirthDateInput(prefs.showBirthDate);
+    setIsPublicInput(prefs.isPublic);
+    setBannerPresetInput(prefs.bannerPreset);
+    setBannerUrlInput(prefs.bannerUrl || "");
+    setEditOpen(true);
+  };
+
+  const handleSaveProfileChanges = async () => {
+    if (!user) return;
+    if (!displayName.trim()) {
+      showMsg("الاسم الظاهر مطلوب", false);
+      return;
+    }
     const cleanUsername = usernameInput.trim().replace(/^@/, "") || "user";
-    setLoading(true); setError(""); setSuccess("");
+    setSaving(true);
+    setError("");
+    setSuccess("");
+
     try {
-      const updated: MobileUser = {
-        ...user!,
+      const updatedUser: MobileUser = {
+        ...user,
         displayName: displayName.trim(),
         username: cleanUsername,
       };
-      await persistUserUpdate(updated);
+      await persistUserUpdate(updatedUser);
       setUsernameInput(`@${cleanUsername}`);
 
-      try {
-        await secureFetch(`${base}/api/auth/profile`, {
+      const [profileRes, nextPrefs] = await Promise.all([
+        secureFetch(base + "/api/auth/profile", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({ displayName: displayName.trim(), username: cleanUsername }),
-        });
-      } catch {}
-
-      showMsg("تم حفظ التعديلات بنجاح ✓", true);
+          body: JSON.stringify({
+            displayName: displayName.trim(),
+            username: cleanUsername,
+          }),
+        }).catch(() => null),
+        savePublicPrefs({
+          bio: bioInput.trim().slice(0, 180),
+          country: countryInput.trim().slice(0, 48),
+          birthDate: birthDateInput.trim().slice(0, 24),
+          showBirthDate: showBirthDateInput,
+          isPublic: isPublicInput,
+          bannerPreset: bannerPresetInput,
+          bannerUrl: bannerUrlInput.trim(),
+        }),
+      ]);
+      if (profileRes && !profileRes.ok) {
+        const errJson: any = await profileRes.json().catch(() => null);
+        if (errJson?.error) {
+          showMsg(String(errJson.error), false);
+          setSaving(false);
+          return;
+        }
+      }
+      applyPrefsToForm(nextPrefs);
+      showMsg("تم حفظ التعديلات ✓", true);
+      setTimeout(() => setEditOpen(false), 320);
     } catch {
       showMsg("حدث خطأ أثناء حفظ التعديلات", false);
+    } finally {
+      setSaving(false);
     }
-    setLoading(false);
   };
 
   const handleSelectAvatar = async (avatarUrl: string | null) => {
@@ -234,18 +464,27 @@ export default function ProfileScreen() {
       showMsg(avatarUrl ? "تم تحديث صورة البروفايل ✓" : "تمت إزالة الصورة ✓", true);
     } catch {
       showMsg("تعذّر تحديث الصورة", false);
+    } finally {
+      setUploadingImg(false);
     }
-    setUploadingImg(false);
   };
 
   const handleSelectColor = async (idx: number) => {
     if (!user) return;
     const updated: MobileUser = { ...user, avatarColor: idx };
     await persistUserUpdate(updated);
+    try {
+      await secureFetch(`${base}/api/auth/profile`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ avatarColor: idx }),
+      });
+    } catch {}
     showMsg("تم تحديث لون الأفاتار ✓", true);
   };
 
-  const handlePickImage = async () => {
+  const handlePickAvatar = async () => {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
@@ -256,800 +495,1165 @@ export default function ProfileScreen() {
         mediaTypes: ["images"],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.6,
+        quality: 0.55,
         base64: true,
       });
       if (result.canceled || !result.assets?.length) return;
       const asset = result.assets[0];
       const dataUrl = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri;
-      if (!dataUrl) { showMsg("تعذّر تحميل الصورة", false); return; }
-
+      if (!dataUrl) {
+        showMsg("تعذّر تحميل الصورة", false);
+        return;
+      }
+      if (dataUrl.startsWith("data:") && dataUrl.length > 740_000) {
+        showMsg("حجم الصورة كبير جداً، اختر صورة أصغر", false);
+        return;
+      }
       await handleSelectAvatar(dataUrl);
     } catch {
       showMsg("تعذّر رفع الصورة", false);
     }
   };
 
+  const handleSelectBannerPreset = (presetId: BannerPresetId) => {
+    setBannerPresetInput(presetId);
+    setPrefs((prev) => ({
+      ...prev,
+      bannerPreset: presetId,
+      bannerUrl: presetId === "custom" ? bannerUrlInput : prev.bannerUrl,
+    }));
+    void savePublicPrefs({
+      bannerPreset: presetId,
+      bannerUrl: presetId === "custom" ? bannerUrlInput : prefs.bannerUrl,
+    }).catch(() => {});
+  };
+
+  const handlePickCustomBanner = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        showMsg("الرجاء السماح بالوصول للصور", false);
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [16, 9],
+        quality: 0.5,
+        base64: true,
+      });
+      if (result.canceled || !result.assets?.length) return;
+      const asset = result.assets[0];
+      const dataUrl = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri;
+      if (!dataUrl) {
+        showMsg("تعذّر قراءة الصورة المختارة", false);
+        return;
+      }
+      if (dataUrl.startsWith("data:") && dataUrl.length > 740_000) {
+        showMsg("حجم صورة الخلفية كبير، يرجى اختيار صورة أو قص مساحة أصغر", false);
+        return;
+      }
+      setUploadingBanner(true);
+      const nextPrefs = await savePublicPrefs({
+        bannerPreset: "custom",
+        bannerUrl: dataUrl,
+      });
+      applyPrefsToForm(nextPrefs);
+      setBannerPresetInput("custom");
+      setBannerUrlInput(nextPrefs.bannerUrl);
+      showMsg("تم تثبيت صورة الخلفية المخصصة ✓", true);
+    } catch {
+      showMsg("تعذّر رفع صورة الخلفية", false);
+    } finally {
+      setUploadingBanner(false);
+    }
+  };
+
   const handleLogout = async () => {
+    setEditOpen(false);
     await setUserAuthToken(null);
     await Promise.all([
       AsyncStorage.removeItem(AUTH_KEY),
       AsyncStorage.removeItem(PROFILE_OVERRIDE_KEY),
+      AsyncStorage.removeItem(LEGACY_PROFILE_OVERRIDE_KEY),
     ]);
     setGlobalUser(null);
-    try { await secureFetch(`${base}/api/auth/signout`, { method: "POST" }); } catch {}
+    setUser(null);
+    try {
+      await secureFetch(`${base}/api/auth/signout`, { method: "POST" });
+    } catch {}
     router.replace("/settings" as any);
   };
 
   const handleDeleteComment = async (commentId: string) => {
-    const next = userComments.filter(c => c.id !== commentId);
+    const next = userComments.filter((c) => c.id !== commentId);
     setUserComments(next);
     await AsyncStorage.setItem(USER_COMMENTS_KEY, JSON.stringify(next));
   };
-
-  const realFavorites = filmFavorites.map(f => ({
-    id: f.id,
-    tmdbType: f.tmdbType,
-    title: f.titleAr,
-    titleEn: f.titleEn || f.titleAr,
-    coverImage: f.posterUrl || f.backdropUrl || "",
-    score: f.imdbRating ? Number(f.imdbRating.toFixed(1)) : null,
-    categoryLabel: f.categoryLabel || "عمل محفوظ",
-  }));
 
   const handleRemoveFavoriteItem = async (id: number, tmdbType?: "movie" | "tv") => {
     const next = await removeFavoriteFilm(id, tmdbType);
     setFilmFavorites(next);
   };
 
-  if (!user) {
-    return (
-      <View style={[s.container, { backgroundColor: colors.background, justifyContent: "center", alignItems: "center" }]}>
-        <ActivityIndicator color="#0ea5e9" size="large" />
-      </View>
-    );
-  }
+  const mergedStats = useMemo(
+    () =>
+      mergeProfileStats(
+        localStats || {
+          watchTime: { months: 0, days: 0, hours: 0, totalHours: 0 },
+          episodesWatched: 0,
+          moviesWatched: 0,
+          worksCount: 0,
+          seriesCount: 0,
+          animationCount: 0,
+          favoritesCount: filmFavorites.length,
+          completedCount: 0,
+        },
+        serverStats,
+      ),
+    [localStats, serverStats, filmFavorites.length],
+  );
 
-  const cleanUserHandle = `@${(user.username || "user").replace(/^@/, "")}`;
+  const realFavorites = useMemo(
+    () =>
+      filmFavorites.map((f) => ({
+        id: f.id,
+        tmdbType: f.tmdbType,
+        title: f.titleAr || f.titleEn,
+        titleEn: f.titleEn || f.titleAr,
+        coverImage: f.posterUrl || f.backdropUrl || "",
+        score: f.imdbRating ? Number(f.imdbRating.toFixed(1)) : null,
+        categoryLabel: f.categoryLabel || "عمل محفوظ",
+      })),
+    [filmFavorites],
+  );
+
+  const fallbackFavoriteCover = useMemo(() => {
+    return (
+      prefs.top5Works[0]?.cover ||
+      filmFavorites[0]?.posterUrl ||
+      favorites[0]?.thumbnail ||
+      watchHistory[0]?.thumbnail ||
+      null
+    );
+  }, [prefs.top5Works, filmFavorites, favorites, watchHistory]);
+
+  const activeBannerSource = useMemo(
+    () =>
+      resolveProfileBannerSource({
+        bannerPreset: prefs.bannerPreset,
+        bannerUrl: prefs.bannerUrl,
+        fallbackCover: fallbackFavoriteCover,
+      }),
+    [prefs.bannerPreset, prefs.bannerUrl, fallbackFavoriteCover]
+  );
+
+  const editPreviewBannerSource = useMemo(
+    () =>
+      resolveProfileBannerSource({
+        bannerPreset: bannerPresetInput,
+        bannerUrl: bannerUrlInput,
+        fallbackCover: fallbackFavoriteCover,
+      }),
+    [bannerPresetInput, bannerUrlInput, fallbackFavoriteCover]
+  );
+
+  const colorIdx = Math.min((user?.avatarColor ?? 0) % AVATAR_COLORS.length, AVATAR_COLORS.length - 1);
+  const avatarGradient = AVATAR_COLORS[colorIdx];
+  const letter = (user?.displayName || user?.email || "ن").charAt(0).toUpperCase();
+  const cleanUserHandle = user ? `@${(user.username || "user").replace(/^@/, "")}` : "";
+
+  const tabs: { id: ProfileTab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+    { id: "favorites", label: `المفضلة (${realFavorites.length})`, icon: "heart-outline" },
+    { id: "lists", label: "قوائمي", icon: "folder-outline" },
+    { id: "top5", label: "أفضل 5", icon: "star-outline" },
+    { id: "achievements", label: "الإنجازات", icon: "trophy-outline" },
+    { id: "wrapped", label: "ملخصي", icon: "sparkles-outline" },
+    ...(user ? [{ id: "comments" as const, label: `التعليقات (${userComments.length})`, icon: "chatbubble-outline" as const }] : []),
+    ...(!tvMode ? [{ id: "clips" as const, label: "ألبومي", icon: "images-outline" as const }] : []),
+  ];
+
+  const handleGoBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/settings" as any);
+    }
+  };
 
   return (
-    <View style={[s.container, { backgroundColor: "#090a0f" }]}>
-      {/* ── Top Header: Back Button + Title on Physical Right, Back to Settings Pill on Physical Left ── */}
-      <View style={[s.header, { paddingTop: topPad + 10 }]}>
-        <View style={s.headerRightGroup}>
-          <Pressable
-            onPress={() => router.canGoBack() ? router.back() : router.replace("/settings" as any)}
-            accessibilityRole="button"
-            accessibilityLabel="رجوع"
-            focusable={tvMode}
-            style={({ focused }) => [s.backBtn, tvMode && tvFocusStyle(focused)]}
-          >
-            <Ionicons name="chevron-forward" size={20} color="#f8fafc" />
-          </Pressable>
-          <View style={s.headerTitleBox}>
-            <Text style={s.headerTitle}>إدارة الحساب</Text>
-            <Text style={s.headerSubtitle}>تعديل اليوزر · صورة البروفايل · المفضلة · سجل تعليقاتك</Text>
-          </View>
-        </View>
-
-        <Pressable
-          onPress={() => router.canGoBack() ? router.back() : router.replace("/settings" as any)}
-          style={s.backToSettingsPill}
-        >
-          <Text style={s.backToSettingsText}>رجوع للإعدادات</Text>
-        </Pressable>
-      </View>
-
+    <View style={[s.container, { backgroundColor: colors.background }]}>
       <ScrollView
+        focusable={false}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 16, paddingBottom: 60 }}
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 48, 60) }}
         keyboardShouldPersistTaps="handled"
       >
-        {/* ── User Summary Card ── */}
-        <View style={s.userSummaryCard}>
-          {/* Avatar on Physical Right */}
-          <View style={s.summaryAvatarWrap}>
-            {user.profileImageUrl ? (
-              <Image source={{ uri: user.profileImageUrl }} style={s.summaryAvatarImg} />
-            ) : (
-              <LinearGradient colors={[g1, g2]} style={s.summaryAvatarImg}>
-                <Text style={s.avatarLetter}>{letter}</Text>
-              </LinearGradient>
-            )}
-          </View>
+        <ProfileShowcaseHeader
+          topInset={topPad}
+          onBack={handleGoBack}
+          onEditPress={user ? openEditModal : undefined}
+          bannerSource={activeBannerSource}
+          avatarUrl={user?.profileImageUrl}
+          fallbackGradient={avatarGradient}
+          displayName={user?.displayName || "متابع نوفا فيلم"}
+          username={user?.username}
+          rankTitle={equippedBadge}
+          bio={prefs.bio}
+          country={prefs.country}
+          birthDate={prefs.birthDate}
+          isOwnProfile={Boolean(user)}
+          showPrivateStats={true}
+          watchTime={mergedStats.watchTime}
+          episodesWatched={mergedStats.episodesWatched}
+          moviesWatched={mergedStats.moviesWatched}
+          worksCount={mergedStats.worksCount}
+          animationCount={mergedStats.animationCount}
+          tvMode={tvMode}
+        />
 
-          {/* Info in Middle (Right-aligned) */}
-          <View style={s.summaryInfoCol}>
-            <View style={s.summaryNameRow}>
-              <Text numberOfLines={1} style={s.summaryDisplayName}>{user.displayName}</Text>
-              <View style={s.usernameBadge}>
-                <Text style={s.usernameBadgeText}>{cleanUserHandle}</Text>
+        {/* Guest Sign-In Prompt */}
+        {!user ? (
+          <View style={s.guestBannerWrap}>
+            <View style={[s.guestCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={{ flex: 1, alignItems: "flex-end" }}>
+                <Text style={[s.guestTitle, { color: colors.textPrimary }]}>
+                  أنت تتصفح كضيف حالياً
+                </Text>
+                <Text style={[s.guestSub, { color: colors.textMuted }]}>
+                  سجّل الدخول لتخصيص خلفيتك ونبذتك ومزامنة مفضلاتك ومشاهداتك سحابياً
+                </Text>
               </View>
+              <Pressable
+                onPress={() => router.push("/settings" as any)}
+                style={[s.guestLoginBtn, { backgroundColor: colors.button }]}
+              >
+                <Text style={s.guestLoginBtnText}>تسجيل الدخول</Text>
+              </Pressable>
             </View>
-            <Text numberOfLines={1} style={s.summaryEmail}>{user.email}</Text>
           </View>
+        ) : null}
 
-          {/* Logout Button on Physical Left */}
-          <Pressable onPress={handleLogout} style={s.logoutPillBtn}>
-            <Text style={s.logoutPillText}>تسجيل الخروج</Text>
-          </Pressable>
-        </View>
-
-        {/* ── 4 Navigation Tabs (Right to Left) ── */}
-        <View style={s.tabsRow}>
-          {[
-            { id: "username" as const, label: "اليوزر والاسم" },
-            { id: "avatar" as const, label: "صورة البروفايل" },
-            { id: "favorites" as const, label: `المفضلة (${realFavorites.length})` },
-            { id: "comments" as const, label: `تعليقاتك (${userComments.length})` },
-          ].map(tab => {
+        {/* Clean Horizontal Underline Tabs */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[s.tabBarScroll, { borderBottomColor: colors.border }]}
+          style={{ marginTop: 18 }}
+        >
+          {tabs.map((tab) => {
             const active = activeTab === tab.id;
             return (
               <Pressable
                 key={tab.id}
                 onPress={() => setActiveTab(tab.id)}
-                style={[s.tabBtn, active && s.tabBtnActive]}
+                focusable={tvMode}
+                style={({ focused }) => [
+                  s.tabItemBtn,
+                  active && { borderBottomColor: colors.accent, borderBottomWidth: 2.5 },
+                  tvMode && tvFocusStyle(focused),
+                ]}
               >
-                <Text style={[s.tabBtnText, active && s.tabBtnTextActive]}>
+                <Ionicons
+                  name={tab.icon}
+                  size={15}
+                  color={active ? colors.accent : colors.textMuted}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    s.tabItemText,
+                    { color: active ? colors.accent : colors.textSecondary },
+                  ]}
+                >
                   {tab.label}
                 </Text>
               </Pressable>
             );
           })}
-        </View>
+        </ScrollView>
 
-        {/* Status Messages */}
-        {!!error && (
-          <View style={[s.msgBox, { backgroundColor: "rgba(239,68,68,0.12)", borderColor: "rgba(239,68,68,0.3)" }]}>
-            <Ionicons name="alert-circle" size={15} color="#f87171" />
-            <Text style={[s.msgText, { color: "#fca5a5" }]}>{error}</Text>
-          </View>
-        )}
-        {!!success && (
-          <View style={[s.msgBox, { backgroundColor: "rgba(16,185,129,0.12)", borderColor: "rgba(16,185,129,0.3)" }]}>
-            <Ionicons name="checkmark-circle" size={15} color="#34d399" />
-            <Text style={[s.msgText, { color: "#6ee7b7" }]}>{success}</Text>
-          </View>
-        )}
-
-        {/* ── TAB 1: اليوزر والاسم ── */}
-        {activeTab === "username" && (
-          <View style={s.panelCard}>
-            <Text style={s.fieldLabel}>اسم المستخدم (الاسم الظاهر)</Text>
-            <View style={s.fieldInputWrap}>
-              <TextInput
-                value={displayName}
-                onChangeText={v => { setDisplayName(v); setError(""); }}
-                placeholder="اسمك الظاهر للآخرين"
-                placeholderTextColor="#64748b"
-                style={s.fieldInput}
-                textAlign="right"
-              />
-            </View>
-
-            <Text style={[s.fieldLabel, { marginTop: 18 }]}>اليوزر (معرّف الحساب @username)</Text>
-            <View style={s.fieldInputWrap}>
-              <TextInput
-                value={usernameInput}
-                onChangeText={v => {
-                  const clean = v.replace(/\s+/g, "");
-                  setUsernameInput(clean.startsWith("@") ? clean : `@${clean}`);
-                  setError("");
-                }}
-                placeholder="@username"
-                placeholderTextColor="#38bdf8"
-                style={[s.fieldInput, { color: "#38bdf8", textAlign: "left" }]}
-              />
-            </View>
-
-            <View style={s.saveActionRow}>
-              <Text style={s.helperNote}>يظهر اسمك واليوزر في التعليقات والملف الشخصي</Text>
-              <Pressable onPress={handleSave} disabled={loading} style={s.saveBlueBtn}>
-                {loading ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <>
-                    <Ionicons name="checkmark" size={16} color="#fff" />
-                    <Text style={s.saveBlueBtnText}>حفظ التعديلات</Text>
-                  </>
-                )}
-              </Pressable>
-            </View>
-          </View>
-        )}
-
-        {/* ── TAB 2: صورة البروفايل ── */}
-        {activeTab === "avatar" && (
-          <View style={s.panelCard}>
-            <View style={s.avatarCenterBox}>
-              <View style={s.largeAvatarPreview}>
-                {user.profileImageUrl ? (
-                  <Image source={{ uri: user.profileImageUrl }} style={s.summaryAvatarImg} />
-                ) : (
-                  <LinearGradient colors={[g1, g2]} style={s.summaryAvatarImg}>
-                    <Text style={[s.avatarLetter, { fontSize: 36 }]}>{letter}</Text>
-                  </LinearGradient>
-                )}
+        {/* Tab Body */}
+        <View style={s.tabBody}>
+          {/* ── المفضلة (Default Landing Section, Grid Matching Screenshots) ── */}
+          {activeTab === "favorites" ? (
+            realFavorites.length === 0 ? (
+              <View style={[s.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <Ionicons name="heart-outline" size={34} color={colors.textMuted} />
+                <Text style={[s.emptyTitle, { color: colors.textPrimary }]}>
+                  لا توجد أعمال مضافة للمفضلة حالياً
+                </Text>
+                <Text style={[s.emptySub, { color: colors.textMuted }]}>
+                  أضف أي فيلم أو دراما أو أنيميشن إلى المفضلة ليظهر هنا تلقائياً
+                </Text>
               </View>
-              <Text style={s.avatarPanelTitle}>اختر صورة من جهازك أو خصّص لون الأفاتار الافتراضي</Text>
+            ) : (
+              <View style={s.grid}>
+                {realFavorites.map((item) => (
+                  <Pressable
+                    key={`${item.tmdbType}:${item.id}`}
+                    onPress={() =>
+                      router.push({
+                        pathname: "/film/[id]" as any,
+                        params: { id: String(item.id), type: item.tmdbType, title: item.title },
+                      })
+                    }
+                    focusable={tvMode}
+                    style={({ focused }) => [
+                      s.gridCard,
+                      tvMode && { width: "18.5%", borderRadius: 12, padding: 3 },
+                      tvMode && tvFocusStyle(focused),
+                    ]}
+                  >
+                    <View style={[s.gridPosterWrap, { backgroundColor: colors.surfaceElevated }]}>
+                      {item.coverImage ? (
+                        <Image
+                          source={{ uri: upgradePosterUrl(item.coverImage, { tvMode }) }}
+                          style={s.gridPoster}
+                          resizeMethod={getPosterResizeMethod(tvMode)}
+                        />
+                      ) : (
+                        <View style={[s.gridPoster, { alignItems: "center", justifyContent: "center" }]}>
+                          <Ionicons name="film-outline" size={22} color={colors.textMuted} />
+                        </View>
+                      )}
+                      <LinearGradient
+                        colors={["transparent", "rgba(2,6,23,0.92)"]}
+                        style={s.posterGrad}
+                      />
 
-              <View style={s.avatarActionBtnsRow}>
-                <Pressable onPress={handlePickImage} disabled={uploadingImg} style={s.uploadDeviceBtn}>
-                  {uploadingImg ? (
+                      {item.score ? (
+                        <View style={s.scoreBadge}>
+                          <Ionicons name="star" size={10} color="#fbbf24" />
+                          <Text style={s.scoreBadgeText}>{item.score}</Text>
+                        </View>
+                      ) : null}
+
+                      <Pressable
+                        onPress={(e: any) => {
+                          e?.stopPropagation?.();
+                          void handleRemoveFavoriteItem(item.id, item.tmdbType);
+                        }}
+                        accessibilityLabel="إزالة من المفضلة"
+                        style={s.favTrashOverlay}
+                      >
+                        <Ionicons name="trash-outline" size={13} color="#fca5a5" />
+                      </Pressable>
+
+                      <Text style={s.posterOverlayName} numberOfLines={2}>
+                        {item.title}
+                      </Text>
+                    </View>
+                  </Pressable>
+                ))}
+              </View>
+            )
+          ) : null}
+
+          {/* ── قوائمي المخصصة ── */}
+          {activeTab === "lists" ? <CustomListsTabPanel /> : null}
+
+          {/* ── أفضل 5 ── */}
+          {activeTab === "top5" ? <Top5ShelfPanel /> : null}
+
+          {/* ── الإنجازات ولوحة الشرف ── */}
+          {activeTab === "achievements" ? (
+            <View>
+              <Pressable
+                onPress={() => router.push("/leaderboard" as any)}
+                focusable={tvMode}
+                style={({ pressed, focused }) => [
+                  s.leaderboardBanner,
+                  pressed && { opacity: 0.82 },
+                  tvMode && tvFocusStyle(focused),
+                ]}
+              >
+                <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 10 }}>
+                  <Ionicons name="trophy" size={20} color="#FACC15" />
+                  <View style={{ alignItems: "flex-end" }}>
+                    <Text style={s.leaderboardTitle}>ترتيبي في لوحة الشرف 🏆</Text>
+                    <Text style={s.leaderboardSub}>شاهد أبرز المستخدمين ونجوم الأسبوع</Text>
+                  </View>
+                </View>
+                <Ionicons name="chevron-back" size={18} color="#FACC15" />
+              </Pressable>
+              <AchievementsPanel onBadgeChanged={setEquippedBadge} />
+            </View>
+          ) : null}
+
+          {/* ── ملخصي ── */}
+          {activeTab === "wrapped" ? <WrappedCardPanel /> : null}
+
+          {/* ── تعليقاتك ── */}
+          {activeTab === "comments" ? (
+            <View style={[s.panelCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={s.sectionTopRow}>
+                <Text style={[s.sectionMainTitle, { color: colors.textPrimary }]}>
+                  سجل تعليقاتك في الحلقات ({userComments.length})
+                </Text>
+                <Text style={[s.commentHandleText, { color: colors.accent }]}>
+                  {cleanUserHandle}
+                </Text>
+              </View>
+
+              {userComments.length === 0 ? (
+                <View style={s.emptyInline}>
+                  <Ionicons name="chatbubble-ellipses-outline" size={34} color={colors.textMuted} />
+                  <Text style={[s.emptyTitle, { color: colors.textPrimary }]}>
+                    لم تقم بإضافة أي تعليقات بعد
+                  </Text>
+                  <Text style={[s.emptySub, { color: colors.textMuted }]}>
+                    ستظهر تعليقاتك على الحلقات هنا عند مشاركتك في النقاشات
+                  </Text>
+                </View>
+              ) : (
+                <View style={{ gap: 12 }}>
+                  {userComments.map((c) => (
+                    <View
+                      key={c.id}
+                      style={[
+                        s.commentItemCard,
+                        { backgroundColor: colors.surface, borderColor: colors.border },
+                      ]}
+                    >
+                      <View style={s.commentTopBar}>
+                        <View style={s.commentRightMeta}>
+                          {c.animeCover ? (
+                            <Image source={{ uri: c.animeCover }} style={s.commentPoster} />
+                          ) : null}
+                          <View style={s.favMetaCol}>
+                            <Text numberOfLines={1} style={[s.favTitle, { color: colors.textPrimary }]}>
+                              {c.animeTitle}
+                            </Text>
+                            <Text style={[s.commentEpLine, { color: colors.textMuted }]}>
+                              {c.episode && c.episode > 0 && !c.isAnimeDetail ? (
+                                <Text style={{ color: "#38bdf8", fontFamily: "Cairo_700Bold" }}>
+                                  الحلقة {c.episode}
+                                </Text>
+                              ) : (
+                                <Text style={{ color: "#a855f7", fontFamily: "Cairo_700Bold" }}>
+                                  صفحة وتفاصيل العمل
+                                </Text>
+                              )}
+                              {"  •  "}
+                              {c.timeAgo}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View style={s.favActionsLeft}>
+                          <Pressable
+                            onPress={() => {
+                              if (c.episode && c.episode > 0 && !c.isAnimeDetail) {
+                                router.push(
+                                  `/comments?animeId=${c.animeId}&ep=${c.episode}&title=${encodeURIComponent(c.animeTitle)}&commentId=${c.id}&highlightId=${c.id}` as any
+                                );
+                              } else {
+                                router.push(
+                                  `/comments?animeId=${c.animeId}&title=${encodeURIComponent(c.animeTitle)}&commentId=${c.id}&highlightId=${c.id}` as any
+                                );
+                              }
+                            }}
+                            style={s.openItemBtn}
+                          >
+                            <Text style={s.openItemBtnText}>فتح المناقشة</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => handleDeleteComment(c.id)}
+                            style={s.deleteTrashBtn}
+                          >
+                            <Ionicons name="trash-outline" size={16} color="#f87171" />
+                          </Pressable>
+                        </View>
+                      </View>
+                      <Text style={[s.commentBodyText, { color: colors.textSecondary }]}>
+                        {c.text}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          ) : null}
+
+          {/* ── ألبوم اللقطات ── */}
+          {activeTab === "clips" ? <SavedClipsAlbumPanel /> : null}
+        </View>
+      </ScrollView>
+
+      {/* ══════════════════════════════════════════════════════════════
+          EDIT PROFILE MODAL (Banner + Avatar + Bio + Country + BirthDate + Privacy)
+      ══════════════════════════════════════════════════════════════ */}
+      <Modal
+        visible={editOpen}
+        animationType="slide"
+        onRequestClose={() => setEditOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={[s.container, { backgroundColor: colors.background }]}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
+          <View
+            style={[
+              s.modalHeader,
+              {
+                paddingTop: topPad + 8,
+                backgroundColor: colors.surface,
+                borderBottomColor: colors.border,
+              },
+            ]}
+          >
+            <Pressable
+              onPress={() => setEditOpen(false)}
+              hitSlop={8}
+              style={[s.modalCloseBtn, { backgroundColor: colors.surfaceElevated }]}
+            >
+              <Ionicons name="close" size={18} color={colors.textPrimary} />
+            </Pressable>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+              maxFontSizeMultiplier={1.12}
+              style={[s.modalTitle, { color: colors.textPrimary }]}
+            >
+              تعديل الملف الشخصي
+            </Text>
+            <Pressable
+              onPress={handleSaveProfileChanges}
+              disabled={saving}
+              hitSlop={8}
+              style={[s.modalSavePill, { backgroundColor: colors.button, opacity: saving ? 0.6 : 1 }]}
+            >
+              {saving ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text maxFontSizeMultiplier={1.12} style={s.modalSaveText}>
+                  حفظ
+                </Text>
+              )}
+            </Pressable>
+          </View>
+
+          <ScrollView
+            contentContainerStyle={{
+              paddingHorizontal: 14,
+              paddingTop: 14,
+              paddingBottom: Math.max(insets.bottom + 36, 48),
+              gap: 12,
+            }}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            showsVerticalScrollIndicator={false}
+          >
+            {!!error && (
+              <View style={[s.msgBox, { backgroundColor: "rgba(239,68,68,0.12)", borderColor: "rgba(239,68,68,0.3)" }]}>
+                <Ionicons name="alert-circle" size={15} color="#f87171" />
+                <Text maxFontSizeMultiplier={1.15} style={[s.msgText, { color: "#fca5a5" }]}>
+                  {error}
+                </Text>
+              </View>
+            )}
+            {!!success && (
+              <View style={[s.msgBox, { backgroundColor: "rgba(16,185,129,0.12)", borderColor: "rgba(16,185,129,0.3)" }]}>
+                <Ionicons name="checkmark-circle" size={15} color="#34d399" />
+                <Text maxFontSizeMultiplier={1.15} style={[s.msgText, { color: "#6ee7b7" }]}>
+                  {success}
+                </Text>
+              </View>
+            )}
+
+            {/* ── 1. Cover Banner Customizer ── */}
+            <View style={[s.panelCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={s.sectionTopRow}>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.82}
+                  maxFontSizeMultiplier={1.12}
+                  style={[s.sectionMainTitle, { color: colors.textPrimary, flex: 1 }]}
+                >
+                  صورة الغلاف (الخلفية)
+                </Text>
+                <Pressable
+                  onPress={handlePickCustomBanner}
+                  disabled={uploadingBanner}
+                  hitSlop={6}
+                  style={s.uploadSmallBtn}
+                >
+                  {uploadingBanner ? (
                     <ActivityIndicator size="small" color="#38bdf8" />
                   ) : (
                     <>
-                      <Ionicons name="image-outline" size={16} color="#38bdf8" />
-                      <Text style={s.uploadDeviceBtnText}>رفع صورة من الجهاز</Text>
+                      <Ionicons name="cloud-upload-outline" size={14} color="#38bdf8" />
+                      <Text maxFontSizeMultiplier={1.12} style={s.uploadSmallBtnText}>
+                        من الجهاز
+                      </Text>
                     </>
                   )}
                 </Pressable>
-
-                {user.profileImageUrl ? (
-                  <Pressable onPress={() => handleSelectAvatar(null)} disabled={uploadingImg} style={s.removeAvatarBtn}>
-                    <Ionicons name="trash-outline" size={15} color="#f87171" />
-                    <Text style={s.removeAvatarBtnText}>إزالة الصورة</Text>
-                  </Pressable>
-                ) : null}
               </View>
+
+              <View style={s.bannerPreviewBox}>
+                <Image
+                  source={
+                    editPreviewBannerSource.kind === "local"
+                      ? editPreviewBannerSource.source
+                      : { uri: editPreviewBannerSource.uri }
+                  }
+                  style={StyleSheet.absoluteFill}
+                  resizeMode="cover"
+                />
+                <LinearGradient
+                  colors={["transparent", "rgba(9,10,12,0.78)"]}
+                  style={StyleSheet.absoluteFill}
+                />
+                <Text maxFontSizeMultiplier={1.12} style={s.bannerPreviewBadge}>
+                  معاينة الغلاف
+                </Text>
+              </View>
+
+              <Text maxFontSizeMultiplier={1.12} style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 10 }]}>
+                اختر خلفية جاهزة أو تلقائياً من مفضلتك:
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8, flexDirection: ROW_RTL }}
+              >
+                {PROFILE_BANNER_PRESETS.map((preset) => {
+                  const selected = bannerPresetInput === preset.id;
+                  return (
+                    <Pressable
+                      key={preset.id}
+                      onPress={() => handleSelectBannerPreset(preset.id)}
+                      style={[
+                        s.presetThumbWrap,
+                        { borderColor: selected ? colors.accent : colors.border },
+                      ]}
+                    >
+                      <Image source={preset.source} style={s.presetThumbImg} resizeMode="cover" />
+                      <LinearGradient
+                        colors={["transparent", "rgba(2,6,23,0.9)"]}
+                        style={StyleSheet.absoluteFill}
+                      />
+                      {selected ? (
+                        <View style={[s.presetCheck, { backgroundColor: colors.accent }]}>
+                          <Ionicons name="checkmark" size={11} color="#fff" />
+                        </View>
+                      ) : null}
+                      <Text maxFontSizeMultiplier={1.1} numberOfLines={1} style={s.presetThumbLabel}>
+                        {preset.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                <Pressable
+                  onPress={() => handleSelectBannerPreset("auto")}
+                  style={[
+                    s.presetThumbWrap,
+                    {
+                      borderColor: bannerPresetInput === "auto" ? colors.accent : colors.border,
+                      backgroundColor: colors.surfaceElevated,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    },
+                  ]}
+                >
+                  <Ionicons name="sparkles-outline" size={20} color={colors.accent} />
+                  {bannerPresetInput === "auto" ? (
+                    <View style={[s.presetCheck, { backgroundColor: colors.accent }]}>
+                      <Ionicons name="checkmark" size={11} color="#fff" />
+                    </View>
+                  ) : null}
+                  <Text maxFontSizeMultiplier={1.1} numberOfLines={1} style={s.presetThumbLabel}>
+                    من المفضلة
+                  </Text>
+                </Pressable>
+              </ScrollView>
             </View>
 
-            <Text style={[s.fieldLabel, { marginTop: 18 }]}>لون الأفاتار عند عدم وجود صورة:</Text>
-            <View style={s.colorSwatchesRow}>
-              {AVATAR_COLORS.map(([c1, c2], idx) => {
-                const activeColor = colorIdx === idx && !user.profileImageUrl;
-                return (
+            {/* ── 2. Avatar Picker & Colors ── */}
+            <View style={[s.panelCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text maxFontSizeMultiplier={1.12} style={[s.sectionMainTitle, { color: colors.textPrimary, marginBottom: 10 }]}>
+                صورة البروفايل
+              </Text>
+              <View style={s.avatarCenterBox}>
+                <View style={s.largeAvatarPreview}>
+                  {user?.profileImageUrl ? (
+                    <Image source={{ uri: user.profileImageUrl }} style={s.avatarImgFull} />
+                  ) : (
+                    <LinearGradient colors={avatarGradient} style={s.avatarImgFull}>
+                      <Text style={s.avatarLetterBig}>{letter}</Text>
+                    </LinearGradient>
+                  )}
+                </View>
+                <View style={s.avatarActionBtnsRow}>
+                  <Pressable
+                    onPress={handlePickAvatar}
+                    disabled={uploadingImg}
+                    hitSlop={6}
+                    style={s.uploadDeviceBtn}
+                  >
+                    {uploadingImg ? (
+                      <ActivityIndicator size="small" color="#38bdf8" />
+                    ) : (
+                      <>
+                        <Ionicons name="image-outline" size={14} color="#38bdf8" />
+                        <Text maxFontSizeMultiplier={1.12} style={s.uploadDeviceBtnText}>
+                          رفع صورة
+                        </Text>
+                      </>
+                    )}
+                  </Pressable>
+                  {user?.profileImageUrl ? (
+                    <Pressable
+                      onPress={() => void handleSelectAvatar(null)}
+                      disabled={uploadingImg}
+                      hitSlop={6}
+                      style={s.removeAvatarBtn}
+                    >
+                      <Ionicons name="trash-outline" size={14} color="#fca5a5" />
+                      <Text maxFontSizeMultiplier={1.12} style={s.removeAvatarBtnText}>
+                        إزالة
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+              <Text maxFontSizeMultiplier={1.12} style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 12 }]}>
+                لون الأفاتار الافتراضي:
+              </Text>
+              <View style={s.colorSwatchesRow}>
+                {AVATAR_COLORS.map((grad, idx) => (
                   <Pressable
                     key={idx}
-                    onPress={() => handleSelectColor(idx)}
-                    style={[s.colorSwatchWrap, activeColor && s.colorSwatchWrapActive]}
+                    onPress={() => void handleSelectColor(idx)}
+                    hitSlop={4}
+                    style={[
+                      s.colorSwatchWrap,
+                      colorIdx === idx && { borderColor: "#FFFFFF" },
+                    ]}
                   >
-                    <LinearGradient colors={[c1, c2]} style={s.colorSwatchCircle}>
-                      {activeColor && <Ionicons name="checkmark" size={16} color="#fff" />}
+                    <LinearGradient colors={grad} style={s.colorSwatchCircle}>
+                      {colorIdx === idx && <Ionicons name="checkmark" size={14} color="#fff" />}
                     </LinearGradient>
                   </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        )}
-
-        {/* ── TAB 3: المفضلة ── */}
-        {activeTab === "favorites" && (
-          <View style={s.panelCard}>
-            <View style={s.sectionTopRow}>
-              <Text style={s.sectionMainTitle}>
-                قائمة أعمالك المفضلة في NOVA FILM ({realFavorites.length})
-              </Text>
-              <Text style={s.cloudSyncBadge}>✓ محفوظة</Text>
-            </View>
-
-            {realFavorites.length === 0 ? (
-              <View style={s.emptyBox}>
-                <Ionicons name="heart-outline" size={36} color="#475569" />
-                <Text style={s.emptyTitle}>لا توجد أعمال مضافة للمفضلة حالياً</Text>
-                <Text style={s.emptySub}>أضف أي فيلم أو مسلسل إلى المفضلة ليظهر هنا تلقائياً</Text>
-              </View>
-            ) : (
-              <View style={{ gap: 10 }}>
-                {realFavorites.map(item => (
-                  <View key={`${item.tmdbType}-${item.id}`} style={s.favRowCard}>
-                    <View style={s.favRightGroup}>
-                      {item.coverImage ? (
-                        <Image source={{ uri: item.coverImage }} style={s.favPoster} />
-                      ) : (
-                        <View style={[s.favPoster, { alignItems: "center", justifyContent: "center" }]}>
-                          <Ionicons name="film-outline" size={18} color="#64748b" />
-                        </View>
-                      )}
-                      <View style={s.favMetaCol}>
-                        <Text numberOfLines={1} style={s.favTitle}>{item.title}</Text>
-                        <Text style={s.favSubMeta}>
-                          {item.score ? `★ ${item.score}  •  ` : ""}{item.categoryLabel}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <View style={s.favActionsLeft}>
-                      <Pressable
-                        onPress={() =>
-                          router.push({
-                            pathname: "/film/[id]" as any,
-                            params: { id: String(item.id), type: item.tmdbType, title: item.title },
-                          })
-                        }
-                        style={s.openItemBtn}
-                      >
-                        <Text style={s.openItemBtnText}>عرض</Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => handleRemoveFavoriteItem(item.id, item.tmdbType)}
-                        style={s.deleteTrashBtn}
-                      >
-                        <Ionicons name="trash-outline" size={16} color="#f87171" />
-                      </Pressable>
-                    </View>
-                  </View>
                 ))}
               </View>
-            )}
-          </View>
-        )}
-
-        {/* ── TAB 4: تعليقاتك ── */}
-        {activeTab === "comments" && (
-          <View style={s.panelCard}>
-            <View style={s.sectionTopRow}>
-              <Text style={s.sectionMainTitle}>
-                سجل تعليقاتك في الحلقات ({userComments.length})
-              </Text>
-              <Text style={s.commentHandleText}>{cleanUserHandle}</Text>
             </View>
 
-            {userComments.length === 0 ? (
-              <View style={s.emptyBox}>
-                <Ionicons name="chatbubble-ellipses-outline" size={36} color="#475569" />
-                <Text style={s.emptyTitle}>لم تقم بإضافة أي تعليقات بعد</Text>
-                <Text style={s.emptySub}>ستظهر تعليقاتك على الحلقات هنا عند مشاركتك في النقاشات</Text>
+            {/* ── 3. Name, Handle, Bio, Country, BirthDate & Privacy ── */}
+            <View style={[s.panelCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text maxFontSizeMultiplier={1.15} style={[s.fieldLabel, { color: colors.textSecondary }]}>
+                الاسم الظاهر
+              </Text>
+              <View style={[s.fieldInputWrap, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <TextInput
+                  value={displayName}
+                  onChangeText={setDisplayName}
+                  placeholder="اسمك الظاهر للآخرين"
+                  placeholderTextColor={colors.textMuted}
+                  style={[s.fieldInput, { color: colors.textPrimary }]}
+                  textAlign="right"
+                />
               </View>
-            ) : (
-              <View style={{ gap: 12 }}>
-                {userComments.map(c => (
-                  <View key={c.id} style={s.commentItemCard}>
-                    <View style={s.commentTopBar}>
-                      <View style={s.commentRightMeta}>
-                        {c.animeCover ? (
-                          <Image source={{ uri: c.animeCover }} style={s.commentPoster} />
-                        ) : null}
-                        <View style={s.favMetaCol}>
-                          <Text numberOfLines={1} style={s.favTitle}>{c.animeTitle}</Text>
-                          <Text style={s.commentEpLine}>
-                            {c.episode && c.episode > 0 && !c.isAnimeDetail ? (
-                              <Text style={{ color: "#38bdf8", fontFamily: "Cairo_700Bold" }}>الحلقة {c.episode}</Text>
-                            ) : (
-                              <Text style={{ color: "#a855f7", fontFamily: "Cairo_700Bold" }}>صفحة وتفاصيل العمل</Text>
-                            )}
-                            {"  •  "}
-                            {c.timeAgo}
-                          </Text>
-                        </View>
-                      </View>
 
-                      <View style={s.favActionsLeft}>
-                        <Pressable
-                          onPress={() => {
-                            if (c.episode && c.episode > 0 && !c.isAnimeDetail) {
-                              router.push(
-                                `/comments?animeId=${c.animeId}&ep=${c.episode}&title=${encodeURIComponent(c.animeTitle)}&commentId=${c.id}&highlightId=${c.id}` as any
-                              );
-                            } else {
-                              router.push(
-                                `/comments?animeId=${c.animeId}&title=${encodeURIComponent(c.animeTitle)}&commentId=${c.id}&highlightId=${c.id}` as any
-                              );
-                            }
-                          }}
-                          style={s.openItemBtn}
-                        >
-                          <Text style={s.openItemBtnText}>فتح المناقشة</Text>
-                        </Pressable>
-                        <Pressable
-                          onPress={() => handleDeleteComment(c.id)}
-                          style={s.deleteTrashBtn}
-                        >
-                          <Ionicons name="trash-outline" size={16} color="#f87171" />
-                        </Pressable>
-                      </View>
-                    </View>
+              <Text maxFontSizeMultiplier={1.15} style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 12 }]}>
+                معرّف الحساب (@username)
+              </Text>
+              <View style={[s.fieldInputWrap, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <TextInput
+                  value={usernameInput}
+                  onChangeText={(v) => {
+                    const clean = v.replace(/\s+/g, "");
+                    setUsernameInput(clean.startsWith("@") ? clean : "@" + clean);
+                    setError("");
+                  }}
+                  placeholder="@username"
+                  placeholderTextColor="#38bdf8"
+                  style={[s.fieldInput, { color: "#38bdf8", textAlign: "left" }]}
+                />
+              </View>
 
-                    <Text style={s.commentBodyText}>{c.text}</Text>
+              <Text maxFontSizeMultiplier={1.15} style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 12 }]}>
+                نبذة تعريفية
+              </Text>
+              <View style={[s.fieldInputWrap, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <TextInput
+                  value={bioInput}
+                  onChangeText={(v) => setBioInput(v.slice(0, 180))}
+                  placeholder="اكتب عبارة قصيرة تعبر عن ذوقك..."
+                  placeholderTextColor={colors.textMuted}
+                  multiline
+                  numberOfLines={3}
+                  style={[s.fieldInput, { color: colors.textPrimary, minHeight: 66, textAlignVertical: "top" }]}
+                  textAlign="right"
+                />
+              </View>
+
+              <Text maxFontSizeMultiplier={1.15} style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 12 }]}>
+                البلد
+              </Text>
+              <View style={[s.fieldInputWrap, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <TextInput
+                  value={countryInput}
+                  onChangeText={(v) => setCountryInput(v.slice(0, 48))}
+                  placeholder="مثال: السعودية، مصر، العراق..."
+                  placeholderTextColor={colors.textMuted}
+                  style={[s.fieldInput, { color: colors.textPrimary }]}
+                  textAlign="right"
+                />
+              </View>
+              <View style={s.quickCountriesWrap}>
+                {QUICK_COUNTRIES.map((c) => {
+                  const chosen = countryInput.trim() === c;
+                  return (
+                    <Pressable
+                      key={c}
+                      onPress={() => setCountryInput(c)}
+                      style={[
+                        s.quickChipBtn,
+                        {
+                          backgroundColor: chosen ? colors.accentSurface : colors.surface,
+                          borderColor: chosen ? colors.accent : colors.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        maxFontSizeMultiplier={1.12}
+                        style={[
+                          s.quickChipText,
+                          { color: chosen ? colors.accent : colors.textSecondary },
+                        ]}
+                      >
+                        {c}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text maxFontSizeMultiplier={1.15} style={[s.fieldLabel, { color: colors.textSecondary, marginTop: 12 }]}>
+                تاريخ الميلاد (السنة أو التاريخ)
+              </Text>
+              <View style={[s.fieldInputWrap, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <TextInput
+                  value={birthDateInput}
+                  onChangeText={(v) => setBirthDateInput(v.slice(0, 24))}
+                  placeholder="مثال: 2002 أو 2004/05/12"
+                  placeholderTextColor={colors.textMuted}
+                  style={[s.fieldInput, { color: colors.textPrimary }]}
+                  textAlign="right"
+                />
+              </View>
+
+              <View style={[s.switchRow, { borderTopColor: colors.border }]}>
+                <View style={{ flex: 1, alignItems: "flex-end" }}>
+                  <Text maxFontSizeMultiplier={1.15} style={[s.switchTitle, { color: colors.textPrimary }]}>
+                    إظهار تاريخ الميلاد في الملف العام
+                  </Text>
+                  <Text maxFontSizeMultiplier={1.15} style={[s.switchSub, { color: colors.textMuted }]}>
+                    عند التعطيل يظهر «غير محدد» لباقي الأعضاء
+                  </Text>
+                </View>
+                <Switch
+                  value={showBirthDateInput}
+                  onValueChange={setShowBirthDateInput}
+                  trackColor={{ false: "#334155", true: colors.button }}
+                  thumbColor="#ffffff"
+                />
+              </View>
+
+              <View style={[s.switchRow, { borderTopColor: colors.border }]}>
+                <View style={{ flex: 1, alignItems: "flex-end" }}>
+                  <Text maxFontSizeMultiplier={1.15} style={[s.switchTitle, { color: colors.textPrimary }]}>
+                    إظهار ملفي الشخصي للآخرين
+                  </Text>
+                  <Text maxFontSizeMultiplier={1.15} style={[s.switchSub, { color: colors.textMuted }]}>
+                    يتيح للأعضاء رؤية نبذتك ومفضلاتك ومشاهداتك
+                  </Text>
+                </View>
+                <Switch
+                  value={isPublicInput}
+                  onValueChange={setIsPublicInput}
+                  trackColor={{ false: "#334155", true: colors.button }}
+                  thumbColor="#ffffff"
+                />
+              </View>
+            </View>
+
+            {/* ── 4. Link TV & Account Actions ── */}
+            <View style={[s.panelCard, { backgroundColor: colors.card, borderColor: colors.border, gap: 10 }]}>
+              <Pressable
+                testID="profile-link-new-device"
+                onPress={() => {
+                  setEditOpen(false);
+                  router.push({ pathname: "/settings", params: { openTvLink: "1" } } as any);
+                }}
+                style={[s.accountActionRow, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}
+              >
+                <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 10, flex: 1 }}>
+                  <Ionicons name="tv-outline" size={18} color={colors.accent} />
+                  <View style={{ flex: 1, alignItems: "flex-end" }}>
+                    <Text maxFontSizeMultiplier={1.15} style={[s.switchTitle, { color: colors.textPrimary }]}>
+                      ربط جهاز جديد (تلفاز أو هاتف)
+                    </Text>
+                    <Text maxFontSizeMultiplier={1.15} style={[s.switchSub, { color: colors.textMuted }]}>
+                      امسح رمز QR من الشاشة الأخرى لتسجيل الدخول
+                    </Text>
                   </View>
-                ))}
-              </View>
-            )}
-          </View>
-        )}
-      </ScrollView>
+                </View>
+                <Ionicons name="chevron-back" size={16} color={colors.accent} />
+              </Pressable>
+
+              <Pressable
+                onPress={handleLogout}
+                style={[s.accountActionRow, { backgroundColor: colors.destructiveSurface, borderColor: colors.destructiveBorder }]}
+              >
+                <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 10 }}>
+                  <Ionicons name="log-out-outline" size={17} color="#f87171" />
+                  <Text maxFontSizeMultiplier={1.15} style={{ fontSize: 12.5, fontFamily: "Cairo_800ExtraBold", color: "#fca5a5" }}>
+                    تسجيل الخروج من الحساب
+                  </Text>
+                </View>
+                <Ionicons name="chevron-back" size={16} color="#f87171" />
+              </Pressable>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 }
 
 const s = StyleSheet.create({
   container: { flex: 1 },
-  header: {
+  guestBannerWrap: {
+    paddingHorizontal: 16,
+    marginTop: 14,
+  },
+  guestCard: {
     flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingBottom: 14,
-    backgroundColor: "#0e1017",
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(255,255,255,0.06)",
-  },
-  headerRightGroup: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 10,
-    flex: 1,
-  },
-  headerTitleBox: {
-    alignItems: ALIGN_RIGHT,
-    flex: 1,
-  },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#171a24",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.09)",
-  },
-  headerTitle: {
-    fontSize: 17,
-    fontFamily: "Cairo_800ExtraBold",
-    color: "#ffffff",
-    textAlign: "right",
-  },
-  headerSubtitle: {
-    fontSize: 10,
-    fontFamily: "Cairo_600SemiBold",
-    color: "#64748b",
-    textAlign: "right",
-    marginTop: 1,
-  },
-  backToSettingsPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: "#141720",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.09)",
-  },
-  backToSettingsText: {
-    fontSize: 11,
-    fontFamily: "Cairo_700Bold",
-    color: "#cbd5e1",
-  },
-  userSummaryCard: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
     gap: 12,
-    padding: 16,
-    borderRadius: 20,
-    backgroundColor: "#141622",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.07)",
-    marginBottom: 14,
-  },
-  summaryAvatarWrap: {
-    width: 68,
-    height: 68,
     borderRadius: 18,
-    overflow: "hidden",
-    borderWidth: 2,
-    borderColor: "#0ea5e9",
-    backgroundColor: "#1e293b",
-  },
-  summaryAvatarImg: {
-    width: "100%",
-    height: "100%",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarLetter: {
-    fontSize: 28,
-    fontFamily: "Cairo_800ExtraBold",
-    color: "#ffffff",
-  },
-  summaryInfoCol: {
-    flex: 1,
-    alignItems: ALIGN_RIGHT,
-    justifyContent: "center",
-    gap: 4,
-  },
-  summaryNameRow: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 8,
-    flexWrap: "wrap",
-  },
-  summaryDisplayName: {
-    fontSize: 16,
-    fontFamily: "Cairo_800ExtraBold",
-    color: "#ffffff",
-  },
-  usernameBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 2,
-    borderRadius: 999,
-    backgroundColor: "rgba(14,165,233,0.16)",
     borderWidth: 1,
-    borderColor: "rgba(14,165,233,0.4)",
+    padding: 14,
   },
-  usernameBadgeText: {
-    fontSize: 11,
-    fontFamily: "Cairo_700Bold",
-    color: "#38bdf8",
+  guestTitle: {
+    fontSize: 13.5,
+    fontFamily: "Cairo_800ExtraBold",
+    textAlign: "right",
   },
-  summaryEmail: {
-    fontSize: 12,
+  guestSub: {
+    fontSize: 11.5,
     fontFamily: "Cairo_600SemiBold",
-    color: "#94a3b8",
+    textAlign: "right",
+    marginTop: 2,
+    lineHeight: 18,
   },
-  logoutPillBtn: {
+  guestLoginBtn: {
     paddingHorizontal: 14,
     paddingVertical: 9,
-    borderRadius: 14,
-    backgroundColor: "rgba(127,29,29,0.32)",
-    borderWidth: 1,
-    borderColor: "rgba(239,68,68,0.32)",
+    borderRadius: 12,
   },
-  logoutPillText: {
-    fontSize: 11,
-    fontFamily: "Cairo_700Bold",
-    color: "#fca5a5",
-  },
-  tabsRow: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 14,
-  },
-  tabBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 6,
-    borderRadius: 14,
-    backgroundColor: "#12151f",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.07)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tabBtnActive: {
-    backgroundColor: "rgba(14,165,233,0.16)",
-    borderColor: "#0ea5e9",
-  },
-  tabBtnText: {
-    fontSize: 11,
-    fontFamily: "Cairo_700Bold",
-    color: "#cbd5e1",
-    textAlign: "center",
-  },
-  tabBtnTextActive: {
-    color: "#38bdf8",
-  },
-  msgBox: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 8,
-    borderWidth: 1,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 12,
-  },
-  msgText: {
-    fontSize: 12,
-    fontFamily: "Cairo_700Bold",
-    flex: 1,
-    textAlign: "right",
-  },
-  panelCard: {
-    borderRadius: 20,
-    padding: 16,
-    backgroundColor: "#11131c",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.07)",
-  },
-  fieldLabel: {
-    fontSize: 12,
-    fontFamily: "Cairo_700Bold",
-    color: "#cbd5e1",
-    textAlign: "right",
-    marginBottom: 8,
-  },
-  fieldInputWrap: {
-    borderRadius: 14,
-    backgroundColor: "#161924",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.08)",
-    paddingHorizontal: 14,
-  },
-  fieldInput: {
-    fontSize: 14,
-    fontFamily: "Cairo_700Bold",
-    color: "#ffffff",
-    paddingVertical: 12,
-  },
-  saveActionRow: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginTop: 18,
-    gap: 10,
-  },
-  helperNote: {
-    flex: 1,
-    fontSize: 11,
-    fontFamily: "Cairo_600SemiBold",
-    color: "#64748b",
-    textAlign: "right",
-  },
-  saveBlueBtn: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: 14,
-    backgroundColor: "#0ea5e9",
-  },
-  saveBlueBtnText: {
+  guestLoginBtnText: {
+    color: "#FFFFFF",
     fontSize: 12,
     fontFamily: "Cairo_800ExtraBold",
-    color: "#ffffff",
   },
-  avatarCenterBox: {
-    alignItems: "center",
-    gap: 12,
-    paddingVertical: 6,
-  },
-  largeAvatarPreview: {
-    width: 88,
-    height: 88,
-    borderRadius: 24,
-    overflow: "hidden",
-    borderWidth: 2.5,
-    borderColor: "#0ea5e9",
-    backgroundColor: "#1e293b",
-  },
-  avatarPanelTitle: {
-    fontSize: 12,
-    fontFamily: "Cairo_700Bold",
-    color: "#cbd5e1",
-    textAlign: "center",
-  },
-  avatarActionBtnsRow: {
+  tabBarScroll: {
     flexDirection: ROW_RTL,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-  },
-  uploadDeviceBtn: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 14,
-    backgroundColor: "rgba(14,165,233,0.16)",
-    borderWidth: 1,
-    borderColor: "rgba(14,165,233,0.45)",
-  },
-  uploadDeviceBtnText: {
-    fontSize: 12,
-    fontFamily: "Cairo_700Bold",
-    color: "#38bdf8",
-  },
-  removeAvatarBtn: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 6,
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 14,
-    backgroundColor: "rgba(127,29,29,0.28)",
-    borderWidth: 1,
-    borderColor: "rgba(239,68,68,0.35)",
+    borderBottomWidth: 1,
+    gap: 6,
   },
-  removeAvatarBtnText: {
-    fontSize: 12,
-    fontFamily: "Cairo_700Bold",
-    color: "#fca5a5",
-  },
-  colorSwatchesRow: {
+  tabItemBtn: {
     flexDirection: ROW_RTL,
-    flexWrap: "wrap",
-    gap: 10,
-    justifyContent: "flex-start",
-  },
-  colorSwatchWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    padding: 2,
-    borderWidth: 2,
-    borderColor: "transparent",
-  },
-  colorSwatchWrapActive: {
-    borderColor: "#38bdf8",
-  },
-  colorSwatchCircle: {
-    flex: 1,
-    borderRadius: 10,
     alignItems: "center",
-    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
   },
-  emptyBox: {
+  tabItemText: {
+    fontSize: 13,
+    fontFamily: "Cairo_700Bold",
+  },
+  tabBody: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+  },
+  emptyCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingVertical: 34,
+    paddingHorizontal: 20,
     alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 32,
+    gap: 8,
+  },
+  emptyInline: {
+    paddingVertical: 28,
+    alignItems: "center",
     gap: 8,
   },
   emptyTitle: {
-    fontSize: 13,
-    fontFamily: "Cairo_700Bold",
-    color: "#cbd5e1",
+    fontSize: 13.5,
+    fontFamily: "Cairo_800ExtraBold",
     textAlign: "center",
   },
   emptySub: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontFamily: "Cairo_600SemiBold",
-    color: "#64748b",
     textAlign: "center",
+    lineHeight: 19,
+  },
+  grid: {
+    flexDirection: ROW_RTL,
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  gridCard: {
+    width: "31%",
+    marginBottom: 4,
+  },
+  gridPosterWrap: {
+    width: "100%",
+    aspectRatio: 0.68,
+    borderRadius: 14,
+    overflow: "hidden",
+  },
+  gridPoster: {
+    width: "100%",
+    height: "100%",
+  },
+  posterGrad: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: "54%",
+  },
+  scoreBadge: {
+    position: "absolute",
+    top: 6,
+    left: 6,
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: "rgba(2,6,23,0.82)",
+    borderRadius: 7,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  scoreBadgeText: {
+    color: "#fbbf24",
+    fontSize: 10,
+    fontFamily: "Cairo_800ExtraBold",
+  },
+  favTrashOverlay: {
+    position: "absolute",
+    top: 6,
+    right: 6,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: "rgba(9,10,12,0.72)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  posterOverlayName: {
+    position: "absolute",
+    left: 6,
+    right: 6,
+    bottom: 6,
+    color: "#FFFFFF",
+    fontSize: 10.5,
+    fontFamily: "Cairo_700Bold",
+    textAlign: "right",
+    lineHeight: 14,
+  },
+  leaderboardBanner: {
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    marginBottom: 12,
+    backgroundColor: "rgba(250, 204, 21, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(250, 204, 21, 0.38)",
+  },
+  leaderboardTitle: {
+    fontSize: 13.5,
+    fontFamily: "Cairo_800ExtraBold",
+    color: "#F8FAFC",
+  },
+  leaderboardSub: {
+    fontSize: 11,
+    fontFamily: "Cairo_400Regular",
+    color: "#CBD5E1",
+  },
+  panelCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 13,
   },
   sectionTopRow: {
     flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 14,
+    marginBottom: 10,
+    gap: 8,
   },
   sectionMainTitle: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontFamily: "Cairo_800ExtraBold",
-    color: "#f8fafc",
     textAlign: "right",
-  },
-  cloudSyncBadge: {
-    fontSize: 11,
-    fontFamily: "Cairo_700Bold",
-    color: "#10b981",
   },
   commentHandleText: {
     fontSize: 12,
     fontFamily: "Cairo_700Bold",
-    color: "#0ea5e9",
   },
-  favRowCard: {
+  commentItemCard: {
+    padding: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 10,
+  },
+  commentTopBar: {
     flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "space-between",
-    padding: 12,
-    borderRadius: 16,
-    backgroundColor: "#161925",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.06)",
     gap: 10,
   },
-  favRightGroup: {
+  commentRightMeta: {
     flexDirection: ROW_RTL,
     alignItems: "center",
-    gap: 12,
+    gap: 10,
     flex: 1,
   },
-  favPoster: {
-    width: 48,
-    height: 64,
-    borderRadius: 10,
+  commentPoster: {
+    width: 42,
+    height: 56,
+    borderRadius: 9,
     backgroundColor: "#1e293b",
   },
   favMetaCol: {
     flex: 1,
-    alignItems: ALIGN_RIGHT,
+    alignItems: "flex-end",
     gap: 3,
   },
   favTitle: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontFamily: "Cairo_800ExtraBold",
-    color: "#ffffff",
     textAlign: "right",
   },
-  favSubMeta: {
+  commentEpLine: {
     fontSize: 11,
     fontFamily: "Cairo_600SemiBold",
-    color: "#94a3b8",
     textAlign: "right",
   },
   favActionsLeft: {
@@ -1058,7 +1662,7 @@ const s = StyleSheet.create({
     gap: 8,
   },
   openItemBtn: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 11,
     backgroundColor: "rgba(14,165,233,0.14)",
@@ -1080,43 +1684,268 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(239,68,68,0.32)",
   },
-  commentItemCard: {
-    padding: 14,
-    borderRadius: 16,
-    backgroundColor: "#161925",
+  commentBodyText: {
+    fontSize: 13,
+    fontFamily: "Cairo_600SemiBold",
+    textAlign: "right",
+    lineHeight: 22,
+  },
+  modalHeader: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+    gap: 8,
+    borderBottomWidth: 1,
+  },
+  modalCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  modalTitle: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: "Cairo_800ExtraBold",
+    textAlign: "center",
+  },
+  modalSavePill: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 14,
+    minWidth: 56,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  modalSaveText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontFamily: "Cairo_800ExtraBold",
+  },
+  msgBox: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 8,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.06)",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  msgText: {
+    fontSize: 11.5,
+    fontFamily: "Cairo_700Bold",
+    flex: 1,
+    textAlign: "right",
+  },
+  uploadSmallBtn: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 5,
+    flexShrink: 0,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    backgroundColor: "rgba(14,165,233,0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(14,165,233,0.38)",
+  },
+  uploadSmallBtnText: {
+    fontSize: 11,
+    fontFamily: "Cairo_700Bold",
+    color: "#38bdf8",
+  },
+  bannerPreviewBox: {
+    width: "100%",
+    height: 104,
+    borderRadius: 12,
+    overflow: "hidden",
+    justifyContent: "flex-end",
+    padding: 8,
+    backgroundColor: "#090A0C",
+  },
+  bannerPreviewBadge: {
+    color: "#E2E8F0",
+    fontSize: 10.5,
+    fontFamily: "Cairo_700Bold",
+    textAlign: "right",
+  },
+  presetThumbWrap: {
+    width: 104,
+    height: 62,
+    borderRadius: 11,
+    borderWidth: 2,
+    overflow: "hidden",
+    justifyContent: "flex-end",
+    padding: 5,
+  },
+  presetThumbImg: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  presetCheck: {
+    position: "absolute",
+    top: 4,
+    left: 4,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  presetThumbLabel: {
+    color: "#FFFFFF",
+    fontSize: 9.5,
+    fontFamily: "Cairo_700Bold",
+    textAlign: "right",
+  },
+  avatarCenterBox: {
+    alignItems: "center",
     gap: 10,
   },
-  commentTopBar: {
+  largeAvatarPreview: {
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    overflow: "hidden",
+    borderWidth: 2.5,
+    borderColor: "#F8FAFC",
+    backgroundColor: "#1e293b",
+  },
+  avatarImgFull: {
+    width: "100%",
+    height: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarLetterBig: {
+    color: "#FFFFFF",
+    fontSize: 28,
+    fontFamily: "Cairo_800ExtraBold",
+  },
+  avatarActionBtnsRow: {
+    flexDirection: ROW_RTL,
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  uploadDeviceBtn: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 12,
+    backgroundColor: "rgba(14,165,233,0.16)",
+    borderWidth: 1,
+    borderColor: "rgba(14,165,233,0.45)",
+  },
+  uploadDeviceBtnText: {
+    fontSize: 11.5,
+    fontFamily: "Cairo_700Bold",
+    color: "#38bdf8",
+  },
+  removeAvatarBtn: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+    backgroundColor: "rgba(127,29,29,0.28)",
+    borderWidth: 1,
+    borderColor: "rgba(239,68,68,0.35)",
+  },
+  removeAvatarBtnText: {
+    fontSize: 11.5,
+    fontFamily: "Cairo_700Bold",
+    color: "#fca5a5",
+  },
+  colorSwatchesRow: {
+    flexDirection: ROW_RTL,
+    flexWrap: "wrap",
+    gap: 8,
+    justifyContent: "center",
+  },
+  colorSwatchWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    padding: 2,
+    borderWidth: 2,
+    borderColor: "transparent",
+  },
+  colorSwatchCircle: {
+    flex: 1,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  fieldLabel: {
+    fontSize: 11.5,
+    fontFamily: "Cairo_700Bold",
+    textAlign: "right",
+    marginBottom: 5,
+  },
+  fieldInputWrap: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+  },
+  fieldInput: {
+    fontSize: 12.5,
+    fontFamily: "Cairo_700Bold",
+    paddingVertical: 9,
+  },
+  quickCountriesWrap: {
+    flexDirection: ROW_RTL,
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 8,
+  },
+  quickChipBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  quickChipText: {
+    fontSize: 11,
+    fontFamily: "Cairo_700Bold",
+  },
+  switchRow: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
     flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
   },
-  commentRightMeta: {
+  switchTitle: {
+    fontSize: 12,
+    fontFamily: "Cairo_700Bold",
+    textAlign: "right",
+  },
+  switchSub: {
+    fontSize: 10.5,
+    fontFamily: "Cairo_600SemiBold",
+    textAlign: "right",
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  accountActionRow: {
     flexDirection: ROW_RTL,
     alignItems: "center",
-    gap: 10,
-    flex: 1,
-  },
-  commentPoster: {
-    width: 42,
-    height: 56,
-    borderRadius: 9,
-    backgroundColor: "#1e293b",
-  },
-  commentEpLine: {
-    fontSize: 11,
-    fontFamily: "Cairo_600SemiBold",
-    color: "#94a3b8",
-    textAlign: "right",
-  },
-  commentBodyText: {
-    fontSize: 13,
-    fontFamily: "Cairo_600SemiBold",
-    color: "#e2e8f0",
-    textAlign: "right",
-    lineHeight: 22,
+    justifyContent: "space-between",
+    borderRadius: 13,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
   },
 });

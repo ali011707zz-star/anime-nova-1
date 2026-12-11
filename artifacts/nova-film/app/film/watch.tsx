@@ -54,6 +54,17 @@ import { getAuthToken, getDownloadToken } from "@/utils/secureApi";
 import { isNovaVipDownloadSource } from "@/utils/downloadRoutingLogic.mjs";
 import { TvFocusGuideView, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { tvFocusStyle } from "@/utils/tvFocus";
+import { getWatchContentId, useApp } from "@/context/AppContext";
+import { getAutoNextSameServer } from "@/utils/autoNextSetting";
+import { getPlaybackQualityPref, pickPreferredQualityIndex } from "@/utils/playbackQualitySetting";
+import {
+  getDownloadMethodPref,
+  isAdmAvailableOnDevice,
+  launchAdmDownload,
+  resolveStrictAdmUrlForClient,
+  showAdmIneligibleAlert,
+} from "@/utils/admDownloader";
+import { DownloadMethodModal } from "@/components/DownloadMethodModal";
 
 const ROW_RTL = I18nManager.isRTL ? ("row" as const) : ("row-reverse" as const);
 
@@ -142,6 +153,7 @@ export default function FilmWatchScreen() {
   const colors = useColors();
   const d = useMemo(() => createWatchStyles(colors), [colors]);
   const { isTv: tvMode } = useTvMetrics();
+  const { addToHistory } = useApp();
 
   const filmId = Number.parseInt(String(params.id || "0"), 10) || 0;
   const tmdbType: "movie" | "tv" = params.type === "tv" ? "tv" : "movie";
@@ -174,6 +186,10 @@ export default function FilmWatchScreen() {
   const [refreshNonce, setRefreshNonce] = useState<number>(0);
 
   const [downloadStates, setDownloadStates] = useState<Record<string, "idle" | "downloading" | "done" | "error">>({});
+  const lastPlayedSourceRef = useRef<{ site: string; tag: string; quality: string } | null>(null);
+  const pendingAutoNextRef = useRef<{ episode: number; season: number; site: string; tag: string; quality: string } | null>(null);
+  const autoNextAttemptedRef = useRef<string>("");
+  const [downloadMethodChoice, setDownloadMethodChoice] = useState<{ src: FilmStreamSource; idx: number } | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
 
   const topPad = Platform.OS === "web" ? 20 : insets.top;
@@ -457,11 +473,25 @@ export default function FilmWatchScreen() {
   const handleNextEpisode = useCallback(() => {
     if (!canGoNextEpisode) return;
     const nextEp = episodes[currentEpIndex + 1];
-    if (nextEp) {
-      setScreen("picker");
-      setCurrentEpNum(nextEp.episodeNumber);
+    if (!nextEp) return;
+    const last = lastPlayedSourceRef.current;
+    setScreen("picker");
+    setCurrentEpNum(nextEp.episodeNumber);
+    if (last) {
+      void getAutoNextSameServer().then((enabled) => {
+        if (enabled) {
+          pendingAutoNextRef.current = {
+            episode: nextEp.episodeNumber,
+            season: currentSeason,
+            site: last.site,
+            tag: last.tag,
+            quality: last.quality,
+          };
+          autoNextAttemptedRef.current = "";
+        }
+      }).catch(() => {});
     }
-  }, [canGoNextEpisode, episodes, currentEpIndex]);
+  }, [canGoNextEpisode, episodes, currentEpIndex, currentSeason]);
 
   const handleEpisodeSelect = useCallback((epNum: number) => {
     setScreen("picker");
@@ -630,16 +660,78 @@ export default function FilmWatchScreen() {
       const ordered = picked
         ? [picked, ...list.filter((_, i) => i !== index)]
         : list;
+      const pickedSrc = sources[index];
+      if (pickedSrc) {
+        lastPlayedSourceRef.current = {
+          site: String(pickedSrc.site || ""),
+          tag: serverShortTag(pickedSrc, index),
+          quality: normalizeQualityBucket(pickedSrc),
+        };
+      }
       setSelectedIndex(index);
       setActivePlayerSrcIdx(0);
       setSessionPlaySources(ordered);
       setScreen("player");
+      void addToHistory({
+        animeId: getWatchContentId("film", `${tmdbType}:${filmId}`),
+        ep: currentEpNum,
+        totalEps: tmdbType === "tv" ? episodes.length || undefined : 1,
+        season: currentSeason,
+        contentKind: "film",
+        contentKey: `${tmdbType}:${filmId}`,
+        catalogMediaType: tmdbType === "tv" ? "series" : "movie",
+        episodeTitle: tmdbType === "tv" ? `الحلقة ${currentEpNum}` : "الفيلم الكامل",
+        seasonLabel: `الموسم ${currentSeason}`,
+        title: displayTitle,
+        titleAr: displayTitle,
+        english: titleSnapshot.titleEn || displayTitle,
+        thumbnail: coverUrl,
+        position: Math.floor(savedResumeSec || 0),
+        updatedAt: Date.now(),
+      }).catch(() => {});
       void toggleEpisodeWatched(filmId, currentSeason, currentEpNum, tmdbType, true)
         .then(setWatchedMap)
         .catch(() => {});
     },
-    [playerSources, filmId, currentSeason, currentEpNum, tmdbType],
+    [playerSources, sources, filmId, currentSeason, currentEpNum, tmdbType, addToHistory, episodes.length, displayTitle, titleSnapshot.titleEn, coverUrl, savedResumeSec],
   );
+
+  // Auto-next on the same server (settings-gated). The visible server list
+  // order is never changed; this only picks which source starts playing.
+  useEffect(() => {
+    const pending = pendingAutoNextRef.current;
+    if (!pending || screen !== "picker") return;
+    if (pending.episode !== currentEpNum || pending.season !== currentSeason) return;
+    const attemptKey = `${currentSeason}:${currentEpNum}`;
+    if (autoNextAttemptedRef.current === attemptKey) return;
+    if (!sources.length) return;
+    const validIdx = sources
+      .map((src, idx) => ({ src, idx }))
+      .filter(({ src }) => !src.isEmbed && Boolean(resolveFilmPlayableUrl(src)));
+    if (!validIdx.length) return;
+    const sameServer = validIdx.find(
+      ({ src, idx }) =>
+        (pending.site && String(src.site || "") === pending.site) ||
+        serverShortTag(src, idx) === pending.tag,
+    );
+    if (sameServer) {
+      autoNextAttemptedRef.current = attemptKey;
+      pendingAutoNextRef.current = null;
+      startPlaybackAt(sameServer.idx);
+      return;
+    }
+    if (scanning) return; // wait for the full list before falling back
+    autoNextAttemptedRef.current = attemptKey;
+    pendingAutoNextRef.current = null;
+    void getPlaybackQualityPref().then((pref) => {
+      const qualities = validIdx.map(({ src }) => normalizeQualityBucket(src));
+      const pickedLocal = pickPreferredQualityIndex(qualities, pref);
+      const target = pickedLocal >= 0 ? validIdx[pickedLocal] : validIdx[0];
+      if (target) startPlaybackAt(target.idx);
+    }).catch(() => {
+      if (validIdx[0]) startPlaybackAt(validIdx[0].idx);
+    });
+  }, [sources, scanning, screen, currentEpNum, currentSeason, startPlaybackAt]);
 
   const handleProgress = useCallback(
     (posSec: number, durSec: number) => {
@@ -673,7 +765,7 @@ export default function FilmWatchScreen() {
     setScreen("picker");
   }, [orderedPlaySources]);
 
-  const handleDownloadSource = useCallback(
+  const handleInternalDownloadSource = useCallback(
     async (src: FilmStreamSource, idx: number) => {
       if (isNovaVipDownloadSource(src)) return;
       const qk = normalizeQualityBucket(src);
@@ -737,6 +829,57 @@ export default function FilmWatchScreen() {
     [downloadStates, filmId, currentEpNum, displayTitle, coverUrl, arSubTrackUrl, enSubTrackUrl, externalSubTracks, sources],
   );
 
+
+  const handleAdmDownloadSource = useCallback(
+    async (src: FilmStreamSource, idx: number) => {
+      if (isNovaVipDownloadSource(src)) return;
+      const playUrl = resolveFilmPlayableUrl(src);
+      const resolved = await resolveStrictAdmUrlForClient({
+        url: playUrl,
+        directUrl: src.directUrl || playUrl,
+        mediaType: src.kind || src.type,
+        site: src.site,
+        isEmbed: src.isEmbed,
+        headers: src.headers,
+      }).catch(() => null);
+      if (!resolved?.eligible || !resolved.directUrl) {
+        showAdmIneligibleAlert(
+          resolved?.messageAr || "هذا السيرفر لا يقدّم ملف MP4 مباشراً صالحاً لـ ADM.",
+          () => void handleInternalDownloadSource(src, idx),
+        );
+        return;
+      }
+      await launchAdmDownload({
+        directUrl: resolved.directUrl,
+        title: displayTitle,
+        ep: tmdbType === "tv" ? currentEpNum : undefined,
+        quality: normalizeQualityBucket(src),
+        headers: src.headers,
+        onFallbackInternal: () => void handleInternalDownloadSource(src, idx),
+      });
+    },
+    [displayTitle, tmdbType, currentEpNum, handleInternalDownloadSource],
+  );
+
+  const handleDownloadSource = useCallback(
+    async (src: FilmStreamSource, idx: number) => {
+      if (isNovaVipDownloadSource(src)) return;
+      if (!isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode })) {
+        await handleInternalDownloadSource(src, idx);
+        return;
+      }
+      const pref = await getDownloadMethodPref().catch(() => "ask" as const);
+      if (pref === "internal") {
+        await handleInternalDownloadSource(src, idx);
+      } else if (pref === "adm") {
+        await handleAdmDownloadSource(src, idx);
+      } else {
+        setDownloadMethodChoice({ src, idx });
+      }
+    },
+    [tvMode, handleInternalDownloadSource, handleAdmDownloadSource],
+  );
+
   // Group sources by quality bucket matching Anime NOVA watch.tsx
   const qualityGroups = useMemo(() => {
     const map: Record<"1080p" | "720p" | "480p" | "360p", Array<{ src: FilmStreamSource; index: number; tag: string }>> = {
@@ -797,6 +940,7 @@ export default function FilmWatchScreen() {
 
   if (screen === "player" && activePlayerSources.length > 0) {
     return (
+      <>
       <RiftPlayer
         key={`film-${filmId}-s${currentSeason}-e${currentEpNum}-${selectedIndex}`}
         sources={activePlayerSources}
@@ -824,6 +968,23 @@ export default function FilmWatchScreen() {
         downloadProgress={playingDownloadMeta ? (downloadProgress[playingDownloadMeta.stateKey] ?? 0) : 0}
         downloadQualityLabel={playingDownloadMeta?.qualityLabel}
       />
+      <DownloadMethodModal
+        visible={Boolean(downloadMethodChoice)}
+        serverLabel={downloadMethodChoice ? `السيرفر ${serverShortTag(downloadMethodChoice.src, downloadMethodChoice.idx)}` : undefined}
+        qualityLabel={downloadMethodChoice ? normalizeQualityBucket(downloadMethodChoice.src) : undefined}
+        onClose={() => setDownloadMethodChoice(null)}
+        onChooseInternal={() => {
+          const choice = downloadMethodChoice;
+          setDownloadMethodChoice(null);
+          if (choice) void handleInternalDownloadSource(choice.src, choice.idx);
+        }}
+        onChooseAdm={() => {
+          const choice = downloadMethodChoice;
+          setDownloadMethodChoice(null);
+          if (choice) void handleAdmDownloadSource(choice.src, choice.idx);
+        }}
+      />
+      </>
     );
   }
 
@@ -1491,6 +1652,22 @@ export default function FilmWatchScreen() {
           )}
         </ScrollView>
       </TvFocusGuideView>
+      <DownloadMethodModal
+        visible={Boolean(downloadMethodChoice)}
+        serverLabel={downloadMethodChoice ? `السيرفر ${serverShortTag(downloadMethodChoice.src, downloadMethodChoice.idx)}` : undefined}
+        qualityLabel={downloadMethodChoice ? normalizeQualityBucket(downloadMethodChoice.src) : undefined}
+        onClose={() => setDownloadMethodChoice(null)}
+        onChooseInternal={() => {
+          const choice = downloadMethodChoice;
+          setDownloadMethodChoice(null);
+          if (choice) void handleInternalDownloadSource(choice.src, choice.idx);
+        }}
+        onChooseAdm={() => {
+          const choice = downloadMethodChoice;
+          setDownloadMethodChoice(null);
+          if (choice) void handleAdmDownloadSource(choice.src, choice.idx);
+        }}
+      />
     </View>
   );
 }

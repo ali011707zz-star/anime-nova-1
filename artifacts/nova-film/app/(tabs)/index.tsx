@@ -35,7 +35,7 @@ import {
   type FilmPlaybackRecord,
   type FilmSummary,
 } from "@/utils/filmCatalog";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 
 const HEADER_ROW = I18nManager.isRTL ? "row-reverse" : "row";
 const SEARCH_ROW = I18nManager.isRTL ? "row" : "row-reverse";
@@ -78,6 +78,7 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
 }) {
   const [activeKey, setActiveKey] = useState<string>(section.tabs[0]?.key || "");
   const listRef = useRef<FlatList<FilmSummary>>(null);
+  const focusScroll = useTvListFocusScroll(listRef, 0.35);
   const activeTab = useMemo(
     () => section.tabs.find((t) => t.key === activeKey) || section.tabs[0],
     [section.tabs, activeKey],
@@ -112,11 +113,12 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
           return (
             <Pressable
               key={tabOpt.key}
+              focusable={isTv}
               onPress={() => {
                 setActiveKey(tabOpt.key);
                 listRef.current?.scrollToOffset({ offset: 0, animated: false });
               }}
-              style={({ pressed }) => [
+              style={({ focused, pressed }) => [
                 {
                   paddingHorizontal: 16,
                   paddingVertical: 7,
@@ -129,6 +131,7 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
                   borderColor: isActive ? `${tabOpt.color}88` : colors.border,
                   opacity: pressed ? 0.85 : 1,
                 },
+                isTv && tvFocusStyle(focused),
               ]}
             >
               <Text
@@ -157,13 +160,16 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
         showsHorizontalScrollIndicator={false}
         overScrollMode="never"
         nestedScrollEnabled
-        initialNumToRender={4}
-        maxToRenderPerBatch={4}
+        initialNumToRender={isTv ? 8 : 4}
+        maxToRenderPerBatch={isTv ? 6 : 4}
+        updateCellsBatchingPeriod={40}
         windowSize={5}
         removeClippedSubviews={false}
+        onViewableItemsChanged={isTv ? focusScroll.onViewableItemsChanged : undefined}
+        viewabilityConfig={isTv ? focusScroll.viewabilityConfig : undefined}
         getItemLayout={(_, index) => ({ length: itemStride, offset: itemStride * index, index })}
         contentContainerStyle={{ paddingHorizontal: 14, gap: 11 }}
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           const watchedKey = makeEpisodeKey(item.id, 1, 1, item.tmdbType);
           const watchedCount = watchedMap[watchedKey] ? 1 : 0;
           return (
@@ -173,6 +179,7 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
               watchedCount={watchedCount}
               progress={0}
               tvFocusable={isTv}
+              onFocus={isTv ? () => focusScroll.scrollToFocusedIndex(index) : undefined}
             />
           );
         }}
@@ -189,6 +196,12 @@ export default function NovaFilmHomeScreen() {
   const { size: scaleSize } = useTvMetrics();
   const isTv = isTvDevice(width, height);
 
+  const continueListRef = useRef<FlatList<{ rec: FilmPlaybackRecord; title: FilmSummary }>>(null);
+  const {
+    onViewableItemsChanged: onContinueViewable,
+    viewabilityConfig: continueViewability,
+    scrollToFocusedIndex: scrollContinueToFocus,
+  } = useTvListFocusScroll(continueListRef, 0.35);
   const [drawerVisible, setDrawerVisible] = useState(false);
   const [showRandomPicker, setShowRandomPicker] = useState(false);
   const isNarrowPhone = !isTv && width < 430;
@@ -558,18 +571,23 @@ export default function NovaFilmHomeScreen() {
                   onSeeAll={() => router.push("/(tabs)/library" as any)}
                 />
                 <FlatList
+                  ref={continueListRef}
                   data={continueItems}
                   horizontal
                   keyExtractor={(item) => item.rec.key}
                   showsHorizontalScrollIndicator={false}
                   overScrollMode="never"
                   nestedScrollEnabled
-                  initialNumToRender={3}
-                  maxToRenderPerBatch={3}
-                  windowSize={3}
+                  initialNumToRender={isTv ? 8 : 3}
+                  maxToRenderPerBatch={isTv ? 6 : 3}
+                  updateCellsBatchingPeriod={40}
+                  windowSize={isTv ? 5 : 3}
+                  removeClippedSubviews={false}
+                  onViewableItemsChanged={isTv ? onContinueViewable : undefined}
+                  viewabilityConfig={isTv ? continueViewability : undefined}
                   getItemLayout={(_, index) => ({ length: historyStride, offset: historyStride * index, index })}
                   contentContainerStyle={{ paddingHorizontal: 14, gap: 11 }}
-                  renderItem={({ item: { rec, title } }) => {
+                  renderItem={({ item: { rec, title }, index }) => {
                     const pct = Math.min(
                       99,
                       Math.max(4, Math.round((rec.positionSec / Math.max(1, rec.durationSec)) * 100)),
@@ -577,6 +595,8 @@ export default function NovaFilmHomeScreen() {
                     const imgSrc = getImageSource(title.backdropUrl || title.posterUrl);
                     return (
                       <Pressable
+                        focusable={isTv}
+                        onFocus={isTv ? () => scrollContinueToFocus(index) : undefined}
                         onPress={() =>
                           router.push({
                             pathname: "/film/watch" as any,
@@ -590,14 +610,17 @@ export default function NovaFilmHomeScreen() {
                             },
                           })
                         }
-                        style={[
+                        style={({ focused, pressed }) => [
                           s.historyCard,
                           {
                             width: historyCardWidth,
                             height: Math.round(historyCardWidth * 0.62),
-                            borderColor: colors.border,
+                            borderWidth: isTv ? 2.5 : 1,
+                            borderColor: isTv ? "transparent" : colors.border,
                             backgroundColor: colors.card,
+                            opacity: pressed ? 0.88 : 1,
                           },
+                          isTv && tvFocusStyle(focused),
                         ]}
                       >
                         <SafePosterImage
@@ -665,6 +688,9 @@ export default function NovaFilmHomeScreen() {
       continueItems,
       historyCardWidth,
       historyStride,
+      onContinueViewable,
+      continueViewability,
+      scrollContinueToFocus,
     ],
   );
 
@@ -676,13 +702,16 @@ export default function NovaFilmHomeScreen() {
         ListHeaderComponent={renderListHeader}
         showsVerticalScrollIndicator={false}
         overScrollMode="never"
-        initialNumToRender={2}
+        initialNumToRender={isTv ? 3 : 2}
         maxToRenderPerBatch={2}
+        updateCellsBatchingPeriod={40}
         windowSize={5}
         removeClippedSubviews={false}
         contentContainerStyle={{ paddingBottom: 98 }}
         refreshControl={
-          <RefreshControl refreshing={isRefetching} onRefresh={handleRefresh} tintColor={colors.homeAccent} />
+          isTv ? undefined : (
+            <RefreshControl refreshing={isRefetching} onRefresh={handleRefresh} tintColor={colors.homeAccent} />
+          )
         }
         renderItem={({ item }) => (
           <TabbedHomeSection

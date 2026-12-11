@@ -1,0 +1,463 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  I18nManager,
+  Image,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { TvPressable as Pressable } from "@/utils/tv";
+import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { useColors } from "@/hooks/useColors";
+import { useApp, type CustomList, type CustomListItem } from "@/context/AppContext";
+
+const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
+
+const LIST_COLORS = [
+  "#8B5CF6", "#06B6D4", "#EC4899", "#F59E0B", "#10B981", "#EF4444", "#3B82F6", "#6366F1",
+];
+const LIST_ICONS: Array<keyof typeof Ionicons.glyphMap> = [
+  "folder-outline", "heart-outline", "star-outline", "flame-outline",
+  "sparkles-outline", "bookmark-outline", "trophy-outline", "moon-outline",
+];
+
+export function CustomListsTabPanel() {
+  const colors = useColors();
+  const router = useRouter();
+  const { customLists, createCustomList, updateCustomList, deleteCustomList, toggleItemInCustomList } = useApp();
+
+  const [selectedListId, setSelectedListId] = useState<string | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingList, setEditingList] = useState<CustomList | null>(null);
+  const [nameInput, setNameInput] = useState("");
+  const [colorInput, setColorInput] = useState(LIST_COLORS[0]);
+  const [iconInput, setIconInput] = useState<keyof typeof Ionicons.glyphMap>("folder-outline");
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; ok: boolean } | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showFeedback = (text: string, ok = true) => {
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    setFeedback({ text, ok });
+    feedbackTimerRef.current = setTimeout(() => setFeedback(null), 2800);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
+
+  const selectedList = useMemo(
+    () => customLists.find((l) => l.id === selectedListId) || null,
+    [customLists, selectedListId],
+  );
+
+  const openCreateModal = () => {
+    setEditingList(null);
+    setNameInput("");
+    setColorInput(LIST_COLORS[0]);
+    setIconInput("folder-outline");
+    setEditorOpen(true);
+  };
+
+  const openEditModal = (list: CustomList) => {
+    setEditingList(list);
+    setNameInput(list.name);
+    setColorInput(list.color || LIST_COLORS[0]);
+    setIconInput((list.icon as any) || "folder-outline");
+    setEditorOpen(true);
+  };
+
+  const handleSave = async () => {
+    if (saving) return;
+    const trimmed = nameInput.trim();
+    if (!trimmed) {
+      showFeedback("يرجى كتابة اسم القائمة أولاً", false);
+      return;
+    }
+
+    // Prevent accidental duplicate list names on creation
+    if (!editingList) {
+      const existing = customLists.find(
+        (l) => l.name.trim().toLowerCase() === trimmed.toLowerCase(),
+      );
+      if (existing) {
+        setEditorOpen(false);
+        setSelectedListId(existing.id);
+        showFeedback(`القائمة «${existing.name}» موجودة مسبقاً — تم فتحها`, true);
+        return;
+      }
+    }
+
+    setSaving(true);
+    try {
+      if (editingList) {
+        await updateCustomList(editingList.id, { name: trimmed, color: colorInput, icon: iconInput });
+        setEditorOpen(false);
+        showFeedback(`تم تحديث قائمة «${trimmed}» بنجاح`, true);
+      } else {
+        const created = await createCustomList(trimmed, iconInput, colorInput);
+        setEditorOpen(false);
+        if (created) {
+          showFeedback(`تم إنشاء قائمة «${created.name}» بنجاح`, true);
+        }
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirmDelete = (list: CustomList) => {
+    Alert.alert("حذف القائمة", `هل تريد حذف قائمة "${list.name}"؟`, [
+      { text: "إلغاء", style: "cancel" },
+      {
+        text: "حذف",
+        style: "destructive",
+        onPress: () => {
+          if (selectedListId === list.id) setSelectedListId(null);
+          void deleteCustomList(list.id).then(() => {
+            showFeedback(`تم حذف قائمة «${list.name}»`, true);
+          });
+        },
+      },
+    ]);
+  };
+
+  const openItem = (it: CustomListItem) => {
+    if (it.route) {
+      router.push(it.route as any);
+      return;
+    }
+    if (it.mediaType === "animation") {
+      const [type, id] = String(it.itemId).split(":");
+      router.push(`/animation/${type === "movie" ? "movie" : "tv"}/${id || it.itemId}` as any);
+      return;
+    }
+    if (it.mediaType === "drama") {
+      router.push({ pathname: "/stardima-title" as any, params: { providerTitleId: it.itemId } });
+      return;
+    }
+    const [type, id] = String(it.itemId).split(":");
+    router.push({
+      pathname: "/film/[id]" as any,
+      params: { id: id || it.itemId, type: type === "movie" ? "movie" : "tv", title: it.titleAr || it.title },
+    });
+  };
+
+  return (
+    <View style={s.container}>
+      {feedback && (
+        <View
+          style={[
+            s.toastBanner,
+            {
+              backgroundColor: feedback.ok ? "rgba(16,185,129,0.16)" : "rgba(239,68,68,0.16)",
+              borderColor: feedback.ok ? "rgba(16,185,129,0.45)" : "rgba(239,68,68,0.45)",
+            },
+          ]}
+        >
+          <Ionicons
+            name={feedback.ok ? "checkmark-circle" : "alert-circle"}
+            size={18}
+            color={feedback.ok ? "#34D399" : "#F87171"}
+          />
+          <Text style={[s.toastText, { color: colors.textPrimary }]} numberOfLines={2}>
+            {feedback.text}
+          </Text>
+        </View>
+      )}
+
+      {selectedList ? (
+        <ScrollView contentContainerStyle={s.scrollPad} showsVerticalScrollIndicator={false}>
+          {/* RTL Detail Header: Back button on the RIGHT, title next to it, edit on the LEFT */}
+          <View style={s.detailHeader}>
+            <Pressable
+              onPress={() => setSelectedListId(null)}
+              accessibilityRole="button"
+              accessibilityLabel="رجوع إلى قوائمي"
+              style={[s.iconBtn, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}
+            >
+              <Ionicons name="chevron-forward" size={20} color={colors.textPrimary} />
+            </Pressable>
+            <View style={{ flex: 1, alignItems: "flex-end" }}>
+              <Text style={[s.folderTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+                {selectedList.name}
+              </Text>
+              <Text style={[s.folderMeta, { color: colors.textMuted }]}>
+                {selectedList.items.length} عمل محفوظ
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => openEditModal(selectedList)}
+              accessibilityRole="button"
+              accessibilityLabel="تعديل القائمة"
+              style={[s.iconBtn, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}
+            >
+              <Ionicons name="create-outline" size={18} color={colors.textPrimary} />
+            </Pressable>
+          </View>
+
+          {selectedList.items.length === 0 ? (
+            <View style={[s.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Ionicons name="albums-outline" size={34} color={colors.textMuted} />
+              <Text style={[s.emptyTitle, { color: colors.textPrimary }]}>القائمة فارغة حالياً</Text>
+              <Text style={[s.emptySub, { color: colors.textMuted }]}>
+                افتح أي فيلم أو دراما أو أنيميشن واضغط على زر "قوائمي" لحفظه هنا
+              </Text>
+            </View>
+          ) : (
+            <View style={s.itemsList}>
+              {selectedList.items.map((it) => (
+                <Pressable
+                  key={`${it.mediaType}:${it.itemId}`}
+                  onPress={() => openItem(it)}
+                  style={[s.itemRow, { backgroundColor: colors.card, borderColor: colors.border }]}
+                >
+                  {!!it.cover && (
+                    <Image source={{ uri: it.cover }} style={s.itemCover} resizeMode="cover" />
+                  )}
+                  <View style={{ flex: 1, alignItems: "flex-end" }}>
+                    <Text style={[s.itemTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+                      {it.titleAr || it.title}
+                    </Text>
+                    <Text style={[s.itemMeta, { color: colors.textMuted }]}>
+                      {it.mediaType === "animation" ? "أنيميشن" : it.mediaType === "drama" ? "دراما" : it.mediaType === "movie" ? "فيلم" : "مسلسل"}
+                      {it.score ? ` · ★ ${it.score}` : ""}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => {
+                      void toggleItemInCustomList(selectedList.id, it).then(() => {
+                        showFeedback(`تمت إزالة «${it.titleAr || it.title}» من القائمة`, true);
+                      });
+                    }}
+                    hitSlop={8}
+                    style={[s.removeBtn, { backgroundColor: colors.destructiveSurface }]}
+                  >
+                    <Ionicons name="trash-outline" size={16} color={colors.destructive} />
+                  </Pressable>
+                </Pressable>
+              ))}
+            </View>
+          )}
+        </ScrollView>
+      ) : (
+        <ScrollView contentContainerStyle={s.scrollPad} showsVerticalScrollIndicator={false}>
+          <Pressable
+            onPress={openCreateModal}
+            style={[s.createTopBtn, { backgroundColor: colors.button }]}
+          >
+            <Ionicons name="add-circle-outline" size={19} color={colors.buttonText} />
+            <Text style={[s.createTopText, { color: colors.buttonText }]}>إنشاء قائمة جديدة</Text>
+          </Pressable>
+
+          {customLists.length === 0 ? (
+            <View style={[s.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Ionicons name="folder-open-outline" size={38} color={colors.accent} />
+              <Text style={[s.emptyTitle, { color: colors.textPrimary }]}>نظّم أعمالك بطريقتك</Text>
+              <Text style={[s.emptySub, { color: colors.textMuted }]}>
+                أنشئ قوائم مخصصة مثل "أفضل أفلام الغموض" أو "دراما للمساء" وتُحفظ تلقائياً في حساب نوفا فيلم
+              </Text>
+            </View>
+          ) : (
+            <View style={s.foldersGrid}>
+              {customLists.map((list) => (
+                <Pressable
+                  key={list.id}
+                  onPress={() => setSelectedListId(list.id)}
+                  style={[s.folderCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+                >
+                  <View style={s.folderTop}>
+                    <View style={[s.folderIconBox, { backgroundColor: `${list.color || "#8B5CF6"}22` }]}>
+                      <Ionicons
+                        name={(list.icon as any) || "folder-outline"}
+                        size={22}
+                        color={list.color || "#8B5CF6"}
+                      />
+                    </View>
+                    <View style={{ flex: 1, alignItems: "flex-end" }}>
+                      <Text style={[s.folderTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+                        {list.name}
+                      </Text>
+                      <Text style={[s.folderMeta, { color: colors.textMuted }]}>
+                        {list.items.length} عمل
+                      </Text>
+                    </View>
+                    <View style={s.folderActions}>
+                      <Pressable onPress={() => openEditModal(list)} style={s.miniAction}>
+                        <Ionicons name="create-outline" size={16} color={colors.textSecondary} />
+                      </Pressable>
+                      <Pressable onPress={() => confirmDelete(list)} style={s.miniAction}>
+                        <Ionicons name="trash-outline" size={16} color={colors.destructive} />
+                      </Pressable>
+                    </View>
+                  </View>
+                  {list.items.length > 0 && (
+                    <View style={s.thumbStrip}>
+                      {list.items.slice(0, 5).map((it) =>
+                        it.cover ? (
+                          <Image
+                            key={`${it.mediaType}:${it.itemId}`}
+                            source={{ uri: it.cover }}
+                            style={s.miniThumb}
+                          />
+                        ) : null,
+                      )}
+                    </View>
+                  )}
+                </Pressable>
+              ))}
+            </View>
+          )}
+        </ScrollView>
+      )}
+
+      {/* Create / Rename Modal */}
+      <Modal visible={editorOpen} transparent animationType="fade" onRequestClose={() => !saving && setEditorOpen(false)}>
+        <View style={s.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => !saving && setEditorOpen(false)} />
+          <View style={[s.modalCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[s.modalTitle, { color: colors.textPrimary }]}>
+              {editingList ? "تعديل القائمة" : "قائمة جديدة"}
+            </Text>
+            <TextInput
+              value={nameInput}
+              onChangeText={setNameInput}
+              placeholder="اكتب اسم القائمة..."
+              placeholderTextColor={colors.textMuted}
+              maxLength={40}
+              editable={!saving}
+              style={[s.input, { color: colors.textPrimary, borderColor: colors.border, backgroundColor: colors.card }]}
+            />
+            <View style={s.pickRow}>
+              {LIST_COLORS.map((c) => (
+                <Pressable
+                  key={c}
+                  onPress={() => setColorInput(c)}
+                  style={[
+                    s.colorDot,
+                    { backgroundColor: c, borderWidth: colorInput === c ? 2.5 : 0, borderColor: "#FFFFFF" },
+                  ]}
+                />
+              ))}
+            </View>
+            <View style={s.pickRow}>
+              {LIST_ICONS.map((ic) => (
+                <Pressable
+                  key={ic}
+                  onPress={() => setIconInput(ic)}
+                  style={[
+                    s.iconPick,
+                    {
+                      backgroundColor: iconInput === ic ? `${colorInput}2A` : colors.surfaceElevated,
+                      borderColor: iconInput === ic ? colorInput : "transparent",
+                    },
+                  ]}
+                >
+                  <Ionicons name={ic} size={17} color={iconInput === ic ? colorInput : colors.textSecondary} />
+                </Pressable>
+              ))}
+            </View>
+            <View style={s.modalActions}>
+              <Pressable
+                onPress={() => !saving && setEditorOpen(false)}
+                disabled={saving}
+                style={[s.cancelBtn, { backgroundColor: colors.surfaceElevated, opacity: saving ? 0.6 : 1 }]}
+              >
+                <Text style={[s.cancelText, { color: colors.textSecondary }]}>إلغاء</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleSave}
+                disabled={saving || !nameInput.trim()}
+                style={[s.saveBtn, { backgroundColor: colorInput, opacity: saving || !nameInput.trim() ? 0.65 : 1 }]}
+              >
+                {saving ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={s.saveText}>{editingList ? "حفظ التعديل" : "إنشاء"}</Text>
+                )}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  container: { flex: 1 },
+  scrollPad: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 110, gap: 12 },
+  toastBanner: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 16,
+    marginTop: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  toastText: {
+    flex: 1,
+    fontFamily: "Cairo_700Bold",
+    fontSize: 12.5,
+    textAlign: "right",
+  },
+  createTopBtn: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 14,
+  },
+  createTopText: { fontFamily: "Cairo_700Bold", fontSize: 14 },
+  emptyBox: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 26,
+    alignItems: "center",
+    gap: 8,
+  },
+  emptyTitle: { fontFamily: "Cairo_700Bold", fontSize: 16 },
+  emptySub: { fontFamily: "Cairo_400Regular", fontSize: 12.5, textAlign: "center", lineHeight: 20 },
+  foldersGrid: { gap: 10 },
+  folderCard: { borderRadius: 16, borderWidth: 1, padding: 13, gap: 10 },
+  folderTop: { flexDirection: ROW_RTL, alignItems: "center", gap: 10 },
+  folderActions: { flexDirection: "row", gap: 6 },
+  miniAction: { padding: 6 },
+  folderIconBox: { width: 42, height: 42, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  folderTitle: { fontFamily: "Cairo_700Bold", fontSize: 15 },
+  folderMeta: { fontFamily: "Cairo_400Regular", fontSize: 11.5 },
+  thumbStrip: { flexDirection: ROW_RTL, gap: 6 },
+  miniThumb: { width: 44, height: 60, borderRadius: 7, backgroundColor: "#18181B" },
+  detailHeader: { flexDirection: ROW_RTL, alignItems: "center", gap: 10, marginBottom: 4 },
+  iconBtn: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  itemsList: { gap: 9 },
+  itemRow: { flexDirection: ROW_RTL, alignItems: "center", gap: 11, padding: 10, borderRadius: 14, borderWidth: 1 },
+  itemCover: { width: 48, height: 68, borderRadius: 8, backgroundColor: "#18181B" },
+  itemTitle: { fontFamily: "Cairo_700Bold", fontSize: 14, textAlign: "right" },
+  itemMeta: { fontFamily: "Cairo_600SemiBold", fontSize: 11.5, marginTop: 3 },
+  removeBtn: { width: 34, height: 34, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.68)", justifyContent: "center", paddingHorizontal: 22 },
+  modalCard: { borderRadius: 20, borderWidth: 1, padding: 18, gap: 12 },
+  modalTitle: { fontFamily: "Cairo_700Bold", fontSize: 17, textAlign: "right" },
+  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontFamily: "Cairo_600SemiBold", fontSize: 13.5, textAlign: "right" },
+  pickRow: { flexDirection: ROW_RTL, justifyContent: "space-between", alignItems: "center" },
+  colorDot: { width: 26, height: 26, borderRadius: 13 },
+  iconPick: { width: 34, height: 34, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  modalActions: { flexDirection: ROW_RTL, gap: 8, marginTop: 4 },
+  cancelBtn: { flex: 1, paddingVertical: 11, borderRadius: 12, alignItems: "center" },
+  cancelText: { fontFamily: "Cairo_700Bold", fontSize: 13 },
+  saveBtn: { flex: 2, paddingVertical: 11, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  saveText: { fontFamily: "Cairo_700Bold", fontSize: 13, color: "#FFFFFF" },
+});

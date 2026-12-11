@@ -9,7 +9,7 @@ import { setActiveThemeIsWhite } from "@/utils/tv";
 
 export type Theme = "white" | "black" | "amoled";
 
-export type WatchContentKind = "anime" | "dubbed" | "aw-dubbed" | "stardima";
+export type WatchContentKind = "anime" | "dubbed" | "aw-dubbed" | "stardima" | "film" | "animation";
 
 export type WatchProgress = {
   animeId: number;
@@ -47,6 +47,30 @@ export type FavoriteAnime = {
   genres?: string[];
 };
 
+export type CustomListItem = {
+  itemId: string;
+  mediaType: "film" | "drama" | "animation" | "movie" | "series";
+  title: string;
+  titleAr?: string;
+  cover: string;
+  score: number | null;
+  route?: string;
+  addedAt: number;
+};
+
+export type CustomList = {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  createdAt: number;
+  updatedAt: number;
+  items: CustomListItem[];
+};
+
+// NOVA FILM scope only — server side this syncs to `film_custom_lists:<id>`.
+const CUSTOM_LISTS_STORAGE_KEY = "film_custom_lists_v1";
+
 export type MobileUser = {
   email: string;
   displayName: string;
@@ -70,6 +94,13 @@ type AppContextType = {
   toggleFavorite: (anime: FavoriteAnime) => Promise<void>;
   clearFavorites: () => Promise<void>;
   isFavorite: (id: number) => boolean;
+  customLists: CustomList[];
+  createCustomList: (name: string, icon?: string, color?: string) => Promise<CustomList | null>;
+  updateCustomList: (listId: string, patch: { name?: string; icon?: string; color?: string }) => Promise<void>;
+  deleteCustomList: (listId: string) => Promise<void>;
+  toggleItemInCustomList: (listId: string, item: Omit<CustomListItem, "addedAt">) => Promise<boolean>;
+  removeItemFromCustomList: (listId: string, itemId: string, mediaType?: string) => Promise<void>;
+  getItemCustomListIds: (itemId: string, mediaType?: string) => string[];
   currentUser: MobileUser | null;
   authReady: boolean;
   setCurrentUser: (user: MobileUser | null) => void;
@@ -124,6 +155,10 @@ function serverAnimeType(item: WatchProgress): string {
       `${encodeURIComponent(item.catalogMediaType || "series")}:${season}:` +
       encodeURIComponent(item.episodeTitle || "");
   }
+  if (kind === "film" || kind === "animation") {
+    // contentKey is `${tmdbType}:${tmdbId}` (movie|tv) for both sections.
+    return `${kind}:${key}:${season}`;
+  }
   const extra = kind === "dubbed" ? `:${encodeURIComponent(item.episodeUrl || "")}` : "";
   return `${kind}:${key}${extra}:${season}`;
 }
@@ -138,7 +173,7 @@ function decodeServerAnimeType(value: unknown): {
   seasonLabel: string;
 } {
   const raw = String(value ?? "anime");
-  const match = /^(dubbed|aw-dubbed|stardima):(.*)$/.exec(raw);
+  const match = /^(dubbed|aw-dubbed|stardima|film|animation):(.*)$/.exec(raw);
   if (!match) {
     return { kind: "anime", key: "", episodeUrl: "", catalogEpisodeId: "", catalogMediaType: "series", episodeTitle: "", seasonLabel: "" };
   }
@@ -147,6 +182,18 @@ function decodeServerAnimeType(value: unknown): {
     try { return decodeURIComponent(part || ""); } catch { return part || ""; }
   };
   const kind = match[1] as WatchContentKind;
+  if (kind === "film" || kind === "animation") {
+    const key = `${decode(parts[0])}:${decode(parts[1])}`;
+    return {
+      kind,
+      key,
+      episodeUrl: "",
+      catalogEpisodeId: "",
+      catalogMediaType: decode(parts[0]) === "movie" ? "movie" : "series",
+      episodeTitle: "",
+      seasonLabel: decode(parts[2]),
+    };
+  }
   const catalogMediaType = decode(parts[kind === "stardima" ? 2 : -1]) === "movie" ? "movie" : "series";
   return {
     kind,
@@ -186,6 +233,18 @@ export function historyRoute(item: WatchProgress): string {
       `&title=${encodeURIComponent(item.title || "StarDima")}` +
       `&mediaType=${item.catalogMediaType || "series"}` +
       `&poster=${encodeURIComponent(item.thumbnail || "")}`;
+  }
+  if (kind === "film") {
+    const [tmdbType, tmdbId] = String(item.contentKey || "").split(":");
+    return `/film/watch?id=${encodeURIComponent(tmdbId || String(item.animeId))}` +
+      `&type=${tmdbType === "movie" ? "movie" : "tv"}&season=${item.season || 1}&episode=${item.ep}` +
+      `&title=${encodeURIComponent(item.title)}&poster=${encodeURIComponent(item.thumbnail || "")}`;
+  }
+  if (kind === "animation") {
+    const [mediaType, tmdbId] = String(item.contentKey || "").split(":");
+    return `/animation/watch?id=${encodeURIComponent(tmdbId || String(item.animeId))}` +
+      `&type=${mediaType === "movie" ? "movie" : "tv"}&ep=${item.ep}&season=${item.season || 1}` +
+      `&title=${encodeURIComponent(item.title)}&poster=${encodeURIComponent(item.thumbnail || "")}`;
   }
   return `/watch?anime=${item.animeId}&ep=${item.ep}` +
     `&title=${encodeURIComponent(item.title)}` +
@@ -238,6 +297,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [remoteConfig, setRemoteConfig] = useState<RemoteConfig>(DEFAULT_CONFIG);
   const [watchHistory, setWatchHistory] = useState<WatchProgress[]>([]);
   const [favorites, setFavorites] = useState<FavoriteAnime[]>([]);
+  const [customLists, setCustomLists] = useState<CustomList[]>([]);
   const [historyHydrated, setHistoryHydrated] = useState(false);
   const [favoritesHydrated, setFavoritesHydrated] = useState(false);
   const [officialAppRequired, setOfficialAppRequired] = useState(false);
@@ -574,6 +634,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setThemeHydrated(true);
     setHistoryHydrated(true);
     setFavoritesHydrated(true);
+    AsyncStorage.getItem(CUSTOM_LISTS_STORAGE_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setCustomLists(parsed);
+      })
+      .catch(() => {});
 
     // Defer key scanning cleanup well past startup render.
     setTimeout(() => {
@@ -723,6 +790,198 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const isFavorite = useCallback((id: number) => favorites.some((f) => f.id === id), [favorites]);
 
+
+  const persistCustomListsLocal = useCallback((next: CustomList[]) => {
+    setCustomLists(next);
+    AsyncStorage.setItem(CUSTOM_LISTS_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+  }, []);
+
+  // Sync with the film account scope on the server (`film_custom_lists:<id>`).
+  // secureFetch carries the NOVA FILM client identity, so the server never
+  // reads or writes Anime NOVA lists here.
+  useEffect(() => {
+    if (!authReady || !currentUser) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const base = getBaseUrl();
+        const localRaw = await AsyncStorage.getItem(CUSTOM_LISTS_STORAGE_KEY).catch(() => null);
+        const localParsed = localRaw ? JSON.parse(localRaw) : [];
+        const hasLocal = Array.isArray(localParsed) && localParsed.length > 0;
+        const resp = hasLocal
+          ? await secureFetch(`${base}/api/user/lists/sync`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ lists: localParsed }),
+            })
+          : await secureFetch(`${base}/api/user/lists`);
+        if (!cancelled && resp.ok) {
+          const data = await resp.json();
+          if (Array.isArray(data?.lists)) persistCustomListsLocal(data.lists);
+        }
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, [authReady, currentUser?.id, persistCustomListsLocal]);
+
+  const createCustomList = useCallback(async (name: string, icon = "folder-outline", color = "#8B5CF6"): Promise<CustomList | null> => {
+    const cleanName = name.trim().slice(0, 40);
+    if (!cleanName) return null;
+    const now = Date.now();
+    const localNew: CustomList = {
+      id: `lst_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      icon,
+      color,
+      createdAt: now,
+      updatedAt: now,
+      items: [],
+    };
+    if (currentUserRef.current) {
+      try {
+        const resp = await secureFetch(`${getBaseUrl()}/api/user/lists`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: cleanName, icon, color }),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (Array.isArray(data?.lists)) {
+            persistCustomListsLocal(data.lists);
+            return data.list || data.lists[0] || localNew;
+          }
+        }
+      } catch {}
+    }
+    setCustomLists((prev) => {
+      const next = [localNew, ...prev].slice(0, 30);
+      AsyncStorage.setItem(CUSTOM_LISTS_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+    return localNew;
+  }, [persistCustomListsLocal]);
+
+  const updateCustomList = useCallback(async (listId: string, patch: { name?: string; icon?: string; color?: string }) => {
+    setCustomLists((prev) => {
+      const next = prev.map((l) =>
+        l.id === listId
+          ? {
+              ...l,
+              name: patch.name !== undefined ? patch.name.trim().slice(0, 40) || l.name : l.name,
+              icon: patch.icon ?? l.icon,
+              color: patch.color ?? l.color,
+              updatedAt: Date.now(),
+            }
+          : l,
+      );
+      AsyncStorage.setItem(CUSTOM_LISTS_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+    if (currentUserRef.current) {
+      try {
+        const resp = await secureFetch(`${getBaseUrl()}/api/user/lists/${encodeURIComponent(listId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (Array.isArray(data?.lists)) persistCustomListsLocal(data.lists);
+        }
+      } catch {}
+    }
+  }, [persistCustomListsLocal]);
+
+  const deleteCustomList = useCallback(async (listId: string) => {
+    setCustomLists((prev) => {
+      const next = prev.filter((l) => l.id !== listId);
+      AsyncStorage.setItem(CUSTOM_LISTS_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+    if (currentUserRef.current) {
+      try {
+        await secureFetch(`${getBaseUrl()}/api/user/lists/${encodeURIComponent(listId)}`, {
+          method: "DELETE",
+        });
+      } catch {}
+    }
+  }, []);
+
+  const toggleItemInCustomList = useCallback(async (listId: string, item: Omit<CustomListItem, "addedAt">): Promise<boolean> => {
+    let added = false;
+    setCustomLists((prev) => {
+      const next = prev.map((l) => {
+        if (l.id !== listId) return l;
+        const exists = l.items.some((it) => it.itemId === item.itemId && it.mediaType === item.mediaType);
+        if (exists) {
+          added = false;
+          return {
+            ...l,
+            updatedAt: Date.now(),
+            items: l.items.filter((it) => !(it.itemId === item.itemId && it.mediaType === item.mediaType)),
+          };
+        }
+        added = true;
+        return {
+          ...l,
+          updatedAt: Date.now(),
+          items: [{ ...item, addedAt: Date.now() }, ...l.items].slice(0, 250),
+        };
+      });
+      AsyncStorage.setItem(CUSTOM_LISTS_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+    if (currentUserRef.current) {
+      try {
+        if (added) {
+          await secureFetch(`${getBaseUrl()}/api/user/lists/${encodeURIComponent(listId)}/items`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(item),
+          });
+        } else {
+          await secureFetch(
+            `${getBaseUrl()}/api/user/lists/${encodeURIComponent(listId)}/items/${encodeURIComponent(item.itemId)}?mediaType=${encodeURIComponent(item.mediaType)}`,
+            { method: "DELETE" },
+          );
+        }
+      } catch {}
+    }
+    return added;
+  }, []);
+
+  const removeItemFromCustomList = useCallback(async (listId: string, itemId: string, mediaType?: string) => {
+    setCustomLists((prev) => {
+      const next = prev.map((l) =>
+        l.id === listId
+          ? {
+              ...l,
+              updatedAt: Date.now(),
+              items: l.items.filter((it) => !(it.itemId === itemId && (!mediaType || it.mediaType === mediaType))),
+            }
+          : l,
+      );
+      AsyncStorage.setItem(CUSTOM_LISTS_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+    if (currentUserRef.current) {
+      try {
+        const qs = mediaType ? `?mediaType=${encodeURIComponent(mediaType)}` : "";
+        await secureFetch(
+          `${getBaseUrl()}/api/user/lists/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}${qs}`,
+          { method: "DELETE" },
+        );
+      } catch {}
+    }
+  }, []);
+
+  const getItemCustomListIds = useCallback((itemId: string, mediaType?: string): string[] => {
+    const strId = String(itemId);
+    return customLists
+      .filter((l) => l.items.some((it) => it.itemId === strId && (!mediaType || it.mediaType === mediaType)))
+      .map((l) => l.id);
+  }, [customLists]);
+
   const contextValue = useMemo<AppContextType>(() => ({
     theme,
     themeHydrated,
@@ -733,7 +992,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     addToHistory,
     removeFromHistory,
     clearHistory,
+    createCustomList,
+    customLists,
+    deleteCustomList,
     favorites,
+    getItemCustomListIds,
+    removeItemFromCustomList,
+    toggleItemInCustomList,
+    updateCustomList,
     toggleFavorite,
     clearFavorites,
     isFavorite,
