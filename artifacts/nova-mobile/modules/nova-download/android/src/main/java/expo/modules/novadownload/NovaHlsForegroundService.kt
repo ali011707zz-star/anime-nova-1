@@ -37,6 +37,9 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 class NovaHlsForegroundService : Service() {
 
@@ -245,6 +248,7 @@ internal object NovaHlsEngine {
     val cancelled = AtomicBoolean(false)
     val activeCalls: MutableSet<Call> = Collections.newSetFromMap(ConcurrentHashMap())
     @Volatile var running = false
+    @Volatile var lastErrorAr: String = ""
     val bytesWritten = AtomicLong(0L)
     val totalBytes = AtomicLong(0L)
     val segmentsDone = AtomicInteger(0)
@@ -285,8 +289,16 @@ internal object NovaHlsEngine {
     val safeId = appId.trim().take(180)
     if (safeId.isBlank()) return false
 
-    // Stop any running job for this id WITHOUT deleting downloaded segments:
-    // pressing download again resumes from cached segments.
+    // Already running for this episode: pressing download again must not
+    // restart/duplicate the job; the running one keeps its progress.
+    val existingCtrl = controls[safeId]
+    if (existingCtrl != null && existingCtrl.running &&
+      !existingCtrl.paused.get() && !existingCtrl.cancelled.get()
+    ) {
+      NovaHlsForegroundService.ensureRunning(ctx)
+      return true
+    }
+    // Stop any paused/stale job for this id WITHOUT deleting segments.
     controls.remove(safeId)?.let { ctrl ->
       ctrl.cancelled.set(true)
       ctrl.abortInflight()
@@ -340,6 +352,12 @@ internal object NovaHlsEngine {
 
   fun resume(ctx: Context, appId: String): Boolean {
     val safeId = appId.trim().take(180)
+    val runningCtrl = controls[safeId]
+    if (runningCtrl != null && runningCtrl.running &&
+      !runningCtrl.paused.get() && !runningCtrl.cancelled.get()
+    ) {
+      return true
+    }
     val raw = prefs(ctx).getString(prefKey(safeId), null) ?: return false
     val rec = runCatching { JSONObject(raw) }.getOrNull() ?: return false
     val curStatus = rec.optString("status")
@@ -493,26 +511,37 @@ internal object NovaHlsEngine {
     if (!segsDir.exists()) segsDir.mkdirs()
 
     var sawUnsupportedPlaylist = false
-    var lastErrorMsg = "تعذر تنزيل مقاطع البث لهذا السيرفر."
+    var lastErrorMsg = "تعذر تنزيل مقاطع البث لهذا السيرفر. جرّب سيرفراً آخر."
 
-    for (candIdx in candidates.indices) {
-      if (ctrl.cancelled.get() || ctrl.paused.get()) return
-      val cand = candidates[candIdx]
-      try {
-        val outcome = runCandidate(ctx, appId, ctrl, candIdx, cand, quality, destLocalPath, vpsBaseUrl, vpsHeaders, wsDir, segsDir)
-        if (outcome == CandidateOutcome.COMPLETED) {
-          return
-        }
-        if (outcome == CandidateOutcome.INTERRUPTED) {
-          return
-        }
-        if (outcome == CandidateOutcome.UNSUPPORTED_PLAYLIST) {
-          sawUnsupportedPlaylist = true
-        }
-      } catch (e: Exception) {
-        if (ctrl.cancelled.get() || ctrl.paused.get()) return
-        lastErrorMsg = e.message?.take(140) ?: lastErrorMsg
+    // Up to 4 rounds: each round re-fetches manifests so expired signed
+    // segment URLs are replaced, while cached segments are always kept.
+    for (round in 0 until 4) {
+      if (round > 0) {
+        runCatching { Thread.sleep(minOf(12000L, 1500L shl round)) }
       }
+      for (candIdx in candidates.indices) {
+        if (ctrl.cancelled.get() || ctrl.paused.get()) return
+        val cand = candidates[candIdx]
+        try {
+          val outcome = runCandidate(ctx, appId, ctrl, candIdx, cand, quality, destLocalPath, vpsBaseUrl, vpsHeaders, wsDir, segsDir)
+          if (outcome == CandidateOutcome.COMPLETED) {
+            return
+          }
+          if (outcome == CandidateOutcome.INTERRUPTED) {
+            return
+          }
+          if (outcome == CandidateOutcome.UNSUPPORTED_PLAYLIST) {
+            sawUnsupportedPlaylist = true
+            lastErrorMsg = "بث هذا السيرفر محمي بتشفير لا يمكن تنزيله. جرّب سيرفراً آخر."
+          } else if (ctrl.lastErrorAr.isNotBlank()) {
+            lastErrorMsg = ctrl.lastErrorAr
+          }
+        } catch (e: Exception) {
+          if (ctrl.cancelled.get() || ctrl.paused.get()) return
+          lastErrorMsg = ctrl.lastErrorAr.ifBlank { e.message?.take(140) ?: lastErrorMsg }
+        }
+      }
+      if (sawUnsupportedPlaylist) break
     }
 
     if (ctrl.cancelled.get() || ctrl.paused.get()) return
@@ -527,11 +556,22 @@ internal object NovaHlsEngine {
   private enum class CandidateOutcome { COMPLETED, INTERRUPTED, FAILED, UNSUPPORTED_PLAYLIST }
   private data class HlsCandidate(val url: String, val mode: String, val headers: Map<String, String>)
   private data class VariantInfo(val uri: String, val bandwidth: Long, val height: Int)
+  private data class HlsSeg(
+    val uri: String,
+    val byteOffset: Long = -1L,
+    val byteLength: Long = -1L,
+    val keyUri: String? = null,
+    val keyIvHex: String? = null,
+    val sequence: Long = 0L,
+  )
   private data class MediaPlaylist(
     val supported: Boolean,
     val reason: String,
     val initUri: String?,
-    val segments: List<String>,
+    val segments: List<HlsSeg>,
+    val initByteOffset: Long = -1L,
+    val initByteLength: Long = -1L,
+    val totalDurationSec: Double = 0.0,
   )
   private data class ManifestFetchResult(
     val text: String,
@@ -560,25 +600,55 @@ internal object NovaHlsEngine {
     var directSegsConfirmed = rootRes.directSegsConfirmed
     var segReferer = rootRes.segReferer
 
+    var media = parseMediaM3u8(playlistText, playlistUrl)
+    var variantBandwidth = 0L
     val variants = parseMasterM3u8(playlistText, playlistUrl)
     if (variants.isNotEmpty()) {
-      val chosen = selectBestVariant(variants, quality) ?: return CandidateOutcome.FAILED
-      playlistUrl = chosen.uri
-      val varRes = fetchManifest(ctrl, playlistUrl, cand.headers, vpsBaseUrl, vpsHeaders) ?: return CandidateOutcome.FAILED
-      playlistText = varRes.text
-      if (!varRes.directSegsConfirmed) directSegsConfirmed = false
-      if (varRes.segReferer.isNotBlank()) segReferer = varRes.segReferer
+      var found = false
+      var sawEncrypted = false
+      for (variant in rankVariants(variants, quality)) {
+        if (ctrl.cancelled.get() || ctrl.paused.get()) return CandidateOutcome.INTERRUPTED
+        val varRes = fetchManifest(ctrl, variant.uri, cand.headers, vpsBaseUrl, vpsHeaders) ?: continue
+        val parsed = parseMediaM3u8(varRes.text, variant.uri)
+        if (!parsed.supported || parsed.segments.isEmpty()) {
+          if (parsed.reason.startsWith("encrypted_")) sawEncrypted = true
+          continue
+        }
+        playlistUrl = variant.uri
+        playlistText = varRes.text
+        media = parsed
+        variantBandwidth = variant.bandwidth
+        if (!varRes.directSegsConfirmed) directSegsConfirmed = false
+        if (varRes.segReferer.isNotBlank()) segReferer = varRes.segReferer
+        found = true
+        break
+      }
+      if (!found) {
+        return if (sawEncrypted) CandidateOutcome.UNSUPPORTED_PLAYLIST else CandidateOutcome.FAILED
+      }
     }
 
-    val media = parseMediaM3u8(playlistText, playlistUrl)
     if (!media.supported) {
-      return if (media.reason.startsWith("encrypted_") || media.reason == "byterange_not_supported") {
+      return if (media.reason.startsWith("encrypted_")) {
         CandidateOutcome.UNSUPPORTED_PLAYLIST
       } else {
         CandidateOutcome.FAILED
       }
     }
     if (media.segments.isEmpty()) return CandidateOutcome.FAILED
+
+    // Free-space gate before burning bandwidth: estimate from variant
+    // bitrate x duration when known, else require a sane minimum.
+    val estimatedBytes = if (variantBandwidth > 0 && media.totalDurationSec > 0) {
+      (variantBandwidth / 8.0 * media.totalDurationSec).toLong()
+    } else 0L
+    val usable = runCatching { wsDir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+    if ((estimatedBytes > 0 && usable < estimatedBytes + 64L * 1024 * 1024) ||
+      (estimatedBytes == 0L && usable < 256L * 1024 * 1024)
+    ) {
+      ctrl.lastErrorAr = "مساحة التخزين غير كافية لتنزيل هذه الحلقة. حرّر مساحة ثم أعد المحاولة."
+      return CandidateOutcome.FAILED
+    }
 
     val segExtraHeaders = LinkedHashMap<String, String>(cand.headers)
     if (segReferer.isNotBlank()) {
@@ -593,13 +663,17 @@ internal object NovaHlsEngine {
 
     val total = media.segments.size
     val stateFile = File(wsDir, "playlist_state.json")
-    val signature = "${total}:${media.initUri ?: ""}"
+    val signature = "$total:${media.totalDurationSec.toInt()}:${if (media.initUri.isNullOrBlank()) 0 else 1}"
     val existingState = runCatching { JSONObject(stateFile.readText()) }.getOrNull()
-    if (existingState?.optString("signature") != signature) {
+    val savedSignature = existingState?.optString("signature").orEmpty()
+    val savedCount = savedSignature.split(":").firstOrNull()?.toIntOrNull() ?: -1
+    val shapeClose = savedSignature == signature ||
+      (savedCount > 0 && abs(savedCount - total) <= 2)
+    if (!shapeClose) {
       segsDir.listFiles()?.forEach { runCatching { it.delete() } }
       File(wsDir, "init.bin").delete()
-      stateFile.writeText(JSONObject().put("signature", signature).toString())
     }
+    stateFile.writeText(JSONObject().put("signature", signature).toString())
 
     if (ctrl.cancelled.get() || ctrl.paused.get()) return CandidateOutcome.INTERRUPTED
 
@@ -607,7 +681,11 @@ internal object NovaHlsEngine {
     val initFile = File(wsDir, "init.bin")
     var initBytesLong = if (initFile.exists() && initFile.length() > 0L) initFile.length() else 0L
     if (!media.initUri.isNullOrBlank() && initBytesLong == 0L) {
-      val initBytes = fetchBytesWithRetry(ctrl, media.initUri, segExtraHeaders, vpsBaseUrl, vpsHeaders)
+      val initBytes = fetchBytesWithRetry(
+        ctrl, media.initUri, segExtraHeaders, vpsBaseUrl, vpsHeaders,
+        byteOffset = media.initByteOffset, byteLength = media.initByteLength,
+        expectInit = true,
+      )
         ?: return if (ctrl.cancelled.get() || ctrl.paused.get()) CandidateOutcome.INTERRUPTED else CandidateOutcome.FAILED
       val tmpInit = File(wsDir, "init.bin.tmp")
       tmpInit.writeBytes(initBytes)
@@ -651,7 +729,7 @@ internal object NovaHlsEngine {
     NovaHlsForegroundService.onJobsChanged()
 
     val isDirectMode = cand.mode == "direct" || cand.mode == "direct-unwrapped" || (cand.mode == "vps-direct-segs" && directSegsConfirmed)
-    val concurrency = min(if (isDirectMode) 10 else 6, max(1, pendingIndices.size))
+    val concurrency = min(if (isDirectMode) 12 else 6, max(1, pendingIndices.size))
 
     if (pendingIndices.isNotEmpty()) {
       val pool = Executors.newFixedThreadPool(concurrency)
@@ -664,18 +742,23 @@ internal object NovaHlsEngine {
         for (w in 0 until concurrency) {
           pool.execute {
             try {
-              while (!ctrl.cancelled.get() && !ctrl.paused.get() && !workerFailed.get()) {
+              while (!ctrl.cancelled.get() && !ctrl.paused.get()) {
                 val pos = nextPos.getAndIncrement()
                 if (pos >= pendingIndices.size) break
                 val segIdx = pendingIndices[pos]
-                val segUrl = media.segments[segIdx]
-                val rawBytes = fetchBytesWithRetry(ctrl, segUrl, segExtraHeaders, vpsBaseUrl, vpsHeaders)
+                val seg = media.segments[segIdx]
+                val rawBytes = fetchBytesWithRetry(
+                  ctrl, seg.uri, segExtraHeaders, vpsBaseUrl, vpsHeaders,
+                  byteOffset = seg.byteOffset, byteLength = seg.byteLength,
+                  keyUri = seg.keyUri, keyIvHex = seg.keyIvHex, sequence = seg.sequence,
+                )
                 if (rawBytes == null) {
+                  // One dead segment must not cancel siblings: cached
+                  // segments survive and the next round re-resolves URLs.
                   if (!ctrl.cancelled.get() && !ctrl.paused.get()) {
                     workerFailed.set(true)
-                    ctrl.abortInflight()
                   }
-                  break
+                  continue
                 }
                 val stripped = if (hasInit) rawBytes else stripFakeImagePrefix(rawBytes)
                 val segOut = segmentFile(segsDir, segIdx)
@@ -729,6 +812,13 @@ internal object NovaHlsEngine {
     val finalExt = if (isMp4) ".mp4" else ".ts"
     val targetFile = File(replaceExtension(cleanLocalPath(destLocalPath), finalExt))
     targetFile.parentFile?.mkdirs()
+    val mergeBytes = ctrl.bytesWritten.get()
+    val usableForMerge = runCatching { targetFile.parentFile?.usableSpace ?: Long.MAX_VALUE }
+      .getOrDefault(Long.MAX_VALUE)
+    if (mergeBytes > 0 && usableForMerge < mergeBytes + 32L * 1024 * 1024) {
+      ctrl.lastErrorAr = "مساحة التخزين غير كافية لإنهاء حفظ الحلقة. حرّر مساحة ثم أعد المحاولة."
+      return CandidateOutcome.FAILED
+    }
     val partOut = File("${targetFile.absolutePath}.part")
     if (partOut.exists()) partOut.delete()
 
@@ -879,10 +969,19 @@ internal object NovaHlsEngine {
     return try {
       call.execute().use { resp ->
         if (!resp.isSuccessful) {
+          val code = resp.code
+          if (code == 401 || code == 403 || code == 404 || code == 410) {
+            ctrl.lastErrorAr = "انتهت صلاحية روابط البث أو رفضها السيرفر. جرّب سيرفراً آخر."
+            return null
+          }
           if (attempt < 4 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
-            runCatching { Thread.sleep(minOf(8000L, 500L shl attempt)) }
+            val retryAfter = resp.header("Retry-After")?.toLongOrNull() ?: 0L
+            runCatching {
+              Thread.sleep(maxOf(minOf(8000L, 500L shl attempt), minOf(retryAfter * 1000L, 30000L)))
+            }
             return fetchManifest(ctrl, url, extraHeaders, vpsBaseUrl, vpsHeaders, attempt + 1)
           }
+          ctrl.lastErrorAr = "تعذر جلب قائمة البث من السيرفر (HTTP $code)."
           return null
         }
         val directHdr = resp.header("X-Nova-Direct-Segs")
@@ -905,34 +1004,160 @@ internal object NovaHlsEngine {
     }
   }
 
+  private val hlsKeyCache = ConcurrentHashMap<String, ByteArray>()
+
+  private fun fetchHlsKey(
+    ctrl: JobControl,
+    keyUri: String,
+    extraHeaders: Map<String, String>,
+    vpsBaseUrl: String,
+    vpsHeaders: Map<String, String>,
+  ): ByteArray? {
+    hlsKeyCache[keyUri]?.let { return it }
+    val hdrs = buildRequestHeaders(keyUri, extraHeaders, vpsBaseUrl, vpsHeaders, "*/*")
+    val reqBuilder = Request.Builder().url(keyUri).get()
+    hdrs.forEach { (k, v) -> reqBuilder.header(k, v) }
+    val call = client.newCall(reqBuilder.build())
+    ctrl.activeCalls.add(call)
+    return try {
+      call.execute().use { resp ->
+        if (!resp.isSuccessful) return null
+        val bytes = resp.body?.bytes()
+        if (bytes == null || bytes.size != 16) return null
+        if (hlsKeyCache.size > 32) hlsKeyCache.clear()
+        hlsKeyCache[keyUri] = bytes
+        bytes
+      }
+    } catch (_: Exception) {
+      null
+    } finally {
+      ctrl.activeCalls.remove(call)
+    }
+  }
+
+  private fun decryptAes128Cbc(data: ByteArray, key: ByteArray, ivHex: String?, sequence: Long): ByteArray? {
+    return runCatching {
+      val iv = ByteArray(16)
+      if (!ivHex.isNullOrBlank()) {
+        val clean = ivHex.padStart(32, '0').takeLast(32)
+        for (i in 0 until 16) {
+          iv[i] = clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+      } else {
+        var seq = sequence
+        for (i in 15 downTo 0) {
+          if (seq <= 0) break
+          iv[i] = (seq and 0xff).toByte()
+          seq = seq shr 8
+        }
+      }
+      val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+      cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+      cipher.doFinal(data)
+    }.getOrNull()
+  }
+
   private fun fetchBytesWithRetry(
     ctrl: JobControl,
     url: String,
     extraHeaders: Map<String, String>,
     vpsBaseUrl: String,
     vpsHeaders: Map<String, String>,
+    byteOffset: Long = -1L,
+    byteLength: Long = -1L,
+    keyUri: String? = null,
+    keyIvHex: String? = null,
+    sequence: Long = 0L,
+    expectInit: Boolean = false,
   ): ByteArray? {
     val hdrs = buildRequestHeaders(url, extraHeaders, vpsBaseUrl, vpsHeaders, "*/*")
     for (attempt in 0 until 8) {
       if (ctrl.cancelled.get() || ctrl.paused.get()) return null
       val reqBuilder = Request.Builder().url(url).get()
       hdrs.forEach { (k, v) -> reqBuilder.header(k, v) }
+      if (byteOffset >= 0 && byteLength > 0) {
+        reqBuilder.header("Range", "bytes=$byteOffset-${byteOffset + byteLength - 1}")
+      }
       val call = client.newCall(reqBuilder.build())
       ctrl.activeCalls.add(call)
+      var retryAfterSec = 0L
       try {
         call.execute().use { resp ->
           if (resp.isSuccessful) {
-            val bytes = resp.body?.bytes()
-            if (bytes != null && bytes.isNotEmpty()) return bytes
+            val declared = resp.body?.contentLength() ?: -1L
+            if (declared > 96L * 1024 * 1024) {
+              ctrl.lastErrorAr = "مقطع البث كبير بشكل غير طبيعي لهذا السيرفر."
+              return null
+            }
+            var bytes = resp.body?.bytes()
+            if (bytes != null && bytes.isNotEmpty()) {
+              if (byteOffset >= 0 && byteLength > 0) {
+                bytes = when {
+                  resp.code == 206 -> {
+                    val cr = resp.header("Content-Range").orEmpty()
+                    val startOk = cr.isBlank() ||
+                      cr.startsWith("bytes $byteOffset-")
+                    if (!startOk) {
+                      ctrl.lastErrorAr = "أعاد السيرفر نطاق بيانات غير صحيح."
+                      return null
+                    }
+                    if (bytes.size > byteLength) bytes.copyOf(byteLength.toInt()) else bytes
+                  }
+                  bytes.size >= byteOffset + byteLength ->
+                    bytes.copyOfRange(byteOffset.toInt(), (byteOffset + byteLength).toInt())
+                  else -> {
+                    ctrl.lastErrorAr = "هذا السيرفر لا يدعم تنزيل مقاطع البث المطلوبة."
+                    return null
+                  }
+                }
+              }
+              if (!keyUri.isNullOrBlank()) {
+                val key = fetchHlsKey(ctrl, keyUri, extraHeaders, vpsBaseUrl, vpsHeaders)
+                if (key == null) {
+                  ctrl.lastErrorAr = "تعذر جلب مفتاح فك تشفير البث لهذا السيرفر."
+                  return null
+                }
+                val decrypted = decryptAes128Cbc(bytes, key, keyIvHex, sequence)
+                if (decrypted == null || decrypted.isEmpty()) {
+                  ctrl.lastErrorAr = "تعذر فك تشفير مقاطع البث لهذا السيرفر."
+                  return null
+                }
+                bytes = decrypted
+              }
+              // Never write an HTML/JSON/playlist error body as a segment.
+              if (looksLikeErrorText(bytes) || (bytes.size < 188 && !expectInit)) {
+                ctrl.lastErrorAr = "أعاد السيرفر صفحة خطأ بدلاً من مقطع البث. جرّب سيرفراً آخر."
+                return null
+              }
+              return bytes
+            }
+          } else {
+            val code = resp.code
+            if (code == 401 || code == 403 || code == 404 || code == 410) {
+              // Expired signed URL / phone rejected: re-resolve, don't retry.
+              ctrl.lastErrorAr = "انتهت صلاحية روابط البث أو رفضها السيرفر، تتم إعادة جلب روابط جديدة…"
+              return null
+            }
+            if (code in 400..499 && code != 429) {
+              ctrl.lastErrorAr = "رفض السيرفر طلب التنزيل (HTTP $code). جرّب سيرفراً آخر."
+              return null
+            }
+            retryAfterSec = resp.header("Retry-After")?.toLongOrNull() ?: 0L
+            ctrl.lastErrorAr = "السيرفر مشغول مؤقتاً، تتم إعادة المحاولة…"
           }
         }
       } catch (_: Exception) {
         if (ctrl.cancelled.get() || ctrl.paused.get()) return null
+        ctrl.lastErrorAr = "انقطع الاتصال أثناء التنزيل، تتم إعادة المحاولة دون فقدان التقدم…"
       } finally {
         ctrl.activeCalls.remove(call)
       }
       if (attempt < 7 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
-        runCatching { Thread.sleep(minOf(8000L, 500L shl attempt)) }
+        runCatching {
+          Thread.sleep(
+            maxOf(minOf(12000L, 600L shl attempt), minOf(retryAfterSec * 1000L, 30000L))
+          )
+        }
       }
     }
     return null
@@ -987,8 +1212,8 @@ internal object NovaHlsEngine {
     return variants
   }
 
-  private fun selectBestVariant(variants: List<VariantInfo>, quality: String): VariantInfo? {
-    if (variants.isEmpty()) return null
+  private fun rankVariants(variants: List<VariantInfo>, quality: String): List<VariantInfo> {
+    if (variants.isEmpty()) return emptyList()
     val q = quality.lowercase()
     val targetH = when {
       q.contains("2160") || q.contains("4k") -> 2160
@@ -998,15 +1223,17 @@ internal object NovaHlsEngine {
       q.contains("360") -> 360
       else -> 0
     }
-    if (targetH > 0) {
-      val exact = variants.filter { it.height == targetH }.sortedByDescending { it.bandwidth }
-      if (exact.isNotEmpty()) return exact.first()
-      val withH = variants.filter { it.height > 0 }
-      if (withH.isNotEmpty()) {
-        return withH.minWithOrNull(compareBy<VariantInfo> { abs(it.height - targetH) }.thenByDescending { it.bandwidth })
+    return variants.sortedWith { a, b ->
+      if (targetH > 0 && (a.height > 0 || b.height > 0)) {
+        val da = if (a.height > 0) abs(a.height - targetH) else 99999
+        val db = if (b.height > 0) abs(b.height - targetH) else 99999
+        if (da != db) da - db else (b.bandwidth - a.bandwidth).toInt()
+      } else if (b.height != a.height) {
+        b.height - a.height
+      } else {
+        (b.bandwidth - a.bandwidth).toInt()
       }
     }
-    return variants.sortedWith(compareByDescending<VariantInfo> { it.height }.thenByDescending { it.bandwidth }).firstOrNull()
   }
 
   private fun parseMediaM3u8(text: String, baseUrl: String): MediaPlaylist {
@@ -1015,42 +1242,120 @@ internal object NovaHlsEngine {
       return MediaPlaylist(false, "not_m3u8", null, emptyList())
     }
     var initUri: String? = null
-    var encryptedMethod: String? = null
-    var hasByteRange = false
-    val segs = ArrayList<String>()
+    var initByteOffset = -1L
+    var initByteLength = -1L
+    var unsupportedMethod: String? = null
+    var currentKeyUri: String? = null
+    var currentKeyIv: String? = null
+    var mediaSequence = 0L
+    var nextDuration = 0.0
+    var totalDuration = 0.0
+    var pendingRangeLength = -1L
+    var pendingRangeOffset = -1L
+    val lastByteEndByUri = HashMap<String, Long>()
+    val segs = ArrayList<HlsSeg>()
+
+    fun parseByteRange(raw: String): Pair<Long, Long>? {
+      val m = Regex("""^(\d+)(?:@(\d+))?$""").find(raw.trim()) ?: return null
+      val len = m.groupValues[1].toLongOrNull() ?: return null
+      val off = m.groupValues[2].toLongOrNull() ?: -1L
+      return len to off
+    }
 
     for (line in lines) {
       if (line.isBlank()) continue
-      if (line.startsWith("#EXT-X-BYTERANGE")) {
-        hasByteRange = true
-        continue
+      when {
+        line.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> {
+          mediaSequence = line.removePrefix("#EXT-X-MEDIA-SEQUENCE:").trim().toLongOrNull() ?: 0L
+        }
+        line.startsWith("#EXT-X-BYTERANGE:") -> {
+          val br = parseByteRange(line.removePrefix("#EXT-X-BYTERANGE:"))
+          if (br != null) {
+            pendingRangeLength = br.first
+            pendingRangeOffset = br.second
+          }
+        }
+        line.startsWith("#EXT-X-KEY:") -> {
+          val attrs = parseAttrList(line.removePrefix("#EXT-X-KEY:"))
+          val method = attrs["METHOD"]?.trim()?.uppercase().orEmpty()
+          when {
+            method.isBlank() || method == "NONE" -> {
+              currentKeyUri = null
+              currentKeyIv = null
+            }
+            method == "AES-128" && !attrs["URI"].isNullOrBlank() -> {
+              val keyFormat = (attrs["KEYFORMAT"] ?: "identity").lowercase()
+              if (keyFormat != "identity") {
+                unsupportedMethod = method
+              } else {
+                currentKeyUri = resolveUrl(attrs["URI"]!!, baseUrl)
+                currentKeyIv = attrs["IV"]?.removePrefix("0x")?.removePrefix("0X")
+              }
+            }
+            else -> unsupportedMethod = method
+          }
+        }
+        line.startsWith("#EXT-X-MAP:") -> {
+          val attrs = parseAttrList(line.removePrefix("#EXT-X-MAP:"))
+          attrs["URI"]?.let { if (it.isNotBlank()) initUri = resolveUrl(it, baseUrl) }
+          attrs["BYTERANGE"]?.let { raw ->
+            val br = parseByteRange(raw)
+            if (br != null) {
+              initByteLength = br.first
+              initByteOffset = if (br.second >= 0) br.second else 0L
+            }
+          }
+        }
+        line.startsWith("#EXTINF:") -> {
+          nextDuration = line.removePrefix("#EXTINF:").split(",")[0].toDoubleOrNull() ?: 0.0
+        }
+        line.startsWith("#") -> Unit
+        else -> {
+          val resolved = resolveUrl(line, baseUrl)
+          if (resolved.isNotBlank()) {
+            var byteOffset = -1L
+            var byteLength = -1L
+            if (pendingRangeLength > 0) {
+              byteLength = pendingRangeLength
+              byteOffset = if (pendingRangeOffset >= 0) pendingRangeOffset
+                else (lastByteEndByUri[resolved] ?: 0L)
+              lastByteEndByUri[resolved] = byteOffset + byteLength
+              pendingRangeLength = -1L
+              pendingRangeOffset = -1L
+            }
+            segs.add(
+              HlsSeg(
+                uri = resolved,
+                byteOffset = byteOffset,
+                byteLength = byteLength,
+                keyUri = currentKeyUri,
+                keyIvHex = currentKeyIv,
+                sequence = mediaSequence + segs.size,
+              )
+            )
+            totalDuration += nextDuration
+            nextDuration = 0.0
+          }
+        }
       }
-      if (line.startsWith("#EXT-X-KEY:")) {
-        val attrs = parseAttrList(line.removePrefix("#EXT-X-KEY:"))
-        val method = attrs["METHOD"]?.trim()?.uppercase().orEmpty()
-        if (method.isNotBlank() && method != "NONE") encryptedMethod = method
-        continue
-      }
-      if (line.startsWith("#EXT-X-MAP:")) {
-        val attrs = parseAttrList(line.removePrefix("#EXT-X-MAP:"))
-        attrs["URI"]?.let { if (it.isNotBlank()) initUri = resolveUrl(it, baseUrl) }
-        continue
-      }
-      if (line.startsWith("#")) continue
-      val resolved = resolveUrl(line, baseUrl)
-      if (resolved.isNotBlank()) segs.add(resolved)
     }
 
-    if (encryptedMethod != null) {
-      return MediaPlaylist(false, "encrypted_${encryptedMethod.lowercase()}", null, emptyList())
-    }
-    if (hasByteRange) {
-      return MediaPlaylist(false, "byterange_not_supported", null, emptyList())
+    if (unsupportedMethod != null) {
+      return MediaPlaylist(
+        false,
+        "encrypted_${unsupportedMethod.lowercase().replace("-", "_")}",
+        null, emptyList(), totalDurationSec = totalDuration,
+      )
     }
     if (segs.isEmpty()) {
       return MediaPlaylist(false, "no_segments", null, emptyList())
     }
-    return MediaPlaylist(true, "ok", initUri, segs)
+    return MediaPlaylist(
+      true, "ok", initUri, segs,
+      initByteOffset = initByteOffset,
+      initByteLength = initByteLength,
+      totalDurationSec = totalDuration,
+    )
   }
 
   private fun stripFakeImagePrefix(bytes: ByteArray): ByteArray {

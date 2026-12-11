@@ -17,6 +17,10 @@ import {
   type AdmResolutionResult,
   type DownloadMethodPref,
 } from "./admDownloadLogic.mjs";
+import {
+  MP4_PROBE_RANGE_BYTES,
+  evaluateMp4Probe,
+} from "./downloadProbeLogic.mjs";
 
 export {
   isAdmAvailableOnDevice,
@@ -88,53 +92,55 @@ export function useDownloadMethodPref(): [
 }
 
 /**
- * Lightweight pre-flight verification directly from the user's device (0 VPS bandwidth).
- * Catches hidden 403/404/HTML/HLS responses before handing the URL to ADM.
+ * Strict phone-side Range probe before any ADM handoff (0 VPS bandwidth).
+ * Fail-closed: only a proven real MP4 (206/200 + video type + plausible
+ * total size + ftyp head) may leave the app. The old HEAD probe failed open
+ * on network errors and never checked size or container head, which is how
+ * protection pages reached external downloaders and "completed" instantly.
  */
-async function probeDirectMp4FromDevice(directUrl: string): Promise<{ ok: boolean; messageAr?: string }> {
+async function probeDirectMp4FromDevice(
+  directUrl: string,
+  headers?: Record<string, string>,
+): Promise<{ ok: boolean; messageAr?: string }> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 3500);
+  const timer = setTimeout(() => ctrl.abort(), 10_000);
   try {
     const res = await fetch(directUrl, {
-      method: "HEAD",
+      method: "GET",
       redirect: "follow",
       signal: ctrl.signal,
+      headers: {
+        ...(headers || {}),
+        Range: `bytes=0-${MP4_PROBE_RANGE_BYTES - 1}`,
+      },
     });
-
-    // Some CDNs reject HEAD (405/501) while allowing GET — treat as neutral.
-    if (res.status === 405 || res.status === 501) {
-      return { ok: true };
+    const contentLength = Number(res.headers.get("content-length")) || 0;
+    let headBytes: Uint8Array | null = null;
+    if (res.status === 206 && contentLength > 0 && contentLength <= 256 * 1024) {
+      headBytes = new Uint8Array(await res.arrayBuffer());
+    } else {
+      // 200 = Range ignored: abort unread, never download the whole file.
+      ctrl.abort();
     }
-    if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410) {
-      return {
-        ok: false,
-        messageAr: "الرابط المباشر لهذا السيرفر محمي أو منتهي الصلاحية ولا يقبل التحميل الخارجي عبر ADM.",
-      };
-    }
-
-    const ct = String(res.headers.get("content-type") || "").toLowerCase();
-    if (ct) {
-      if (
-        ct.includes("mpegurl") ||
-        ct.includes("x-mpegurl") ||
-        ct.includes("dash+xml")
-      ) {
-        return {
-          ok: false,
-          messageAr: "هذا السيرفر يبث بصيغة HLS وليس MP4 مباشر — يدعم ADM ملفات MP4 فقط.",
-        };
-      }
-      if (ct.includes("text/html") || ct.includes("application/json") || ct.includes("text/plain")) {
-        return {
-          ok: false,
-          messageAr: "هذا السيرفر أعاد صفحة حماية بدلاً من ملف MP4 مباشر.",
-        };
-      }
-    }
-    return { ok: true };
+    const probe = evaluateMp4Probe({
+      status: res.status,
+      contentType: res.headers.get("content-type"),
+      contentRange: res.headers.get("content-range"),
+      contentLength: res.status === 200 ? contentLength : 0,
+      headBytes,
+    });
+    if (probe.verdict === "ok") return { ok: true };
+    return {
+      ok: false,
+      messageAr: probe.verdict === "fake"
+        ? probe.messageAr
+        : "تعذر التحقق أن الرابط ملف MP4 حقيقي، لذا لن يُرسل إلى ADM. جرّب التحميل داخل التطبيق.",
+    };
   } catch {
-    // Network/timeout on HEAD should not false-reject valid MediaFire/Pixeldrain CDN URLs
-    return { ok: true };
+    return {
+      ok: false,
+      messageAr: "تعذر التحقق من رابط التنزيل من جهازك، لذا لن يُرسل إلى ADM. جرّب التحميل داخل التطبيق.",
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -202,7 +208,7 @@ export async function resolveStrictAdmUrlForClient(
   }
 
   // Final smart device-side verification (0 VPS bandwidth)
-  const probe = await probeDirectMp4FromDevice(result.directUrl);
+  const probe = await probeDirectMp4FromDevice(result.directUrl, input.headers || undefined);
   if (!probe.ok) {
     return {
       eligible: false,
@@ -249,14 +255,34 @@ export function showAdmIneligibleAlert(
  * Hands a strictly validated external MP4 URL to ADM (Standard or Pro) on Android.
  * Never falls back to an arbitrary browser unless user chooses Play Store / internal download.
  */
+const admLaunchGuard = new Map<string, number>();
+
 export async function launchAdmDownload(params: {
   directUrl: string;
   title?: string;
   ep?: number | string;
   quality?: string;
+  headers?: Record<string, string>;
   onFallbackInternal?: () => void;
 }): Promise<boolean> {
   if (Platform.OS !== "android" || !params.directUrl) return false;
+
+  // Double-taps / retry spam must not create two ADM tasks for one episode.
+  const guardKey = `${params.title || ""}|${params.ep ?? ""}|${params.quality || ""}|${params.directUrl}`;
+  const lastLaunch = admLaunchGuard.get(guardKey) || 0;
+  if (Date.now() - lastLaunch < 60_000) return true;
+  admLaunchGuard.set(guardKey, Date.now());
+
+  // Final gate at the handoff itself, whatever the caller checked before.
+  const probe = await probeDirectMp4FromDevice(params.directUrl, params.headers);
+  if (!probe.ok) {
+    admLaunchGuard.delete(guardKey);
+    showAdmIneligibleAlert(
+      probe.messageAr || "هذا الرابط لا يقبل التحميل المباشر عبر ADM.",
+      params.onFallbackInternal,
+    );
+    return false;
+  }
 
   const fileName = buildAdmFileName({
     title: params.title,
@@ -314,15 +340,12 @@ export async function launchAdmDownload(params: {
     );
     return true;
   } catch {
-    // Final fallback: direct HTTPS URL via OS chooser
-    try {
-      await Linking.openURL(params.directUrl);
-      return true;
-    } catch {
-      if (params.onFallbackInternal) {
-        params.onFallbackInternal();
-      }
-      return false;
+    // Never hand the raw URL to a browser/OS downloader: that path cannot
+    // validate the file and announces fake completions for protection pages.
+    admLaunchGuard.delete(guardKey);
+    if (params.onFallbackInternal) {
+      params.onFallbackInternal();
     }
+    return false;
   }
 }

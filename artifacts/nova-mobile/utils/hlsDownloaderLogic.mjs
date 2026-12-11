@@ -130,28 +130,53 @@ export function parseMediaM3u8(playlistText, baseUrl) {
   }
 
   let hasEndList = false;
-  let hasByteRange = false;
   let initUri = null;
-  let encryptedMethod = null;
+  let initByteRange = null;
+  let unsupportedMethod = null;
+  let currentKey = null; // { method:"AES-128", uri, ivHex|null }
+  let mediaSequence = 0;
   let nextDuration = 0;
   let totalDurationSec = 0;
+  let pendingByteRange = null; // { length, offset|null }
+  const lastByteEndByUri = new Map();
   const segments = [];
+
+  const parseByteRangeValue = (raw) => {
+    const m = String(raw || "").trim().match(/^(\d+)(?:@(\d+))?$/);
+    if (!m) return null;
+    return { length: Number(m[1]), offset: m[2] != null ? Number(m[2]) : null };
+  };
 
   for (const line of lines) {
     if (!line) continue;
-    if (line === "#EXT-X-ENDLIST") {
-      hasEndList = true;
+    if (line === "#EXT-X-ENDLIST") { hasEndList = true; continue; }
+    if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+      mediaSequence = Number(line.slice("#EXT-X-MEDIA-SEQUENCE:".length)) || 0;
       continue;
     }
-    if (line.startsWith("#EXT-X-BYTERANGE")) {
-      hasByteRange = true;
+    if (line.startsWith("#EXT-X-BYTERANGE:")) {
+      pendingByteRange = parseByteRangeValue(line.slice("#EXT-X-BYTERANGE:".length));
       continue;
     }
     if (line.startsWith("#EXT-X-KEY:")) {
       const attrs = parseM3u8AttrList(line.slice("#EXT-X-KEY:".length));
       const method = String(attrs.METHOD || "").trim().toUpperCase();
-      if (method && method !== "NONE") {
-        encryptedMethod = method;
+      if (!method || method === "NONE") {
+        currentKey = null;
+      } else if (method === "AES-128" && attrs.URI) {
+        const keyFormat = String(attrs.KEYFORMAT || "identity").toLowerCase();
+        if (keyFormat !== "identity") {
+          unsupportedMethod = method;
+        } else {
+          currentKey = {
+            method,
+            uri: resolvePlaylistEntryUrl(attrs.URI, baseUrl),
+            ivHex: attrs.IV ? String(attrs.IV).replace(/^0x/i, "") : null,
+          };
+        }
+      } else {
+        // SAMPLE-AES / DRM key formats cannot be decrypted on-device.
+        unsupportedMethod = method;
       }
       continue;
     }
@@ -159,6 +184,8 @@ export function parseMediaM3u8(playlistText, baseUrl) {
       const attrs = parseM3u8AttrList(line.slice("#EXT-X-MAP:".length));
       if (attrs.URI) {
         initUri = resolvePlaylistEntryUrl(attrs.URI, baseUrl);
+        initByteRange = attrs.BYTERANGE ? parseByteRangeValue(attrs.BYTERANGE) : null;
+        if (initByteRange && initByteRange.offset == null) initByteRange.offset = 0;
       }
       continue;
     }
@@ -171,50 +198,68 @@ export function parseMediaM3u8(playlistText, baseUrl) {
 
     const segUrl = resolvePlaylistEntryUrl(line, baseUrl);
     if (!segUrl) continue;
+    let byteRange = null;
+    if (pendingByteRange) {
+      const offset = pendingByteRange.offset != null
+        ? pendingByteRange.offset
+        : (lastByteEndByUri.get(segUrl) || 0);
+      byteRange = { offset, length: pendingByteRange.length };
+      lastByteEndByUri.set(segUrl, offset + pendingByteRange.length);
+      pendingByteRange = null;
+    }
     segments.push({
       uri: segUrl,
       durationSec: nextDuration,
+      byteRange,
+      key: currentKey ? { ...currentKey } : null,
+      sequence: mediaSequence + segments.length,
     });
     totalDurationSec += nextDuration;
     nextDuration = 0;
   }
 
-  if (encryptedMethod) {
+  if (unsupportedMethod) {
     return {
       supported: false,
-      reason: `encrypted_${encryptedMethod.toLowerCase()}`,
-      segments: [],
-      isVod: hasEndList,
-      totalDurationSec,
-    };
-  }
-  if (hasByteRange) {
-    return {
-      supported: false,
-      reason: "byterange_not_supported",
-      segments: [],
-      isVod: hasEndList,
-      totalDurationSec,
+      reason: `encrypted_${unsupportedMethod.toLowerCase().replace(/-/g, "_")}`,
+      segments: [], isVod: hasEndList, totalDurationSec,
     };
   }
   if (segments.length === 0) {
-    return {
-      supported: false,
-      reason: "no_segments",
-      segments: [],
-      isVod: hasEndList,
-      totalDurationSec: 0,
-    };
+    return { supported: false, reason: "no_segments", segments: [], isVod: hasEndList, totalDurationSec: 0 };
   }
 
   return {
     supported: true,
     reason: "ok",
     initUri,
+    initByteRange,
     segments,
     isVod: hasEndList || segments.length >= 2,
     totalDurationSec,
   };
+}
+
+/** Variants in preference order so a dead variant falls through to the next. */
+export function rankHlsVariants(variants, preferredQuality = "") {
+  if (!Array.isArray(variants) || variants.length === 0) return [];
+  const usable = variants.filter((v) => {
+    const codecs = String(v.codecs || "").toLowerCase();
+    // Audio-only variants (mp4a without avc/hev/vp) are never the episode.
+    return !(codecs && /mp4a/.test(codecs) && !/(avc|hev|hvc|vp0?9|av01)/.test(codecs));
+  });
+  const pool = usable.length ? usable : variants;
+  const targetHeight = parseQualityTargetHeight(preferredQuality);
+  return [...pool].sort((a, b) => {
+    if (targetHeight > 0 && (a.height > 0 || b.height > 0)) {
+      const da = a.height > 0 ? Math.abs(a.height - targetHeight) : 99999;
+      const db = b.height > 0 ? Math.abs(b.height - targetHeight) : 99999;
+      if (da !== db) return da - db;
+    } else if (b.height !== a.height) {
+      return b.height - a.height;
+    }
+    return b.bandwidth - a.bandwidth;
+  });
 }
 
 export function canPhoneFetchHlsDirectly(url) {
@@ -286,7 +331,9 @@ export function buildRefererHeaders(referer, existingHeaders) {
 }
 
 export function computeHlsSegmentConcurrency(mode, directSegsHeaderConfirmed = true) {
-  if (mode === "direct" || mode === "direct-unwrapped") return 10;
+  // Direct CDN segments come straight to the phone: 12 parallel is safe.
+  // Segments proxied through our VPS stay at 6 to protect server bandwidth.
+  if (mode === "direct" || mode === "direct-unwrapped") return 12;
   if (mode === "vps-direct-segs" && directSegsHeaderConfirmed !== false) return 10;
   return 6;
 }
@@ -368,4 +415,145 @@ export function buildHlsManifestCandidates({ manifestUrl, fallbackUrl, headers, 
   }
 
   return candidates;
+}
+
+// --- AES-128-CBC decryption for EXT-X-KEY METHOD=AES-128 segments ---
+const AES_SBOX = new Uint8Array(256);
+const AES_INV_SBOX = new Uint8Array(256);
+(function buildAesTables() {
+  const rotl = (v, n) => ((v << n) | (v >> (8 - n))) & 0xff;
+  let p = 1;
+  let q = 1;
+  do {
+    p = (p ^ ((p << 1) & 0xff) ^ (p & 0x80 ? 0x1b : 0)) & 0xff;
+    q ^= (q << 1) & 0xff;
+    q ^= (q << 2) & 0xff;
+    q ^= (q << 4) & 0xff;
+    q &= 0xff;
+    q ^= q & 0x80 ? 0x09 : 0;
+    AES_SBOX[p] = (q ^ rotl(q, 1) ^ rotl(q, 2) ^ rotl(q, 3) ^ rotl(q, 4) ^ 0x63) & 0xff;
+  } while (p !== 1);
+  AES_SBOX[0] = 0x63;
+  for (let i = 0; i < 256; i += 1) AES_INV_SBOX[AES_SBOX[i]] = i;
+})();
+
+function aesGmul(a, b) {
+  let r = 0;
+  while (b) {
+    if (b & 1) r ^= a;
+    a = ((a << 1) ^ (a & 0x80 ? 0x1b : 0)) & 0xff;
+    b >>= 1;
+  }
+  return r;
+}
+
+const AES_MUL = {};
+for (const factor of [9, 11, 13, 14]) {
+  const table = new Uint8Array(256);
+  for (let i = 0; i < 256; i += 1) table[i] = aesGmul(i, factor);
+  AES_MUL[factor] = table;
+}
+
+function aesExpandKey(key) {
+  const w = new Uint8Array(176);
+  w.set(key.subarray(0, 16));
+  let rcon = 1;
+  for (let i = 16; i < 176; i += 4) {
+    let t0 = w[i - 4], t1 = w[i - 3], t2 = w[i - 2], t3 = w[i - 1];
+    if (i % 16 === 0) {
+      const tmp = t0;
+      t0 = AES_SBOX[t1] ^ rcon;
+      t1 = AES_SBOX[t2];
+      t2 = AES_SBOX[t3];
+      t3 = AES_SBOX[tmp];
+      rcon = aesGmul(rcon, 2);
+    }
+    w[i] = w[i - 16] ^ t0;
+    w[i + 1] = w[i - 15] ^ t1;
+    w[i + 2] = w[i - 14] ^ t2;
+    w[i + 3] = w[i - 13] ^ t3;
+  }
+  return w;
+}
+
+function aesDecryptBlock(block, w) {
+  const s = new Uint8Array(block);
+  const addRoundKey = (round) => {
+    for (let i = 0; i < 16; i += 1) s[i] ^= w[round * 16 + i];
+  };
+  const invShiftRows = () => {
+    const t = new Uint8Array(s);
+    for (let r = 0; r < 4; r += 1) {
+      for (let c = 0; c < 4; c += 1) {
+        s[c * 4 + r] = t[(((c - r) % 4) + 4) % 4 * 4 + r];
+      }
+    }
+  };
+  const invSubBytes = () => {
+    for (let i = 0; i < 16; i += 1) s[i] = AES_INV_SBOX[s[i]];
+  };
+  const invMixColumns = () => {
+    for (let c = 0; c < 4; c += 1) {
+      const i = c * 4;
+      const a0 = s[i], a1 = s[i + 1], a2 = s[i + 2], a3 = s[i + 3];
+      s[i] = AES_MUL[14][a0] ^ AES_MUL[11][a1] ^ AES_MUL[13][a2] ^ AES_MUL[9][a3];
+      s[i + 1] = AES_MUL[9][a0] ^ AES_MUL[14][a1] ^ AES_MUL[11][a2] ^ AES_MUL[13][a3];
+      s[i + 2] = AES_MUL[13][a0] ^ AES_MUL[9][a1] ^ AES_MUL[14][a2] ^ AES_MUL[11][a3];
+      s[i + 3] = AES_MUL[11][a0] ^ AES_MUL[13][a1] ^ AES_MUL[9][a2] ^ AES_MUL[14][a3];
+    }
+  };
+  addRoundKey(10);
+  for (let round = 9; round >= 1; round -= 1) {
+    invShiftRows();
+    invSubBytes();
+    addRoundKey(round);
+    invMixColumns();
+  }
+  invShiftRows();
+  invSubBytes();
+  addRoundKey(0);
+  return s;
+}
+
+export function hexToBytes(hex) {
+  const clean = String(hex || "").replace(/^0x/i, "").replace(/[^0-9a-f]/gi, "");
+  const padded = clean.padStart(32, "0").slice(-32);
+  const out = new Uint8Array(16);
+  for (let i = 0; i < 16; i += 1) out[i] = parseInt(padded.slice(i * 2, i * 2 + 2), 16) || 0;
+  return out;
+}
+
+/** IV from EXT-X-KEY, or the media sequence number as a 128-bit big-endian IV. */
+export function hlsSegmentIv(key, sequence) {
+  if (key?.ivHex) return hexToBytes(key.ivHex);
+  const iv = new Uint8Array(16);
+  let seq = Number(sequence) || 0;
+  for (let i = 15; i >= 0 && seq > 0; i -= 1) {
+    iv[i] = seq & 0xff;
+    seq = Math.floor(seq / 256);
+  }
+  return iv;
+}
+
+export function decryptAes128Cbc(data, keyBytes, ivBytes) {
+  if (!data || data.length === 0 || data.length % 16 !== 0) return null;
+  if (!keyBytes || keyBytes.length < 16 || !ivBytes || ivBytes.length < 16) return null;
+  const w = aesExpandKey(keyBytes);
+  const out = new Uint8Array(data.length);
+  let prev = ivBytes.subarray(0, 16);
+  for (let off = 0; off < data.length; off += 16) {
+    const block = data.subarray(off, off + 16);
+    const dec = aesDecryptBlock(block, w);
+    for (let i = 0; i < 16; i += 1) out[off + i] = dec[i] ^ prev[i];
+    prev = block;
+  }
+  const pad = out[out.length - 1];
+  if (pad >= 1 && pad <= 16) {
+    let valid = true;
+    for (let i = out.length - pad; i < out.length; i += 1) {
+      if (out[i] !== pad) { valid = false; break; }
+    }
+    if (valid) return out.subarray(0, out.length - pad);
+  }
+  return out;
 }

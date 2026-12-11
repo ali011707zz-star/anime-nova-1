@@ -160,3 +160,15 @@ test("prepareDownloadRequestUrl strips dl=1 from /api/dubbed/stream but keeps dl
   assert.equal(isDubbedStreamProxyUrl(vpUrl), false);
   assert.equal(prepareDownloadRequestUrl(vpUrl).includes("dl=1"), true);
 });
+
+test("shouldFinalizeNativeDownload never finalizes a fake tiny OS completion", () => {
+  assert.equal(shouldFinalizeNativeDownload({
+    status: "successful", bytesWritten: 4096, totalBytes: 4096, diskBytes: 4096, stablePolls: 3,
+  }), false);
+  assert.equal(shouldFinalizeNativeDownload({
+    status: "successful", bytesWritten: 300_000_000, totalBytes: 300_000_000, diskBytes: 300_000_000, stablePolls: 1,
+  }), true);
+  assert.equal(shouldFinalizeNativeDownload({
+    status: "successful", bytesWritten: 300_000_000, totalBytes: 300_000_000, diskBytes: 10_000_000, stablePolls: 1,
+  }), false);
+});

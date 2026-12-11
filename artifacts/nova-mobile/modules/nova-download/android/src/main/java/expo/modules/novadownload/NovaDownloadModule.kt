@@ -56,7 +56,24 @@ class NovaDownloadModule : Module() {
         .replace(Regex("[^A-Za-z0-9._-]"), "_")
         .ifBlank { "nova-download.mp4" }
 
-      // Re-enqueuing the same logical episode must not leave two OS jobs.
+      // Same logical episode already queued/running in the OS: return the
+      // existing job instead of cancelling it and creating a second one
+      // (which produced duplicate "completed" notifications).
+      val existingRaw = prefs().getString(preferenceKey(safeAppId), null)
+      if (existingRaw != null) {
+        val existing = runCatching { JSONObject(existingRaw) }.getOrNull()
+        val existingJobId = existing?.optLong("jobId", -1L) ?: -1L
+        if (existing != null && existingJobId > 0) {
+          val rec = queryRecord(existing, existingJobId)
+          val st = rec["status"] as? String
+          if (st == "pending" || st == "running" || st == "paused") {
+            return@AsyncFunction mapOf(
+              "jobId" to existingJobId,
+              "localPath" to existing.optString("localPath"),
+            )
+          }
+        }
+      }
       removeStoredJob(safeAppId, cancel = true)
 
       val destination = appContext()
@@ -71,7 +88,10 @@ class NovaDownloadModule : Module() {
         .setTitle(title.take(120))
         .setDescription(description.take(240))
         .setMimeType("video/mp4")
-        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        // No OS "completed" notification: Android announces success even for
+        // a tiny protection-page file. The app validates the file on disk
+        // first and only then notifies completion itself.
+        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
         .setAllowedOverMetered(true)
         .setAllowedOverRoaming(true)
         .setDestinationInExternalFilesDir(

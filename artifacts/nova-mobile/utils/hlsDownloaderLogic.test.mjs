@@ -28,7 +28,7 @@ https://cdn.example.com/1080/index.m3u8`;
   assert.equal(selectBestHlsVariant(parsed.variants, "480p")?.height, 720);
 });
 
-test("parseMediaM3u8 accepts unencrypted TS playlists and rejects AES-128", () => {
+test("parseMediaM3u8 accepts unencrypted TS and AES-128 playlists, rejects SAMPLE-AES", () => {
   const media = `#EXTM3U
 #EXT-X-TARGETDURATION:6
 #EXTINF:5.0,
@@ -48,9 +48,16 @@ seg-2.ts
 #EXTINF:5.0,
 seg-1.ts
 #EXT-X-ENDLIST`;
-  const bad = parseMediaM3u8(encrypted, "https://cdn.example.com/1080/index.m3u8");
-  assert.equal(bad.supported, false);
-  assert.equal(bad.reason, "encrypted_aes-128");
+  const aes = parseMediaM3u8(encrypted, "https://cdn.example.com/1080/index.m3u8");
+  assert.equal(aes.supported, true);
+  assert.equal(aes.segments[0].key.uri, "https://cdn.example.com/key.bin");
+
+  const sampleAes = parseMediaM3u8(
+    "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k\"\n#EXTINF:5.0,\nseg-1.ts\n#EXT-X-ENDLIST",
+    "https://cdn.example.com/1080/index.m3u8",
+  );
+  assert.equal(sampleAes.supported, false);
+  assert.equal(sampleAes.reason, "encrypted_sample_aes");
 });
 
 test("canPhoneFetchHlsDirectly blocks VPS-IP-bound and VPS-only hosts", () => {
@@ -107,8 +114,8 @@ test("buildHlsManifestCandidates skips directSegs for known VPS-only unwrapped U
 });
 
 test("computeHlsSegmentConcurrency & decodeBase64Utf8 work accurately", () => {
-  assert.equal(computeHlsSegmentConcurrency("direct"), 10);
-  assert.equal(computeHlsSegmentConcurrency("direct-unwrapped"), 10);
+  assert.equal(computeHlsSegmentConcurrency("direct"), 12);
+  assert.equal(computeHlsSegmentConcurrency("direct-unwrapped"), 12);
   assert.equal(computeHlsSegmentConcurrency("vps-direct-segs", true), 10);
   assert.equal(computeHlsSegmentConcurrency("vps-direct-segs", false), 6);
   assert.equal(computeHlsSegmentConcurrency("vps-hls-proxy"), 6);
@@ -119,4 +126,37 @@ test("computeHlsSegmentConcurrency & decodeBase64Utf8 work accurately", () => {
     Referer: "https://krussdomi.com/",
     Origin: "https://krussdomi.com",
   });
+});
+
+test("parseMediaM3u8 supports byterange segments and init map ranges", () => {
+  const media = [
+    "#EXTM3U", "#EXT-X-MEDIA-SEQUENCE:7",
+    '#EXT-X-MAP:URI="init.mp4",BYTERANGE="800@0"',
+    "#EXTINF:6,", "#EXT-X-BYTERANGE:1000@800", "movie.mp4",
+    "#EXTINF:6,", "#EXT-X-BYTERANGE:1200", "movie.mp4",
+    "#EXT-X-ENDLIST",
+  ].join("\n");
+  const parsed = parseMediaM3u8(media, "https://cdn.example.com/v/list.m3u8");
+  assert.equal(parsed.supported, true);
+  assert.deepEqual(parsed.initByteRange, { offset: 0, length: 800 });
+  assert.deepEqual(parsed.segments[0].byteRange, { offset: 800, length: 1000 });
+  assert.deepEqual(parsed.segments[1].byteRange, { offset: 1800, length: 1200 });
+  assert.equal(parsed.segments[1].sequence, 8);
+});
+
+test("decryptAes128Cbc round-trips a known vector and rankHlsVariants orders fallbacks", async () => {
+  const { decryptAes128Cbc, rankHlsVariants, hlsSegmentIv } = await import("./hlsDownloaderLogic.mjs");
+  // NIST SP 800-38A F.2.1 first block, no padding removal (pad byte invalid).
+  const key = Uint8Array.from(Buffer.from("2b7e151628aed2a6abf7158809cf4f3c", "hex"));
+  const iv = Uint8Array.from(Buffer.from("000102030405060708090a0b0c0d0e0f", "hex"));
+  const cipher = Uint8Array.from(Buffer.from("7649abac8119b246cee98e9b12e9197d", "hex"));
+  const plain = decryptAes128Cbc(cipher, key, iv);
+  assert.equal(Buffer.from(plain).toString("hex"), "6bc1bee22e409f96e93d7e117393172a");
+  assert.equal(hlsSegmentIv(null, 42)[15], 42);
+  const ranked = rankHlsVariants([
+    { uri: "1080", height: 1080, bandwidth: 5, codecs: "avc1,mp4a" },
+    { uri: "audio", height: 0, bandwidth: 1, codecs: "mp4a.40.2" },
+    { uri: "720", height: 720, bandwidth: 3, codecs: "avc1" },
+  ], "720p");
+  assert.deepEqual(ranked.map((v) => v.uri), ["720", "1080"]);
 });

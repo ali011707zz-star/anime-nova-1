@@ -108,7 +108,16 @@ export function shouldFinalizeNativeDownload({
   diskBytes,
   stablePolls,
 }) {
-  if (status === "successful") return true;
+  // A "successful" OS job for a tiny/protection-page file is the fake
+  // completion users saw: never finalize below a plausible episode size,
+  // and when the disk size is known it must cover ~all declared bytes.
+  // Final head/container validation still happens in saveCompleted.
+  if (status === "successful") {
+    if (totalBytes > 0 && totalBytes < 1024 * 1024) return false;
+    if (diskBytes > 0 && diskBytes < 128 * 1024) return false;
+    if (totalBytes > 0 && diskBytes > 0 && diskBytes < Math.floor(totalBytes * 0.9)) return false;
+    return true;
+  }
   if (status === "failed" || status === "unknown") return false;
   if (totalBytes > 0 && bytesWritten >= totalBytes) {
     const minValidDisk = Math.floor(totalBytes * 0.99);

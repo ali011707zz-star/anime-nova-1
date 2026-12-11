@@ -18,6 +18,8 @@ import { recordSuccessfulDownload } from "./adPolicy";
 import { getAuthToken, getDownloadToken } from "./secureApi";
 import { getBaseUrl } from "./baseUrl";
 import {
+  ensureSizedFile,
+  openRandomAccessWriter,
   openSequentialPartWriter,
   readFileHeadBytes,
   type SequentialPartWriter,
@@ -28,10 +30,27 @@ import {
   buildRefererHeaders,
   computeHlsSegmentConcurrency,
   decodeBase64Utf8,
+  decryptAes128Cbc,
+  hlsSegmentIv,
   parseMasterM3u8,
   parseMediaM3u8,
-  selectBestHlsVariant,
+  rankHlsVariants,
 } from "./hlsDownloaderLogic.mjs";
+import {
+  MP4_PROBE_RANGE_BYTES,
+  cappedProgress,
+  checkFreeSpace,
+  classifyFetchFailure,
+  downloadDedupeKey,
+  evaluateMp4Probe,
+  findDuplicateDownload,
+  multipartDoneBytes,
+  parseContentRange,
+  planMp4Multipart,
+  retryDelayMs,
+  validateSegmentBytes,
+  type Mp4ProbeResult,
+} from "./downloadProbeLogic.mjs";
 import {
   canReconcileNativeRecordWithoutCancel,
   isDubbedStreamProxyUrl,
@@ -39,7 +58,6 @@ import {
   pickQueuedEntriesToStart,
   prepareDownloadRequestUrl,
   shouldFinalizeNativeDownload,
-  shouldUseNativeDownloadManager,
 } from "./downloadRoutingLogic.mjs";
 import {
   MIN_VALID_VIDEO_BYTES,
@@ -50,7 +68,6 @@ import {
 } from "./downloadIntegrityLogic.mjs";
 import {
   cancelNativeHlsDownload,
-  enqueueNativeDownload,
   forgetNativeDownload,
   forgetNativeHlsDownload,
   hasNativeHlsDownloader,
@@ -137,6 +154,13 @@ export interface StartDownloadParams {
   /** Original/proxied HLS manifest used to download segments directly on phone & extract embedded subtitles. */
   hlsManifestUrl?: string;
   headers?: Record<string, string>;
+  /** Alternate servers for the same episode, tried automatically on failure. */
+  fallbackSources?: Array<{
+    url: string;
+    hlsManifestUrl?: string;
+    headers?: Record<string, string>;
+    site?: string;
+  }>;
 }
 
 export class GalleryPermissionError extends Error {
@@ -175,6 +199,8 @@ type RuntimeDownload = ActiveDownload & {
   localPath: string;
   resumable?: FileSystem.DownloadResumable;
   hlsAbortController?: AbortController;
+  mp4AbortController?: AbortController;
+  hlsLastErrorAr?: string;
   nativeJobId?: number;
   nativeHls?: boolean;
   nativePollTimer?: ReturnType<typeof setTimeout>;
@@ -520,7 +546,7 @@ function updateDownloadNotification(entry: RuntimeDownload, force = false): void
   entry.notificationPromise = (async () => {
     if (!(await configureNotifications())) return;
     const identifier = `nova-download-${entry.id}`;
-    const percentage = Math.round(Math.max(0, Math.min(1, entry.progress)) * 100);
+    const percentage = Math.min(99, Math.round(Math.max(0, Math.min(1, entry.progress)) * 100));
     const byteText = entry.bytesWritten > 0 && entry.totalBytes > 0
       ? `${formatFileSize(entry.bytesWritten)} من ${formatFileSize(entry.totalBytes)}`
       : entry.bytesWritten > 0
@@ -591,6 +617,8 @@ export function getActiveDownloadsSnapshot(): ActiveDownload[] {
     params: _params,
     resumable: _resumable,
     hlsAbortController: _hlsAbortController,
+    mp4AbortController: _mp4AbortController,
+    hlsLastErrorAr: _hlsLastErrorAr,
     resumeState: _resumeState,
     notificationAt: _notificationAt,
     notificationPromise: _notificationPromise,
@@ -665,6 +693,8 @@ export async function pauseActiveDownload(id: string): Promise<void> {
   }
   entry.hlsAbortController?.abort();
   entry.hlsAbortController = undefined;
+  entry.mp4AbortController?.abort();
+  entry.mp4AbortController = undefined;
   notifyListeners();
   dispatchQueuedDownloads();
   try {
@@ -682,7 +712,8 @@ export async function pauseActiveDownload(id: string): Promise<void> {
 /** Resume a paused task or re-queue it into the max-2 concurrency runner. */
 export function resumeActiveDownload(id: string): void {
   const entry = active.get(id);
-  if (!entry || entry.nativeJobId != null || entry.status !== "paused") return;
+  if (!entry || entry.nativeJobId != null) return;
+  if (entry.status !== "paused" && entry.status !== "error") return;
   entry.status = "downloading";
   entry.errorMessage = undefined;
   if (entry.nativeHls) {
@@ -887,7 +918,7 @@ async function pollNativeDownload(entry: RuntimeDownload): Promise<void> {
     if (!record) {
       // Check if Android auto-cleaned an already finished file before declaring error
       const existingSize = await readDiskFileSize(entry.localPath);
-      if (existingSize > 512 * 1024 && (entry.totalBytes <= 0 || existingSize >= entry.totalBytes * 0.99)) {
+      if (existingSize >= MIN_VALID_VIDEO_BYTES && (entry.totalBytes <= 0 || existingSize >= entry.totalBytes * 0.9)) {
         stopProgressTicker(entry);
         try {
           await saveCompleted(entry);
@@ -897,7 +928,13 @@ async function pollNativeDownload(entry: RuntimeDownload): Promise<void> {
           completeNotification(entry);
           notifyListeners();
           return;
-        } catch {}
+        } catch (err) {
+          entry.nativePollTimer = undefined;
+          entry.status = "error";
+          entry.errorMessage = err instanceof Error && err.message ? err.message : "الملف المحمّل غير صالح.";
+          notifyListeners();
+          return;
+        }
       }
       entry.nativePollTimer = undefined;
       entry.status = "error";
@@ -910,7 +947,7 @@ async function pollNativeDownload(entry: RuntimeDownload): Promise<void> {
     entry.bytesWritten = Math.max(entry.bytesWritten, Math.max(0, record.bytesWritten || 0));
     entry.totalBytes = Math.max(entry.totalBytes, Math.max(0, record.totalBytes || 0));
     if (entry.totalBytes > 0) {
-      entry.progress = Math.min(entry.bytesWritten / entry.totalBytes, 1);
+      entry.progress = cappedProgress(entry.bytesWritten, entry.totalBytes);
     } else {
       entry.progress = Math.max(entry.progress, estimateActiveProgress(entry));
     }
@@ -957,6 +994,27 @@ async function pollNativeDownload(entry: RuntimeDownload): Promise<void> {
       return;
     }
 
+    if (record.status === "successful") {
+      // OS says done but size/disk checks rejected it (fake/protection page).
+      stopProgressTicker(entry);
+      entry.nativePollTimer = undefined;
+      try {
+        await saveCompleted(entry);
+        active.delete(entry.id);
+        await forgetNativeDownload(entry.id);
+        completeNotification(entry);
+      } catch (err) {
+        entry.status = "error";
+        entry.errorMessage = err instanceof Error && err.message
+          ? err.message
+          : "أعاد السيرفر ملفاً غير صالح بدلاً من الحلقة. جرّب سيرفراً آخر.";
+        await forgetNativeDownload(entry.id);
+        completeNotification(entry, true);
+      }
+      notifyListeners();
+      return;
+    }
+
     if (record.status === "failed" || record.status === "unknown") {
       stopProgressTicker(entry);
       entry.status = "error";
@@ -989,38 +1047,6 @@ async function pollNativeDownload(entry: RuntimeDownload): Promise<void> {
   }
 }
 
-async function beginNativeDownload(entry: RuntimeDownload): Promise<void> {
-  try {
-    const result = await enqueueNativeDownload({
-      appId: entry.id,
-      url: entry.params.url,
-      fileName: nativeFileName(entry),
-      title: `تنزيل ${entry.title} · الحلقة ${entry.ep}`,
-      description: `${entry.site} · ${entry.quality}`,
-      headers: requestHeaders(entry.params),
-      metadata: nativeMetadata(entry),
-    });
-    if (!active.has(entry.id)) {
-      await removeNativeDownload(entry.id);
-      return;
-    }
-    entry.nativeJobId = result.jobId;
-    entry.localPath = result.localPath;
-    entry.pauseSupported = false;
-    entry.resumeState = undefined;
-    entry.nativeCompleteStablePolls = 0;
-    startProgressTicker(entry);
-    notifyListeners();
-    void pollNativeDownload(entry);
-  } catch {
-    if (!active.has(entry.id)) return;
-    entry.status = "error";
-    entry.errorMessage = "تعذر بدء تنزيل Android.";
-    notifyListeners();
-    completeNotification(entry, true);
-  }
-}
-
 async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
   if (!active.has(entry.id) || !entry.nativeHls || isPaused(entry)) return;
   try {
@@ -1049,7 +1075,7 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
 
     if (record.status === "successful") {
       entry.nativePollTimer = undefined;
-      entry.progress = 1;
+      entry.progress = 0.99;
       try {
         await saveCompleted(entry);
       } catch (err) {
@@ -1078,6 +1104,9 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
         void runDownload(entry);
         return;
       }
+      entry.nativeHls = false;
+      entry.hlsDirect = false;
+      if (tryNextFallbackSource(entry)) return;
       entry.status = "error";
       entry.errorMessage = record.reasonMessage || "تعذر تنزيل مقاطع البث لهذا السيرفر.";
       completeNotification(entry, true);
@@ -1279,7 +1308,26 @@ async function attachSubtitleSidecar(entry: RuntimeDownload): Promise<void> {
 }
 
 async function saveCompleted(entry: RuntimeDownload): Promise<void> {
-  const normalizedLocalPath = localFileUri(entry.localPath);
+  let normalizedLocalPath = localFileUri(entry.localPath);
+  // Legacy Android DownloadManager files land in external Downloads: move the
+  // verified file into the app's own downloads folder so it is registered,
+  // openable offline, and survives OS download cleanup.
+  if (!normalizedLocalPath.startsWith(localFileUri(DOWNLOADS_ROOT))) {
+    const target = localFileUri(localPathFor(entry.params));
+    const srcSize = await readDiskFileSize(normalizedLocalPath);
+    if (srcSize > 0) {
+      await ensureDirectoryFor(target);
+      await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => {});
+      try {
+        await FileSystem.moveAsync({ from: normalizedLocalPath, to: target });
+      } catch {
+        await FileSystem.copyAsync({ from: normalizedLocalPath, to: target });
+        await FileSystem.deleteAsync(normalizedLocalPath, { idempotent: true }).catch(() => {});
+      }
+      normalizedLocalPath = target;
+      entry.localPath = target;
+    }
+  }
   let fileSize = await readDiskFileSize(normalizedLocalPath);
   if (fileSize < MIN_VALID_VIDEO_BYTES) {
     await wait(600);
@@ -1296,7 +1344,9 @@ async function saveCompleted(entry: RuntimeDownload): Promise<void> {
 
   if (!validation.ok) {
     await FileSystem.deleteAsync(normalizedLocalPath, { idempotent: true }).catch(() => {});
-    throw new Error(validation.messageAr);
+    const err = new Error(validation.messageAr) as Error & { validationFailed?: boolean };
+    err.validationFailed = true;
+    throw err;
   }
 
   entry.localPath = normalizedLocalPath;
@@ -1334,7 +1384,7 @@ function estimateActiveProgress(entry: RuntimeDownload): number {
   }
   if (entry.totalBytes > 0) {
     if (entry.bytesWritten <= 0) return 0;
-    return Math.max(0.01, Math.min(entry.bytesWritten / entry.totalBytes, 1));
+    return cappedProgress(entry.bytesWritten, entry.totalBytes);
   }
   // Never fabricate a fake percentage (e.g. 25%) before real bytes or totalBytes arrive.
   return 0;
@@ -1365,7 +1415,7 @@ function startProgressTicker(entry: RuntimeDownload): void {
         } catch {}
       }
       if (entry.totalBytes > 0) {
-        entry.progress = Math.min(entry.bytesWritten / entry.totalBytes, 1);
+        entry.progress = cappedProgress(entry.bytesWritten, entry.totalBytes);
       } else {
         entry.progress = Math.max(entry.progress, estimateActiveProgress(entry));
       }
@@ -1405,10 +1455,48 @@ async function fetchManifestWithMeta(
   }
 }
 
+class SegmentFetchError extends Error {
+  kind: string;
+  status: number;
+  constructor(kind: string, status: number, messageAr: string) {
+    super(messageAr);
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
+const MAX_SEGMENT_BYTES = 96 * 1024 * 1024;
+const hlsKeyCache = new Map<string, Uint8Array>();
+
+async function fetchHlsKey(
+  keyUri: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  const cached = hlsKeyCache.get(keyUri);
+  if (cached) return cached;
+  const res = await fetch(keyUri, { headers, signal });
+  if (!res.ok) throw new SegmentFetchError("expired_or_rejected", res.status, "تعذر جلب مفتاح فك تشفير البث.");
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf.byteLength !== 16) {
+    throw new SegmentFetchError("bad_key", res.status, "مفتاح تشفير البث غير صالح لهذا السيرفر.");
+  }
+  if (hlsKeyCache.size > 32) hlsKeyCache.clear();
+  hlsKeyCache.set(keyUri, buf);
+  return buf;
+}
+
 async function fetchBinaryWithRetry(
   url: string,
   headers: Record<string, string>,
   signal: AbortSignal,
+  opts?: {
+    byteRange?: { offset: number; length: number } | null;
+    key?: { method: string; uri: string; ivHex: string | null } | null;
+    sequence?: number;
+    expectInit?: boolean;
+    keyHeaders?: Record<string, string>;
+  },
 ): Promise<Uint8Array> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < HLS_SEGMENT_RETRIES; attempt += 1) {
@@ -1419,16 +1507,68 @@ async function fetchBinaryWithRetry(
     signal.addEventListener("abort", onParentAbort);
     const timer = setTimeout(() => localCtrl.abort(), timeoutMs);
     try {
-      const res = await fetch(url, { headers, signal: localCtrl.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const buf = await res.arrayBuffer();
-      if (!buf || buf.byteLength === 0) throw new Error("empty segment");
-      return new Uint8Array(buf);
+      const reqHeaders = { ...headers };
+      if (opts?.byteRange) {
+        reqHeaders.Range = `bytes=${opts.byteRange.offset}-${opts.byteRange.offset + opts.byteRange.length - 1}`;
+      }
+      const res = await fetch(url, { headers: reqHeaders, signal: localCtrl.signal });
+      if (!res.ok) {
+        const cls = classifyFetchFailure({ status: res.status });
+        if (!cls.retrySameUrl) {
+          // Dead signed URL / phone rejected: stop hammering it; the caller
+          // re-resolves a fresh manifest or moves to the next candidate.
+          throw new SegmentFetchError(cls.kind, res.status, cls.messageAr);
+        }
+        const retryAfter = Number(res.headers?.get("retry-after")) || 0;
+        lastErr = new SegmentFetchError(cls.kind, res.status, cls.messageAr);
+        if (attempt < HLS_SEGMENT_RETRIES - 1) {
+          await wait(retryDelayMs(attempt, { retryAfterSec: retryAfter }));
+        }
+        continue;
+      }
+      const declaredLen = Number(res.headers?.get("content-length")) || 0;
+      if (declaredLen > MAX_SEGMENT_BYTES) {
+        localCtrl.abort();
+        throw new SegmentFetchError("segment_too_large", res.status, "مقطع البث كبير بشكل غير طبيعي لهذا السيرفر.");
+      }
+      let buf = new Uint8Array(await res.arrayBuffer());
+      if (opts?.byteRange) {
+        if (res.status === 206) {
+          const cr = parseContentRange(res.headers?.get("content-range"));
+          if (cr && cr.start !== opts.byteRange.offset) {
+            throw new SegmentFetchError("bad_content_range", res.status, "أعاد السيرفر نطاق بيانات غير صحيح.");
+          }
+          if (buf.byteLength > opts.byteRange.length) buf = buf.subarray(0, opts.byteRange.length);
+        } else if (buf.byteLength >= opts.byteRange.offset + opts.byteRange.length) {
+          // Server ignored Range but body is small enough to slice safely.
+          buf = buf.subarray(opts.byteRange.offset, opts.byteRange.offset + opts.byteRange.length);
+        } else {
+          throw new SegmentFetchError("range_ignored", res.status, "هذا السيرفر لا يدعم تنزيل مقاطع البث المطلوبة.");
+        }
+      }
+      if (opts?.key?.uri) {
+        const keyBytes = await fetchHlsKey(opts.key.uri, opts.keyHeaders || headers, signal);
+        const decrypted = decryptAes128Cbc(buf, keyBytes, hlsSegmentIv(opts.key, opts.sequence));
+        if (!decrypted) {
+          throw new SegmentFetchError("decrypt_failed", res.status, "تعذر فك تشفير مقاطع البث لهذا السيرفر.");
+        }
+        buf = decrypted as Uint8Array<ArrayBuffer>;
+      }
+      const valid = validateSegmentBytes(buf, { expectInit: opts?.expectInit });
+      if (!valid.ok) {
+        throw new SegmentFetchError(
+          "invalid_segment",
+          res.status,
+          "أعاد السيرفر صفحة خطأ بدلاً من مقطع البث. جرّب سيرفراً آخر.",
+        );
+      }
+      return buf;
     } catch (err) {
       lastErr = err;
       if (signal.aborted) throw err;
+      if (err instanceof SegmentFetchError && err.kind !== "server_busy") throw err;
       if (attempt < HLS_SEGMENT_RETRIES - 1) {
-        await wait(Math.min(8000, 500 * 2 ** attempt));
+        await wait(retryDelayMs(attempt));
       }
     } finally {
       clearTimeout(timer);
@@ -1436,6 +1576,21 @@ async function fetchBinaryWithRetry(
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error("segment fetch failed");
+}
+
+async function assertFreeSpace(neededBytes: number): Promise<void> {
+  try {
+    const free = await (FileSystem as any).getFreeDiskStorageAsync?.();
+    const check = checkFreeSpace({ freeBytes: free, neededBytes });
+    if (!check.ok) {
+      const err = new Error(check.messageAr) as Error & { validationFailed?: boolean };
+      err.validationFailed = true;
+      throw err;
+    }
+  } catch (err) {
+    if ((err as any)?.validationFailed) throw err;
+    /* free-space API unavailable: proceed, writes will fail honestly */
+  }
 }
 
 /**
@@ -1469,7 +1624,7 @@ async function downloadHlsDirectToPhone(
   // Re-resolve the manifest (fresh signed URLs) for up to 3 rounds while
   // keeping every already-written segment in .part; never restart from zero
   // because one segment or a network drop failed.
-  for (let round = 0; round < 3; round += 1) {
+  for (let round = 0; round < 4; round += 1) {
   for (const candidate of candidates) {
     if (!active.has(entry.id) || isPaused(entry) || ctrl.signal.aborted) {
       return "interrupted";
@@ -1485,20 +1640,52 @@ async function downloadHlsDirectToPhone(
       let segReferer = rootMeta.segReferer;
       if (!playlistText.includes("#EXTM3U")) continue;
 
+      let media = parseMediaM3u8(playlistText, playlistUrl);
+      let variantBandwidth = 0;
       const master = parseMasterM3u8(playlistText, playlistUrl);
       if (master.isMaster) {
-        const chosen = selectBestHlsVariant(master.variants, entry.quality);
-        if (!chosen) continue;
-        playlistUrl = chosen.uri;
-        const variantHdrs = requestHeaders(entry.params, playlistUrl, candidate.headers);
-        const variantMeta = await fetchManifestWithMeta(playlistUrl, variantHdrs, ctrl.signal);
-        playlistText = variantMeta.text;
-        if (variantMeta.directSegsHeader === "0") directSegsConfirmed = false;
-        if (variantMeta.segReferer) segReferer = variantMeta.segReferer;
+        // Try variants in preference order: a dead/expired variant playlist
+        // falls through to the next quality instead of failing the episode.
+        let found = false;
+        for (const variant of rankHlsVariants(master.variants, entry.quality)) {
+          try {
+            const variantHdrs = requestHeaders(entry.params, variant.uri, candidate.headers);
+            const variantMeta = await fetchManifestWithMeta(variant.uri, variantHdrs, ctrl.signal);
+            const parsed = parseMediaM3u8(variantMeta.text, variant.uri);
+            if (!parsed.supported || !parsed.segments.length) {
+              if (parsed.reason.startsWith("encrypted_")) {
+                entry.hlsLastErrorAr = "بث هذا السيرفر محمي بتشفير لا يمكن تنزيله. جرّب سيرفراً آخر.";
+              }
+              continue;
+            }
+            playlistUrl = variant.uri;
+            playlistText = variantMeta.text;
+            media = parsed;
+            variantBandwidth = variant.bandwidth || 0;
+            if (variantMeta.directSegsHeader === "0") directSegsConfirmed = false;
+            if (variantMeta.segReferer) segReferer = variantMeta.segReferer;
+            found = true;
+            break;
+          } catch (err) {
+            entry.hlsLastErrorAr = err instanceof Error && err.message
+              ? `تعذر جلب قائمة البث: ${err.message}`
+              : entry.hlsLastErrorAr;
+          }
+        }
+        if (!found) continue;
       }
 
-      const media = parseMediaM3u8(playlistText, playlistUrl);
-      if (!media.supported || !media.segments.length) continue;
+      if (!media.supported || !media.segments.length) {
+        if (media.reason.startsWith("encrypted_")) {
+          entry.hlsLastErrorAr = "بث هذا السيرفر محمي بتشفير لا يمكن تنزيله. جرّب سيرفراً آخر.";
+        }
+        continue;
+      }
+      if (variantBandwidth > 0 && media.totalDurationSec > 0) {
+        await assertFreeSpace(Math.ceil((variantBandwidth / 8) * media.totalDurationSec));
+      } else {
+        await assertFreeSpace(0);
+      }
 
       const segExtraHeaders = segReferer
         ? buildRefererHeaders(segReferer, candidate.headers)
@@ -1506,15 +1693,23 @@ async function downloadHlsDirectToPhone(
       const concurrency = computeHlsSegmentConcurrency(candidate.mode, directSegsConfirmed);
 
       await ensureDirectoryFor(finalUri);
-      const signature = `${media.segments.length}:${media.initUri || ""}`;
+      const signature = `${media.segments.length}:${Math.round(media.totalDurationSec)}:${media.initUri ? 1 : 0}`;
       let resumeWriteIdx = 0;
       let resumeBytes = 0;
       try {
         const saved = JSON.parse(await FileSystem.readAsStringAsync(partStateUri));
         const partSize = await readDiskFileSize(partUri);
-        if (saved?.signature === signature && partSize > 0 && saved.bytesWritten <= partSize) {
+        // Fresh signed manifests may differ by a segment or two; keep the
+        // written prefix when the shape is essentially the same episode.
+        const savedCount = Number(String(saved?.signature || "").split(":")[0]) || 0;
+        const shapeClose = saved?.signature === signature
+          || (savedCount > 0 && Math.abs(savedCount - media.segments.length) <= 2);
+        if (shapeClose && partSize > 0 && saved.bytesWritten <= partSize) {
           resumeWriteIdx = Math.min(media.segments.length, Math.max(0, saved.nextWriteIdx || 0));
           resumeBytes = Math.max(0, saved.bytesWritten || 0);
+          if (resumeWriteIdx >= media.segments.length) {
+            resumeWriteIdx = Math.max(0, media.segments.length - 1);
+          }
         }
       } catch {}
       if (resumeWriteIdx === 0) {
@@ -1537,7 +1732,10 @@ async function downloadHlsDirectToPhone(
       let firstMediaBytes: Uint8Array | null = null;
       if (media.initUri && resumeWriteIdx === 0 && resumeBytes === 0) {
         const initHdrs = requestHeaders(entry.params, media.initUri, segExtraHeaders);
-        const initBytes = await fetchBinaryWithRetry(media.initUri, initHdrs, ctrl.signal);
+        const initBytes = await fetchBinaryWithRetry(media.initUri, initHdrs, ctrl.signal, {
+          byteRange: media.initByteRange || null,
+          expectInit: true,
+        });
         firstMediaBytes = initBytes.subarray(0, Math.min(512, initBytes.byteLength));
         handle.writeBytes(initBytes);
         entry.bytesWritten += initBytes.byteLength;
@@ -1573,24 +1771,33 @@ async function downloadHlsDirectToPhone(
       };
 
       const worker = async () => {
-        while (!ctrl.signal.aborted && !workerErr) {
-          // Wide non-stalling out-of-order window while capping RAM under 40 MB
+        while (!ctrl.signal.aborted) {
+          // Wide non-stalling out-of-order window while capping RAM under 40 MB.
+          // If the write head is blocked by a failed segment, stop fetching
+          // far ahead: buffered bytes would be lost on round restart anyway.
           while (
             !ctrl.signal.aborted &&
-            !workerErr &&
             (nextFetchIdx - nextWriteIdx >= HLS_BUFFER_WINDOW_SEGMENTS ||
-              bufferedBytes >= HLS_BUFFER_MAX_BYTES)
+              bufferedBytes >= HLS_BUFFER_MAX_BYTES ||
+              (workerErr && nextFetchIdx - nextWriteIdx >= concurrency * 2))
           ) {
+            if (workerErr && nextFetchIdx - nextWriteIdx >= concurrency * 2) break;
             await wait(25);
           }
-          if (ctrl.signal.aborted || workerErr) break;
+          if (ctrl.signal.aborted) break;
+          if (workerErr && nextFetchIdx - nextWriteIdx >= concurrency * 2) break;
           const idx = nextFetchIdx;
           if (idx >= total) break;
           nextFetchIdx += 1;
 
           const seg = media.segments[idx];
           const segHdrs = requestHeaders(entry.params, seg.uri, segExtraHeaders);
-          const rawSegBytes = await fetchBinaryWithRetry(seg.uri, segHdrs, ctrl.signal);
+          const rawSegBytes = await fetchBinaryWithRetry(seg.uri, segHdrs, ctrl.signal, {
+            byteRange: seg.byteRange || null,
+            key: seg.key || null,
+            sequence: seg.sequence,
+            keyHeaders: segHdrs,
+          });
           if (ctrl.signal.aborted) break;
           const segBytes = media.initUri ? rawSegBytes : stripFakeImagePrefixFromTsSegment(rawSegBytes);
           buffered.set(idx, segBytes);
@@ -1617,8 +1824,10 @@ async function downloadHlsDirectToPhone(
       const workers = Array.from(
         { length: Math.min(concurrency, total) },
         () => worker().catch((err) => {
+          // One dead segment must not cancel its siblings: they keep filling
+          // the written prefix, then the next round re-resolves fresh URLs.
           if (!workerErr) workerErr = err;
-          ctrl.abort();
+          if (err instanceof Error && err.message) entry.hlsLastErrorAr = err.message;
         }),
       );
       await Promise.all(workers);
@@ -1661,11 +1870,15 @@ async function downloadHlsDirectToPhone(
       completeNotification(entry);
       notifyListeners();
       return "completed";
-    } catch {
+    } catch (err) {
       if (handle) {
         try { handle.close(); } catch {}
         handle = null;
       }
+      if (err instanceof Error && err.message && !(err as any).validationFailed) {
+        entry.hlsLastErrorAr = err.message;
+      }
+      if ((err as any)?.validationFailed) throw err;
       // Preserve partial progress for resume / next press.
       if (!active.has(entry.id) || isPaused(entry)) {
         return "interrupted";
@@ -1681,6 +1894,292 @@ async function downloadHlsDirectToPhone(
   entry.segmentsTotal = undefined;
   entry.hlsAbortController = undefined;
   return "fallback";
+}
+
+
+/**
+ * Phone-side Range probe before ANY external MP4 path. Reads at most
+ * MP4_PROBE_RANGE_BYTES; if the server ignores Range (200) the body is
+ * aborted unread so a probe never downloads the whole episode.
+ */
+async function probeMp4FromPhone(
+  entry: RuntimeDownload,
+  url: string,
+): Promise<Mp4ProbeResult> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10_000);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        ...requestHeaders(entry.params, url),
+        Range: `bytes=0-${MP4_PROBE_RANGE_BYTES - 1}`,
+      },
+      signal: ctrl.signal,
+    });
+    const contentType = res.headers?.get("content-type");
+    const contentRange = res.headers?.get("content-range");
+    const contentLength = Number(res.headers?.get("content-length")) || 0;
+    let headBytes: Uint8Array | null = null;
+    if (res.status === 206 && contentLength > 0 && contentLength <= 256 * 1024) {
+      headBytes = new Uint8Array(await res.arrayBuffer());
+    } else {
+      ctrl.abort();
+    }
+    return evaluateMp4Probe({
+      status: res.status,
+      contentType,
+      contentRange,
+      contentLength: res.status === 200 ? contentLength : 0,
+      headBytes,
+    });
+  } catch {
+    return evaluateMp4Probe({ status: 0 });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type MultipartState = {
+  totalBytes: number;
+  chunkBytes: number;
+  done: boolean[];
+  updatedAt: number;
+};
+
+/**
+ * Parallel Range download straight from the external CDN to the phone
+ * (4-6 workers, 4 MiB chunks, per-chunk persisted state). No VPS bandwidth.
+ * Returns "completed" | "interrupted" | "range_unsupported".
+ */
+async function downloadMp4Multipart(
+  entry: RuntimeDownload,
+  probe: Mp4ProbeResult,
+): Promise<"completed" | "interrupted" | "range_unsupported"> {
+  const plan = planMp4Multipart(probe.totalBytes);
+  if (!plan.workers || !probe.rangeSupported) return "range_unsupported";
+  await assertFreeSpace(probe.totalBytes);
+
+  const finalUri = localFileUri(entry.localPath);
+  const partUri = `${finalUri}.mpart`;
+  const stateUri = `${partUri}.json`;
+  await ensureDirectoryFor(finalUri);
+
+  let state: MultipartState = {
+    totalBytes: probe.totalBytes,
+    chunkBytes: plan.chunkBytes,
+    done: new Array(plan.chunkCount).fill(false),
+    updatedAt: Date.now(),
+  };
+  try {
+    const saved = JSON.parse(await FileSystem.readAsStringAsync(stateUri)) as MultipartState;
+    const partSize = await readDiskFileSize(partUri);
+    if (
+      saved?.totalBytes === probe.totalBytes &&
+      saved?.chunkBytes === plan.chunkBytes &&
+      Array.isArray(saved.done) &&
+      saved.done.length === plan.chunkCount &&
+      partSize >= probe.totalBytes
+    ) {
+      state = saved;
+    }
+  } catch {}
+  if (!state.done.some(Boolean)) {
+    await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
+  }
+  if (!ensureSizedFile(partUri, probe.totalBytes)) return "range_unsupported";
+
+  const ctrl = new AbortController();
+  entry.mp4AbortController = ctrl;
+  entry.totalBytes = probe.totalBytes;
+  entry.bytesWritten = multipartDoneBytes(state.done, probe.totalBytes, plan.chunkBytes);
+  entry.progress = cappedProgress(entry.bytesWritten, probe.totalBytes);
+  entry.pauseSupported = true;
+  notifyListeners();
+  updateDownloadNotification(entry, true);
+
+  let persistChain = Promise.resolve();
+  const persistState = () => {
+    state.updatedAt = Date.now();
+    const snapshot = JSON.stringify(state);
+    persistChain = persistChain
+      .catch(() => {})
+      .then(() => FileSystem.writeAsStringAsync(stateUri, snapshot))
+      .catch(() => {});
+  };
+  persistState();
+
+  const pending = plan.chunks.filter((c) => !state.done[c.index]);
+  let nextPos = 0;
+  let rangeUnsupported = false;
+  let fatalErr: unknown = null;
+
+  const fetchChunk = async (chunk: { index: number; start: number; end: number }) => {
+    const expected = chunk.end - chunk.start + 1;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      if (ctrl.signal.aborted) throw new Error("aborted");
+      const localCtrl = new AbortController();
+      const onAbort = () => localCtrl.abort();
+      ctrl.signal.addEventListener("abort", onAbort);
+      const timer = setTimeout(() => localCtrl.abort(), 45_000);
+      try {
+        const res = await fetch(entry.params.url, {
+          headers: {
+            ...requestHeaders(entry.params, entry.params.url),
+            Range: `bytes=${chunk.start}-${chunk.end}`,
+          },
+          signal: localCtrl.signal,
+        });
+        if (res.status === 200) {
+          // Host stopped honoring Range: never read a full-file body here.
+          localCtrl.abort();
+          rangeUnsupported = true;
+          throw new SegmentFetchError("range_ignored", 200, "هذا السيرفر لا يدعم التنزيل المتوازي.");
+        }
+        if (!res.ok) {
+          const cls = classifyFetchFailure({ status: res.status });
+          if (!cls.retrySameUrl) throw new SegmentFetchError(cls.kind, res.status, cls.messageAr);
+          throw new SegmentFetchError(cls.kind, res.status, cls.messageAr);
+        }
+        const cr = parseContentRange(res.headers?.get("content-range"));
+        if (cr && (cr.start !== chunk.start || (cr.total > 0 && cr.total !== probe.totalBytes))) {
+          throw new SegmentFetchError("bad_content_range", res.status, "أعاد السيرفر نطاق بيانات غير صحيح.");
+        }
+        const buf = new Uint8Array(await res.arrayBuffer());
+        if (buf.byteLength !== expected) {
+          throw new SegmentFetchError("short_chunk", res.status, "وصل جزء ناقص من السيرفر، تتم إعادة المحاولة…");
+        }
+        return buf;
+      } catch (err) {
+        if (ctrl.signal.aborted) throw err;
+        if (err instanceof SegmentFetchError && err.kind === "range_ignored") throw err;
+        if (err instanceof SegmentFetchError && err.kind === "expired_or_rejected" && attempt >= 1) throw err;
+        if (attempt >= 7) throw err;
+        await wait(retryDelayMs(attempt));
+      } finally {
+        clearTimeout(timer);
+        ctrl.signal.removeEventListener("abort", onAbort);
+      }
+    }
+    throw new Error("chunk failed");
+  };
+
+  const worker = async () => {
+    const writer = openRandomAccessWriter(partUri);
+    if (!writer) {
+      rangeUnsupported = true;
+      return;
+    }
+    try {
+      while (!ctrl.signal.aborted && !rangeUnsupported && !fatalErr) {
+        const pos = nextPos;
+        nextPos += 1;
+        if (pos >= pending.length) break;
+        const chunk = pending[pos];
+        const buf = await fetchChunk(chunk);
+        if (ctrl.signal.aborted) break;
+        writer.writeBytesAt(chunk.start, buf);
+        state.done[chunk.index] = true;
+        persistState();
+        entry.bytesWritten = multipartDoneBytes(state.done, probe.totalBytes, plan.chunkBytes);
+        entry.progress = cappedProgress(entry.bytesWritten, probe.totalBytes);
+        notifyProgressListeners();
+        updateDownloadNotification(entry);
+      }
+    } catch (err) {
+      if (!ctrl.signal.aborted && !rangeUnsupported && !fatalErr) fatalErr = err;
+    } finally {
+      try { writer.close(); } catch {}
+    }
+  };
+
+  await Promise.all(Array.from({ length: plan.workers }, () => worker()));
+  await persistChain;
+  entry.mp4AbortController = undefined;
+
+  if (!active.has(entry.id) || isPaused(entry)) return "interrupted";
+  if (rangeUnsupported) return "range_unsupported";
+  if (fatalErr) throw fatalErr;
+  if (!state.done.every(Boolean)) {
+    throw new Error("تعذر إكمال أجزاء التنزيل. أعد المحاولة وسيستأنف من حيث توقف.");
+  }
+
+  await FileSystem.deleteAsync(finalUri, { idempotent: true }).catch(() => {});
+  await FileSystem.moveAsync({ from: partUri, to: finalUri });
+  await FileSystem.deleteAsync(stateUri, { idempotent: true }).catch(() => {});
+  entry.localPath = finalUri;
+  entry.bytesWritten = probe.totalBytes;
+  entry.totalBytes = probe.totalBytes;
+  await saveCompleted(entry);
+  active.delete(entry.id);
+  completeNotification(entry);
+  notifyListeners();
+  return "completed";
+}
+
+/**
+ * MP4 entry point. External direct MP4 is probed from the phone first:
+ * fake/protection/tiny responses fail honestly (or try a fallback server)
+ * and are NEVER handed to Android DownloadManager/ADM/browser, so no false
+ * "completed" notification can appear. Proven files download in parallel
+ * Range chunks on the phone; first-party VPS routes (incl. the documented
+ * VIP/Reflix exceptions) keep the existing single-stream resumable path.
+ */
+async function runMp4Download(entry: RuntimeDownload): Promise<void> {
+  const url = entry.params.url;
+  if (isFirstPartyVpsUrl(url, getBaseUrl())) {
+    await assertFreeSpace(entry.totalBytes || 0);
+    await runDownload(entry);
+    return;
+  }
+  const probe = await probeMp4FromPhone(entry, url);
+  if (!active.has(entry.id) || isPaused(entry)) return;
+  if (probe.verdict === "fake") {
+    const err = new Error(probe.messageAr) as Error & { validationFailed?: boolean };
+    err.validationFailed = true;
+    throw err;
+  }
+  if (probe.verdict === "ok" && probe.rangeSupported) {
+    const outcome = await downloadMp4Multipart(entry, probe);
+    if (outcome === "completed" || outcome === "interrupted") return;
+    // Range support vanished mid-flight: fall through to verifying single stream.
+  } else if (probe.totalBytes > 0) {
+    await assertFreeSpace(probe.totalBytes);
+    entry.totalBytes = probe.totalBytes;
+  }
+  await runDownload(entry);
+}
+
+/** Switch to the next alternate server for the same episode, if provided. */
+function tryNextFallbackSource(entry: RuntimeDownload, dispatch = true): boolean {
+  const fallbacks = entry.params.fallbackSources || [];
+  if (!fallbacks.length || !active.has(entry.id) || isPaused(entry)) return false;
+  const [next, ...rest] = fallbacks;
+  entry.params = {
+    ...entry.params,
+    url: withFastDownloadParam(next.url),
+    hlsManifestUrl: next.hlsManifestUrl,
+    headers: next.headers ?? entry.params.headers,
+    site: next.site ?? entry.params.site,
+    fallbackSources: rest,
+  };
+  entry.site = entry.params.site;
+  entry.status = "downloading";
+  entry.errorMessage = undefined;
+  entry.progress = 0;
+  entry.bytesWritten = 0;
+  entry.totalBytes = 0;
+  entry.segmentsDone = undefined;
+  entry.segmentsTotal = undefined;
+  entry.resumeState = undefined;
+  entry.nativeHls = false;
+  entry.hlsDirect = false;
+  entry.queued = true;
+  // When called from inside startJsDownloadEntry, its finally-block clears
+  // runningWorker and dispatches; dispatching here too would double-start.
+  if (dispatch) entry.runningWorker = false;
+  notifyListeners();
+  if (dispatch) dispatchQueuedDownloads();
+  return true;
 }
 
 function makeResumable(
@@ -1701,9 +2200,11 @@ function makeResumable(
     options,
     (progress) => {
       entry.bytesWritten = Math.max(entry.bytesWritten, Math.max(0, progress.totalBytesWritten));
-      entry.totalBytes = progress.totalBytesExpectedToWrite;
-      entry.progress = progress.totalBytesExpectedToWrite > 0
-        ? Math.min(entry.bytesWritten / progress.totalBytesExpectedToWrite, 1)
+      if (progress.totalBytesExpectedToWrite > 0) {
+        entry.totalBytes = progress.totalBytesExpectedToWrite;
+      }
+      entry.progress = entry.totalBytes > 0
+        ? cappedProgress(entry.bytesWritten, entry.totalBytes)
         : Math.max(entry.progress, estimateActiveProgress(entry));
       if (Platform.OS === "android") {
         entry.resumeState = {
@@ -1772,6 +2273,30 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
       stopProgressTicker(entry);
       if (!active.has(entry.id)) return;
       if (isPaused(entry)) return;
+      if ((error as any)?.validationFailed) {
+        // Fake/protection-page file: re-downloading it 10 times only
+        // recreates the false completion. Fail honestly at once.
+        entry.status = "error";
+        entry.errorMessage = error instanceof Error && error.message
+          ? error.message
+          : "أعاد السيرفر ملفاً غير صالح بدلاً من الحلقة. جرّب سيرفراً آخر.";
+        notifyListeners();
+        completeNotification(entry, true);
+        return;
+      }
+      const httpMatch = error instanceof Error ? error.message.match(/^HTTP (\d+)$/) : null;
+      if (
+        httpMatch &&
+        [401, 403, 404, 410].includes(Number(httpMatch[1])) &&
+        !isFirstPartyVpsUrl(entry.params.url, getBaseUrl()) &&
+        attempt >= 1
+      ) {
+        entry.status = "error";
+        entry.errorMessage = "السيرفر رفض رابط التنزيل أو انتهت صلاحيته. جرّب سيرفراً آخر.";
+        notifyListeners();
+        completeNotification(entry, true);
+        return;
+      }
 
       if (resumeState) {
         // Resume error (network drop / expired link): keep partial bytes and
@@ -1846,21 +2371,28 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
       // Fall back to VPS /api/anime/download-mp4 ONLY if direct/proxy HLS segments cannot run on phone
       const fallbackUrl = entry.params.url;
       if (!fallbackUrl || (!fallbackUrl.includes("/api/anime/download-mp4") && isHlsDownloadCandidate({ url: fallbackUrl }))) {
-        if (active.has(entry.id)) {
+        if (active.has(entry.id) && !tryNextFallbackSource(entry, false)) {
           entry.status = "error";
-          entry.errorMessage = "تعذر تنزيل مقاطع البث لهذا السيرفر.";
+          entry.errorMessage = entry.hlsLastErrorAr
+            || "تعذر تنزيل مقاطع البث لهذا السيرفر. جرّب سيرفراً آخر أو أعد المحاولة.";
           notifyListeners();
           completeNotification(entry, true);
         }
         return;
       }
+      await runDownload(entry);
+      if ((entry.status as string) === "error") tryNextFallbackSource(entry, false);
+      return;
     }
 
-    await runDownload(entry);
-  } catch {
-    if (active.has(entry.id) && !isPaused(entry)) {
+    await runMp4Download(entry);
+    if ((entry.status as string) === "error") tryNextFallbackSource(entry, false);
+  } catch (err) {
+    if (active.has(entry.id) && !isPaused(entry) && !tryNextFallbackSource(entry, false)) {
       entry.status = "error";
-      entry.errorMessage = "تعذر إكمال التنزيل.";
+      entry.errorMessage = err instanceof Error && err.message
+        ? err.message
+        : "تعذر إكمال التنزيل. أعد المحاولة أو جرّب سيرفراً آخر.";
       notifyListeners();
       completeNotification(entry, true);
     }
@@ -1894,14 +2426,16 @@ function enqueueDownload(
   params = { ...params, url: withFastDownloadParam(params.url) };
   const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
   if (active.has(id)) return;
+  // Same work + episode + quality from another server is the same download:
+  // double-taps, retries and restores must never create a second task.
+  if (findDuplicateDownload(Array.from(active.values()), params)) return;
 
   const resolvedLocalPath = localFileUri(localPath ?? localPathFor(params));
-  const useNative = shouldUseNativeDownloadManager({
-    platformOs: Platform.OS,
-    hasNativeModule: isNativeDownloadAvailable(),
-    url: params.url,
-    hlsManifestUrl: params.hlsManifestUrl,
-  });
+  // Android DownloadManager is no longer used for new downloads: it cannot
+  // be probed/validated before its OS "completed" notification, which is
+  // exactly how fake protection-page files announced success. External MP4
+  // now goes through the probed parallel-Range phone downloader instead.
+  const useNative = false;
 
   const entry: RuntimeDownload = {
     id,
@@ -1916,8 +2450,8 @@ function enqueueDownload(
     totalBytes: 0,
     retryCount: 0,
     status: autoStart ? "downloading" : "paused",
-    pauseSupported: !useNative,
-    queued: autoStart && !useNative,
+    pauseSupported: true,
+    queued: autoStart,
     params,
     localPath: resolvedLocalPath,
     resumeState,
@@ -1934,9 +2468,13 @@ function enqueueDownload(
       if (entry.nativeHls) {
         void cancelNativeHlsDownload(entry.id);
       }
+      entry.mp4AbortController?.abort();
       entry.resumable?.cancelAsync().catch(() => {});
       FileSystem.deleteAsync(localFileUri(entry.localPath), { idempotent: true }).catch(() => {});
       FileSystem.deleteAsync(`${localFileUri(entry.localPath)}.part`, { idempotent: true }).catch(() => {});
+      FileSystem.deleteAsync(`${localFileUri(entry.localPath)}.mpart`, { idempotent: true }).catch(() => {});
+      FileSystem.deleteAsync(`${localFileUri(entry.localPath)}.mpart.json`, { idempotent: true }).catch(() => {});
+      FileSystem.deleteAsync(`${localFileUri(entry.localPath)}.part.json`, { idempotent: true }).catch(() => {});
       FileSystem.deleteAsync(subtitlePathForVideo(localFileUri(entry.localPath)), { idempotent: true }).catch(() => {});
     },
   };
@@ -1944,15 +2482,7 @@ function enqueueDownload(
   active.set(id, entry);
   notifyListeners();
   if (!autoStart) return;
-
-  if (useNative) {
-    entry.queued = false;
-    void configureNotifications()
-      .then(() => beginNativeDownload(entry))
-      .catch(() => beginNativeDownload(entry));
-    return;
-  }
-
+  void useNative;
   dispatchQueuedDownloads();
 }
 
@@ -1962,7 +2492,9 @@ function enqueueDownload(
 export async function startGlobalDownload(params: StartDownloadParams): Promise<void> {
   await ensureDownloadsDir();
   const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
-  const activeEntry = active.get(id);
+  const activeEntry = active.get(id)
+    ?? findDuplicateDownload(Array.from(active.values()), params)
+    ?? undefined;
   if (activeEntry) {
     // Pressing download again resumes partial progress, never wipes it.
     activeEntry.params = { ...activeEntry.params, url: params.url, hlsManifestUrl: params.hlsManifestUrl ?? activeEntry.params.hlsManifestUrl, headers: params.headers ?? activeEntry.params.headers, authToken: params.authToken, downloadToken: params.downloadToken };
@@ -1979,9 +2511,15 @@ export async function startGlobalDownload(params: StartDownloadParams): Promise<
     return;
   }
   const existing = await getDownloads();
-  const existingItem = existing.find((entry) => entry.id === id);
+  const existingItem = existing.find((entry) => entry.id === id)
+    ?? findDuplicateDownload(existing, params);
   if (existingItem) {
-    await deleteDownload(existingItem);
+    // Already downloaded (same work+episode+quality): pressing again must
+    // not delete the good file and start a duplicate task.
+    const stillThere = await isDownloaded(
+      existingItem.animeId, existingItem.ep, existingItem.site, existingItem.quality,
+    );
+    if (stillThere) return;
   }
   const partialPath = localPathFor(params);
   const partialBytes = await readDiskFileSize(partialPath);
@@ -2015,6 +2553,8 @@ export async function restoreInterruptedDownloads(): Promise<void> {
       if (!record?.id || completed.some((item) => item.id === record.id)) continue;
       if (!record.url || !record.localPath) continue;
       if (active.has(record.id)) continue;
+      if (findDuplicateDownload(Array.from(active.values()), record)) continue;
+      if (findDuplicateDownload(completed, record)) continue;
       const params: StartDownloadParams = {
         animeId: record.animeId,
         ep: record.ep,
@@ -2143,7 +2683,7 @@ async function restoreNativeHlsDownloads(): Promise<void> {
         cover: params.cover,
         site: params.site,
         quality: params.quality,
-        progress: 1,
+        progress: 0.99,
         bytesWritten: record.bytesWritten,
         totalBytes: record.totalBytes,
         retryCount: 0,
@@ -2268,7 +2808,7 @@ async function restoreNativeDownloads(): Promise<void> {
         existing.bytesWritten = Math.max(existing.bytesWritten, Math.max(0, record.bytesWritten || 0));
         existing.totalBytes = Math.max(existing.totalBytes, Math.max(0, record.totalBytes || 0));
         if (existing.totalBytes > 0) {
-          existing.progress = Math.min(existing.bytesWritten / existing.totalBytes, 1);
+          existing.progress = cappedProgress(existing.bytesWritten, existing.totalBytes);
         }
         const diskBytes = existing.totalBytes > 0 && existing.bytesWritten >= existing.totalBytes
           ? await readDiskFileSize(existing.localPath)
@@ -2323,7 +2863,7 @@ async function restoreNativeDownloads(): Promise<void> {
           cover: params.cover,
           site: params.site,
           quality: params.quality,
-          progress: 1,
+          progress: 0.99,
           bytesWritten: record.bytesWritten,
           totalBytes: record.totalBytes,
           retryCount: 0,
@@ -2355,7 +2895,7 @@ async function restoreNativeDownloads(): Promise<void> {
         site: params.site,
         quality: params.quality,
         progress: record.totalBytes > 0
-          ? Math.min(Math.max(0, record.bytesWritten) / record.totalBytes, 1)
+          ? cappedProgress(Math.max(0, record.bytesWritten), record.totalBytes)
           : 0,
         bytesWritten: Math.max(0, record.bytesWritten || 0),
         totalBytes: Math.max(0, record.totalBytes || 0),

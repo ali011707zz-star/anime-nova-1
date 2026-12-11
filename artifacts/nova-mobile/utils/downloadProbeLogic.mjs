@@ -1,0 +1,222 @@
+/**
+ * Pure MP4 probe / multipart-plan / dedupe / error-classification logic.
+ * No React Native imports: node --test verifies every branch.
+ *
+ * Rule enforced by callers: NO external handoff (Android DownloadManager,
+ * ADM, browser) and no "completed" state without a phone-side Range probe
+ * proving status + content-type + plausible total size + MP4/ftyp head.
+ */
+
+export const MIN_PLAUSIBLE_EPISODE_BYTES = 1024 * 1024; // 1 MiB
+export const MP4_PROBE_RANGE_BYTES = 16 * 1024;
+export const MP4_CHUNK_BYTES = 4 * 1024 * 1024;
+export const PROGRESS_CAP_BEFORE_VERIFY = 0.99;
+
+function asciiSlice(bytes, start, end) {
+  let out = "";
+  const lim = Math.min(bytes.length, end);
+  for (let i = start; i < lim; i += 1) out += String.fromCharCode(bytes[i]);
+  return out;
+}
+
+export function headLooksLikeVideo(bytes) {
+  if (!bytes || bytes.length < 12) return false;
+  const box = asciiSlice(bytes, 4, 8);
+  if (["ftyp", "styp", "moov", "mdat", "wide", "free", "moof"].includes(box)) return true;
+  if (bytes.length >= 189 && bytes[0] === 0x47 && bytes[188] === 0x47) return true; // MPEG-TS
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return true; // MKV
+  return false;
+}
+
+export function headLooksLikeTextPayload(bytes) {
+  if (!bytes || bytes.length < 4) return false;
+  const head = asciiSlice(bytes, 0, 96).trimStart().toLowerCase();
+  return (
+    head.startsWith("<!doctype") || head.startsWith("<html") || head.startsWith("<head") ||
+    head.startsWith("<body") || head.startsWith("<?xml") || head.startsWith('{"error"') ||
+    head.startsWith('{"message"') || head.startsWith("403 forbidden") ||
+    head.startsWith("404 not found") || head.startsWith("access denied") ||
+    head.startsWith("#extm3u") || head.startsWith("error") && head.length < 96 && !headLooksLikeVideo(bytes)
+  );
+}
+
+export function parseContentRange(value) {
+  const m = String(value || "").trim().match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i);
+  if (!m) return null;
+  return {
+    start: Number(m[1]),
+    end: Number(m[2]),
+    total: m[3] === "*" ? 0 : Number(m[3]),
+  };
+}
+
+/**
+ * verdict: "ok" (proven real video, safe for external handoff / multipart),
+ * "fake" (protection page / tiny / wrong type / dead link — never hand off,
+ * never notify complete), "unknown" (probe inconclusive — internal
+ * verifying download only, still never external).
+ */
+export function evaluateMp4Probe({ status, contentType, contentRange, contentLength, headBytes } = {}) {
+  const ct = String(contentType || "").toLowerCase();
+  const range = parseContentRange(contentRange);
+  const declared = Number(contentLength) > 0 ? Number(contentLength) : 0;
+  const totalBytes = range?.total > 0 ? range.total : status === 200 ? declared : 0;
+  const rangeSupported = status === 206 && Boolean(range) && range.start === 0;
+  const base = { totalBytes, rangeSupported, status: Number(status) || 0 };
+
+  if (status === 401 || status === 403 || status === 404 || status === 410 || status === 451) {
+    return { ...base, verdict: "fake", reason: `http_${status}`,
+      messageAr: "السيرفر رفض رابط التنزيل أو انتهت صلاحيته. جرّب سيرفراً آخر أو أعد المحاولة لاحقاً." };
+  }
+  if (status === 429 || status >= 500) {
+    return { ...base, verdict: "unknown", reason: `http_${status}`,
+      messageAr: "السيرفر مشغول مؤقتاً. أعد المحاولة بعد قليل أو جرّب سيرفراً آخر." };
+  }
+  if (status !== 200 && status !== 206) {
+    return { ...base, verdict: status ? "fake" : "unknown", reason: `http_${status || 0}`,
+      messageAr: "تعذر التحقق من رابط التنزيل. جرّب سيرفراً آخر." };
+  }
+  if (/mpegurl|dash\+xml/.test(ct)) {
+    return { ...base, verdict: "fake", reason: "hls_not_mp4",
+      messageAr: "هذا السيرفر يبث بصيغة HLS وليس ملف MP4 مباشراً." };
+  }
+  if (/text\/html|application\/json|text\/plain|application\/xml|text\/xml/.test(ct)) {
+    return { ...base, verdict: "fake", reason: "protection_page",
+      messageAr: "أعاد السيرفر صفحة حماية بدلاً من ملف الفيديو. جرّب سيرفراً آخر." };
+  }
+  if (headBytes && headBytes.length >= 4 && headLooksLikeTextPayload(headBytes)) {
+    return { ...base, verdict: "fake", reason: "text_payload",
+      messageAr: "أعاد السيرفر صفحة خطأ بدلاً من ملف الفيديو. جرّب سيرفراً آخر." };
+  }
+  if (totalBytes > 0 && totalBytes < MIN_PLAUSIBLE_EPISODE_BYTES) {
+    return { ...base, verdict: "fake", reason: "too_small",
+      messageAr: "الملف الذي أعاده السيرفر صغير جداً وليس حلقة فيديو حقيقية. جرّب سيرفراً آخر." };
+  }
+  const headOk = headBytes ? headLooksLikeVideo(headBytes) : false;
+  if (headBytes && headBytes.length >= 12 && !headOk) {
+    return { ...base, verdict: "fake", reason: "bad_container_head",
+      messageAr: "بداية الملف ليست فيديو MP4 صالحاً. جرّب سيرفراً آخر." };
+  }
+  if (!headOk) {
+    return { ...base, verdict: "unknown", reason: "no_head_bytes",
+      messageAr: "تعذر التحقق من بداية ملف الفيديو." };
+  }
+  if (totalBytes <= 0) {
+    // Real video head but unknown total: internal verifying path only.
+    return { ...base, verdict: "unknown", reason: "unknown_total",
+      messageAr: "لم يعلن السيرفر حجم الملف." };
+  }
+  return { ...base, verdict: "ok", reason: "ok", messageAr: "" };
+}
+
+/** 4–6 parallel Range workers, scaled by size; 0 = not worth multipart. */
+export function planMp4Multipart(totalBytes, { chunkBytes = MP4_CHUNK_BYTES } = {}) {
+  const total = Math.floor(Number(totalBytes) || 0);
+  if (total < 8 * 1024 * 1024) return { workers: 0, chunkBytes, chunkCount: 0, chunks: [] };
+  const workers = total >= 64 * 1024 * 1024 ? 6 : total >= 24 * 1024 * 1024 ? 5 : 4;
+  const chunkCount = Math.ceil(total / chunkBytes);
+  const chunks = [];
+  for (let i = 0; i < chunkCount; i += 1) {
+    const start = i * chunkBytes;
+    chunks.push({ index: i, start, end: Math.min(total, start + chunkBytes) - 1 });
+  }
+  return { workers: Math.min(workers, chunkCount), chunkBytes, chunkCount, chunks };
+}
+
+export function multipartDoneBytes(doneFlags, totalBytes, chunkBytes = MP4_CHUNK_BYTES) {
+  if (!Array.isArray(doneFlags)) return 0;
+  let bytes = 0;
+  for (let i = 0; i < doneFlags.length; i += 1) {
+    if (!doneFlags[i]) continue;
+    const start = i * chunkBytes;
+    bytes += Math.max(0, Math.min(totalBytes, start + chunkBytes) - start);
+  }
+  return Math.min(bytes, totalBytes || bytes);
+}
+
+/** Progress is capped at 99% until the file on disk is verified. */
+export function cappedProgress(bytesWritten, totalBytes) {
+  if (!(totalBytes > 0) || !(bytesWritten > 0)) return 0;
+  return Math.max(0.01, Math.min(bytesWritten / totalBytes, PROGRESS_CAP_BEFORE_VERIFY));
+}
+
+export function qualityBucket(quality) {
+  const q = String(quality || "").toLowerCase();
+  const m = q.match(/(2160|1440|1080|720|576|480|420|360|240)/);
+  if (m) return m[1];
+  if (q.includes("4k")) return "2160";
+  if (q.includes("fhd")) return "1080";
+  if (/\bhd\b/.test(q)) return "720";
+  if (/\bsd\b/.test(q)) return "480";
+  return "auto";
+}
+
+/** One task per work + episode + quality, regardless of server/site. */
+export function downloadDedupeKey({ animeId, ep, quality }) {
+  return `${Number(animeId) || 0}_ep${Number(ep) || 0}_${qualityBucket(quality)}`;
+}
+
+export function findDuplicateDownload(entries, candidate) {
+  const key = downloadDedupeKey(candidate);
+  return (Array.isArray(entries) ? entries : []).find(
+    (e) => e && downloadDedupeKey(e) === key,
+  ) || null;
+}
+
+export function checkFreeSpace({ freeBytes, neededBytes, marginBytes = 64 * 1024 * 1024 }) {
+  const free = Number(freeBytes);
+  const needed = Number(neededBytes) || 0;
+  if (!Number.isFinite(free) || free < 0) return { ok: true, reason: "unknown_free" };
+  if (needed > 0 && free < needed + marginBytes) {
+    return { ok: false, reason: "insufficient_space",
+      messageAr: "مساحة التخزين غير كافية لتنزيل هذه الحلقة. حرّر مساحة ثم أعد المحاولة." };
+  }
+  if (needed <= 0 && free < 256 * 1024 * 1024) {
+    return { ok: false, reason: "insufficient_space",
+      messageAr: "مساحة التخزين المتبقية قليلة جداً. حرّر مساحة ثم أعد المحاولة." };
+  }
+  return { ok: true, reason: "ok" };
+}
+
+/**
+ * Classify a segment/MP4 fetch failure: expired signed URLs must trigger a
+ * manifest re-resolve immediately instead of retrying the dead URL;
+ * 429/5xx/network retry with backoff; other 4xx fail the candidate.
+ */
+export function classifyFetchFailure({ status, errorName, message } = {}) {
+  const s = Number(status) || 0;
+  if (s === 401 || s === 403 || s === 404 || s === 410) {
+    return { kind: "expired_or_rejected", retrySameUrl: false, reResolve: true,
+      messageAr: "انتهت صلاحية روابط البث أو رفضها السيرفر. تتم إعادة جلب روابط جديدة…" };
+  }
+  if (s === 429 || s >= 500) {
+    return { kind: "server_busy", retrySameUrl: true, reResolve: false,
+      messageAr: "السيرفر مشغول مؤقتاً، تتم إعادة المحاولة…" };
+  }
+  if (s >= 400) {
+    return { kind: "http_error", retrySameUrl: false, reResolve: true,
+      messageAr: `رفض السيرفر طلب التنزيل (HTTP ${s}). جرّب سيرفراً آخر.` };
+  }
+  const text = `${errorName || ""} ${message || ""}`.toLowerCase();
+  if (text.includes("abort")) {
+    return { kind: "aborted", retrySameUrl: false, reResolve: false, messageAr: "" };
+  }
+  return { kind: "network", retrySameUrl: true, reResolve: false,
+    messageAr: "انقطع الاتصال أثناء التنزيل، تتم إعادة المحاولة دون فقدان التقدم…" };
+}
+
+export function retryDelayMs(attempt, { baseMs = 600, capMs = 12000, retryAfterSec = 0 } = {}) {
+  const ra = Number(retryAfterSec) > 0 ? Math.min(Number(retryAfterSec) * 1000, 30000) : 0;
+  const backoff = Math.min(capMs, baseMs * 2 ** Math.max(0, attempt));
+  // Deterministic jitter (attempt-derived) avoids thundering herd in tests.
+  const jitter = ((attempt + 1) * 137) % 300;
+  return Math.max(ra, backoff + jitter);
+}
+
+/** A segment body that is HTML/JSON/a playlist/tiny is never written. */
+export function validateSegmentBytes(bytes, { expectInit = false } = {}) {
+  if (!bytes || bytes.length === 0) return { ok: false, reason: "empty" };
+  if (bytes.length < 188 && !expectInit) return { ok: false, reason: "too_small" };
+  if (headLooksLikeTextPayload(bytes)) return { ok: false, reason: "text_payload" };
+  return { ok: true, reason: "ok" };
+}
