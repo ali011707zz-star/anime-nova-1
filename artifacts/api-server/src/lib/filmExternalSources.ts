@@ -2382,43 +2382,11 @@ export async function resolveExternalFilmStreams(params: {
     edPlayUrl = foundEp?.egydeadUrl;
     lzPlayUrl = foundEp?.larozaUrl;
 
-    // Cross-fallback to EgyDead or Laroza if primary provider didn't cover this episode
-    if (!edPlayUrl && entry.egydeadUrl) {
-      const edData = await scrapeEgyDeadSeasonsAndEpisodes(entry.egydeadUrl, params.season);
-      edPlayUrl = edData.episodes.find((e) => e.episodeNumber === params.ep)?.egydeadUrl;
-    }
-    if (!lzPlayUrl && entry.larozaUrl) {
-      const lzData = await scrapeLarozaSeasonsAndEpisodes(entry, params.season);
-      lzPlayUrl = lzData.episodes.find((e) => e.episodeNumber === params.ep)?.larozaUrl;
-    }
   }
 
-  // Cross-match missing providers (including Cinemeta-seeded items!) by title for full redundancy!
-  if (!tcPlayUrl || !edPlayUrl || !lzPlayUrl) {
-    try {
-      const query = entry.titleEn || entry.titleAr;
-      const more = await searchExternalCatalog(query, params.type, 10);
-      const wantKey = canonicalTitleKey(query, params.type, params.type === "movie" ? entry.year : undefined);
-      for (const m of more) {
-        const reg = getExternalRegistryEntry(m.id);
-        if (!reg) continue;
-        const regKey = canonicalTitleKey(reg.titleEn || reg.titleAr, params.type, params.type === "movie" ? reg.year : undefined);
-        if (regKey === wantKey || m.id === entry.id) {
-          if (params.type === "movie") {
-            if (!tcPlayUrl && reg.topcinemaUrl) tcPlayUrl = reg.topcinemaUrl;
-            if (!edPlayUrl && reg.egydeadUrl) edPlayUrl = reg.egydeadUrl;
-            if (!lzPlayUrl && reg.larozaUrl) lzPlayUrl = reg.larozaUrl;
-          } else {
-            if (!lzPlayUrl && reg.larozaUrl) {
-              const lzData = await scrapeLarozaSeasonsAndEpisodes(reg, params.season);
-              lzPlayUrl = lzData.episodes.find((e) => e.episodeNumber === params.ep)?.larozaUrl;
-            }
-          }
-        }
-      }
-    } catch {}
-  }
-
+  // Emit machinery first: extraction of already-known play URLs starts
+  // immediately, while cross-fallback / cross-match searches for missing
+  // providers run in parallel instead of delaying the first server.
   const emitted = new Set<string>();
   const allSources: ExternalResolvedSource[] = [];
   const emitOnce = (s: ExternalResolvedSource) => {
@@ -2428,11 +2396,60 @@ export async function resolveExternalFilmStreams(params: {
     allSources.push(s);
     params.onSource?.(s);
   };
-
   const tasks: Promise<any>[] = [];
-  if (tcPlayUrl) tasks.push(extractTopCinemaStreams(tcPlayUrl, emitOnce, ce).catch(() => []));
-  if (edPlayUrl) tasks.push(extractEgyDeadStreams(edPlayUrl, emitOnce, ce).catch(() => []));
-  if (lzPlayUrl) tasks.push(extractLarozaStreams(lzPlayUrl, emitOnce, ce).catch(() => []));
+  const startedUrls = new Set<string>();
+  const startExtractors = () => {
+    if (tcPlayUrl && !startedUrls.has(tcPlayUrl)) { startedUrls.add(tcPlayUrl); tasks.push(extractTopCinemaStreams(tcPlayUrl, emitOnce, ce).catch(() => [])); }
+    if (edPlayUrl && !startedUrls.has(edPlayUrl)) { startedUrls.add(edPlayUrl); tasks.push(extractEgyDeadStreams(edPlayUrl, emitOnce, ce).catch(() => [])); }
+    if (lzPlayUrl && !startedUrls.has(lzPlayUrl)) { startedUrls.add(lzPlayUrl); tasks.push(extractLarozaStreams(lzPlayUrl, emitOnce, ce).catch(() => [])); }
+  };
+  startExtractors();
+
+  const completionTasks: Promise<any>[] = [];
+  if (params.type !== "movie") {
+    // Cross-fallback to EgyDead / Laroza in parallel if primary missed ep
+    if (!edPlayUrl && entry.egydeadUrl) {
+      completionTasks.push((async () => {
+        const edData = await scrapeEgyDeadSeasonsAndEpisodes(entry.egydeadUrl!, params.season);
+        edPlayUrl = edData.episodes.find((e) => e.episodeNumber === params.ep)?.egydeadUrl;
+      })().catch(() => {}));
+    }
+    if (!lzPlayUrl && entry.larozaUrl) {
+      completionTasks.push((async () => {
+        const lzData = await scrapeLarozaSeasonsAndEpisodes(entry, params.season);
+        lzPlayUrl = lzData.episodes.find((e) => e.episodeNumber === params.ep)?.larozaUrl;
+      })().catch(() => {}));
+    }
+  }
+  // Cross-match missing providers by title for full redundancy (parallel)
+  if (!tcPlayUrl || !edPlayUrl || !lzPlayUrl) {
+    completionTasks.push((async () => {
+      try {
+        const query = entry.titleEn || entry.titleAr;
+        const more = await searchExternalCatalog(query, params.type, 10);
+        const wantKey = canonicalTitleKey(query, params.type, params.type === "movie" ? entry.year : undefined);
+        for (const m of more) {
+          const reg = getExternalRegistryEntry(m.id);
+          if (!reg) continue;
+          const regKey = canonicalTitleKey(reg.titleEn || reg.titleAr, params.type, params.type === "movie" ? reg.year : undefined);
+          if (regKey === wantKey || m.id === entry.id) {
+            if (params.type === "movie") {
+              if (!tcPlayUrl && reg.topcinemaUrl) tcPlayUrl = reg.topcinemaUrl;
+              if (!edPlayUrl && reg.egydeadUrl) edPlayUrl = reg.egydeadUrl;
+              if (!lzPlayUrl && reg.larozaUrl) lzPlayUrl = reg.larozaUrl;
+            } else if (!lzPlayUrl && reg.larozaUrl) {
+              const lzData = await scrapeLarozaSeasonsAndEpisodes(reg, params.season);
+              lzPlayUrl = lzData.episodes.find((e) => e.episodeNumber === params.ep)?.larozaUrl;
+            }
+          }
+        }
+      } catch {}
+    })());
+  }
+  if (completionTasks.length > 0) {
+    await Promise.allSettled(completionTasks);
+    startExtractors();
+  }
 
   await Promise.all(tasks);
 
@@ -2513,8 +2530,21 @@ export async function resolveArabSeedFilmStreams(params: {
       const posts = batches.flat();
       return posts.find((p) => matchArabSeedPost(p.title, queries, params.season, params.ep, params.type))?.link || "";
     });
-    const results = await Promise.all(searches);
-    epUrl = results.find(Boolean) || "";
+    // First strong match wins; slower title variants no longer delay it.
+    epUrl = await new Promise<string>((resolve) => {
+      let settled = 0;
+      if (searches.length === 0) { resolve(""); return; }
+      for (const pr of searches) {
+        pr.then((link) => {
+          settled += 1;
+          if (link) resolve(link);
+          else if (settled >= searches.length) resolve("");
+        }).catch(() => {
+          settled += 1;
+          if (settled >= searches.length) resolve("");
+        });
+      }
+    });
     // Cache the post URL (not embed tokens): hits 6h, misses 15min.
     arabSeedPostCache.set(cacheKey, epUrl, epUrl ? 6 * 3_600_000 : 15 * 60_000);
   }

@@ -2746,7 +2746,10 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
       }
     }
     if (!dramaExternalStarted && emitted < 4 && streamHints.length > 0) {
-      await Promise.allSettled(
+      // Cap the bonus tail so a slow provider cannot hold the done event
+      // (and the scanning indicator) hostage after servers already showed.
+      await Promise.race([
+        Promise.allSettled(
         streamHints.slice(0, 2).map((hint) =>
           resolveExternalFilmStreams({
             id: 0,
@@ -2760,8 +2763,9 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
               if (direct && emitted < 8) emitSourceOnce(direct);
             },
           }).catch(() => []),
-        ),
-      );
+        )),
+        new Promise((r) => setTimeout(r, 5000)),
+      ]);
     }
     if (emitted > 0) recordAvailability({ type, id: tmdbId, season, episode: ep, hasServers: true, count: emitted, source: "server-stream" });
     sendEvent("done", { ok: true, count: emitted });
