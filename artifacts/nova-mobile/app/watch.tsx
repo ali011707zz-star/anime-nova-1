@@ -1471,6 +1471,9 @@ export default function WatchScreen() {
   const [downloadStates,   setDownloadStates]   = useState<Record<string, "idle" | "downloading" | "done" | "error">>({});
   const startingDlKeysRef = useRef<Set<string>>(new Set());
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
+  const [downloadQueuedKeys, setDownloadQueuedKeys] = useState<Set<string>>(new Set());
+  const lastDlSyncSigRef = useRef<string>("");
+  const lastDlProgressSigRef = useRef<string>("");
   /* صفوف يجري جلبها خصيصاً للتنزيل (بدون فتح المشغّل) */
   const [dlFetchingSites,  setDlFetchingSites]  = useState<Set<string>>(new Set());
   const dlFetchingRef = useRef<Set<string>>(new Set());
@@ -3450,13 +3453,30 @@ export default function WatchScreen() {
       for (const pendingKey of startingDlKeysRef.current) {
         if (!activeStatusByKey[pendingKey]) activeStatusByKey[pendingKey] = "downloading";
       }
-      setDownloadProgress(prev => {
-        const next = { ...prev };
-        for (const [stateKey, d] of activeForEp) {
-          next[stateKey] = d.progress;
-        }
-        return next;
-      });
+      const queuedKeys = new Set<string>();
+      for (const [stateKey, d] of activeForEp) {
+        if ((d as any).queued) queuedKeys.add(stateKey);
+      }
+      const progressSig = Array.from(activeForEp.entries())
+        .map(([k, d]) => `${k}:${Math.round((d.progress || 0) * 100)}:${(d as any).queued ? "q" : ""}`)
+        .sort().join("|");
+      if (progressSig !== lastDlProgressSigRef.current) {
+        lastDlProgressSigRef.current = progressSig;
+        setDownloadQueuedKeys(queuedKeys);
+        setDownloadProgress(prev => {
+          const next = { ...prev };
+          for (const [stateKey, d] of activeForEp) {
+            next[stateKey] = d.progress;
+          }
+          return next;
+        });
+      }
+      // Reading + parsing the whole downloads store on every progress tick
+      // (and re-rendering this 6k-line screen) froze the UI when several
+      // tasks ran. Only reconcile button states when statuses change.
+      const statusSig = Object.entries(activeStatusByKey).sort().map(([k, v]) => `${k}:${v}`).join("|");
+      if (statusSig === lastDlSyncSigRef.current) return;
+      lastDlSyncSigRef.current = statusSig;
       getDownloads().then((list) => {
         if (cancelled) return;
         const completedKeys = new Set<string>();
@@ -5689,7 +5709,7 @@ export default function WatchScreen() {
                         <View style={{ flexDirection: "row", alignItems: "center" }}>
                           <View style={{ minWidth: 84, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 9, backgroundColor: "rgba(2, 132, 199, 0.18)", borderWidth: 1, borderColor: "rgba(56, 189, 248, 0.35)", alignItems: "center" }}>
                             <Text style={{ color: "#38bdf8", fontSize: 10.5, fontFamily: "Cairo_800ExtraBold" }} numberOfLines={1}>
-                              {dlPct}% · جاري
+                              {downloadQueuedKeys.has(stateKey) ? "بالانتظار" : `${dlPct}% · جاري`}
                             </Text>
                           </View>
                         </View>

@@ -331,11 +331,13 @@ export function buildRefererHeaders(referer, existingHeaders) {
 }
 
 export function computeHlsSegmentConcurrency(mode, directSegsHeaderConfirmed = true) {
-  // Direct CDN segments come straight to the phone: 12 parallel is safe.
-  // Segments proxied through our VPS stay at 6 to protect server bandwidth.
-  if (mode === "direct" || mode === "direct-unwrapped") return 8;
-  if (mode === "vps-direct-segs" && directSegsHeaderConfirmed !== false) return 8;
-  return 5;
+  // JS segment fetching holds every segment in RAM and decrypts on the JS
+  // thread: 8 parallel froze the UI on 4G when several tasks were pressed.
+  // 4 direct / 3 proxied keeps the pipe full without starving rendering;
+  // the native engine remains the primary HLS path.
+  if (mode === "direct" || mode === "direct-unwrapped") return 4;
+  if (mode === "vps-direct-segs" && directSegsHeaderConfirmed !== false) return 4;
+  return 3;
 }
 
 /**

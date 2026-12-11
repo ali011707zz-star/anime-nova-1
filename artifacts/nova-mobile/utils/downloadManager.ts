@@ -97,10 +97,14 @@ const DOWNLOADS_KEY = "nova-downloads-v3";
 const ACTIVE_PENDING_KEY = "nova-downloads-active-v2";
 const DOWNLOADS_ROOT = `${FileSystem.documentDirectory ?? ""}downloads/`;
 const MAX_RETRIES = 10;
-const MAX_CONCURRENT_JS_DOWNLOADS = 2;
+// One active download at a time: each engine already parallelises
+// segments/Range parts internally, so a second task only splits a 4G
+// link, doubles JS/native polling and freezes the UI. Extra presses
+// queue visibly as «بالانتظار» and start automatically in order.
+const MAX_CONCURRENT_JS_DOWNLOADS = 1;
 const HLS_SEGMENT_RETRIES = 8;
-const HLS_BUFFER_WINDOW_SEGMENTS = 32;
-const HLS_BUFFER_MAX_BYTES = 40 * 1024 * 1024;
+const HLS_BUFFER_WINDOW_SEGMENTS = 16;
+const HLS_BUFFER_MAX_BYTES = 16 * 1024 * 1024;
 const NOTIFICATION_CHANNEL = "nova-downloads";
 const MOBILE_CLIENT_ID = "nova-anime-mobile-v1";
 const MOBILE_PACKAGE_NAME =
@@ -228,6 +232,7 @@ type RuntimeDownload = ActiveDownload & {
   startedAt: number;
   progressTicker?: ReturnType<typeof setInterval>;
   runningWorker?: boolean;
+  terminalNotified?: boolean;
 };
 
 const active = new Map<string, RuntimeDownload>();
@@ -481,7 +486,7 @@ function notifyProgressListeners(): void {
     return;
   }
   const elapsed = now - lastProgressNotifyAt;
-  if (elapsed >= 500) {
+  if (elapsed >= 1000) {
     lastProgressNotifyAt = now;
     for (const listener of listeners) {
       try { listener(); } catch {}
@@ -505,7 +510,7 @@ function notifyProgressListeners(): void {
       lastProgressPersistAt = persistAt;
       persistActive();
     }
-  }, Math.max(80, 500 - elapsed));
+  }, Math.max(80, 1000 - elapsed));
 }
 
 async function configureNotifications(): Promise<boolean> {
@@ -599,7 +604,12 @@ function updateDownloadNotification(entry: RuntimeDownload, force = false): void
 
 function completeNotification(entry: RuntimeDownload, error = false): void {
   if (Platform.OS === "web") return;
+  if (entry.terminalNotified) return;
+  entry.terminalNotified = true;
   if (entry.nativeJobId != null && !error) return;
+  // The native MP4 foreground engine posts its own terminal notification;
+  // a second JS one for the same task read as duplicate «اكتمل» alerts.
+  if (entry.nativeMp4) return;
   void (async () => {
     await dismissDownloadNotification(entry.id);
     if (await configureNotifications()) {
@@ -1272,7 +1282,7 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
     // "تنزيلاتي" without waiting for the user to reopen the app.
     entry.nativePollTimer = setTimeout(() => {
       void pollNativeHlsDownload(entry);
-    }, isAppActive() ? 700 : 3000);
+    }, isAppActive() ? 1500 : 3000);
   } catch {
     if (active.has(entry.id) && !isPaused(entry)) {
       entry.nativePollTimer = setTimeout(() => {
@@ -1443,7 +1453,7 @@ async function pollNativeMp4Download(entry: RuntimeDownload): Promise<void> {
     notifyProgressListeners();
     entry.nativePollTimer = setTimeout(() => {
       void pollNativeMp4Download(entry);
-    }, isAppActive() ? 700 : 3000);
+    }, isAppActive() ? 1500 : 3000);
   } catch {
     if (active.has(entry.id) && !isPaused(entry)) {
       entry.nativePollTimer = setTimeout(() => {
@@ -1724,7 +1734,7 @@ function startProgressTicker(entry: RuntimeDownload): void {
       notifyProgressListeners();
       updateDownloadNotification(entry);
     })();
-  }, 900);
+  }, 1500);
 }
 
 async function fetchManifestWithMeta(
@@ -2483,6 +2493,7 @@ function tryNextFallbackSource(entry: RuntimeDownload, dispatch = true): boolean
   // stay on disk and the next engine resumes from them where the playlist
   // shape matches, instead of the user watching the task restart at 0%.
   entry.resumeState = undefined;
+  entry.terminalNotified = false;
   entry.nativeHls = false;
   entry.nativeMp4 = false;
   entry.hlsDirect = false;
@@ -2661,6 +2672,8 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
   entry.queued = false;
   entry.status = "downloading";
   notifyListeners();
+  // Let the button press paint before extraction/probing work begins.
+  await wait(50);
 
   try {
     await ensureDirectoryFor(localFileUri(entry.localPath));
