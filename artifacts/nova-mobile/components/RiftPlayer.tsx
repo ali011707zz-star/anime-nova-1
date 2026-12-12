@@ -55,8 +55,11 @@ import { PartyOverlayModal, usePartyRoom, type PartyNavParams, type PartyRoom } 
 import { recordAnimeWatchedForBadges } from "@/utils/achievements";
 import {
   buildSkipScopeKey,
+  decideSkipConfirmation,
+  isDuplicateSkipPress,
   isSkipInRange,
   resolveSkipTimes,
+  shouldRemoteOkSkip,
   validateSkipInterval,
 } from "@/lib/skipTimes.mjs";
 
@@ -2765,6 +2768,15 @@ function ExpoRiftPlayer({
 
   const skipBtnRef = useRef<View | null>(null);
   const skipBtnFocusedRef = useRef(false);
+  /* Remote OK with hidden chrome must reach the skip pill even when native
+     focus was lost to the reveal target; the action is refreshed each render
+     once the skip handlers exist below. */
+  const skipRemoteActionRef = useRef<(() => void) | null>(null);
+  const skipPressGuardRef = useRef<{ key: string; segment: string; end: number; at: number } | null>(null);
+  const skipConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (skipConfirmTimerRef.current) clearTimeout(skipConfirmTimerRef.current);
+  }, []);
 
   /* لا نركّب مستمع D-pad عام هنا: بعض إصدارات Android TV/Expo تبني
      الشاشة بنجاح لكن تفشل أثناء تركيب هذا المستمع native. أحداث التركيز
@@ -3385,10 +3397,19 @@ function ExpoRiftPlayer({
         togglePlay();
         return;
       }
-      if (!showControls && (keyCode === 19 || keyCode === 20 || keyCode === 23 || keyCode === 66 || eventType === "up" || eventType === "down" || eventType === "select")) {
-        if ((keyCode === 23 || keyCode === 66 || eventType === "select") && skipBtnFocusedRef.current) {
-          return;
-        }
+      const isSelectKey = keyCode === 23 || keyCode === 66 || eventType === "select";
+      if (shouldRemoteOkSkip({
+        showControls,
+        inSkipRange: Boolean(skipRemoteActionRef.current),
+        isSelect: isSelectKey,
+      })) {
+        /* The pill is the only visible action while chrome is hidden. Do not
+           rely on Pressable focus surviving the reveal target becoming
+           non-focusable; a duplicate onPress is deduped in performSkip. */
+        skipRemoteActionRef.current?.();
+        return;
+      }
+      if (!showControls && (keyCode === 19 || keyCode === 20 || isSelectKey || eventType === "up" || eventType === "down")) {
         fadeIn();
       }
     };
@@ -3883,24 +3904,94 @@ function ExpoRiftPlayer({
     skipOutro, position, duration, skipOutroDismissed, SKIP_BTN_LEAD,
   );
 
+  /* A skip press is only "done" once the REAL position reaches the segment
+     end. Dismissing immediately hid the pill even when the player ignored
+     the seek (duration not ready, HLS pipeline rebuilding), so the viewer
+     saw it vanish without advancing and could not press it again. Now an
+     ignored seek is retried, and if it still fails the optimistic position
+     is rolled back so the pill reappears in range. */
+  const performSkip = useCallback((segment: "intro" | "outro", interval: { start: number; end: number } | undefined) => {
+    if (!interval || !Number.isFinite(interval.end) || interval.end <= 0) return;
+    const press = { key: skipScopeKey, segment, end: interval.end, at: Date.now() };
+    if (isDuplicateSkipPress(skipPressGuardRef.current, press)) return;
+    skipPressGuardRef.current = press;
+    if (skipConfirmTimerRef.current) clearTimeout(skipConfirmTimerRef.current);
+
+    const dismiss = () => {
+      setDismissedSkipRanges(current => ({
+        key: skipScopeKey,
+        intro: segment === "intro" ? true : (current.key === skipScopeKey ? current.intro : false),
+        outro: segment === "outro" ? true : (current.key === skipScopeKey ? current.outro : false),
+      }));
+    };
+    const confirm = (attempt: number) => {
+      skipConfirmTimerRef.current = setTimeout(() => {
+        skipConfirmTimerRef.current = null;
+        if (!aliveRef.current) return;
+        /* A newer seek (manual scrub, source switch) supersedes this skip. */
+        const pending = pendingSeekRef.current;
+        if (pending && Math.abs(pending.target - interval.end) > 0.01) return;
+        const raw = Number((player as any)?.currentTime);
+        const decision = decideSkipConfirmation({
+          rawPosition: raw,
+          end: interval.end,
+          duration: durationRef.current,
+          attempt,
+        });
+        if (decision === "confirmed") {
+          dismiss();
+          return;
+        }
+        if (decision === "retry") {
+          seekSilent(interval.end);
+          confirm(attempt + 1);
+          return;
+        }
+        /* Seek never landed: roll the optimistic position back to reality so
+           the pill reappears and can be pressed again. */
+        if (pending && Math.abs(pending.target - interval.end) <= 0.01) {
+          pendingSeekRef.current = null;
+          setPostSeekPct(null);
+        }
+        if (Number.isFinite(raw) && raw >= 0) {
+          positionRef.current = raw;
+          setPosition(raw);
+        }
+        if (tvMode) {
+          try { (skipBtnRef.current as any)?.focus?.(); } catch {}
+        }
+      }, attempt === 1 ? 900 : 1400);
+    };
+
+    seekSilent(interval.end);
+    confirm(1);
+    if (tvMode) {
+      /* Return focus to the controls instead of leaving it on an unmounted
+         pill; if the seek fails and the pill reappears, its focus effect
+         below takes focus back. */
+      fadeIn();
+      const focusProgress = () => {
+        try { (tvProgressRef.current as any)?.focus?.(); } catch {}
+      };
+      setTimeout(focusProgress, 90);
+      setTimeout(focusProgress, 260);
+    }
+  }, [fadeIn, player, seekSilent, skipScopeKey, tvMode]);
+
   const doSkipIntro = useCallback(() => {
-    if (skipIntro) seekSilent(skipIntro.end);
-    setDismissedSkipRanges(current => ({
-      key: skipScopeKey,
-      intro: true,
-      outro: current.key === skipScopeKey ? current.outro : false,
-    }));
-  }, [skipIntro, seekSilent, skipScopeKey]);
+    performSkip("intro", skipIntro);
+  }, [performSkip, skipIntro]);
 
   const doSkipOutro = useCallback(() => {
     // تخطي النهاية = القفز لنهاية نطاق الـ outro فقط (لا الانتقال للحلقة التالية)
-    if (skipOutro) seekSilent(skipOutro.end);
-    setDismissedSkipRanges(current => ({
-      key: skipScopeKey,
-      intro: current.key === skipScopeKey ? current.intro : false,
-      outro: true,
-    }));
-  }, [skipOutro, seekSilent, skipScopeKey]);
+    performSkip("outro", skipOutro);
+  }, [performSkip, skipOutro]);
+
+  skipRemoteActionRef.current = inIntroRange
+    ? doSkipIntro
+    : inOutroRange
+      ? doSkipOutro
+      : null;
 
   useEffect(() => {
     if (!tvMode || isLocked || error || isEnded) return;

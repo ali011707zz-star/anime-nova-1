@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import * as skipTimes from "./skipTimes.mjs";
 import {
   buildSkipScopeKey,
   isSkipInRange,
@@ -225,4 +226,26 @@ test("skip scope changes with anime, episode, or source", () => {
     buildSkipScopeKey(base),
     buildSkipScopeKey({ ...base, sourceUrl: "https://example.test/b.m3u8" }),
   );
+});
+function requireSkipHelpers() { return skipTimes; }
+
+test("skip press is only confirmed once the real position reaches the end", () => {
+  const { decideSkipConfirmation } = requireSkipHelpers();
+  assert.equal(decideSkipConfirmation({ rawPosition: 112, end: 113, duration: 1400, attempt: 1 }), "confirmed");
+  assert.equal(decideSkipConfirmation({ rawPosition: 1400, end: 1410, duration: 1400, attempt: 1 }), "confirmed");
+  assert.equal(decideSkipConfirmation({ rawPosition: 40, end: 113, duration: 1400, attempt: 1 }), "retry");
+  assert.equal(decideSkipConfirmation({ rawPosition: 40, end: 113, duration: 1400, attempt: 3 }), "restore");
+  assert.equal(decideSkipConfirmation({ rawPosition: Number.NaN, end: 113, attempt: 1 }), "retry");
+});
+
+test("remote OK skips only when chrome is hidden and the pill is in range", () => {
+  const { shouldRemoteOkSkip, isDuplicateSkipPress } = requireSkipHelpers();
+  assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: true, isSelect: true }), true);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true }), false);
+  assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: false, isSelect: true }), false);
+  assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: true, isSelect: false }), false);
+  const press = { key: "ep1", segment: "intro", end: 113, at: 1000 };
+  assert.equal(isDuplicateSkipPress(press, { ...press, at: 1400 }), true);
+  assert.equal(isDuplicateSkipPress(press, { ...press, at: 2500 }), false);
+  assert.equal(isDuplicateSkipPress(press, { ...press, segment: "outro", at: 1100 }), false);
 });

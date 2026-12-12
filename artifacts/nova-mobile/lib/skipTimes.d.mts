@@ -39,3 +39,23 @@ export function isSkipInRange(
   dismissed?: boolean,
   lead?: number,
 ): boolean;
+
+export function decideSkipConfirmation(input?: {
+  rawPosition?: number;
+  end?: number;
+  duration?: number;
+  attempt?: number;
+  maxAttempts?: number;
+}): "confirmed" | "retry" | "restore";
+
+export function isDuplicateSkipPress(
+  last: { key: string; segment: string; end: number; at: number } | null | undefined,
+  next: { key: string; segment: string; end: number; at: number } | null | undefined,
+  windowMs?: number,
+): boolean;
+
+export function shouldRemoteOkSkip(input?: {
+  showControls?: boolean;
+  inSkipRange?: boolean;
+  isSelect?: boolean;
+}): boolean;
