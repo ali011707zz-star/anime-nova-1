@@ -548,100 +548,35 @@ async function resolveCommentAnimeTitles(commentRows: any[]): Promise<Map<string
 }
 
 // حالة الخادم للمدير
+// إحصاءات موحّدة النطاقين بنفس منطق أنمي نوفا حرفياً، على صفوف نطاق القسم
+// وحده: صف نوفا فيلم = بادئة film: في مفتاح الجلسة/الحدث (منذ فصل
+// 2026-12-12) أو user_id ضمن film_users (للصفوف التاريخية المسجلة)، وصف
+// أنمي نوفا = الباقي عدا صفوف فيلم. زوار فيلم التاريخيون بدون حساب قبل
+// الفصل لا يحملون أي علامة نطاق، فيبقون محسوبين ضمن أنمي تاريخياً ولا
+// تُخترع لهم أرقام ماضية.
 router.get("/admin/stats", async (req: Request, res: Response) => {
   if (!(await isAdmin(req)))
     return res.status(401).json({ error: "غير مصرّح" });
 
-  // Nova Film admin section: same response shape as Anime Nova, film data only.
-  if (requestedScope(req) === "film") {
-    try {
-      const [filmUsers, entitlements, history, sessions, filmComments] = await Promise.all([
-        sbSelectAll<any>("film_users", {}, { select: "id", maxRows: 10000 }).catch(() => []),
-        loadEntitlements(),
-        sbSelectAll<any>("film_watch_history", { order: "watched_at.desc" }, {
-          select: "user_id,anime_id,anime_title,episode_number,season_number,media_type,watched_at",
-          maxRows: 50000,
-        }).catch(() => []),
-        sbSelectAll<any>("analytics_sessions", { order: "last_seen_at.desc" }, {
-          select: "platform,visitor_id,user_id,anime_id,anime_title,episode_number,last_seen_at",
-          maxRows: 25000,
-        }).catch(() => []),
-        sbCount("film_comments").catch(() => 0),
-      ]);
-      const filmIds = new Set(filmUsers.map((u: any) => String(u.id)));
-      const filmSessions = sessions.filter((x: any) => x.user_id && filmIds.has(String(x.user_id)));
-      const nowMs = Date.now();
-      const active = filmSessions.filter((x: any) => Date.parse(String(x.last_seen_at || "")) >= nowMs - 5 * 60_000);
-      const watching = active.filter((x: any) => x.anime_id && x.episode_number !== null);
-      const uniq = (rows: any[]) => new Set(rows.map((x: any) => String(x.user_id))).size;
-      const riyadhStart = getRiyadhStartOfDayMs(nowMs);
-      const topMap = new Map<string, any>();
-      for (const r of history) {
-        const key = `${r.anime_id}:${r.season_number || 1}:${r.episode_number}`;
-        const cur = topMap.get(key) || { animeId: String(r.anime_id || ""), title: String(r.anime_title || r.anime_id || "بدون عنوان"), episode: Number(r.episode_number) || 1, views: 0 };
-        cur.views++;
-        topMap.set(key, cur);
-      }
-      const premium = [...entitlements.entries()].filter(([k, v]) => k.startsWith("film:") && v.plan === "premium").length;
-      const avail = (() => { try { return availabilityStats(); } catch { return null; } })();
-      return res.json({
-        appScope: "film",
-        totalUsers: filmUsers.length,
-        animeUsers: 0,
-        filmUsers: filmUsers.length,
-        usersByApp: { anime: 0, film: filmUsers.length },
-        guestUsers: 0, guestMobileUsers: 0, guestWebUsers: 0,
-        mobileDevicesCount: 0, webVisitorsCount: 0,
-        totalAppUsers: filmUsers.length,
-        totalComments: filmComments,
-        premiumUsers: premium,
-        freeUsers: Math.max(0, filmUsers.length - premium),
-        cacheEntries: avail?.entries ?? 0,
-        filmAvailability: avail,
-        analytics: {
-          activeUsers: uniq(active), activeGuests: 0, activeRegistered: uniq(active),
-          activeWeb: uniq(active.filter((x: any) => x.platform === "web")),
-          activeMobile: uniq(active.filter((x: any) => x.platform !== "web")),
-          watchingNow: watching.length, watchingGuests: 0, watchingRegistered: watching.length,
-          watchingWeb: watching.filter((x: any) => x.platform === "web").length,
-          watchingMobile: watching.filter((x: any) => x.platform !== "web").length,
-          watchingNowList: watching.slice(0, 15).map((x: any) => ({
-            animeId: String(x.anime_id || ""), title: String(x.anime_title || x.anime_id || "عمل"),
-            episode: Number(x.episode_number) || 1, platform: x.platform === "web" ? "web" : "mobile",
-            isGuest: false, lastSeenAt: x.last_seen_at,
-          })),
-          episodeViews: history.length, episodeViewsGuests: 0, episodeViewsRegistered: history.length,
-          episodeViewsToday: history.filter((r: any) => Date.parse(String(r.watched_at || "")) >= riyadhStart).length,
-          episodeViews24h: history.filter((r: any) => Date.parse(String(r.watched_at || "")) >= nowMs - 24 * 3600_000).length,
-          episodeViewsWeb: 0, episodeViewsMobile: history.length,
-          totalSessions: filmSessions.length, uniqueDevices: 0, mobileDevices: 0, webVisitors: 0,
-          guestUsers: 0, totalAppUsers: filmUsers.length,
-          topEpisodes: [...topMap.values()].sort((a, b) => b.views - a.views).slice(0, 8),
-          lastEventAt: history[0]?.watched_at || null,
-          sampledLimit: 50000, ready: true,
-        },
-      });
-    } catch (err) {
-      console.error("[admin/stats film]", err);
-      return res.status(500).json({ error: "خطأ في الخادم" });
-    }
-  }
-
+  const scope: AppScope = requestedScope(req) || "anime";
   try {
     const [
-      allUsersResult,
-      cacheRowsResult,
+      animeUsersResult,
+      filmUsersResult,
+      animeUsersCountResult,
+      filmUsersCountResult,
       entitlementsResult,
       allSessionsResult,
       episodeViewsResult,
-      episodeViewsCountResult,
       commentsCountResult,
-      filmUsersCountResult,
       filmCommentsCountResult,
+      cacheRowsResult,
       tableStatusResult,
     ] = await Promise.allSettled([
-      sbSelectAll<any>("users", {}, { select: "id", maxRows: 10000 }),
-      sbSelect("source_cache", { select: "cache_key" }, { limit: 1000 }),
+      sbSelectAll<any>("users", { order: "created_at.desc" }, { select: "id,created_at", maxRows: 10000 }),
+      sbSelectAll<any>("film_users", { order: "created_at.desc" }, { select: "id,created_at", maxRows: 10000 }),
+      sbCount("users"),
+      sbCount("film_users"),
       loadEntitlements(),
       sbSelectAll<any>("analytics_sessions", { order: "last_seen_at.desc" }, {
         select: "session_key,platform,visitor_id,user_id,anime_id,anime_title,episode_number,last_seen_at",
@@ -651,25 +586,39 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
         select: "event_key,platform,visitor_id,user_id,anime_id,anime_title,episode_number,viewed_at",
         maxRows: 50000,
       }),
-      sbCount("analytics_episode_views"),
       sbCount("comments"),
-      sbCount("film_users").catch(() => 0),
-      sbCount("film_comments").catch(() => 0),
+      sbCount("film_comments"),
+      sbSelect("source_cache", { select: "cache_key" }, { limit: 1000 }),
       getTableStatus(),
     ]);
 
     const valueOr = <T,>(result: PromiseSettledResult<T>, fallback: T): T =>
       result.status === "fulfilled" ? result.value : fallback;
 
-    const allUsers = valueOr(allUsersResult, [] as any[]);
-    const cacheRows = valueOr(cacheRowsResult, [] as any[]);
+    const animeUserRows = valueOr(animeUsersResult, [] as any[]);
+    const filmUserRows = valueOr(filmUsersResult, [] as any[]);
+    const animeUsersCount = Math.max(valueOr(animeUsersCountResult, 0), animeUserRows.length);
+    const filmUsersCount = Math.max(valueOr(filmUsersCountResult, 0), filmUserRows.length);
+    const registeredRows = scope === "film" ? filmUserRows : animeUserRows;
+    const registeredCount = scope === "film" ? filmUsersCount : animeUsersCount;
     const entitlements = valueOr(entitlementsResult, new Map<string, Entitlement>());
-    const allSessions = valueOr(allSessionsResult, [] as any[]);
-    const episodeViews = valueOr(episodeViewsResult, [] as any[]);
-    const exactEpisodeViewsCount = valueOr(episodeViewsCountResult, 0);
-    const totalComments = valueOr(commentsCountResult, 0) + valueOr(filmCommentsCountResult, 0);
-    const filmUsersCount = valueOr(filmUsersCountResult, 0);
+    const cacheRows = valueOr(cacheRowsResult, [] as any[]);
     const tableStatus = valueOr(tableStatusResult, {});
+    const totalComments = scope === "film"
+      ? valueOr(filmCommentsCountResult, 0)
+      : valueOr(commentsCountResult, 0);
+
+    const filmIds = new Set(filmUserRows.map((u: any) => String(u.id)));
+    const isFilmRow = (row: any, keyField: string): boolean =>
+      String(row?.[keyField] || "").startsWith("film:")
+      || Boolean(row?.user_id && filmIds.has(String(row.user_id)));
+    const inScope = (row: any, keyField: string): boolean =>
+      scope === "film" ? isFilmRow(row, keyField) : !isFilmRow(row, keyField);
+
+    const allSessions = valueOr(allSessionsResult, [] as any[])
+      .filter((row: any) => inScope(row, "session_key"));
+    const episodeViews = valueOr(episodeViewsResult, [] as any[])
+      .filter((row: any) => inScope(row, "event_key"));
 
     const nowMs = Date.now();
     const activeCutoffMs = nowMs - 5 * 60_000;
@@ -685,7 +634,6 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
     ).size;
 
     // حساب إجمالي المستخدمين والأجهزة (المسجلين + الزوار الذين يستخدمون التطبيق بدون حساب قوقل)
-    const registeredUserIds = new Set(allUsers.map((u: any) => String(u.id)).filter(Boolean));
     const guestVisitorsAll = new Set<string>();
     const guestMobileVisitors = new Set<string>();
     const guestWebVisitors = new Set<string>();
@@ -719,7 +667,6 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
     for (const s of allSessions) recordVisitorRow(s);
     for (const v of episodeViews) recordVisitorRow(v);
 
-    const registeredCount = registeredUserIds.size || allUsers.length;
     const guestUsersCount = guestVisitorsAll.size;
     const totalAppUsers = registeredCount + guestUsersCount;
 
@@ -733,6 +680,15 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
       const ts = Date.parse(String(v.viewed_at || ""));
       return Number.isFinite(ts) && ts >= dayAgoMs;
     });
+
+    const newUsersToday = registeredRows.filter((u: any) => {
+      const ts = Date.parse(String(u.created_at || ""));
+      return Number.isFinite(ts) && ts >= riyadhStartMs;
+    }).length;
+    const newUsers7d = registeredRows.filter((u: any) => {
+      const ts = Date.parse(String(u.created_at || ""));
+      return Number.isFinite(ts) && ts >= nowMs - 7 * 24 * 60 * 60_000;
+    }).length;
 
     const topMap = new Map<string, { animeId: string; title: string; episode: number; views: number }>();
     for (const row of episodeViews) {
@@ -750,7 +706,7 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
       topMap.set(key, current);
     }
 
-    const totalConfirmedViews = Math.max(exactEpisodeViewsCount, episodeViews.length);
+    const totalConfirmedViews = episodeViews.length;
     const activeGuestSessions = activeSessions.filter((s) => !s.user_id && !loggedInVisitorKeys.has(`${s.platform || "mobile"}:${s.visitor_id}`));
     const activeRegisteredSessions = activeSessions.filter((s) => Boolean(s.user_id) || loggedInVisitorKeys.has(`${s.platform || "mobile"}:${s.visitor_id}`));
     const watchingSessions = activeSessions.filter((s) => s.anime_id && s.episode_number !== null);
@@ -760,18 +716,23 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
     const viewsByRegisteredCount = episodeViews.length - viewsByGuestsCount;
     const watchingNowList = watchingSessions.slice(0, 15).map((s) => ({
       animeId: String(s.anime_id || ""),
-      title: String(s.anime_title || s.anime_id || "أنمي"),
+      title: String(s.anime_title || s.anime_id || (scope === "film" ? "عمل" : "أنمي")),
       episode: Number(s.episode_number) || 1,
       platform: s.platform === "web" ? "web" : "mobile",
       isGuest: !s.user_id && !loggedInVisitorKeys.has(`${s.platform || "mobile"}:${s.visitor_id}`),
       lastSeenAt: s.last_seen_at,
     }));
-    const premiumCount = [...entitlements.values()].filter((v) => v.plan === "premium").length;
+    const premiumCount = [...entitlements.entries()]
+      .filter(([k, v]) => k.startsWith(`${scope}:`) && v.plan === "premium").length;
+    const avail = scope === "film"
+      ? (() => { try { return availabilityStats(); } catch { return null; } })()
+      : null;
     return res.json({
-      totalUsers:       registeredCount + filmUsersCount,
-      animeUsers:       registeredCount,
+      appScope:         scope,
+      totalUsers:       registeredCount,
+      animeUsers:       animeUsersCount,
       filmUsers:        filmUsersCount,
-      usersByApp:       { anime: registeredCount, film: filmUsersCount },
+      usersByApp:       { anime: animeUsersCount, film: filmUsersCount },
       guestUsers:       guestUsersCount,
       guestMobileUsers: guestMobileVisitors.size,
       guestWebUsers:    guestWebVisitors.size,
@@ -780,8 +741,11 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
       totalAppUsers,
       totalComments,
       premiumUsers:     premiumCount,
-      freeUsers:        Math.max(0, registeredCount + filmUsersCount - premiumCount),
-      cacheEntries:     cacheRows.length,
+      freeUsers:        Math.max(0, registeredCount - premiumCount),
+      newUsersToday,
+      newUsers7d,
+      cacheEntries:     scope === "film" ? (avail?.entries ?? 0) : cacheRows.length,
+      ...(scope === "film" ? { filmAvailability: avail } : {}),
       analytics: {
         activeUsers:        uniqueActiveUsers(activeSessions),
         activeGuests:       uniqueActiveUsers(activeGuestSessions),
@@ -814,7 +778,7 @@ router.get("/admin/stats", async (req: Request, res: Response) => {
       },
     });
   } catch (err) {
-    console.error("[admin/stats]", err);
+    console.error(`[admin/stats ${scope}]`, err);
     return res.status(500).json({ error: "خطأ في الخادم" });
   }
 });

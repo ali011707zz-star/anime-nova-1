@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { sbInsert, sbUpsert } from "../lib/supabaseClient.js";
-import { getMobileUserId } from "../lib/security.js";
+import { getMobileUserAuth, getRequestAppScope, type AppScope } from "../lib/security.js";
 
 const router = Router();
 const PLATFORMS = new Set(["web", "mobile"]);
@@ -14,6 +14,21 @@ function visitorOf(req: Request, value: unknown): string {
   const header = req.headers["x-nova-device"];
   const fromHeader = Array.isArray(header) ? header[0] : header;
   return String(value || fromHeader || "anonymous").slice(0, 160);
+}
+
+// نطاق التطبيق: توكن المستخدم أولاً ثم هيدر العميل الرسمي؛ غيابهما = أنمي (ويب).
+// يُكتب النطاق كبادئة في مفاتيح الجلسة/الحدث حتى تنفصل بيانات نوفا فيلم
+// عن أنمي نوفا في نفس الجدولين دون تغيير مخطط قاعدة البيانات.
+function scopeOf(req: Request): AppScope {
+  return getMobileUserAuth(req)?.scope
+    || ((req.session as any)?.appScope === "film" ? "film" : getRequestAppScope(req));
+}
+
+function userIdOf(req: Request): string | null {
+  return getMobileUserAuth(req)?.userId
+    || (req.session as any)?.userId
+    || (req.session as any)?.emailUserId
+    || null;
 }
 
 function optionalInt(value: unknown): number | null {
@@ -30,8 +45,8 @@ router.post("/analytics/heartbeat", async (req: Request, res: Response) => {
   if (!platform) return res.status(400).json({ error: "platform يجب أن يكون web أو mobile" });
 
   const visitorId = visitorOf(req, req.body?.visitorId);
-  const userId = getMobileUserId(req) || (req.session as any)?.userId || (req.session as any)?.emailUserId || null;
-  const sessionKey = `${platform}:${visitorId}`;
+  const userId = userIdOf(req);
+  const sessionKey = `${scopeOf(req)}:${platform}:${visitorId}`;
   const isWatching = req.body?.watching !== false && Boolean(req.body?.animeId);
   try {
     const saved = await sbUpsert("analytics_sessions", {
@@ -61,9 +76,11 @@ router.post("/analytics/episode-view", async (req: Request, res: Response) => {
   if (!animeId || episode === null) return res.status(400).json({ error: "animeId و episode مطلوبان" });
 
   const visitorId = visitorOf(req, req.body?.visitorId);
-  const userId = getMobileUserId(req) || (req.session as any)?.userId || (req.session as any)?.emailUserId || null;
+  const userId = userIdOf(req);
+  const scope = scopeOf(req);
   const dayKey = riyadhDateKey();
-  const eventKey = String(req.body?.eventKey || `${platform}:${visitorId}:${animeId}:${episode}:${dayKey}`).slice(0, 240);
+  const rawEventKey = String(req.body?.eventKey || `${platform}:${visitorId}:${animeId}:${episode}:${dayKey}`);
+  const eventKey = (rawEventKey.startsWith(`${scope}:`) ? rawEventKey : `${scope}:${rawEventKey}`).slice(0, 240);
   const nowIso = new Date().toISOString();
   const animeTitle = String(req.body?.title || "").slice(0, 240) || null;
   const source = String(req.body?.source || "").slice(0, 80) || null;
@@ -81,7 +98,7 @@ router.post("/analytics/episode-view", async (req: Request, res: Response) => {
         viewed_at: nowIso,
       }, "event_key"),
       sbUpsert("analytics_sessions", {
-        session_key: `${platform}:${visitorId}`,
+        session_key: `${scope}:${platform}:${visitorId}`,
         platform,
         visitor_id: visitorId,
         user_id: userId,

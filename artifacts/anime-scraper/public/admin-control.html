@@ -803,6 +803,7 @@
             <div class="kpi-label"><span>الحسابات المسجلة</span></div>
             <div class="kpi-value num" id="totalUsers">—</div>
             <div class="kpi-foot" id="registeredSub">مجانية: — · مميزة: —</div>
+            <div class="kpi-foot" id="registeredNewSub">جديدة اليوم: — · آخر 7 أيام: —</div>
           </div>
 
           <div class="card">
@@ -1105,6 +1106,7 @@
 
         $("totalUsers").textContent = regUsers.toLocaleString("en-US");
         $("registeredSub").textContent = `مجانية: ${(d.freeUsers ?? 0).toLocaleString("en-US")} · مميزة: ${(d.premiumUsers ?? 0).toLocaleString("en-US")}`;
+        $("registeredNewSub").textContent = `جديدة اليوم: ${(d.newUsersToday ?? 0).toLocaleString("en-US")} · آخر 7 أيام: ${(d.newUsers7d ?? 0).toLocaleString("en-US")}`;
 
         if (typeof d.totalComments === "number") {
           $("totalComments").textContent = d.totalComments.toLocaleString("en-US");
@@ -1138,8 +1140,8 @@
         $("lastEventAt").textContent = a.lastEventAt ? fmtDate(a.lastEventAt) : "لا توجد بيانات";
 
         $("truthNote").textContent = appScope === "film"
-          ? `قسم نوفا فيلم وحده: المشاهدات من سجل مشاهدة فيلم (${(a.episodeViews || 0).toLocaleString("en-US")})، وأعمال مؤكدة بلا سيرفرات مخفية حالياً: ${d.filmAvailability?.confirmedEmpty ?? 0} من ${d.filmAvailability?.entries ?? 0} عملاً مفحوصاً. زوار فيلم بدون حساب لا يُفصلون بعد في بيانات الأجهزة.`
-          : `إجمالي المشاهدات المؤكدة (${(a.episodeViews || 0).toLocaleString("en-US")}) يُجلب بالكامل من قاعدة البيانات دون حد الـ 1000 صف، وإجمالي مستخدمي التطبيق (${totalApp.toLocaleString("en-US")}) يشمل الحسابات المسجلة والأجهزة الفريدة التي تستخدم التطبيق كزوار.`;
+          ? `قسم نوفا فيلم وحده بنفس منطق أنمي نوفا: المشاهدات المؤكدة (${(a.episodeViews || 0).toLocaleString("en-US")}) من بيانات المشاهدة نفسها، وأعمال مؤكدة بلا سيرفرات مخفية حالياً: ${d.filmAvailability?.confirmedEmpty ?? 0} من ${d.filmAvailability?.entries ?? 0} عملاً مفحوصاً. فصل زوار وأجهزة فيلم عن أنمي بدأ من 12 ديسمبر 2026؛ زوار فيلم بدون حساب قبل الفصل غير قابلين للتمييز ومحسوبون ضمن أنمي تاريخياً، فلا توجد أرقام زوار فيلم لما قبل الفصل.`
+          : `قسم أنمي نوفا وحده: إجمالي المشاهدات المؤكدة (${(a.episodeViews || 0).toLocaleString("en-US")}) يُجلب بالكامل من قاعدة البيانات دون حد الـ 1000 صف، وإجمالي مستخدمي التطبيق (${totalApp.toLocaleString("en-US")}) يشمل الحسابات المسجلة والأجهزة الفريدة التي تستخدم التطبيق كزوار. تاريخياً يشمل زوار نوفا فيلم بدون حساب قبل فصل 12 ديسمبر 2026 لتعذر تمييزهم.`;
         $("topEpisodesNote").textContent = `أكثر الحلقات مشاهدة من إجمالي ${(a.episodeViews || 0).toLocaleString("en-US")} مشاهدة مؤكدة`;
 
         const top = a.topEpisodes || [];
