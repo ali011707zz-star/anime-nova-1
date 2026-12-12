@@ -4726,7 +4726,7 @@ export default function WatchScreen() {
         key={`${isAwDubbed ? `aw-${awSeries}` : anime}-${epNum}`}
         sources={playerSources}
         initialSourceIndex={0}
-        animePlayback={!isAwDubbed}
+        animePlayback
         hardsubOverlap={isDonghuaOrigin || playingSrc?.site === "donghua_ax" || playingSrc?.site === "donghua_ak" || playingSrc?.site === "donghua_ds"}
         title={displayTitle}
         episode={epNum}

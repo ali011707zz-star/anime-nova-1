@@ -1555,7 +1555,11 @@ export default function DubbedWatchScreen() {
     setScreen("player");
 
     // Pre-resolve one backup server quietly after initial stream startup so it never slows buffering
-    const backupSlots = slotsRef.current.filter((s) => s.key !== slot.key && s.serverId).slice(0, 1);
+    const qualityRank = (q: string) => q === "360p" ? 0 : q === "480p" ? 1 : q === "720p" ? 2 : q === "1080p" ? 3 : 4;
+    const backupSlots = slotsRef.current
+      .filter((s) => s.key !== slot.key && s.state !== "failed")
+      .sort((a, b) => qualityRank(a.quality) - qualityRank(b.quality))
+      .slice(0, 2);
     if (backupSlots.length > 0) {
       setTimeout(() => {
         if (ctrl.signal.aborted || !mountedRef.current) return;
@@ -1875,6 +1879,7 @@ export default function DubbedWatchScreen() {
 
   const retryAfterPlaybackError = useCallback(() => {
     if (!mountedRef.current) return;
+    if (lastTimeRef.current > 1) setResumeTime(Math.floor(lastTimeRef.current));
     if (selectedSlotKeyRef.current) {
       failedSlotKeysRef.current.add(selectedSlotKeyRef.current);
     }
@@ -2093,6 +2098,7 @@ export default function DubbedWatchScreen() {
           downloadState={mappedDlState}
           downloadProgress={activeSlot ? (dlProgress[activeSlot.key] ?? 0) : 0}
           downloadQualityLabel={activeSlot?.quality}
+          animePlayback
         />
       </>
     );
