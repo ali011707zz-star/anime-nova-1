@@ -86,6 +86,7 @@ const AuthPage           = lazy(() => import("@/pages/Auth"));
 const AuthCallback       = lazy(() => import("@/pages/AuthCallback"));
 const TvActivate         = lazy(() => import("@/pages/TvActivate"));
 const DownloadApp        = lazy(() => import("@/pages/DownloadApp"));
+const DownloadFilm       = lazy(() => import("@/pages/DownloadFilm"));
 const CommentsPage       = lazy(() => import("@/pages/Comments"));
 const Subscription       = lazy(() => import("@/pages/Subscription"));
 const EpisodeList        = lazy(() => import("@/pages/EpisodeList"));
@@ -109,6 +110,7 @@ function PageLoader() {
 const NO_GLOBAL_HEADER = [
   "/download",
   "/app",
+  "/film",
   "/watch",
   "/episodes/",
   "/anime/",
@@ -288,6 +290,7 @@ function Router({ onMenuClick }: { onMenuClick: () => void }) {
                 <Route path="/tv"                      component={TvActivate} />
                 <Route path="/download"                component={DownloadApp} />
                 <Route path="/app"                     component={DownloadApp} />
+                <Route path="/film"                    component={DownloadFilm} />
                 {/* Animation section hidden — disabled 2026-07-30 */}
                 <Route path="/spacetoon"                       component={DubbedCombinedLibrary} />
                 <Route path="/cartoon"                         component={DubbedCombinedLibrary} />
