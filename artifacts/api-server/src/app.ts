@@ -70,6 +70,8 @@ import {
   OFFICIAL_ANDROID_CERT_SHA256,
   accountScopeGuard,
   mediaAuthorizationKind,
+  recordMediaAuth,
+  mediaAuthStatsSnapshot,
   noteAuthenticatedClientIp,
   isDirectLoopbackRequest,
   checkAppSecret,
@@ -531,6 +533,10 @@ export async function createApp(): Promise<Express> {
     }
     if (MEDIA_AUTH_PATH.test(p) && req.method !== "OPTIONS") {
       const kind = mediaAuthorizationKind(req as any);
+      const routeKind = p.includes("seg-proxy") ? "seg" : p.includes("hls-proxy") || p === "/proxy/hls" ? "hls" : p.includes("video-proxy") ? "video" : p.includes("watch-src") ? "watch" : p.includes("proxy-text") ? "text" : "other";
+      const ua = String(req.headers["user-agent"] || "");
+      const appScope = String(req.headers["x-nova-client"] || "") === "nova-film-mobile-v1" || /NovaFilm\//i.test(ua) ? "film" : /NovaAnime\//i.test(ua) ? "anime" : "web";
+      recordMediaAuth(kind, appScope, routeKind);
       if (!kind) {
         res.setHeader("Access-Control-Allow-Origin", "*");
         res.status(403).json({
@@ -550,6 +556,16 @@ export async function createApp(): Promise<Express> {
   app.use("/api", (_req, res, next) => {
     res.setHeader("X-Robots-Tag", "noindex, nofollow");
     next();
+  });
+
+  app.get("/api/admin/media-auth-stats", (req, res) => {
+    const secretH = req.headers["x-admin-secret"] || req.headers["x-relay-secret"];
+    const secret = Array.isArray(secretH) ? secretH[0] : secretH;
+    if (!isDirectLoopbackRequest(req) && !checkAppSecret(secret)) {
+      res.status(403).json({ error: "Access denied.", code: "ADMIN_ONLY" });
+      return;
+    }
+    res.json(mediaAuthStatsSnapshot());
   });
 
   app.use("/api/film", filmRouter);

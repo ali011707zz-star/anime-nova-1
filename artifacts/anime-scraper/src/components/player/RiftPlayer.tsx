@@ -1,4 +1,12 @@
 import { API_BASE } from "@/lib/apiBase";
+import { getAppToken } from "@/lib/appToken";
+function withMediaTok(url: string, token: string): string {
+  if (!token) return url;
+  try { const u = new URL(url, window.location.origin); const own = [window.location.hostname, "anime-nova.top", "www.anime-nova.top"];
+    if (!own.includes(u.hostname)) return url;
+    if (!/^\/api\/(?:(?:anime|animation|film)\/(?:hls-proxy|video-proxy|seg-proxy|proxy-text)|(?:dubbed|aw-dubbed)\/(?:[^/]+\/)?(?:watch-src|stream|mf-stream)|tg-media\/stream\/|tg-stream\/)|^\/proxy\/hls$/.test(u.pathname)) return url;
+    u.searchParams.set("_tok", token); return u.toString(); } catch { return url; }
+}
 import {
   isBrowserDirectMediaUrl,
   isKawaiiCdnUrl,
@@ -615,7 +623,8 @@ export default function RiftPlayer({
     if (successTimerRef.current) { clearTimeout(successTimerRef.current); successTimerRef.current = null; }
     if (failTimer.current) { clearTimeout(failTimer.current); failTimer.current = null; }
 
-    let m3u8 = src;
+    const mediaTok = await getAppToken().catch(() => "");
+    let m3u8 = withMediaTok(src, mediaTok);
 
     v.removeAttribute("crossorigin");
 
@@ -664,7 +673,7 @@ export default function RiftPlayer({
       // روابط proxy الجاهزة (video-proxy / mf-stream / dubbed/stream / tg-stream) تُستخدم مباشرةً بدون إعادة تغليف
       const px = isPreProxied ? src
         : `/api/anime/video-proxy?url=${encodeURIComponent(src)}&ref=${encodeURIComponent(src)}`;
-      v.src = px; v.load();
+      v.src = withMediaTok(px, mediaTok); v.load();
       let done = false;
       const cleanup = () => { done = true; clearTimeout(t); v.removeEventListener("loadedmetadata", onM); v.removeEventListener("error", onE); };
       const onM = () => { if (done) return; cleanup(); setLoading(false); v.play().catch(() => {}); showControls(); };
@@ -679,12 +688,12 @@ export default function RiftPlayer({
       try {
         const qs = src.includes("?") ? src.split("?")[1] : "";
         const p = new URLSearchParams(qs); p.set("_t", String(Date.now()));
-        const r = await fetch(`${API_BASE}/api/anime/animex-source?${p}`, { cache: "no-store", signal: AbortSignal.timeout(18000) });
+        const r = await fetch(`${API_BASE}/api/anime/animex-source?${p}`, { cache: "no-store", signal: AbortSignal.timeout(18000), headers: mediaTok ? { "X-App-Token": mediaTok } : {} });
         if (!r.ok) { const d = await r.json().catch(() => ({})); setError((d as any).error || `خطأ ${r.status}`); setLoading(false); return; }
         const data = await r.json() as { proxyUrl?: string; rawUrl?: string; quality?: string };
         const hlsUrl = data.proxyUrl || data.rawUrl;
         if (!hlsUrl) { setError("لا يوجد رابط HLS"); setLoading(false); return; }
-        m3u8 = hlsUrl;
+        m3u8 = withMediaTok(hlsUrl, mediaTok);
         if (data.quality && onRealQuality) onRealQuality(data.quality);
       } catch { setError("خطأ في الاتصال"); setLoading(false); return; }
     }

@@ -787,6 +787,16 @@ export function checkRateLimit(
 }
 
 
+const _mediaAuthStats = new Map<string, number>();
+const _mediaAuthSince = new Date().toISOString();
+export function recordMediaAuth(kind: string | null, appScope: string, routeKind: string): void {
+  const key = appScope + ":" + routeKind + ":" + (kind || "rejected");
+  _mediaAuthStats.set(key, (_mediaAuthStats.get(key) || 0) + 1);
+}
+export function mediaAuthStatsSnapshot(): { since: string; counts: Record<string, number> } {
+  return { since: _mediaAuthSince, counts: Object.fromEntries([..._mediaAuthStats.entries()].sort()) };
+}
+
 export type MediaAuthKind = "token" | "download" | "encrypted" | "grace" | "internal";
 /**
  * Authorization for proxy/media/watch-src routes. Accepts, in order:
