@@ -1746,7 +1746,7 @@ async function resolveSingleSource(session: CachedSession, source: AnimeZidServe
     embedUrl: extracted.mirrorEmbedUrl || embedUrl,
   };
 
-  streamCache.set(cacheKey, { expiresAt: Date.now() + 20 * 60_000, value: resolved });
+  streamCache.set(cacheKey, { expiresAt: Date.now() + 3 * 60_000, value: resolved });
   return resolved;
 }
 

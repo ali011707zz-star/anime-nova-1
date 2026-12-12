@@ -2921,9 +2921,14 @@ router.get("/dubbed/animezid/watch-src", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const directMode = getDirectModeFlags(req);
     if (directMode.directOnly && resolved) {
+      // AZ mirrors throttle each connection to ~45KB/s, far below their
+      // bitrate, so phone-direct sequential playback buffers forever.
+      // Route AZ through the VPS proxy instead: seg-proxy prefetches the
+      // next HLS segments in parallel and video-proxy multi-ranges MP4,
+      // which measured >2Mbps aggregate vs ~0.35Mbps sequential.
       res.setHeader("X-Nova-Direct-Active", "1");
-      console.info(`[direct-${directMode.appVersion}] route=animezid-watch-src vid=${vid} sourceId=${sourceId || "auto"}`);
-      res.json(toDirectDubbedPayload(resolved, String((resolved as any).referer || "https://animezid.org/"), directMode.clientExtract));
+      console.info(`[direct-${directMode.appVersion}] route=animezid-watch-src vid=${vid} sourceId=${sourceId || "auto"} delivery=vps-prefetch`);
+      res.json({ ...resolved, deliveryMode: "vps-proxy" });
       return;
     }
     res.json(resolved);

@@ -172,6 +172,123 @@ const mediaMetrics = {
   cpuPercent: 0,
 };
 
+
+// ── Parallel segment prefetch ─────────────────────────────────────────────
+// Some dubbed-anime CDNs (VOE/Uqload mirrors) throttle each connection to
+// ~45KB/s while parallel connections scale linearly. A player fetching HLS
+// segments sequentially therefore buffers forever even on a fast network.
+// When a predictable seg-N segment is requested through seg-proxy we fetch
+// the next segments in parallel into a bounded memory cache, so the player
+// receives them at full speed when it asks.
+type SegPrefetchEntry = {
+  promise: Promise<{ buf: Buffer; ct: string } | null>;
+  buf?: Buffer;
+  ct?: string;
+  expiresAt: number;
+};
+const SEG_PREFETCH_CACHE = new Map<string, SegPrefetchEntry>();
+const SEG_PREFETCH_MAX_ENTRIES = 160;
+const SEG_PREFETCH_MAX_BYTES = 256 * 1024 * 1024;
+const SEG_PREFETCH_AHEAD = 6;
+let segPrefetchBytes = 0;
+
+function segPrefetchKey(url: string, ref: string): string {
+  return `${url}\n${ref}`;
+}
+
+function predictableSegmentUrls(url: string, ahead: number): string[] {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase();
+    if (!/(latencywriter-uplink\.com|uqload\.)/.test(host)) return [];
+    const m = u.pathname.match(/seg-(\d+)(-v\d+\.m4s)$/i);
+    if (!m) return [];
+    const n = Number(m[1]);
+    const out: string[] = [];
+    for (let i = 1; i <= ahead; i++) {
+      const next = new URL(url);
+      next.pathname = u.pathname.replace(/seg-\d+(-v\d+\.m4s)$/i, `seg-${n + i}$1`);
+      out.push(next.toString());
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function evictSegPrefetchIfNeeded(): void {
+  const now = Date.now();
+  for (const [key, entry] of SEG_PREFETCH_CACHE) {
+    if (entry.expiresAt <= now) {
+      if (entry.buf) segPrefetchBytes -= entry.buf.length;
+      SEG_PREFETCH_CACHE.delete(key);
+    }
+  }
+  while (
+    SEG_PREFETCH_CACHE.size >= SEG_PREFETCH_MAX_ENTRIES ||
+    segPrefetchBytes >= SEG_PREFETCH_MAX_BYTES
+  ) {
+    const oldest = SEG_PREFETCH_CACHE.keys().next().value;
+    if (!oldest) break;
+    const entry = SEG_PREFETCH_CACHE.get(oldest);
+    if (entry?.buf) segPrefetchBytes -= entry.buf.length;
+    SEG_PREFETCH_CACHE.delete(oldest);
+  }
+}
+
+function fetchSegmentIntoCache(
+  url: string,
+  ref: string,
+  hdrs: Record<string, string>,
+): Promise<{ buf: Buffer; ct: string } | null> {
+  const key = segPrefetchKey(url, ref);
+  const existing = SEG_PREFETCH_CACHE.get(key);
+  if (existing && existing.expiresAt > Date.now()) return existing.promise;
+  evictSegPrefetchIfNeeded();
+  const entry: SegPrefetchEntry = {
+    expiresAt: Date.now() + 10 * 60_000,
+    promise: Promise.resolve(null),
+  };
+  entry.promise = (async () => {
+      try {
+        const r = await fetchExternalSafely(url, {
+          headers: hdrs,
+          signal: AbortSignal.timeout(120_000),
+        });
+        if (!r.ok || !r.body) {
+          try { await r.body?.cancel(); } catch {}
+          return null;
+        }
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length === 0 || buf.length > 16 * 1024 * 1024) return null;
+        const ct = r.headers.get("content-type") || "video/mp4";
+        entry.buf = buf;
+        entry.ct = ct;
+        segPrefetchBytes += buf.length;
+        return { buf, ct };
+      } catch {
+        return null;
+      }
+  })();
+  SEG_PREFETCH_CACHE.set(key, entry);
+  void entry.promise.then((result) => {
+    if (!result && SEG_PREFETCH_CACHE.get(key) === entry) {
+      SEG_PREFETCH_CACHE.delete(key);
+    }
+  });
+  return entry.promise;
+}
+
+function prefetchNextSegments(
+  url: string,
+  ref: string,
+  hdrs: Record<string, string>,
+): void {
+  for (const nextUrl of predictableSegmentUrls(url, SEG_PREFETCH_AHEAD)) {
+    void fetchSegmentIntoCache(nextUrl, ref, hdrs);
+  }
+}
+
 function hlsCacheKey(url: string, ref: string, manifestKey: string): string {
   return `${url}\n${ref}\n${manifestKey}`;
 }
@@ -19198,7 +19315,9 @@ async function serveMediaVPS(
       return;
     }
     const uaHeader = String(req.headers["user-agent"] || "");
+    const isThrottledMp4Host = /(?:^|\.)mxcontent\.net$/i.test((() => { try { return new URL(url).hostname; } catch { return ""; } })());
     const isDownloadReq = Boolean(
+      isThrottledMp4Host ||
       options?.isDownload ||
       String(req.query.dl || "") === "1" ||
       String(req.query.download || "") === "1" ||
@@ -20804,6 +20923,22 @@ router.get("/anime/seg-proxy", async (req, res) => {
     tracePlayback(trace, "hls-segment", "proxy_failed", safeHost(url), Date.now() - startedAt, `reason=${reason}`);
     res.setHeader("Cache-Control", "no-store");
     res.status(502).send("upstream segment unavailable");
+  }
+
+  // Parallel prefetch path for per-connection-throttled dubbed CDNs.
+  // Range requests bypass it so seek/init semantics stay untouched.
+  if (!req.headers.range && predictableSegmentUrls(url, 1).length > 0) {
+    prefetchNextSegments(url, ref, hdrs);
+    const cachedSeg = await fetchSegmentIntoCache(url, ref, hdrs);
+    if (cachedSeg) {
+      res.setHeader("Content-Type", cachedSeg.ct || "video/mp4");
+      res.setHeader("Content-Length", String(cachedSeg.buf.length));
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Cache-Control", "public, max-age=60");
+      res.setHeader("X-Nova-Seg-Prefetch", "1");
+      res.status(200).end(cachedSeg.buf);
+      return;
+    }
   }
 
   const upstreamAbort = new AbortController();
