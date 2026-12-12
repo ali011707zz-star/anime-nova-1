@@ -135,3 +135,51 @@ export function isSkipInRange(interval, position, duration = 0, dismissed = fals
   if (!valid || dismissed || !Number.isFinite(position) || position < 0) return false;
   return position >= Math.max(0, valid.start - lead) && position < valid.end;
 }
+
+/**
+ * Decide what a skip press should do after the native player had a chance
+ * to honour the seek. The button must only be dismissed once the REAL
+ * position reached the segment end; a seek the player ignored (duration not
+ * ready yet, HLS pipeline rebuilding, ...) is retried, and after the retry
+ * budget the optimistic position is rolled back so the button reappears
+ * instead of vanishing without advancing.
+ */
+export function decideSkipConfirmation({
+  rawPosition,
+  end,
+  duration = 0,
+  attempt = 0,
+  maxAttempts = 3,
+} = {}) {
+  const pos = readFiniteNumber(rawPosition);
+  const target = readFiniteNumber(end);
+  if (target === undefined || target <= 0) return "restore";
+  if (pos !== undefined && pos >= target - 1.5) return "confirmed";
+  if (
+    pos !== undefined
+    && Number.isFinite(duration)
+    && duration > 0
+    && pos >= duration - 0.5
+  ) return "confirmed";
+  return attempt < maxAttempts ? "retry" : "restore";
+}
+
+/** A repeated OK (native key bridge + Pressable onPress) is one press. */
+export function isDuplicateSkipPress(last, next, windowMs = 900) {
+  if (!last || !next) return false;
+  return last.key === next.key
+    && last.segment === next.segment
+    && Math.abs(last.end - next.end) < 0.01
+    && next.at - last.at >= 0
+    && next.at - last.at < windowMs;
+}
+
+/**
+ * With the chrome hidden the skip pill is the only visible action, so a
+ * remote OK must skip even if native focus was lost to the (now
+ * non-focusable) reveal target. With the chrome visible OK belongs to
+ * whichever control actually holds focus.
+ */
+export function shouldRemoteOkSkip({ showControls, inSkipRange, isSelect } = {}) {
+  return Boolean(isSelect && inSkipRange && !showControls);
+}
