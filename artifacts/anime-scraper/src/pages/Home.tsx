@@ -1218,10 +1218,10 @@ export default function Home() {
             />
             <div>
               <h1 className="text-base sm:text-lg font-black text-white mb-1.5">
-                انمي نوفا - Anime Nova | الأنمي والمانجا وسبيستون
+                انمي نوفا - Anime Nova
               </h1>
               <p className="text-xs sm:text-sm leading-relaxed text-zinc-400">
-                <strong>انمي نوفا (Anime Nova)</strong>: شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا للأندرويد وTV.
+                <strong>انمي نوفا - Anime Nova</strong>: شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا للأندرويد وTV.
               </p>
             </div>
           </div>

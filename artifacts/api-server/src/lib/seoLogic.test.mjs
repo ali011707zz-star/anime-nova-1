@@ -155,6 +155,6 @@ test("SITE_DISPLAY_NAME is one consistent full brand name matching og:site_name,
   const org = homeLd["@graph"].find((n) => n["@type"] === "Organization");
   assert.equal(ws.name, "انمي نوفا - Anime Nova");
   assert.equal(org.name, "انمي نوفا - Anime Nova");
-  assert.equal(ws.alternateName, "Anime Nova");
-  assert.equal(org.alternateName, "Anime Nova");
+  assert.deepEqual(ws.alternateName, ["انمي نوفا", "Anime Nova"]);
+  assert.deepEqual(org.alternateName, ["انمي نوفا", "Anime Nova"]);
 });
