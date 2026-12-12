@@ -26,6 +26,7 @@ import {
 import { RiftPlayer, PlayerSource } from "@/components/RiftPlayer";
 import { useApp } from "@/context/AppContext";
 import { MIN_VALID_VIDEO_BYTES } from "@/utils/downloadIntegrityLogic.mjs";
+import { isPlaylistPath } from "@/utils/gallerySaveLogic.mjs";
 import * as FileSystem from "expo-file-system";
 import { setTvFullScreenOverlayActive, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
@@ -335,11 +336,30 @@ function DownloadCard({
             <Ionicons name="play" size={12} color={colors.buttonText} />
             <Text style={s.playButtonText}>تشغيل الحلقة</Text>
           </Pressable>
-          {item.gallerySavedAt ? (
+          {isPlaylistPath(item.localPath) ? (
             <View style={s.gallerySavedButton}>
-              <Ionicons name="checkmark" size={12} color={colors.success} />
-              <Text style={s.gallerySavedText}>محفوظ بالمعرض</Text>
+              <Ionicons name="list-outline" size={12} color={colors.textMuted} />
+              <Text style={s.gallerySavedText}>قائمة تشغيل — لا تُحفظ بالمعرض</Text>
             </View>
+          ) : item.gallerySavedAt ? (
+            <Pressable
+              onPress={() => onSaveToGallery(item)}
+              disabled={savingToGallery}
+              hitSlop={5}
+              focusable={tvMode}
+              style={({ pressed, focused }) => [
+                s.gallerySavedButton,
+                pressed && { opacity: 0.72 },
+                savingToGallery && { opacity: 0.55 },
+                tvMode && tvFocusStyle(focused),
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`إعادة حفظ الحلقة ${item.ep} في معرض الجهاز`}
+              testID={`download-gallery-${item.id}`}
+            >
+              <Ionicons name="checkmark" size={12} color={colors.success} />
+              <Text style={s.gallerySavedText}>{savingToGallery ? "جارٍ الحفظ" : "محفوظ · إعادة الحفظ"}</Text>
+            </Pressable>
           ) : (
             <Pressable
               onPress={() => onSaveToGallery(item)}
@@ -779,12 +799,17 @@ export default function DownloadsScreen() {
   }, [loadDownloads]);
 
   const handleSaveToGallery = useCallback(async (item: DownloadItem) => {
-    if (gallerySavingId || item.galleryAssetId) return;
+    if (gallerySavingId) return;
     setGallerySavingId(item.id);
     try {
-      await saveDownloadToGallery(item);
+      const saved = await saveDownloadToGallery(item);
       await loadDownloads();
-      Alert.alert("تم الحفظ", "أصبحت الحلقة متاحة الآن في معرض الصور والفيديوهات داخل ألبوم Nova Anime.");
+      Alert.alert(
+        "تم الحفظ",
+        saved.gallerySavedVia === "saf"
+          ? "حُفظت نسخة في المجلد الذي اخترته. افتح تطبيق الملفات أو المعرض للوصول إليها."
+          : "أصبحت الحلقة متاحة الآن في معرض الصور والفيديوهات داخل ألبوم Nova Anime.",
+      );
     } catch (error) {
       if (error instanceof GalleryPermissionError) {
         Alert.alert(
