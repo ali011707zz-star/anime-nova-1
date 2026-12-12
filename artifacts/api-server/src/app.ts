@@ -859,6 +859,16 @@ export async function createApp(): Promise<Express> {
           ${faqHtmlBlock}
           ${navFooter}
         </main>`;
+      } else if (cleanPath === "/film") {
+        title = SEO_DEFAULTS.film.title;
+        desc = SEO_DEFAULTS.film.description;
+        ogImageAlt = SEO_DEFAULTS.film.imageAlt;
+        rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
+          <h1>تحميل تطبيق نوفا فيلم الرسمي للأندرويد والتلفاز الذكي (Nova Film APK v1.1.1)</h1>
+          <p>شاهد الأفلام والمسلسلات والدراما الكورية والتركية والعربية والأنيميشن بترجمة عربية، مع قوائمك الخاصة وتنزيل للمشاهدة دون اتصال ودعم للتلفاز.</p>
+          <p><a href="${SITE_BASE}/nova-film.apk">تحميل تطبيق نوفا فيلم (nova-film.apk)</a></p>
+          <p>على التلفاز: افتح تطبيق Downloader وأدخل رابط التحميل anime-nova.top/nova-film.apk ثم ثبّت التطبيق.</p>
+        </main>`;
       } else if (animeMatch) {
         const animeId = Number(animeMatch[1]);
         const meta = await resolveAnimeSeoMeta(animeId);

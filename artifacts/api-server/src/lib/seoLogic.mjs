@@ -16,6 +16,12 @@ export const SEO_DEFAULTS = {
     description: `حمّل تطبيق انمي نوفا الرسمي (Anime Nova APK v${APP_VERSION}) للأندرويد وAndroid TV بكود Downloader 2576388 لمشاهدة الأنمي والمانجا وسبيستون مجاناً.`,
     imageAlt: "تحميل تطبيق انمي نوفا Anime Nova APK الرسمي للأندرويد و Android TV",
   },
+  film: {
+    title: "تحميل تطبيق نوفا فيلم APK للأندرويد و TV | Nova Film",
+    description:
+      "حمّل تطبيق نوفا فيلم الرسمي (Nova Film APK v1.1.1) للأندرويد وAndroid TV لمشاهدة الأفلام والدراما الكورية والتركية والعربية والأنيميشن بترجمة عربية.",
+    imageAlt: "تحميل تطبيق نوفا فيلم Nova Film APK الرسمي للأندرويد و Android TV",
+  },
 };
 
 export const OFFICIAL_FAQ_ITEMS = [
@@ -43,6 +49,7 @@ export const OFFICIAL_FAQ_ITEMS = [
 const INDEXABLE_EXACT = new Set([
   "/",
   "/app",
+  "/film",
   "/browse",
   "/manga",
   "/dubbed",
