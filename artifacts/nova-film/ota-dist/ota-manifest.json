@@ -1,13 +1,13 @@
 {
-  "id": "6c917540-4ad8-4c9d-ab24-5956f00cc400",
-  "createdAt": "2026-12-12T20:19:02.242Z",
+  "id": "b965826f-8219-4af9-bc2c-56f27d0c0cce",
+  "createdAt": "2026-12-12T20:23:31.795Z",
   "runtimeVersion": "1.1.1",
   "launchAsset": {
-    "hash": "bJF1QErYzJ2rJFlW8AzEAF1a1bHqQFet9ssiBNIWYaA",
-    "key": "0b953c4b401dbcc878a970a11686d0c1",
+    "hash": "uWWCb4IZCvn8LFbyfQwMzsUjZQpY0XnAsVPfJbEJq9s",
+    "key": "8f96e17d20936648ebf518a38fce4336",
     "fileExtension": ".bundle",
     "contentType": "application/javascript",
-    "relativePath": "_expo/static/js/android/entry-7910affe259f88b72d850db1ae500214.hbc"
+    "relativePath": "_expo/static/js/android/entry-12cab52ead8e1ef8ae2f77eb65826991.hbc"
   },
   "assets": [
     {
