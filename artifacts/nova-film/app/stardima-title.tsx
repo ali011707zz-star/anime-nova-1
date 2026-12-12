@@ -20,6 +20,14 @@ import { useColors } from "@/hooks/useColors";
 import { RewardedAdPrompt } from "@/components/RewardedAdPrompt";
 import { catalogBadge } from "@/hooks/useDubbedCatalogFeed";
 import { getStardimaProgressKey } from "@/utils/stardimaProgress";
+import { CustomListPickerModal } from "@/components/CustomListPickerModal";
+import {
+  CustomListsFolderButton,
+  DetailActionRow,
+  SavedCustomListsBar,
+} from "@/components/DetailActionRow";
+import { UserRatingSheet } from "@/components/UserRatingSheet";
+import { useApp } from "@/context/AppContext";
 
 const Pressable = TvPressable;
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
@@ -88,9 +96,9 @@ export default function StardimaTitleScreen() {
     screen: { flex: 1, backgroundColor: colors.background },
     header: {
       minHeight: 54,
-      flexDirection: ROW_LTR,
+      flexDirection: ROW_RTL,
       alignItems: "center",
-      gap: 12,
+      gap: 10,
       paddingHorizontal: 14,
       paddingVertical: 8,
       borderBottomWidth: 1,
@@ -300,6 +308,14 @@ export default function StardimaTitleScreen() {
   const [episodeProgress, setEpisodeProgress] = useState<Record<string, EpisodeProgress>>({});
   const [watchedSet, setWatchedSet] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(true);
+  const [showCustomLists, setShowCustomLists] = useState(false);
+  const [showRating, setShowRating] = useState(false);
+  const [myRating, setMyRating] = useState(0);
+  const [savedToList, setSavedToList] = useState(false);
+  const { customLists, getItemCustomListIds } = useApp();
+  const savedCustomLists = customLists.filter((l) =>
+    getItemCustomListIds(providerTitleId, "drama").includes(l.id),
+  );
   const watchedStorageKey = `watched-stardima-${providerTitleId}-s${selectedSeason || 1}`;
 
   const toggleWatched = useCallback((epNum: number) => {
@@ -346,6 +362,34 @@ export default function StardimaTitleScreen() {
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
+  }, [providerTitleId]);
+
+  useEffect(() => {
+    if (!providerTitleId) return;
+    AsyncStorage.getItem(`stardima-saved-${providerTitleId}`)
+      .then((v) => setSavedToList(v === "1"))
+      .catch(() => {});
+    AsyncStorage.getItem(`stardima-rating-${providerTitleId}`)
+      .then((v) => setMyRating(Number(v) || 0))
+      .catch(() => {});
+  }, [providerTitleId]);
+
+  const toggleSavedToList = useCallback(async () => {
+    const next = !savedToList;
+    setSavedToList(next);
+    try {
+      if (next) await AsyncStorage.setItem(`stardima-saved-${providerTitleId}`, "1");
+      else await AsyncStorage.removeItem(`stardima-saved-${providerTitleId}`);
+    } catch {}
+  }, [savedToList, providerTitleId]);
+
+  const submitRating = useCallback(async (n: number) => {
+    setMyRating(n);
+    setShowRating(false);
+    try {
+      if (n > 0) await AsyncStorage.setItem(`stardima-rating-${providerTitleId}`, String(n));
+      else await AsyncStorage.removeItem(`stardima-rating-${providerTitleId}`);
+    } catch {}
   }, [providerTitleId]);
 
   useEffect(() => {
@@ -552,18 +596,24 @@ export default function StardimaTitleScreen() {
     <View style={[styles.screen, { paddingTop: topPad }]}>
       <RewardedAdPrompt />
       <View style={[styles.header, { minHeight: tvMode ? 68 : 54 }]}>
-        <Text numberOfLines={1} style={[styles.heading, tvMode && { fontSize: 22 }]}>
-          {titleText(title)}
-        </Text>
         <Pressable
           onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/browse" as any)}
           focusable={tvMode}
+          nativeFocusOnly
           accessibilityRole="button"
           accessibilityLabel="رجوع"
           style={({ focused }) => [styles.back, tvMode && focused && tvFocusStyle(true)]}
         >
           <Ionicons name="chevron-forward" size={20} color={colors.textPrimary} />
         </Pressable>
+        <Text numberOfLines={1} style={[styles.heading, tvMode && { fontSize: 22 }]}>
+          {titleText(title)}
+        </Text>
+        <CustomListsFolderButton
+          tvMode={tvMode}
+          savedCount={savedCustomLists.length}
+          onPress={() => setShowCustomLists(true)}
+        />
       </View>
 
       {loading ? (
@@ -627,6 +677,31 @@ export default function StardimaTitleScreen() {
                     </View>
                   </View>
                 </View>
+                {/* ── Action row unified with Anime NOVA: التعليقات /
+                    قائمتي / تقييمي. «قوائمي» is the folder in the header. ── */}
+                <DetailActionRow
+                  tvMode={tvMode}
+                  onComments={() =>
+                    router.push(
+                      `/comments?tmdbId=${encodeURIComponent(`sd:${providerTitleId}`)}&type=drama&title=${encodeURIComponent(titleText(title))}` as any,
+                    )
+                  }
+                  watchlist={{
+                    icon: "bookmark-outline",
+                    activeIcon: "bookmark",
+                    label: "قائمتي",
+                    active: savedToList,
+                    activeColor: "#8B5CF6",
+                    onPress: () => { void toggleSavedToList(); },
+                  }}
+                  myRating={myRating}
+                  onRating={() => setShowRating(true)}
+                />
+                <SavedCustomListsBar
+                  tvMode={tvMode}
+                  listNames={savedCustomLists.map((l) => l.name)}
+                  onPress={() => setShowCustomLists(true)}
+                />
                 {seasons.length > 1 ? (
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.seasonRail}>
                     {seasons.map((season) => {
@@ -670,7 +745,26 @@ export default function StardimaTitleScreen() {
           />
         </TvFocusGuideView>
       )}
-
+      <UserRatingSheet
+        visible={showRating}
+        tvMode={tvMode}
+        myRating={myRating}
+        onSelect={(n) => { void submitRating(n); }}
+        onClose={() => setShowRating(false)}
+      />
+      <CustomListPickerModal
+        visible={showCustomLists}
+        onClose={() => setShowCustomLists(false)}
+        item={providerTitleId ? {
+          itemId: providerTitleId,
+          mediaType: "drama",
+          title: title?.title_en || titleText(title),
+          titleAr: titleText(title),
+          cover: title?.poster_url || "",
+          score: null,
+          route: `/stardima-title?providerTitleId=${encodeURIComponent(providerTitleId)}`,
+        } : null}
+      />
     </View>
   );
 }

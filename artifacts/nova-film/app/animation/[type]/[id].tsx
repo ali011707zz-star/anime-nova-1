@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   View, Text, Image, ScrollView, Modal,
-  ActivityIndicator, StyleSheet, Platform, Dimensions, Linking,
+  ActivityIndicator, StyleSheet, Platform, Dimensions, Linking, I18nManager,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -14,10 +14,21 @@ import { getYoutubeEmbedUrl, getYoutubeReferer } from "@/utils/youtube";
 import { YoutubeTrailerModal } from "@/components/YoutubeTrailerModal";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
+import { CustomListPickerModal } from "@/components/CustomListPickerModal";
+import {
+  CustomListsFolderButton,
+  DetailActionRow,
+  SavedCustomListsBar,
+} from "@/components/DetailActionRow";
+import { EpisodeAlertBell } from "@/components/EpisodeAlertBell";
+import { UserRatingSheet } from "@/components/UserRatingSheet";
+import { useApp } from "@/context/AppContext";
+import { loadUserRating, saveUserRating } from "@/utils/filmCatalog";
 
 const { width: W } = Dimensions.get("window");
 const IMG_W = "https://image.tmdb.org/t/p/w500";
 const IMG_O = "https://image.tmdb.org/t/p/original";
+const ROW_RTL = I18nManager.isRTL ? ("row" as const) : ("row-reverse" as const);
 
 const GENRE_AR: Record<number, string> = {
   16: "رسوم متحركة", 28: "أكشن", 12: "مغامرة", 35: "كوميدي",
@@ -68,6 +79,10 @@ export default function AnimationDetailScreen() {
   const [saved, setSaved] = useState(false);
   const [showFull, setShowFull] = useState(false);
   const [showTrailer, setShowTrailer] = useState(false);
+  const [showCustomLists, setShowCustomLists] = useState(false);
+  const [showRating, setShowRating] = useState(false);
+  const [myRating, setMyRating] = useState(0);
+  const { customLists, getItemCustomListIds } = useApp();
 
   const saveKey = `anim-saved-${type}-${id}`;
 
@@ -80,6 +95,9 @@ export default function AnimationDetailScreen() {
     const ctrl = new AbortController();
 
     AsyncStorage.getItem(saveKey).then(v => { if (!cancelled) setSaved(v === "1"); });
+    loadUserRating(type === "tv" ? "tv" : "movie", Number(id) || 0)
+      .then(r => { if (!cancelled) setMyRating(r); })
+      .catch(() => {});
 
     const base = getBaseUrl();
     const detailCacheKey = `anim-detail-${type}-${id}`;
@@ -156,6 +174,16 @@ export default function AnimationDetailScreen() {
   const getEpisodesUrl = () =>
     `/animation/episodes?id=${id}&type=${type}&season=1`;
 
+  const customListItemId = `${type}:${id}`;
+  const savedCustomLists = customLists.filter((l) =>
+    getItemCustomListIds(customListItemId, "animation").includes(l.id),
+  );
+  const submitRating = async (n: number) => {
+    setMyRating(n);
+    setShowRating(false);
+    await saveUserRating(type === "tv" ? "tv" : "movie", Number(id) || 0, n);
+  };
+
   if (loading) {
     return (
       <View style={[s.center, { paddingTop: insets.top }]}>
@@ -216,7 +244,41 @@ export default function AnimationDetailScreen() {
   )?.key || null;
 
   return (
-  <View style={{ flex: 1, backgroundColor: colors.background }}>
+  <View style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }}>
+    {/* ── Top bar unified with Anime NOVA detail: back / title / status /
+        bell / قوائمي folder ── */}
+    <View style={[s.topBar, tvMode && s.tvTopBar]}>
+      <Pressable
+        onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)" as any)}
+        focusable={tvMode}
+        nativeFocusOnly
+        accessibilityRole="button"
+        accessibilityLabel="رجوع"
+        style={({ focused }: { focused: boolean }) => [s.topBarBack, tvMode && tvFocusStyle(focused)]}
+      >
+        <Ionicons name="chevron-forward" size={20} color={colors.textPrimary} />
+      </Pressable>
+      <Text style={[s.topBarTitle, tvMode && s.tvTopBarTitle]} numberOfLines={1}>{title}</Text>
+      <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 6 }}>
+        <View style={s.topBarStatus}>
+          <View style={s.topBarStatusDot} />
+          <Text style={s.topBarStatusText} numberOfLines={1}>{isTV ? "مسلسل" : "فيلم"}</Text>
+        </View>
+        {!tvMode ? (
+          <EpisodeAlertBell
+            contentKind="animation"
+            contentKey={`${type}:${id}`}
+            title={title}
+            posterUrl={detail.poster_path ? `${IMG_W}${detail.poster_path}` : null}
+          />
+        ) : null}
+        <CustomListsFolderButton
+          tvMode={tvMode}
+          savedCount={savedCustomLists.length}
+          onPress={() => setShowCustomLists(true)}
+        />
+      </View>
+    </View>
     <ScrollView style={s.container} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 100 }}>
 
       {/* ── Hero Banner ── */}
@@ -234,18 +296,12 @@ export default function AnimationDetailScreen() {
           colors={["rgba(9,9,11,0.2)", "rgba(9,9,11,0.6)", "#09090B"]}
           style={StyleSheet.absoluteFillObject}
         />
-        <View style={[s.heroTopRow, { paddingTop: insets.top + 8 }]}>
-           <Pressable onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)" as any)} focusable={tvMode}
-             style={({ focused }) => [s.backCircle, tvMode && tvFocusStyle(focused)]}>
-            <Ionicons name="arrow-back" size={20} color="#fff" style={{ transform: [{ scaleX: -1 }] }} />
-          </Pressable>
-          {score > 0 && (
-            <View style={s.scorePill}>
-              <Ionicons name="star" size={11} color="#FBBF24" />
-              <Text style={s.scorePillText}>{score.toFixed(1)}</Text>
-            </View>
-          )}
-        </View>
+        {score > 0 && (
+          <View style={[s.scorePill, s.scorePillHero]}>
+            <Ionicons name="star" size={11} color="#FBBF24" />
+            <Text style={s.scorePillText}>{score.toFixed(1)}</Text>
+          </View>
+        )}
         <View style={s.typePill}>
           <Ionicons name={isTV ? "tv" : "film"} size={11} color="#8B5CF6" />
           <Text style={s.typePillText}>{isTV ? "مسلسل" : "فيلم"}</Text>
@@ -328,18 +384,27 @@ export default function AnimationDetailScreen() {
         </Pressable>
       </View>
 
-      {/* ── Action row ── */}
-      <View style={s.actionRow}>
-
-        <Pressable
-          onPress={() => router.push(`/comments?tmdbId=${id}&title=${encodeURIComponent(title)}` as any)}
-          focusable={tvMode}
-          style={({ focused }) => [s.actionBtn, tvMode && tvFocusStyle(focused)]}
-        >
-          <Ionicons name="chatbubble" size={20} color="rgba(255,255,255,0.45)" />
-          <Text style={s.actionLabel}>التعليقات</Text>
-        </Pressable>
-      </View>
+      {/* ── Action row unified with Anime NOVA: التعليقات / قائمتي / تقييمي.
+          «قوائمي» is the folder icon in the top bar. ── */}
+      <DetailActionRow
+        tvMode={tvMode}
+        onComments={() => router.push(`/comments?tmdbId=${id}&title=${encodeURIComponent(title)}` as any)}
+        watchlist={{
+          icon: "bookmark-outline",
+          activeIcon: "bookmark",
+          label: "قائمتي",
+          active: saved,
+          activeColor: "#8B5CF6",
+          onPress: () => { void toggleSave(); },
+        }}
+        myRating={myRating}
+        onRating={() => setShowRating(true)}
+      />
+      <SavedCustomListsBar
+        tvMode={tvMode}
+        listNames={savedCustomLists.map((l) => l.name)}
+        onPress={() => setShowCustomLists(true)}
+      />
 
       {/* ── Overview ── */}
       {overview ? (
@@ -454,6 +519,26 @@ export default function AnimationDetailScreen() {
       onClose={() => setShowTrailer(false)}
       tvMode={tvMode}
     />
+    <UserRatingSheet
+      visible={showRating}
+      tvMode={tvMode}
+      myRating={myRating}
+      onSelect={(n) => { void submitRating(n); }}
+      onClose={() => setShowRating(false)}
+    />
+    <CustomListPickerModal
+      visible={showCustomLists}
+      onClose={() => setShowCustomLists(false)}
+      item={{
+        itemId: customListItemId,
+        mediaType: "animation",
+        title,
+        titleAr: detail.title || detail.name || title,
+        cover: detail.poster_path ? `${IMG_W}${detail.poster_path}` : "",
+        score: score > 0 ? Number(score.toFixed(1)) : null,
+        route: `/animation/${type}/${id}`,
+      }}
+    />
 
   </View>
   );
@@ -468,6 +553,15 @@ return StyleSheet.create({
   backBtn: { paddingHorizontal: 20, paddingVertical: 10, borderRadius: 14, backgroundColor: colors.accentSurface, borderWidth: 1, borderColor: colors.accentBorder },
   backBtnText: { color: colors.accent, fontSize: 13, fontFamily: "Cairo_700Bold" },
 
+  topBar: { height: 54, flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 10, paddingHorizontal: 14, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  tvTopBar: { height: 68 },
+  topBarTitle: { flex: 1, textAlign: "right", color: colors.textPrimary, fontSize: 15, lineHeight: 22, fontFamily: "Cairo_800ExtraBold" },
+  tvTopBarTitle: { fontSize: 18, lineHeight: 26 },
+  topBarStatus: { flexDirection: ROW_RTL, alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 5, borderRadius: 20, backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border },
+  topBarStatusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#38BDF8" },
+  topBarStatusText: { fontSize: 11, lineHeight: 16, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
+  topBarBack: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border },
+  scorePillHero: { position: "absolute", top: 12, left: 16 },
   heroTopRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16 },
   backCircle: { position: "absolute", right: 14, width: 38, height: 38, borderRadius: 19, backgroundColor: "rgba(0,0,0,0.45)", borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", alignItems: "center", justifyContent: "center" },
   scorePill: { flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 10, borderWidth: 1, borderColor: "rgba(251,191,36,0.3)", paddingHorizontal: 8, paddingVertical: 5 },

@@ -172,16 +172,15 @@ export function keepTrailingNumberWithTitle(title) {
 }
 
 /**
- * Action buttons under the watch CTA, in Anime NOVA order
- * (comments / my list / my rating / my lists). Anime NOVA fits three
- * icon+label buttons in one row; Nova Film has a fourth, so on phones the
- * four wrap into two balanced rows of two instead of clipping at the
- * screen edges. Tablet and TV keep one row of four.
+ * Action buttons under the watch CTA, unified with Anime NOVA: exactly
+ * three buttons in one row (التعليقات / قائمتي / تقييمي) on every device.
+ * «قوائمي» is the folder icon in the detail top bar, like Anime NOVA, not
+ * a fourth grid button. Values match Anime NOVA's actionGrid/actionBtn.
  */
 export function getDetailActionGridMetrics({ width = 390, tvMode = false } = {}) {
   const device = getDeviceClass({ width, tvMode });
   if (device === "phone") {
-    return { device, columns: 2, rows: 2, flexBasis: "47%", flexWrap: "wrap", gap: 8, labelSize: 12.5, iconSize: 16 };
+    return { device, columns: 3, rows: 1, flexBasis: "0%", flexWrap: "nowrap", gap: 10, labelSize: 12, iconSize: 16 };
   }
-  return { device, columns: 4, rows: 1, flexBasis: "0%", flexWrap: "nowrap", gap: 10, labelSize: 13, iconSize: 18 };
+  return { device, columns: 3, rows: 1, flexBasis: "0%", flexWrap: "nowrap", gap: 10, labelSize: 13, iconSize: 18 };
 }

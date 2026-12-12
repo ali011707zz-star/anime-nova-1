@@ -107,23 +107,24 @@ test("keepTrailingNumberWithTitle never leaves the number on its own line", () =
   assert.equal(keepTrailingNumberWithTitle(null), "");
 });
 
-test("detail action buttons form two balanced rows on phones, one row on TV/tablet", () => {
+test("detail action buttons are one row of three like Anime NOVA on phone and TV", () => {
   for (const width of [320, 360, 390]) {
     const m = getDetailActionGridMetrics({ width, tvMode: false });
-    assert.equal(m.columns, 2, `width ${width}`);
-    assert.equal(m.rows, 2, `width ${width}`);
-    assert.equal(m.flexWrap, "wrap", `width ${width}`);
-    // Grid pads 16 each side; two 47% buttons + one gap must fit, and each
-    // button must hold icon (16) + gap (6) + padding (20) + the widest
-    // label "تقييمي (10/10)" (~86px @12.5 Cairo 700) without clipping.
+    assert.equal(m.columns, 3, `width ${width}`);
+    assert.equal(m.rows, 1, `width ${width}`);
+    assert.equal(m.flexWrap, "nowrap", `width ${width}`);
+    assert.equal(m.gap, 10, `width ${width}`);
+    // Grid pads 16 each side; three flex:1 buttons + two gaps fill the row.
+    // At 360 each button is ~102px: icon 16 + gap 7 + the widest plain
+    // label "التعليقات" (~58px @12 Cairo 700) fits; the rated label
+    // "تقييمي (10/10)" shrinks via adjustsFontSizeToFit (min scale 0.8).
     const content = width - 32;
-    const btn = 0.47 * content;
-    assert.ok(2 * btn + m.gap <= content, `width ${width}: row overflows`);
-    assert.ok(btn >= 16 + 6 + 20 + 86, `width ${width}: button ${btn} too narrow`);
+    const btn = (content - 2 * m.gap) / 3;
+    assert.ok(btn >= 16 + 7 + 58, `width ${width}: button ${btn} too narrow`);
   }
   for (const opts of [{ width: 820, tvMode: false }, { width: 1280, tvMode: true }]) {
     const m = getDetailActionGridMetrics(opts);
-    assert.equal(m.columns, 4);
+    assert.equal(m.columns, 3);
     assert.equal(m.rows, 1);
     assert.equal(m.flexWrap, "nowrap");
   }

@@ -22,6 +22,13 @@ import { PosterZoomModal } from "@/components/PosterZoomModal";
 import { SafePosterImage } from "@/components/SafePosterImage";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
 import { CustomListPickerModal } from "@/components/CustomListPickerModal";
+import {
+  CustomListsFolderButton,
+  DetailActionRow,
+  SavedCustomListsBar,
+} from "@/components/DetailActionRow";
+import { EpisodeAlertBell } from "@/components/EpisodeAlertBell";
+import { useApp } from "@/context/AppContext";
 import { YoutubeTrailerModal } from "@/components/YoutubeTrailerModal";
 import type { ThemePalette } from "@/constants/colors";
 import { useColors } from "@/hooks/useColors";
@@ -43,7 +50,6 @@ import {
   toggleSavedCastMember,
 } from "@/utils/filmCatalog";
 import {
-  getDetailActionGridMetrics,
   getFilmDetailLayoutMetrics,
   getPrimaryCtaMetrics,
   keepTrailingNumberWithTitle,
@@ -125,6 +131,7 @@ export default function FilmDetailScreen() {
   const colors = useColors();
   const d = useMemo(() => createDetailStyles(colors), [colors]);
   const { isTv: tvMode, width } = useTvMetrics();
+  const { customLists, getItemCustomListIds } = useApp();
 
   const filmId = Number.parseInt(String(params.id || "0"), 10) || 0;
   const reqType = params.type === "tv" ? "tv" : "movie";
@@ -469,7 +476,17 @@ export default function FilmDetailScreen() {
   // nothing truncates or spills on narrow screens; tablet/TV keep defaults
   // (TV styles below still override these values).
   const detailLayout = getFilmDetailLayoutMetrics({ width, tvMode });
-  const actionGrid = getDetailActionGridMetrics({ width, tvMode });
+  const isAnimationTitle =
+    detail.mediaType === "animation" ||
+    Boolean(detail.categoryLabel && /أنيميشن|انيميشن/.test(detail.categoryLabel));
+  const customListMediaType = isAnimationTitle
+    ? "animation"
+    : detail.tmdbType === "tv"
+      ? "series"
+      : "movie";
+  const savedCustomLists = customLists.filter((l) =>
+    getItemCustomListIds(String(detail.id), customListMediaType).includes(l.id),
+  );
   const displayTitle = keepTrailingNumberWithTitle(detail.titleAr || detail.titleEn);
 
   return (
@@ -487,16 +504,35 @@ export default function FilmDetailScreen() {
         <Text style={[d.topBarTitle, tvMode && d.tvTopBarTitle]} numberOfLines={1}>
           {detail.titleAr || detail.titleEn}
         </Text>
-        <View style={[d.topBarStatus, tvMode && d.tvTopBarStatus]}>
-          <View
-            style={[
-              d.topBarStatusDot,
-              isSeries ? { backgroundColor: "#38BDF8" } : { backgroundColor: "#34D399" },
-            ]}
+        <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 6 }}>
+          <View style={[d.topBarStatus, tvMode && d.tvTopBarStatus]}>
+            <View
+              style={[
+                d.topBarStatusDot,
+                isSeries ? { backgroundColor: "#38BDF8" } : { backgroundColor: "#34D399" },
+              ]}
+            />
+            <Text style={[d.topBarStatusText, tvMode && d.tvTopBarStatusText]} numberOfLines={1}>
+              {detail.statusLabel || (isSeries ? "مسلسل" : "فيلم كامل")}
+            </Text>
+          </View>
+          {/* Bell only for animation titles: that is the one film-scope
+              per-title alert the server dispatches today. Film/drama have
+              no new-episode dispatcher yet, so no dead bell there. */}
+          {!tvMode && isAnimationTitle ? (
+            <EpisodeAlertBell
+              contentKind="animation"
+              contentKey={`${detail.tmdbType}:${detail.realTmdbId || detail.id}`}
+              title={detail.titleEn || detail.titleAr}
+              titleAr={detail.titleAr || null}
+              posterUrl={detail.posterUrl || null}
+            />
+          ) : null}
+          <CustomListsFolderButton
+            tvMode={tvMode}
+            savedCount={savedCustomLists.length}
+            onPress={() => setShowCustomLists(true)}
           />
-          <Text style={[d.topBarStatusText, tvMode && d.tvTopBarStatusText]}>
-            {detail.statusLabel || (isSeries ? "مسلسل" : "فيلم كامل")}
-          </Text>
         </View>
       </View>
 
@@ -570,7 +606,7 @@ export default function FilmDetailScreen() {
             <View style={d.badgeRow}>
               <View style={[d.badge, d.badgePrimary]}>
                 <Text style={d.badgePrimaryText}>
-                  {detail.mediaType === "animation"
+                  {isAnimationTitle
                     ? "أنميشن"
                     : isSeries
                       ? "مسلسل"
@@ -740,80 +776,28 @@ export default function FilmDetailScreen() {
           </View>
         )}
 
-        {/* ── Action Grid, Anime NOVA order: التعليقات / قائمتي / تقييمي / قوائمي.
-            Phones wrap into two balanced rows so nothing clips. ── */}
-        <View style={[d.actionGrid, { flexWrap: actionGrid.flexWrap, gap: actionGrid.gap }, tvMode && d.tvActionGrid]}>
-          {[
-            {
-              icon: "chatbubble-outline",
-              activeIcon: "chatbubble",
-              label: "التعليقات",
-              active: false,
-              activeColor: "#38BDF8",
-              onPress: () =>
-                router.push(
-                  `/comments?animeId=${detail.id}&title=${encodeURIComponent(detail.titleAr || detail.titleEn)}` as any,
-                ),
-            },
-            {
-              icon: watchStatusMeta ? watchStatusMeta.icon : "bookmark-outline",
-              activeIcon: watchStatusMeta ? watchStatusMeta.activeIcon : "bookmark",
-              label: watchStatusMeta ? watchStatusMeta.shortLabel : "قائمتي",
-              active: isFav,
-              activeColor: watchStatusMeta ? watchStatusMeta.color : "#8B5CF6",
-              onPress: () => setShowWatchlist(true),
-            },
-            {
-              icon: "star-outline",
-              activeIcon: "star",
-              label: "تقييمي",
-              active: myRating > 0,
-              activeColor: "#FBBF24",
-              onPress: () => setShowRating(true),
-            },
-            {
-              icon: "folder-outline",
-              activeIcon: "folder",
-              label: "قوائمي",
-              active: false,
-              activeColor: "#06B6D4",
-              onPress: () => setShowCustomLists(true),
-            },
-          ].map(({ icon, activeIcon, label, active, activeColor, onPress }) => (
-            <Pressable
-              key={label}
-              onPress={onPress}
-              focusable={tvMode}
-              onFocus={() => rememberDetailFocus(label)}
-              style={({ focused }) => [
-                d.actionBtn,
-                { flexBasis: actionGrid.flexBasis as any },
-                tvMode && d.tvActionBtn,
-                active && { backgroundColor: activeColor + "18", borderColor: activeColor + "45" },
-                tvMode && tvFocusStyle(focused),
-              ]}
-            >
-              <Ionicons
-                name={(active ? activeIcon : icon) as any}
-                size={actionGrid.iconSize}
-                color={active ? activeColor : colors.textPrimary}
-              />
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.85}
-                style={[
-                  d.actionBtnLabel,
-                  { fontSize: actionGrid.labelSize },
-                  tvMode && d.tvActionBtnLabel,
-                  active && { color: activeColor },
-                ]}
-              >
-                {label === "تقييمي" && myRating > 0 ? `تقييمي (${myRating}/10)` : label}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        {/* ── Action row unified with Anime NOVA: one row, three buttons
+            التعليقات / قائمتي / تقييمي. «قوائمي» moved to the folder icon
+            in the top bar above, exactly like Anime NOVA. ── */}
+        <DetailActionRow
+          tvMode={tvMode}
+          onComments={() =>
+            router.push(
+              `/comments?animeId=${detail.id}&title=${encodeURIComponent(detail.titleAr || detail.titleEn)}` as any,
+            )
+          }
+          watchlist={{
+            icon: watchStatusMeta ? watchStatusMeta.icon : "bookmark-outline",
+            activeIcon: watchStatusMeta ? watchStatusMeta.activeIcon : "bookmark",
+            label: watchStatusMeta ? watchStatusMeta.shortLabel : "قائمتي",
+            active: isFav,
+            activeColor: watchStatusMeta ? watchStatusMeta.color : "#8B5CF6",
+            onPress: () => setShowWatchlist(true),
+          }}
+          myRating={myRating}
+          onRating={() => setShowRating(true)}
+          onFocusAction={rememberDetailFocus}
+        />
 
         {/* ── Global Stats Box (matching Anime NOVA malBox) ── */}
         <Pressable
@@ -893,6 +877,12 @@ export default function FilmDetailScreen() {
             </View>
           </View>
         </Pressable>
+
+        <SavedCustomListsBar
+          tvMode={tvMode}
+          listNames={savedCustomLists.map((l) => l.name)}
+          onPress={() => setShowCustomLists(true)}
+        />
 
         {/* ── Synopsis ── */}
         {desc ? (
@@ -1344,12 +1334,7 @@ export default function FilmDetailScreen() {
         onClose={() => setShowCustomLists(false)}
         item={{
           itemId: String(detail.id),
-          mediaType:
-            detail.categoryLabel && /أنيميشن|انيميشن/.test(detail.categoryLabel)
-              ? "animation"
-              : detail.tmdbType === "tv"
-                ? "series"
-                : "movie",
+          mediaType: customListMediaType,
           title: detail.titleEn || detail.titleAr,
           titleAr: detail.titleAr || detail.titleEn,
           cover: detail.posterUrl || detail.backdropUrl || "",

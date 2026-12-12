@@ -10,7 +10,8 @@ export const PUSH_REGISTERED_KEY = "nova-push-token-registered-v1";
 export const PUSH_ENABLED_KEY = "nova-push-notifications-enabled-v1";
 const PUSH_TOKEN_KEY = "nova-expo-push-token-v1";
 const FCM_TOKEN_CHECKED_AT_KEY = "nova-fcm-token-checked-at-v1";
-const CHANNEL_ID = "nova-new-episodes";
+export const PUSH_CHANNEL_ID = "nova-new-episodes";
+const CHANNEL_ID = PUSH_CHANNEL_ID;
 let registrationInFlight: Promise<boolean> | null = null;
 let registrationAgain = false;
 let forceTokenRefreshAgain = false;
@@ -260,6 +261,58 @@ export async function setPushNotificationsEnabled(enabled: boolean): Promise<boo
     await AsyncStorage.setItem(PUSH_REGISTERED_KEY, "0").catch(() => {});
   }
   return registered;
+}
+
+
+export async function getCachedPushToken(): Promise<string | null> {
+  if (Platform.OS === "web") return null;
+  try {
+    const token = await AsyncStorage.getItem(PUSH_TOKEN_KEY);
+    return token && token.trim().length >= 20 ? token.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Token for per-title alert subscriptions (detail-page bell), mirroring
+ * Anime NOVA: optionally request permission, make sure this installation is
+ * registered in film scope, then return the cached device token.
+ */
+export async function getActivePushToken(options: { requestPermission?: boolean } = {}): Promise<{
+  token: string | null;
+  permissionDenied?: boolean;
+}> {
+  if (Platform.OS === "web") return { token: null };
+  try {
+    const current = await Notifications.getPermissionsAsync();
+    const permission = current.granted
+      ? current
+      : options.requestPermission
+        ? await Notifications.requestPermissionsAsync()
+        : current;
+    if (!permission.granted) {
+      return { token: null, permissionDenied: true };
+    }
+    if (options.requestPermission) {
+      await AsyncStorage.setItem(PUSH_ENABLED_KEY, "1").catch(() => {});
+    }
+    const existingCached = await getCachedPushToken();
+    await registerPushNotifications({ forceTokenRefresh: !existingCached }).catch(() => false);
+    const cached = await getCachedPushToken();
+    if (cached) return { token: cached };
+    if (Platform.OS === "android") {
+      const resp = await Notifications.getDevicePushTokenAsync().catch(() => null);
+      const raw = String(resp?.data || "").trim();
+      if (raw.length >= 20) {
+        await AsyncStorage.setItem(PUSH_TOKEN_KEY, raw).catch(() => {});
+        return { token: raw };
+      }
+    }
+    return { token: null };
+  } catch {
+    return { token: await getCachedPushToken() };
+  }
 }
 
 /**
