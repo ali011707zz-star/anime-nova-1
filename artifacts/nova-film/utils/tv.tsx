@@ -365,7 +365,6 @@ export function useTvListFocusScroll<T>(
 
     const prevIndex = lastIndexRef.current;
     lastIndexRef.current = index;
-    if (prevIndex === index) return;
 
     const plan = computeTvRailScrollPlan({
       index,
@@ -429,7 +428,7 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
   {
     style,
     children,
-    nativeFocusOnly = false,
+    nativeFocusOnly: _nativeFocusOnly = false,
     hasTVPreferredFocus = false,
     focusable,
     onFocus,
@@ -441,7 +440,10 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
   const tvFlags = React.useSyncExternalStore(subscribeTvStore, getTvCombinedSnapshot, getTvCombinedSnapshot);
   const tv = (tvFlags & 1) !== 0;
   const nativeRing = (tvFlags & 2) !== 0;
-  const needsJsFocusState = !nativeRing || (!nativeFocusOnly && (typeof style === "function" || typeof children === "function"));
+  // Always track JS focus on TV (see Anime Nova): without JS state there
+  // is no fallback ring when the native foreground ring fails to attach,
+  // so the cursor disappears. nativeFocusOnly = prefer native, not none.
+  const needsJsFocusState = tv;
   const [focused, setFocused] = React.useState<boolean>(false);
   const innerRef = React.useRef<View | null>(null);
   const nodeTagRef = React.useRef<number | null>(null);
@@ -581,7 +583,16 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
           nativeRingAppliedForView: nativeAppliedForSelf,
         });
         if (nativeRing && !renderJsRing) {
-          return state.pressed ? [baseStyle, { opacity: 0.85 }] : baseStyle;
+          return [
+            { borderWidth: 1.5, borderColor: "transparent" },
+            baseStyle,
+            isFocused && {
+              borderWidth: 2.5,
+              borderColor: activeThemeIsWhite ? "#EA580C" : "#FACC15",
+              zIndex: 12,
+            },
+            state.pressed && { opacity: 0.85 },
+          ];
         }
         return [
           { borderWidth: 1.5, borderColor: "transparent" },
