@@ -183,6 +183,15 @@ export async function getAuthToken(): Promise<string | null> {
   return fetchFreshToken();
 }
 
+export function peekCachedAuthToken(): string | null {
+  return _cachedToken && Date.now() / 1000 < _cachedExp - 60 ? _cachedToken : null;
+}
+
+export async function refreshAuthToken(): Promise<string | null> {
+  await invalidateToken();
+  return fetchFreshToken();
+}
+
 export async function getDownloadToken(): Promise<string | null> {
   if (!getRuntimeIntegrity().trusted) {
     throw new Error("Untrusted runtime");

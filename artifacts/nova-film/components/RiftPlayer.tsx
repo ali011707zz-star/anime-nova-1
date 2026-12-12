@@ -41,7 +41,8 @@ import {
   type ProxyFallbackDescriptor,
 } from "@/utils/hybridStreamLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
-import { secureFetch } from "@/utils/secureApi";
+import { secureFetch, getAuthToken, peekCachedAuthToken, refreshAuthToken } from "@/utils/secureApi";
+import { withMediaToken, shouldRetryWithFreshToken } from "@/utils/mediaTokenLogic.mjs";
 import { getLastNativeTvFocusTag, hasNativeTvKeyBridge, isNativeTvRingActive, TvPressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import {
@@ -128,18 +129,18 @@ function isProgressiveSourceUrl(url: string, contentType?: PlayerSource["content
   );
 }
 
-function toExpoVideoSource(source: PlayerSource | undefined): NovaVideoSource | null {
+function toExpoVideoSource(source: PlayerSource | undefined, mediaToken?: string | null): NovaVideoSource | null {
   if (!source?.url) return null;
   const hls = isHlsSourceUrl(source.url, source.contentType);
   const progressive = !hls && isProgressiveSourceUrl(source.url, source.contentType);
   return hls || progressive || source.headers
     ? {
-        uri: source.url,
+        uri: withMediaToken(source.url, mediaToken, getBaseUrl()),
         ...(hls ? { contentType: "hls" as const } : {}),
         ...(progressive ? { contentType: "progressive" as const } : {}),
         ...(source.headers ? { headers: source.headers } : {}),
       }
-    : source.url;
+    : withMediaToken(source.url, mediaToken, getBaseUrl());
 }
 
 function playbackTraceIdFromUrl(url: string | undefined): string {
@@ -944,6 +945,11 @@ function ExpoRiftPlayer({
   const fadeInRef = useRef<(() => void) | null>(null);
   const seekRecoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sourceReloadNonce, setSourceReloadNonce] = useState(0);
+  const [mediaToken, setMediaToken] = useState<string | null>(() => peekCachedAuthToken());
+  const mediaTokenRef = useRef<string | null>(mediaToken);
+  const authRetryKeyRef = useRef<string>("");
+  useEffect(() => { mediaTokenRef.current = mediaToken; }, [mediaToken]);
+  useEffect(() => { let alive = true; getAuthToken().then(t => { if (alive && t) setMediaToken(t); }).catch(() => {}); return () => { alive = false; }; }, []);
   const nativeLoadNonceRef = useRef(0);
   /** refs للحالات التي يحتاجها الـ polling interval بدون stale closure */
   const isPlayingRef      = useRef(false);
@@ -1132,7 +1138,7 @@ function ExpoRiftPlayer({
      روابط HLS تمرّر contentType صراحةً، وروابط التشغيل المباشر تحتفظ بـ headers
      التي يحتاجها الـ CDN. */
   const _initSrc = playableSources[safeInitialIndex];
-  const _initVideoSrcRef = useRef<NovaVideoSource | null>(toExpoVideoSource(_initSrc));
+  const _initVideoSrcRef = useRef<NovaVideoSource | null>(toExpoVideoSource(_initSrc, peekCachedAuthToken()));
   const player = useVideoPlayer(_initVideoSrcRef.current || null, (p) => {
     // expo-video 3.0.16's Android native player defaults this to false.
     p.preservesPitch = true;
@@ -1594,6 +1600,19 @@ function ExpoRiftPlayer({
               replayTimeoutRef.current = null;
             }
             seekRecoveryRef.current = null;
+          }
+          const curSrc = playableSourcesRef.current[srcIdxRef.current];
+          const retryKey = String(srcIdxRef.current) + ":" + (curSrc?.url || "");
+          if (curSrc && shouldRetryWithFreshToken(curSrc.url, getBaseUrl(), authRetryKeyRef.current === retryKey)) {
+            authRetryKeyRef.current = retryKey;
+            setError(false);
+            setBuffering(true);
+            const pos = Number(player.currentTime);
+            if (Number.isFinite(pos) && pos > 0.5) { switchPosRef.current = pos; resumedRef.current = false; }
+            refreshAuthToken().then(t => { if (t) { mediaTokenRef.current = t; setMediaToken(t); } }).catch(() => {}).finally(() => {
+              if (aliveRef.current) setSourceReloadNonce(value => value + 1);
+            });
+            return;
           }
           setError(true);
           setBuffering(false);
@@ -2120,7 +2139,7 @@ function ExpoRiftPlayer({
           streamAbort.abort();
         }, 30_000);
         subtitleTimeoutRef.current = directTimeout;
-        fetch(url, {
+        fetch(withMediaToken(url, mediaTokenRef.current, getBaseUrl()), {
           headers: { "Accept": "text/vtt,text/plain,*/*" },
           signal: streamAbort.signal,
         }).then(async r => {
@@ -2470,7 +2489,7 @@ function ExpoRiftPlayer({
         setSubLoading(true);
 
         /* ── fetch + parse: translate-vtt → JSON, others → VTT text ── */
-        const vttRes = await fetch(trackUrl, {
+        const vttRes = await fetch(withMediaToken(trackUrl, mediaTokenRef.current, getBaseUrl()), {
           headers: { Accept: "application/json,text/vtt,text/plain,*/*" },
           signal: ctrl.signal,
         });
@@ -3461,7 +3480,7 @@ function ExpoRiftPlayer({
         try {
           player.bufferOptions = getPlaybackBufferOptions(animePlayback);
         } catch {}
-        player.replace(toExpoVideoSource(nextSrc) as any);
+        player.replace(toExpoVideoSource(nextSrc, mediaTokenRef.current) as any);
       } catch (e) {
         console.warn("[RiftPlayer] player.replace() رمى استثناء:", e);
         setError(true);
@@ -3499,7 +3518,7 @@ function ExpoRiftPlayer({
     try {
       const r = await fetch(`${base}/api/anime/whisper-transcribe`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-App-Token": (await getAuthToken().catch(() => null)) || "" },
         body: JSON.stringify({ url, duration: 120 }),
         signal: ctrl.signal,
       });
