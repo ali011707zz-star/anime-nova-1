@@ -10,7 +10,7 @@
  * - Max-2 concurrent download queue, safe foreground native reconciliation, and
  *   100%-complete disk-verified finalization.
  */
-import { AppState, Platform } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 import * as FileSystem from "expo-file-system";
 import * as MediaLibrary from "expo-media-library";
 import * as Notifications from "expo-notifications";
@@ -59,6 +59,15 @@ import {
   stripFakeImagePrefixFromTsSegment,
   validateCompletedMediaFile,
 } from "./downloadIntegrityLogic.mjs";
+import {
+  SAF_MEMORY_MAX_BYTES,
+  classifyGalleryError,
+  needsRenamedTempCopy,
+  planGallerySave,
+  sanitizeExportBaseName,
+  sizeBucket,
+} from "./gallerySaveLogic.mjs";
+import { logCrash } from "./crashLogger";
 import {
   cancelNativeHlsDownload,
   enqueueNativeDownload,
@@ -114,6 +123,8 @@ export interface DownloadItem {
   downloadedAt: number;
   galleryAssetId?: string;
   gallerySavedAt?: number;
+  gallerySavedVia?: "gallery" | "saf";
+  galleryExportUri?: string;
 }
 
 export interface ActiveDownload {
@@ -180,6 +191,16 @@ export class GalleryPermissionError extends Error {
     super("يلزم السماح للتطبيق بحفظ الفيديو في معرض الجهاز.");
     this.name = "GalleryPermissionError";
     this.canAskAgain = canAskAgain;
+  }
+}
+
+/** Classified, user-facing Arabic failure for gallery/folder saves. */
+export class GallerySaveError extends Error {
+  readonly code: string;
+  constructor(code: string, messageAr: string) {
+    super(messageAr);
+    this.name = "GallerySaveError";
+    this.code = code;
   }
 }
 
@@ -390,49 +411,266 @@ export async function deleteDownload(item: DownloadItem): Promise<void> {
 }
 
 /**
- * Copies a completed app download into the device media library.
- * The app-private file remains intact so offline playback and the gallery copy
- * have independent lifecycles.
+ * Copies a completed app download into the device gallery, or — when the
+ * gallery path is known to fail and the file is small enough — into a
+ * user-chosen folder via SAF. The app-private file always remains intact.
+ *
+ * Verified native limits (see gallerySaveLogic.mjs): media-library copies
+ * with a single transferTo (fails around 2 GiB), and expo-file-system
+ * copyAsync cannot write to a SAF destination, so SAF export is a
+ * memory-bound base64 write capped at SAF_MEMORY_MAX_BYTES, never a
+ * streaming copy for large films.
  */
+const GALLERY_LEGACY_STORAGE_BLOCKED = false;
+const GALLERY_ALBUM_NAME = "NOVA FILM";
+const GALLERY_APP_TAG = "nova-film";
+
+function logGallerySaveFailure(stage: string, code: string, ext: string, sizeBytes: number): void {
+  // Privacy-safe context only: app, Android API, extension, size bucket,
+  // stage and classified code. Never title, path or exact size.
+  try {
+    logCrash({
+      type: "js",
+      message: `gallery-save-failed app=${GALLERY_APP_TAG} androidApi=${Platform.OS === "android" ? Platform.Version : Platform.OS} ext=${ext || "unknown"} sizeBucket=${sizeBucket(sizeBytes)} stage=${stage} code=${code}`,
+      context: "gallery-save",
+      isFatal: false,
+    }).catch(() => {});
+  } catch {}
+}
+
+function confirmSafExport(reasonCode: string): Promise<boolean> {
+  const why =
+    reasonCode === "legacy_android"
+      ? "إصدار أندرويد في جهازك لا يسمح لهذا التطبيق بالحفظ في المعرض مباشرة."
+      : reasonCode === "container_folder"
+        ? "صيغة هذا الملف قد لا تظهر في معرض الجهاز."
+        : "تعذّر الحفظ في المعرض.";
+  return new Promise((resolve) => {
+    Alert.alert(
+      "الحفظ في مجلد تختاره",
+      `${why} يمكن حفظ نسخة في مجلد تختاره بنفسك (مثل مجلد الأفلام أو التنزيلات) دون إذن تخزين عام. اضغط «اختيار مجلد» ثم اختر المجلد في شاشة النظام.`,
+      [
+        { text: "إلغاء", style: "cancel", onPress: () => resolve(false) },
+        { text: "اختيار مجلد", onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    );
+  });
+}
+
+async function saveViaSafFolder(
+  item: DownloadItem,
+  fileUri: string,
+  plan: { ext: string; mime: string; code: string },
+  sizeBytes: number,
+): Promise<DownloadItem> {
+  if (sizeBytes > SAF_MEMORY_MAX_BYTES) {
+    throw new GallerySaveError(
+      "too_large",
+      "هذا الملف أكبر من أن يُصدَّر بأمان عبر اختيار مجلد في الإصدار الحالي. يبقى متاحًا داخل التطبيق، والحل الكامل يأتي مع تحديث التطبيق القادم (APK).",
+    );
+  }
+  const confirmed = await confirmSafExport(plan.code);
+  if (!confirmed) {
+    throw new GallerySaveError("cancelled", "أُلغي الحفظ. لم يُنسخ أي ملف، وبقي الفيديو داخل التطبيق كما هو.");
+  }
+  let stage = "saf_pick";
+  try {
+    const perm = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+    if (!perm.granted || !perm.directoryUri) {
+      throw new GallerySaveError("cancelled", "أُلغي اختيار المجلد، فلم يُحفظ أي ملف. بقي الفيديو داخل التطبيق كما هو.");
+    }
+    stage = "saf_create";
+    const unique = `${(item.downloadedAt || Date.now()).toString(36)}${item.id.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}`;
+    const baseName = sanitizeExportBaseName(item.title, item.ep, unique);
+    const destUri = await FileSystem.StorageAccessFramework.createFileAsync(
+      perm.directoryUri,
+      baseName,
+      plan.mime,
+    );
+    stage = "saf_write";
+    const base64 = await FileSystem.readAsStringAsync(fileUri, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    await FileSystem.writeAsStringAsync(destUri, base64, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    stage = "saf_verify";
+    try {
+      const info = await FileSystem.getInfoAsync(destUri, { size: true });
+      const written = (info as { size?: number }).size;
+      if (info.exists && typeof written === "number" && written > 0 && written !== sizeBytes) {
+        try { await FileSystem.deleteAsync(destUri, { idempotent: true }); } catch {}
+        throw new GallerySaveError(
+          "unknown",
+          "لم يكتمل نسخ الملف إلى المجلد المختار، فحذفنا النسخة الناقصة. تحقق من المساحة وحاول مرة أخرى.",
+        );
+      }
+    } catch (error) {
+      if (error instanceof GallerySaveError) throw error;
+      /* Size probe is best-effort on SAF URIs; the write itself resolved. */
+    }
+    const updated: DownloadItem = {
+      ...item,
+      galleryAssetId: undefined,
+      gallerySavedAt: Date.now(),
+      gallerySavedVia: "saf",
+      galleryExportUri: destUri,
+    };
+    const items = await getDownloads();
+    await saveDownloads(items.map((entry) => (entry.id === item.id ? updated : entry)));
+    return updated;
+  } catch (error) {
+    if (error instanceof GallerySaveError) {
+      if (error.code !== "cancelled") logGallerySaveFailure(stage, error.code, plan.ext, sizeBytes);
+      throw error;
+    }
+    const classified = classifyGalleryError(
+      error instanceof Error ? error.message : String(error),
+      { sizeBytes, ext: plan.ext },
+    );
+    logGallerySaveFailure(stage, classified.code, plan.ext, sizeBytes);
+    throw new GallerySaveError(classified.code, classified.messageAr);
+  }
+}
+
 export async function saveDownloadToGallery(item: DownloadItem): Promise<DownloadItem> {
   if (Platform.OS === "web") {
-    throw new Error("حفظ الفيديو في معرض الجهاز متاح على الهاتف فقط.");
+    throw new GallerySaveError("unsupported", "حفظ الفيديو في معرض الجهاز متاح على الهاتف فقط.");
   }
-  if (item.galleryAssetId) return item;
 
   const fileUri = localFileUri(item.localPath);
   const info = await FileSystem.getInfoAsync(fileUri, { size: true });
   const size = (info as { size?: number }).size ?? 0;
-  if (!info.exists || size <= 0) {
-    throw new Error("ملف الحلقة غير مكتمل أو لم يعد موجودًا على الجهاز.");
+  if (!info.exists || size < MIN_VALID_VIDEO_BYTES) {
+    logGallerySaveFailure("validate", "missing", "", size);
+    throw new GallerySaveError(
+      "missing",
+      "ملف الفيديو غير مكتمل أو لم يعد موجودًا على الجهاز. أعد تنزيله ثم حاول الحفظ.",
+    );
+  }
+
+  // A previous save may have been deleted from the gallery since; only
+  // short-circuit when the asset verifiably still exists.
+  if (item.galleryAssetId) {
+    try {
+      const existing = await MediaLibrary.getAssetInfoAsync(item.galleryAssetId);
+      if (existing && existing.id) return item;
+    } catch {
+      /* Stale asset id or unreadable: fall through and save again. */
+    }
+  }
+
+  let headBytes: Uint8Array | null = null;
+  try {
+    headBytes = readFileHeadBytes(fileUri, 512);
+  } catch {
+    headBytes = null;
+  }
+  let freeBytes: number | null = null;
+  try {
+    const free = await (FileSystem as any).getFreeDiskStorageAsync?.();
+    if (typeof free === "number" && Number.isFinite(free) && free >= 0) freeBytes = free;
+  } catch {
+    freeBytes = null; // Unknown free space never blocks the attempt.
+  }
+
+  const plan = (planGallerySave as any)({
+    platform: Platform.OS,
+    androidApiLevel: Platform.OS === "android" ? Number(Platform.Version) : null,
+    sizeBytes: size,
+    localPath: item.localPath,
+    headBytes,
+    freeBytes,
+    legacyStorageBlocked: GALLERY_LEGACY_STORAGE_BLOCKED,
+  });
+
+  if (plan.action === "blocked") {
+    logGallerySaveFailure("plan", plan.code, plan.ext, size);
+    throw new GallerySaveError(plan.code, plan.messageAr || "تعذّر الحفظ في المعرض.");
+  }
+  if (plan.action === "saf") {
+    return saveViaSafFolder(item, fileUri, plan, size);
   }
 
   const permission = await MediaLibrary.requestPermissionsAsync(true);
   if (permission.status !== "granted") {
+    if (Platform.OS === "android" && size <= SAF_MEMORY_MAX_BYTES) {
+      return saveViaSafFolder(item, fileUri, { ...plan, code: "permission_fallback" }, size);
+    }
+    logGallerySaveFailure("permission", "permission", plan.ext, size);
     throw new GalleryPermissionError(permission.canAskAgain !== false);
   }
 
-  const asset = await MediaLibrary.createAssetAsync(fileUri);
-  const albumName = "NOVA FILM";
+  // If the real container differs from the stored extension (e.g. MKV
+  // stored as .mp4), copy to a correctly named temp file first so the
+  // gallery records the right name/MIME. The original is never renamed.
+  let sourceUri = fileUri;
+  let tempUri: string | null = null;
+  if (needsRenamedTempCopy(plan)) {
+    if (freeBytes != null && freeBytes < size * 2) {
+      logGallerySaveFailure("plan", "space", plan.ext, size);
+      throw new GallerySaveError(
+        "space",
+        `لا توجد مساحة كافية للحفظ بصيغة صحيحة: يحتاج الأمر نحو ${formatFileSize(size * 2)} مؤقتًا، والمتاح ${formatFileSize(freeBytes)}. حرّر مساحة ثم حاول مرة أخرى.`,
+      );
+    }
+    try {
+      const unique = `${Date.now().toString(36)}${item.id.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}`;
+      const tempName = `${sanitizeExportBaseName(item.title, item.ep, unique)}${plan.ext}`;
+      tempUri = `${DOWNLOADS_ROOT}gallery-export/${tempName}`;
+      await ensureDirectoryFor(tempUri);
+      await FileSystem.copyAsync({ from: fileUri, to: tempUri });
+      sourceUri = tempUri;
+    } catch {
+      tempUri = null;
+      sourceUri = fileUri; // Fall back to the original name rather than fail.
+    }
+  }
+
+  let asset: MediaLibrary.Asset;
   try {
-    const existingAlbum = await MediaLibrary.getAlbumAsync(albumName);
+    asset = await MediaLibrary.createAssetAsync(sourceUri);
+  } catch (error) {
+    if (tempUri) {
+      try { await FileSystem.deleteAsync(tempUri, { idempotent: true }); } catch {}
+    }
+    if (Platform.OS === "android" && size <= SAF_MEMORY_MAX_BYTES) {
+      return saveViaSafFolder(item, fileUri, { ...plan, code: "gallery_fallback" }, size);
+    }
+    const classified = classifyGalleryError(
+      error instanceof Error ? error.message : String(error),
+      { sizeBytes: size, ext: plan.ext },
+    );
+    logGallerySaveFailure("create_asset", classified.code, plan.ext, size);
+    throw new GallerySaveError(classified.code, classified.messageAr);
+  }
+  if (tempUri) {
+    try { await FileSystem.deleteAsync(tempUri, { idempotent: true }); } catch {}
+  }
+
+  try {
+    const existingAlbum = await MediaLibrary.getAlbumAsync(GALLERY_ALBUM_NAME);
     if (existingAlbum) {
       await MediaLibrary.addAssetsToAlbumAsync([asset], existingAlbum, false);
     } else {
-      await MediaLibrary.createAlbumAsync(albumName, asset, false);
+      await MediaLibrary.createAlbumAsync(GALLERY_ALBUM_NAME, asset, false);
     }
   } catch {
-    /* The asset is already in the system gallery even if album creation is
-       unavailable on a particular Android/iOS version. */
+    /* Asset is already in the gallery; album placement is best-effort and
+       must not turn a successful save into a reported failure. */
+    logGallerySaveFailure("album", "album_failed", plan.ext, size);
   }
 
   const updated: DownloadItem = {
     ...item,
     galleryAssetId: asset.id,
     gallerySavedAt: Date.now(),
+    gallerySavedVia: "gallery",
+    galleryExportUri: undefined,
   };
   const items = await getDownloads();
-  await saveDownloads(items.map((entry) => entry.id === item.id ? updated : entry));
+  await saveDownloads(items.map((entry) => (entry.id === item.id ? updated : entry)));
   return updated;
 }
 
