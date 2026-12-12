@@ -12,7 +12,7 @@ import {
   Image, Share, StyleSheet, Switch, Text, TextInput, View, ActivityIndicator, I18nManager,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { isTvDevice, TvPressable, tvFocusStyle, useTvModeOverride, type TvModeOverride } from "@/utils/tv";
+import { isTvDevice, TvPressable, tvFocusStyle, useTvModeOverride, type TvModeOverride, useTvMetrics } from "@/utils/tv";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -79,7 +79,7 @@ function Modal({
   children,
   ...rest
 }: React.ComponentProps<typeof RNModal>) {
-  const tvMode = isTvDevice();
+  const { tv: tvMode } = useTvMetrics();
   useEffect(() => {
     if (!tvMode || !visible || !onRequestClose) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -614,7 +614,7 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
       });
   }, [exchangeGoogleCode, googleResponse, saveGoogleUser]);
 
-  const tvMode = isTvDevice();
+  const { tv: tvMode } = useTvMetrics();
 
   const handleGoogleLogin = async () => {
     if (tvMode) {
@@ -1607,7 +1607,7 @@ function ProfileSheet({ open, onClose, user, onUpdate, onLogout, onLinkTv }: {
 function TvLinkSheet({ open, onClose, initialTvCode }: { open: boolean; onClose: () => void; initialTvCode?: string }) {
   const colors = useColors();
   const base = getBaseUrl();
-  const tvMode = isTvDevice();
+  const { tv: tvMode } = useTvMetrics();
   const [code, setCode] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
   const [devices, setDevices] = useState<Array<{ id: string; name: string; platform: string; lastSeenAt?: string }>>([]);
@@ -1920,7 +1920,7 @@ export default function SettingsScreen() {
   const colors = useColors();
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   const [tvOverride, updateTvOverride] = useTvModeOverride();
-  const tvMode = isTvDevice();
+  const { tv: tvMode } = useTvMetrics();
 
   const { toast, show: showToast } = useToast();
   const [notifs, setNotifs] = useState(true);

@@ -46,3 +46,22 @@ export function selectBestTvFocusTarget<T extends {
   primaryAction?: boolean;
   headerAction?: boolean;
 }>(candidates: T[]): T | null;
+
+export type TvFocusCandidate = {
+  id: string;
+  top: number;
+  bottom: number;
+  centerX?: number;
+  focusable?: boolean;
+};
+export function computeTvVerticalFocusStep(
+  candidates: TvFocusCandidate[],
+  currentId: string,
+  direction: "down" | "up",
+): string | null;
+export function simulateTvVerticalFocusPath(
+  candidates: TvFocusCandidate[],
+  startId: string,
+  direction: "down" | "up",
+  maxSteps?: number,
+): string[];

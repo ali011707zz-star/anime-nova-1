@@ -5,7 +5,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 
 export type ErrorFallbackProps = {
   error: Error;
@@ -18,7 +18,7 @@ export type ErrorFallbackProps = {
  * theme/safe-area hooks that may be part of the failed tree.
  */
 export function ErrorFallback({ error, resetError }: ErrorFallbackProps) {
-  const tvMode = isTvDevice();
+  const { tv: tvMode } = useTvMetrics();
   const handleRestart = async () => {
     try {
       const expoModule = await import("expo");

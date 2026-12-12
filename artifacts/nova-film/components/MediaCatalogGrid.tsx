@@ -15,7 +15,7 @@ import { useColors } from "@/hooks/useColors";
 import { SafePosterImage } from "@/components/SafePosterImage";
 import { fetchFilmBrowse } from "@/utils/filmApi";
 import { FilmSummary } from "@/utils/filmCatalog";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 
 type Props = {
   mediaType?: "ANIME" | "MANGA" | "FILM";
@@ -67,7 +67,7 @@ export function MediaCatalogGrid({
   const colors = useColors();
   const router = useRouter();
   const { width, height } = useWindowDimensions();
-  const tvMode = isTvDevice(width, height);
+  const { tv: tvMode } = useTvMetrics();
   const columns = width >= 1200 ? 6 : width >= 900 ? 5 : width >= 560 ? 4 : 3;
   const gridWidth = Math.max(0, width - 32);
   const cardGap = 12;

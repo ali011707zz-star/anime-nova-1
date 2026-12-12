@@ -19,7 +19,7 @@ import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 import type { ThemePalette } from "@/constants/colors";
 import { getBaseUrl } from "@/utils/api";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 
 type Facet = { name: string; titleCount: number };
 type Classification = {
@@ -358,7 +358,7 @@ export default function StarDimaCatalogScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width, height } = useWindowDimensions();
-  const tvMode = isTvDevice(width, height);
+  const { tv: tvMode } = useTvMetrics();
   const columns = tvMode || width >= 720 ? 4 : 3;
   const contentWidth = Math.min(Math.max(width - 24, 0), tvMode ? 1100 : 900);
   const cardGap = 9;

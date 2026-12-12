@@ -12,7 +12,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl } from "@/utils/api";
 import { getYoutubeEmbedUrl, getYoutubeReferer } from "@/utils/youtube";
 import { YoutubeTrailerModal } from "@/components/YoutubeTrailerModal";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import { CustomListPickerModal } from "@/components/CustomListPickerModal";
 import {
@@ -71,7 +71,7 @@ export default function AnimationDetailScreen() {
   const { type, id } = useLocalSearchParams<{ type: string; id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const tvMode = isTvDevice();
+  const { tv: tvMode } = useTvMetrics();
 
   const [detail, setDetail] = useState<any>(null);
   const [loading, setLoading] = useState(true);

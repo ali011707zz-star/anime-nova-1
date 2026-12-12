@@ -5,7 +5,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { CatalogPageHeader, CatalogTabs } from "@/components/CatalogPageHeader";
 import { MediaCatalogGrid } from "@/components/MediaCatalogGrid";
 import { useColors } from "@/hooks/useColors";
-import { isTvDevice, TvPressable as Pressable, useTvModeOverride } from "@/utils/tv";
+import { TvPressable as Pressable, useTvModeOverride, useTvMetrics } from "@/utils/tv";
 
 const IS_RTL = I18nManager.isRTL;
 
@@ -20,7 +20,7 @@ export default function MangaScreen() {
   const colors = useColors();
   const router = useRouter();
   useTvModeOverride();
-  const tvMode = isTvDevice();
+  const { tv: tvMode } = useTvMetrics();
   const params = useLocalSearchParams<{ tab?: string }>();
   const [activeTab, setActiveTab] = useState<string>(
     params.tab && TABS.some((t) => t.id === params.tab) ? params.tab : "all"

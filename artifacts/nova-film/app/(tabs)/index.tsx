@@ -35,7 +35,7 @@ import {
   type FilmPlaybackRecord,
   type FilmSummary,
 } from "@/utils/filmCatalog";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
+import { requestTvFocusRecovery, tvFocusStyle, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 import { useTvFocusMemory } from "@/utils/tvFocus";
 
 const HEADER_ROW = I18nManager.isRTL ? "row-reverse" : "row";
@@ -197,10 +197,10 @@ export default function NovaFilmHomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const { size: scaleSize } = useTvMetrics();
-  const isTv = isTvDevice(width, height);
+  const { tv: isTv, size: scaleSize } = useTvMetrics();
 
   const { ready: homeFocusReady } = useTvFocusMemory("home");
+  const heroInitialFocusDoneRef = useRef(false);
   const continueListRef = useRef<FlatList<{ rec: FilmPlaybackRecord; title: FilmSummary }>>(null);
   const {
     onViewableItemsChanged: onContinueViewable,
@@ -562,10 +562,18 @@ export default function NovaFilmHomeScreen() {
           </View>
         ) : (
           <>
-            <FilmHeroSection items={heroItems} initialTVFocus={isTv && homeFocusReady} tvFocusable={isTv} />
-            <View style={{ height: 10 }} />
+            {/* Anime Nova order: announcement above the hero, so the first
+                D-pad Down from the hero reaches content, not a small
+                announcement close button hidden under the tab bar. */}
             <AnnouncementBanner />
-
+            <FilmHeroSection
+              items={heroItems}
+              initialTVFocus={isTv && homeFocusReady && !heroInitialFocusDoneRef.current}
+              tvFocusable={isTv}
+              onInitialFocus={() => {
+                heroInitialFocusDoneRef.current = true;
+              }}
+            />
             <View style={{ height: 10 }} />
 
             {/* Continue Watching */}
@@ -706,12 +714,47 @@ export default function NovaFilmHomeScreen() {
     ],
   );
 
+  const closeDrawer = useCallback(() => {
+    setDrawerVisible(false);
+    // Anime Nova behaviour: closing the drawer hands focus back to the
+    // screen's preferred target (hero) instead of leaving it nowhere.
+    if (isTv) requestTvFocusRecovery(160);
+  }, [isTv]);
+
   return (
     <View style={[s.container, { backgroundColor: colors.background }]}>
+      {isTv ? (
+        // TV: a plain ScrollView, not a virtualized FlatList. The native TV
+        // focus engine only walks focusables inside a ScrollView ancestor;
+        // with FlatList the sections below the fold are not mounted/laid out,
+        // so D-pad Down from the hero finds no target and the cursor is
+        // trapped on the home screen. All three sections stay mounted here,
+        // so Down/Up always has a real target and the page scrolls to it.
+        // Phone keeps the virtualized FlatList below, unchanged.
+        <ScrollView
+          focusable={false}
+          showsVerticalScrollIndicator={false}
+          overScrollMode="never"
+          contentContainerStyle={{ paddingBottom: 98 }}
+        >
+          {renderListHeader()}
+          {sections.map((item) => (
+            <TabbedHomeSection
+              key={item.key}
+              section={item}
+              railCardWidth={railCardWidth}
+              watchedMap={watchedMap}
+              isTv={isTv}
+              onSeeAll={handleSeeAll}
+              colors={colors}
+            />
+          ))}
+        </ScrollView>
+      ) : (
       <FlatList
         data={sections}
         keyExtractor={(item) => item.key}
-        ListHeaderComponent={renderListHeader}
+        ListHeaderComponent={renderListHeader()}
         showsVerticalScrollIndicator={false}
         overScrollMode="never"
         initialNumToRender={isTv ? 3 : 2}
@@ -736,8 +779,9 @@ export default function NovaFilmHomeScreen() {
           />
         )}
       />
+      )}
 
-      <DrawerMenu visible={drawerVisible} onClose={() => setDrawerVisible(false)} />
+      <DrawerMenu visible={drawerVisible} onClose={closeDrawer} />
       <FilmRandomPickerModal
         visible={showRandomPicker}
         onClose={() => setShowRandomPicker(false)}

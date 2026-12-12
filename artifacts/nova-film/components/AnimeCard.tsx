@@ -5,7 +5,7 @@ import { useRouter } from "expo-router";
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { getPosterUri, getTvPosterUri } from "@/utils/media";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 
@@ -58,7 +58,7 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
   const smallCardWidth = getRailCardWidth(windowWidth, 3);
   const cardW = cardWidth ?? (size === "lg" ? 170 : size === "md" ? 145 : smallCardWidth);
   const cardH = cardW * 1.4;
-  const tvMode = isTvDevice(windowWidth, windowHeight);
+  const { tv: tvMode } = useTvMetrics();
 
   const knownAr = getKnownArabicAnimeTitle(anime.id, anime.title?.english, anime.title?.romaji);
   const synonyms = ((anime as any).synonyms as string[] | undefined) || [];

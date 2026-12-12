@@ -22,9 +22,10 @@ type Props = {
   items: FilmSummary[];
   initialTVFocus?: boolean;
   tvFocusable?: boolean;
+  onInitialFocus?: () => void;
 };
 
-export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = true }: Props) {
+export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = true, onInitialFocus }: Props) {
   const router = useRouter();
   const [isFocused, setIsFocused] = useState(true);
   useFocusEffect(
@@ -33,13 +34,15 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
       return () => setIsFocused(false);
     }, []),
   );
-  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const { width: screenWidth } = useWindowDimensions();
   const { tv: tvMode, size: scaleSize } = useTvMetrics();
 
   const slideWidth = Math.max(240, screenWidth - 24);
   const isNarrowPhone = !tvMode && slideWidth < 380;
   const heroHeight = tvMode
-    ? Math.min(340, Math.round(screenHeight * 0.56))
+    ? // Same TV hero height as Anime Nova (250-316) so the first row below
+      // peeks into the viewport and D-pad Down has a visible target.
+      Math.max(250, Math.min(316, Math.round(slideWidth * 0.34)))
     : Math.min(315, Math.max(isNarrowPhone ? 278 : 262, Math.round(slideWidth * 0.72)));
 
   const [idx, setIdx] = useState(0);
@@ -97,6 +100,166 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
   return (
     <View style={styles.outerWrap}>
       <View style={[styles.frame, { width: slideWidth, height: heroHeight }]}>
+        {tvMode ? (
+          // Anime Nova behaviour: on TV the hero is a plain View, not a
+          // horizontal ScrollView, so D-pad Down leaves the hero cleanly
+          // instead of being handled as horizontal-scroll content.
+          <View>{visibleSlides.map(({ item, slideIdx }) => (
+            <View key={item.id} style={{ width: slideWidth, height: heroHeight, position: "relative" }}>
+              <Image
+                source={getImageSource(item.backdropUrl || item.posterUrl)}
+                style={StyleSheet.absoluteFill}
+                resizeMode="cover"
+                fadeDuration={0}
+                resizeMethod={Platform.OS === "android" ? "resize" : undefined}
+              />
+              <LinearGradient
+                colors={[
+                  "rgba(9,10,12,0.18)",
+                  "rgba(9,10,12,0.22)",
+                  "rgba(9,10,12,0.78)",
+                  "rgba(9,10,12,0.97)",
+                ]}
+                locations={[0, 0.32, 0.7, 1]}
+                style={StyleSheet.absoluteFill}
+              />
+
+              <View
+                style={[
+                  styles.overlay,
+                  { left: isNarrowPhone ? 12 : 16, right: isNarrowPhone ? 12 : 16 },
+                ]}
+              >
+                {/* Top badges row — generous padding so NO Arabic text ever clips */}
+                <View style={styles.badgeRow}>
+                  <View style={styles.featuredBadge}>
+                    <Ionicons name="sparkles" size={11} color="#FFFFFF" />
+                    <Text style={styles.featuredBadgeText}>
+                      مختارات NOVA #{slideIdx + 1}
+                    </Text>
+                  </View>
+
+                  <View style={styles.scoreBadge}>
+                    <Ionicons name="star" size={11} color="#FBBF24" />
+                    <Text style={styles.scoreBadgeText}>{item.imdbRating.toFixed(1)}</Text>
+                  </View>
+
+                  <View style={styles.chipBadge}>
+                    <Text style={styles.chipBadgeText}>{item.categoryLabel}</Text>
+                  </View>
+
+                  <View style={styles.chipBadge}>
+                    <Text style={styles.chipBadgeText}>{item.qualityBadge}</Text>
+                  </View>
+                </View>
+
+                {/* Title & English Subtitle */}
+                <Text
+                  style={[
+                    styles.title,
+                    {
+                      fontSize: isNarrowPhone ? 19 : scaleSize(22, 28),
+                      lineHeight: isNarrowPhone ? 28 : scaleSize(33, 40),
+                    },
+                  ]}
+                  numberOfLines={2}
+                >
+                  {item.titleAr}
+                </Text>
+
+                <Text style={styles.subtitleLine} numberOfLines={1}>
+                  {[
+                    item.titleEn && item.titleEn.trim() !== item.titleAr.trim()
+                      ? item.titleEn
+                      : null,
+                    item.year,
+                    item.categoryLabel,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+
+                {/* Genre pills */}
+                <View style={styles.genresRow}>
+                  {item.genres.slice(0, 3).map((g) => (
+                    <View key={g} style={styles.genrePill}>
+                      <Text style={styles.genreText}>{g}</Text>
+                    </View>
+                  ))}
+                </View>
+
+                {/* Buttons row: flex shares of the slide width so neither
+                    button can overflow or clip on narrow phones. */}
+                <View style={[styles.btnRow, { gap: isNarrowPhone ? 8 : 10 }]}>
+                  <Pressable
+                    onPress={() => quickWatch(item)}
+                    focusable={tvMode && tvFocusable && slideIdx === safeIdx}
+                    nativeFocusOnly
+                    hasTVPreferredFocus={tvMode && initialTVFocus && slideIdx === safeIdx && !initialFocusDoneRef.current}
+                    onFocus={() => {
+                      initialFocusDoneRef.current = true;
+                      onInitialFocus?.();
+                    }}
+                    style={({ focused, pressed }) => [
+                      styles.watchBtn,
+                      {
+                        opacity: pressed ? 0.88 : 1,
+                        paddingHorizontal: isNarrowPhone ? 10 : 18,
+                        paddingVertical: isNarrowPhone ? 8 : 9,
+                      },
+                      tvMode && tvFocusStyle(focused),
+                    ]}
+                  >
+                    <Ionicons name="play" size={isNarrowPhone ? 13 : 14} color="#FFFFFF" />
+                    <Text
+                      style={[
+                        styles.watchBtnText,
+                        { fontSize: isNarrowPhone ? 11.5 : 12.5 },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      مشاهدة الآن
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => openDetails(item)}
+                    focusable={tvMode && tvFocusable && slideIdx === safeIdx}
+                    nativeFocusOnly
+                    onFocus={() => {
+                      initialFocusDoneRef.current = true;
+                      onInitialFocus?.();
+                    }}
+                    style={({ focused, pressed }) => [
+                      styles.detailBtn,
+                      {
+                        opacity: pressed ? 0.85 : 1,
+                        paddingHorizontal: isNarrowPhone ? 10 : 15,
+                        paddingVertical: isNarrowPhone ? 8 : 9,
+                      },
+                      tvMode && tvFocusStyle(focused),
+                    ]}
+                  >
+                    <Ionicons
+                      name="information-circle-outline"
+                      size={isNarrowPhone ? 15 : 16}
+                      color="#FFFFFF"
+                    />
+                    <Text
+                      style={[
+                        styles.detailBtnText,
+                        { fontSize: isNarrowPhone ? 11.5 : 12 },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      التفاصيل والحلقات
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          ))}</View>
+        ) : (
         <ScrollView
           ref={scrollRef}
           focusable={false}
@@ -208,6 +371,7 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                     hasTVPreferredFocus={tvMode && initialTVFocus && slideIdx === safeIdx && !initialFocusDoneRef.current}
                     onFocus={() => {
                       initialFocusDoneRef.current = true;
+                      onInitialFocus?.();
                     }}
                     style={({ focused, pressed }) => [
                       styles.watchBtn,
@@ -237,6 +401,7 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                     nativeFocusOnly
                     onFocus={() => {
                       initialFocusDoneRef.current = true;
+                      onInitialFocus?.();
                     }}
                     style={({ focused, pressed }) => [
                       styles.detailBtn,
@@ -268,6 +433,7 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
             </View>
           ))}
         </ScrollView>
+        )}
 
         {/* Bottom dot indicators */}
         {items.length > 1 ? (

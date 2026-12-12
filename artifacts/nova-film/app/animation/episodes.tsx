@@ -15,8 +15,7 @@ import {
   tvFocusStyle,
   TvFocusGuideView,
   TvPressable,
-  useTvListFocusScroll,
-} from "@/utils/tv";
+  useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import { EpisodeDivider } from "@/components/EpisodeDivider";
 const Pressable = TvPressable;
@@ -48,7 +47,7 @@ export default function AnimationEpisodesScreen() {
   }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const tvMode = isTvDevice();
+  const { tv: tvMode } = useTvMetrics();
   const tabsRef = useRef<ScrollView>(null);
   const episodeListRef = useRef<FlatList<Episode>>(null);
   const episodeFocusScroll = useTvListFocusScroll(episodeListRef, 0.35);

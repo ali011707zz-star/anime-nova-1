@@ -30,7 +30,7 @@ import {
   type AnimTabKey,
 } from "@/utils/filmApi";
 import { type FilmSummary } from "@/utils/filmCatalog";
-import { isTvDevice, TvPressable as Pressable, usePhoneScale } from "@/utils/tv";
+import { TvPressable as Pressable, usePhoneScale, useTvMetrics } from "@/utils/tv";
 import { tvFocusStyle, useTvFocusMemory } from "@/utils/tvFocus";
 
 const ROW_RTL = I18nManager.isRTL ? ("row" as const) : ("row-reverse" as const);
@@ -229,7 +229,7 @@ export default function AnimationsTabScreen() {
   const colors = useColors();
   const phoneScale = usePhoneScale();
   const { width, height } = useWindowDimensions();
-  const tvMode = isTvDevice(width, height);
+  const { tv: tvMode } = useTvMetrics();
 
   const initialTab = useMemo(() => normalizeAnimTabParam(params.tab), [params.tab]);
   const initialSeed = useMemo(() => getInitialSeed(initialTab), [initialTab]);

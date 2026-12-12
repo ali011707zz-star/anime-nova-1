@@ -31,7 +31,7 @@ import {
   toFastGridPosterUrl,
 } from "@/utils/filmApi";
 import { type FilmSummary } from "@/utils/filmCatalog";
-import { isTvDevice, TvPressable as Pressable, usePhoneScale } from "@/utils/tv";
+import { TvPressable as Pressable, usePhoneScale, useTvMetrics } from "@/utils/tv";
 import { tvFocusStyle, useTvFocusMemory } from "@/utils/tvFocus";
 
 const ROW_RTL = I18nManager.isRTL ? ("row" as const) : ("row-reverse" as const);
@@ -132,7 +132,7 @@ function useBrowseTheme() {
   const colors = useColors();
   const s = usePhoneScale();
   const { width, height } = useWindowDimensions();
-  const tvMode = isTvDevice(width, height);
+  const { tv: tvMode } = useTvMetrics();
   const g = useMemo(() => makeG(colors, s, tvMode), [colors, s, tvMode]);
   return { colors, g };
 }
@@ -302,7 +302,7 @@ export default function BrowseScreen() {
   const insets = useSafeAreaInsets();
   const { colors, g } = useBrowseTheme();
   const { width, height } = useWindowDimensions();
-  const tvMode = isTvDevice(width, height);
+  const { tv: tvMode } = useTvMetrics();
   const gridWidth = Math.min(Math.max(width - 24, 280), tvMode ? 1100 : 900);
   const gridColumns = tvMode && width >= 700 ? 6 : 3;
   const genreColumns = tvMode && width >= 700 ? 3 : 2;

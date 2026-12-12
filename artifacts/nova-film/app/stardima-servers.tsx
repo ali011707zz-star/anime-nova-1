@@ -13,7 +13,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
-import { TvPressable, isTvDevice, tvFocusStyle } from "@/utils/tv";
+import { TvPressable, tvFocusStyle, useTvMetrics } from "@/utils/tv";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
 import { getAuthToken, getDownloadToken } from "@/utils/secureApi";
@@ -79,7 +79,7 @@ export default function StardimaServersScreen() {
   const colors = useColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const tvMode = isTvDevice();
+  const { tv: tvMode } = useTvMetrics();
   const params = useLocalSearchParams<{
     providerTitleId?: string | string[];
     episodeId?: string | string[];

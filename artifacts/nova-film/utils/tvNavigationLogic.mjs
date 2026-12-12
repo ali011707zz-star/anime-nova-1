@@ -221,3 +221,53 @@ export function selectBestTvFocusTarget(candidates) {
   };
   return eligible.reduce((best, cur) => (score(cur) > score(best) ? cur : best), eligible[0]);
 }
+
+/**
+ * Simulate one vertical D-pad step the way the native TV focus engine does
+ * inside a ScrollView: nearest row strictly below/above (row tolerance
+ * 32dp), then closest column to the current centre. Candidates are
+ * { id, top, bottom, centerX, focusable }. Returns the next id or null when
+ * there is no target in that direction (focus stays, e.g. at page bottom
+ * before the tab bar). Used to regression-test whole focus paths
+ * (hero -> sections -> last row -> back up) without a physical TV.
+ */
+export function computeTvVerticalFocusStep(candidates, currentId, direction) {
+  if (!Array.isArray(candidates) || (direction !== "down" && direction !== "up")) return null;
+  const cur = candidates.find((c) => c && c.id === currentId);
+  if (!cur) return null;
+  const rowTol = 32;
+  const tol = 14;
+  const valid = [];
+  let minVDist = Number.POSITIVE_INFINITY;
+  for (const cand of candidates) {
+    if (!cand || cand.id === currentId || cand.focusable === false) continue;
+    const vDist = direction === "down"
+      ? (cand.top >= cur.bottom - tol ? Math.max(0, cand.top - cur.bottom) : null)
+      : (cand.bottom <= cur.top + tol ? Math.max(0, cur.top - cand.bottom) : null);
+    if (vDist === null) continue;
+    valid.push({ cand, vDist });
+    if (vDist < minVDist) minVDist = vDist;
+  }
+  if (!valid.length) return null;
+  let best = null;
+  let bestH = Number.POSITIVE_INFINITY;
+  for (const { cand, vDist } of valid) {
+    if (vDist > minVDist + rowTol) continue;
+    const h = Math.abs((cand.centerX ?? 0) - (cur.centerX ?? 0));
+    if (h < bestH) { bestH = h; best = cand; }
+  }
+  return best ? best.id : null;
+}
+
+/** Walk a full vertical focus path; stops when a step has no target. */
+export function simulateTvVerticalFocusPath(candidates, startId, direction, maxSteps = 50) {
+  const path = [startId];
+  let current = startId;
+  for (let i = 0; i < maxSteps; i++) {
+    const next = computeTvVerticalFocusStep(candidates, current, direction);
+    if (!next || path.includes(next)) break;
+    path.push(next);
+    current = next;
+  }
+  return path;
+}

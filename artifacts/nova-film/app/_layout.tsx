@@ -11,7 +11,7 @@ import { Stack, usePathname, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import * as SplashScreen from "expo-splash-screen";
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, AppState, BackHandler, Dimensions, Easing, I18nManager, Image, Platform, StatusBar, StyleSheet, Text, TextInput, View } from "react-native";
+import { Animated, AppState, BackHandler, Easing, I18nManager, Image, Platform, StatusBar, StyleSheet, Text, TextInput, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as ScreenOrientation from "expo-screen-orientation";
@@ -25,7 +25,8 @@ import { loadRuntimeApiUrl } from "@/utils/baseUrl";
 import { fetchFilmHome, loadCachedFilmHome } from "@/utils/filmApi";
 import { installGlobalCrashHandlers } from "@/utils/crashLogger";
 import { getRuntimeIntegrity, runtimeIntegrityMessage } from "@/utils/runtimeIntegrity";
-import { isTvDevice, useTvMetrics } from "@/utils/tv";
+import { isTvDevice, requestTvFocusRecovery, useTvMetrics } from "@/utils/tv";
+import { resolveTvRootBackExit } from "@/utils/playerUxLogic.mjs";
 import { pingMobileAppPresence } from "@/utils/analytics";
 import { checkAndApplyOtaUpdate } from "@/utils/otaUpdater";
 import { registerPushNotifications, subscribeToPushTokenChanges } from "@/utils/pushNotifications";
@@ -118,19 +119,34 @@ function RootLayoutNav() {
   const [tvExitHintVisible, setTvExitHintVisible] = useState(false);
   const tvExitHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTvBackAt = useRef(0);
-  const tvMode = isTvDevice(Dimensions.get("window").width, Dimensions.get("window").height);
+  const { tv: tvMode } = useTvMetrics();
   const watchScreenOptions = {
     headerShown: false,
     ...(Platform.OS === "android" ? { animation: "none" as const } : {}),
     ...(tvMode ? { orientation: "landscape" as const } : {}),
   };
 
+  // Anime Nova behaviour: every route change on TV re-places focus on the
+  // new screen's preferred target instead of leaving the cursor nowhere.
+  useEffect(() => {
+    if (Platform.OS !== "android" || !tvMode) return;
+    requestTvFocusRecovery(120);
+  }, [pathname, tvMode]);
+
   useEffect(() => {
     if (Platform.OS !== "android" || !tvMode) return;
 
     const isAppRoot = pathname === "/" || pathname === "/(tabs)" || pathname === "/(tabs)/index";
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (!isAppRoot) {
+      const now = Date.now();
+      const action = resolveTvRootBackExit({
+        isAppRoot,
+        now,
+        lastBackAt: lastTvBackAt.current,
+        windowMs: 2500,
+      });
+
+      if (action === "navigate_back") {
         lastTvBackAt.current = 0;
         setTvExitHintVisible(false);
         if (router.canGoBack()) {
@@ -141,9 +157,21 @@ function RootLayoutNav() {
         return true;
       }
 
-      // At root screen on TV: exit immediately without requiring double press
+      if (action === "show_exit_hint") {
+        lastTvBackAt.current = now;
+        setTvExitHintVisible(true);
+        if (tvExitHintTimer.current) clearTimeout(tvExitHintTimer.current);
+        tvExitHintTimer.current = setTimeout(() => {
+          tvExitHintTimer.current = null;
+          lastTvBackAt.current = 0;
+          setTvExitHintVisible(false);
+        }, 2500);
+        return true;
+      }
+
       if (tvExitHintTimer.current) clearTimeout(tvExitHintTimer.current);
       tvExitHintTimer.current = null;
+      lastTvBackAt.current = 0;
       setTvExitHintVisible(false);
       BackHandler.exitApp();
       return true;

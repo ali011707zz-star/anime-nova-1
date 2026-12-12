@@ -26,7 +26,7 @@ import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
-import { isTvDevice, setTvFullScreenOverlayActive, toggleTvMode, tvFocusStyle, TvPressable as Pressable, useTvModeOverride } from "@/utils/tv";
+import { setTvFullScreenOverlayActive, toggleTvMode, tvFocusStyle, TvPressable as Pressable, requestTvFocusRecovery, useTvModeOverride, useTvMetrics } from "@/utils/tv";
 import { loadAllPlaybackProgress, loadFavoriteFilms } from "@/utils/filmCatalog";
 import {
   clampDrawerDragX,
@@ -101,7 +101,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
   const insets = useSafeAreaInsets();
   useTvModeOverride();
   const { width: winW, height: winH } = useWindowDimensions();
-  const tvMode = isTvDevice(winW, winH);
+  const { tv: tvMode } = useTvMetrics();
   const drawerWidth = computeDrawerWidth(winW, tvMode);
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   const { theme, currentUser } = useApp();
@@ -147,6 +147,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
           setMounted(false);
           onClose();
           if (after) after();
+          else if (tvMode) requestTvFocusRecovery(160);
         }
       });
     },
