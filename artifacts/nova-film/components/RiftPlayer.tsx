@@ -41,6 +41,7 @@ import {
   type ProxyFallbackDescriptor,
 } from "@/utils/hybridStreamLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
+import { canAdvanceToNextEpisode } from "@/utils/nextEpisodeLogic.mjs";
 import { secureFetch, getAuthToken, peekCachedAuthToken, refreshAuthToken } from "@/utils/secureApi";
 import { withMediaToken, shouldRetryWithFreshToken } from "@/utils/mediaTokenLogic.mjs";
 import { getLastNativeTvFocusTag, hasNativeTvKeyBridge, isNativeTvRingActive, TvPressable, useTvMetrics } from "@/utils/tv";
@@ -684,7 +685,6 @@ function ExpoRiftPlayer({
   const controlsShownAtRef = useRef<number>(Date.now());
   const lastFocusedOtherAtRef = useRef<number>(0);
   const allowProgressPreferredRef = useRef<boolean>(false);
-  const tvMenuAnim = useRef(new Animated.Value(0)).current;
   const suppressProgressAutoFocusUntilRef = useRef(0);
   const controlsVisibleRef = useRef(true);
   const isHidingControlsRef = useRef(false);
@@ -1090,17 +1090,20 @@ function ExpoRiftPlayer({
   }, []);
 
   /* ─── تهيئة السطوع والصوت من قيم النظام الحقيقية عند فتح المشغّل ─── */
-  const originalBrightnessRef = useRef<number | null>(null);
-  const brightnessTouchedRef = useRef(false);
+  /* لا نمس السطوع عند الدخول: نقرأ سطوع النظام فقط كنقطة بداية للإيماءة،
+     ولا نضبط أي تجاوز للنشاط إلا إذا حرّك المستخدم إيماءة السطوع فعلاً.
+     عند الخروج نزيل التجاوز كلياً (restoreSystemBrightnessAsync) بدل تثبيت
+     قيمة رقمية ملتقطة عند الدخول، لأن التثبيت يبقي التطبيق على سطوع قديم
+     أعلى من سطوع النظام الحالي (خاصة مع السطوع التلقائي) بعد الخروج. */
+  const brightnessReadyRef = useRef(false);
   useEffect(() => {
-    /* اقرأ سطوع الشاشة الحقيقي ثم اضبطه كنقطة بداية */
-    Brightness.getBrightnessAsync()
+    Brightness.getSystemBrightnessAsync()
       .then(b => {
         if (!aliveRef.current) return;
         const clamped = Math.max(0.05, Math.min(1, b));
-        originalBrightnessRef.current = clamped; // احفظ لاستعادته عند الإغلاق
         setBrightness(clamped);
         brightnessRef.current = clamped;
+        brightnessReadyRef.current = true;
       })
       .catch(() => {});
 
@@ -1219,17 +1222,10 @@ function ExpoRiftPlayer({
          loadedCues قد تكون مئات/آلاف من الـ cues المترجمة — تحريرها فوراً يُقلل ضغط GC */
       urlCueCacheRef.current.clear();
 
-      /* 7. استعِد سطوع النظام عند مغادرة المشغّل — فقط إن غيّره المستخدم
-         بالإيماءة. restoreSystemBrightnessAsync يزيل تجاوز النشاط نهائياً
-         بدل فرض قيمة ثابتة تبقى بعد الخروج وتتراكم عبر الدخولات. */
-      if (brightnessTouchedRef.current) {
-        brightnessTouchedRef.current = false;
-        Brightness.restoreSystemBrightnessAsync().catch(() => {
-          if (originalBrightnessRef.current !== null) {
-            Brightness.setBrightnessAsync(originalBrightnessRef.current).catch(() => {});
-          }
-        });
-      }
+      /* 7. أزِل تجاوز سطوع النشاط عند مغادرة المشغّل فيعود سطوع النظام كما
+         كان تماماً (تلقائياً أو يدوياً)، دون تثبيت قيمة رقمية ودون تراكم.
+         يُستدعى دائماً حتى لو فشلت قراءة الدخول أو حدثت إيماءة قبلها. */
+      Brightness.restoreSystemBrightnessAsync().catch(() => {});
 
       console.log("[RiftPlayer] 🧹 unmounted — all resources released");
     };
@@ -2327,6 +2323,9 @@ function ExpoRiftPlayer({
         o === ScreenOrientation.Orientation.PORTRAIT_UP ||
         o === ScreenOrientation.Orientation.PORTRAIT_DOWN;
       setRequestedPortrait(prev => (prev === nextP ? prev : nextP));
+      // Re-sync seekbar & gesture bounds after 180° landscape flips (notch side swap)
+      seekBarMeasureGenerationRef.current += 1;
+      seekBarBoundsRef.current = null;
       setTimeout(() => { if (aliveRef.current) measureSeekBar(); }, 120);
     });
     return () => {
@@ -2646,12 +2645,11 @@ function ExpoRiftPlayer({
     isHidingControlsRef.current = false;
     controlsVisibleRef.current = true;
     controlsAtFullOpacityRef.current = true;
-    controlsShownAtRef.current = Date.now();
     setShowControls(true);
     controlsOpacity.stopAnimation();
     Animated.timing(controlsOpacity, {
       toValue: 1,
-      duration: 240,
+      duration: 150,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
@@ -2813,13 +2811,13 @@ function ExpoRiftPlayer({
     feedbackTimer.current = setTimeout(() => {
       setFeedback(null);
       btnSeekBurstStartRef.current = null;
-    }, 900);
+    }, 800);
 
     if (btnSeekCommitTimerRef.current) clearTimeout(btnSeekCommitTimerRef.current);
     btnSeekCommitTimerRef.current = setTimeout(() => {
       btnSeekCommitTimerRef.current = null;
       applySeek(target);
-    }, 210);
+    }, 165);
   }, [applySeek, fadeIn, player, schedHide]);
 
   const tvHoldCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2974,17 +2972,7 @@ function ExpoRiftPlayer({
   }, [tvMode]);
 
   useEffect(() => {
-    if (!tvMode || (!showFitMenu && !showSpeedMenu)) {
-      tvMenuAnim.setValue(0);
-      return;
-    }
-    tvMenuAnim.setValue(0);
-    Animated.timing(tvMenuAnim, {
-      toValue: 1,
-      duration: 210,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
+    if (!tvMode || (!showFitMenu && !showSpeedMenu)) return;
     const t1 = setTimeout(syncTvMenuHandles, 25);
     const t2 = setTimeout(syncTvMenuHandles, 110);
     const tFocus = setTimeout(() => {
@@ -3003,7 +2991,7 @@ function ExpoRiftPlayer({
       clearTimeout(t2);
       clearTimeout(tFocus);
     };
-  }, [tvMode, showFitMenu, showSpeedMenu, syncTvMenuHandles, tvMenuAnim]);
+  }, [tvMode, showFitMenu, showSpeedMenu, syncTvMenuHandles]);
 
   useEffect(() => {
     if (!tvMode || !showControls || showFitMenu || showSpeedMenu || showSubPanel) return;
@@ -3654,14 +3642,14 @@ function ExpoRiftPlayer({
           /* player يعمل دائماً بـ 100% — النظام هو من يتحكم بالصوت الفعلي */
           try { player.volume = 1; } catch {}
         } else {
+          if (!brightnessReadyRef.current) return;
           /* السحب للأعلى يرفع السطوع — dy سالب عند الرفع → delta موجب */
           const delta = -gs.dy / (curH * 0.40);
           const newBri = Math.max(0.05, Math.min(1, gestureStartVal.current + delta));
           brightnessRef.current = newBri;
           setBrightness(newBri);
           setFeedback({ type: "brightness", value: newBri });
-          /* ضبط سطوع الشاشة الحقيقي عبر expo-brightness — بإيماءة المستخدم فقط */
-          brightnessTouchedRef.current = true;
+          /* ضبط سطوع الشاشة الحقيقي عبر expo-brightness */
           Brightness.setBrightnessAsync(newBri).catch(() => {});
         }
       },
@@ -3865,16 +3853,20 @@ function ExpoRiftPlayer({
   useEffect(() => {
     if (!tvMode || !showControls || isLocked || error || isEnded || inIntroRange || inOutroRange) return;
     if (showSubPanel || showSpeedMenu || showFitMenu || showSubSheet || showSpeedSheet || showViewSheet) return;
-    const focusProgress = (isRetry: boolean) => {
-      if (Date.now() < suppressProgressAutoFocusUntilRef.current) return;
-      if (isRetry && progressFocusedRef.current) return;
+    const focusProgress = () => {
       try {
         syncTvProgressHandles();
-        (tvProgressRef.current as any)?.focus?.();
+        if (
+          activeTvProgressSlotRef.current === null &&
+          !progressFocusedRef.current &&
+          lastFocusedOtherAtRef.current < controlsShownAtRef.current
+        ) {
+          (tvProgressRef.current as any)?.focus?.();
+        }
       } catch {}
     };
-    const t1 = setTimeout(() => focusProgress(false), 45);
-    const t2 = setTimeout(() => focusProgress(true), 160);
+    const t1 = setTimeout(focusProgress, 35);
+    const t2 = setTimeout(focusProgress, 140);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
@@ -4279,11 +4271,13 @@ function ExpoRiftPlayer({
         </View>
       )}
 
-      {/* ── Double tap ripple — left ── */}
+      {/* ── Double tap ripple — physical left (-secs) ── */}
       {dblTap?.side === "L" && (
         <Animated.View
           pointerEvents="none"
           style={[s.rippleLeft, {
+            [timelineStartEdge]: 0,
+            [timelineEndEdge]: undefined,
             opacity: dblTapLeft.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 0.9, 0] }),
             transform: [{ scale: dblTapLeft.interpolate({ inputRange: [0, 1], outputRange: [0.5, 2.2] }) }],
           }]}
@@ -4296,11 +4290,13 @@ function ExpoRiftPlayer({
         </Animated.View>
       )}
 
-      {/* ── Double tap ripple — right ── */}
+      {/* ── Double tap ripple — physical right (+secs) ── */}
       {dblTap?.side === "R" && (
         <Animated.View
           pointerEvents="none"
           style={[s.rippleRight, {
+            [timelineEndEdge]: 0,
+            [timelineStartEdge]: undefined,
             opacity: dblTapRight.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 0.9, 0] }),
             transform: [{ scale: dblTapRight.interpolate({ inputRange: [0, 1], outputRange: [0.5, 2.2] }) }],
           }]}
@@ -4313,9 +4309,9 @@ function ExpoRiftPlayer({
         </Animated.View>
       )}
 
-      {/* ── Volume feedback ── */}
+      {/* ── Volume feedback (physical right) ── */}
       {feedback?.type === "volume" && (
-        <View style={s.feedbackRight} pointerEvents="none">
+        <View style={[s.feedbackRight, { [timelineEndEdge]: 18, [timelineStartEdge]: undefined }]} pointerEvents="none">
           <View style={s.feedbackBarWrap}>
             <View style={[
               s.feedbackBarFill,
@@ -4335,9 +4331,9 @@ function ExpoRiftPlayer({
         </View>
       )}
 
-      {/* ── Brightness feedback — النسبة تعكس سطوع الشاشة الحقيقي 0..100% ── */}
+      {/* ── Brightness feedback (physical left) — النسبة تعكس سطوع الشاشة الحقيقي 0..100% ── */}
       {feedback?.type === "brightness" && (
-        <View style={s.feedbackLeft} pointerEvents="none">
+        <View style={[s.feedbackLeft, { [timelineStartEdge]: 18, [timelineEndEdge]: undefined }]} pointerEvents="none">
           <View style={s.feedbackBarWrap}>
             <View style={[s.feedbackBarFillY, { height: `${Math.round(feedback.value * 100)}%` as any }]} />
           </View>
@@ -4364,10 +4360,13 @@ function ExpoRiftPlayer({
         </View>
       )}
 
-      {/* ── Long press 2× badge ── */}
+      {/* ── Long press 2× badge (compact & tucked at top edge) ── */}
       {longPressSpeed && (
-        <View style={s.longPressBadge} pointerEvents="none">
-          <Ionicons name="flash" size={14} color="#fde68a" />
+        <View
+          style={[s.longPressBadge, { top: Math.max(insets.top + 6, 14) }]}
+          pointerEvents="none"
+        >
+          <Ionicons name="flash" size={11} color="#fde68a" />
           <Text style={s.longPressBadgeText}>تشغيل سريع ×2</Text>
         </View>
       )}
@@ -4517,7 +4516,7 @@ function ExpoRiftPlayer({
               <Ionicons name="refresh" size={16} color="#fff" />
               <Text style={s.endBtnLabel}>إعادة</Text>
             </Pressable>
-            {onNextEpisode && ((episode ?? 0) < totalEps) && (
+            {canAdvanceToNextEpisode({ onNextEpisode, episode, totalEps }) && (
               <Pressable onPress={() => { setAutoCountdown(0); aliveRef.current = false; onNextEpisode!(); }} style={s.endNextBtn}>
                 <Ionicons name="play-skip-forward" size={16} color="#fff" />
                 <Text style={s.endBtnLabel}>
@@ -4613,6 +4612,7 @@ function ExpoRiftPlayer({
             return (
               <>
                 <LinearGradient
+                  pointerEvents="box-none"
                   colors={colors.playerTopGradient}
                   style={[
                     s.topBar,
@@ -4727,6 +4727,7 @@ function ExpoRiftPlayer({
                   pointerEvents="box-none"
                 >
                   <View
+                    pointerEvents="box-none"
                     style={[
                       s.centerRowUnified,
                       isPortrait && s.centerRowPortrait,
@@ -5207,8 +5208,10 @@ function ExpoRiftPlayer({
         >
           {showTvRevealHint && (
             <Animated.View style={[s.tvRevealHint, { opacity: tvHintOpacity }]} pointerEvents="none">
-              <Ionicons name="game-controller-outline" size={26} color="#c4b5fd" />
-              <Text style={s.tvRevealText}>اضغط OK لإظهار أدوات المشغل</Text>
+              <View style={s.tvRevealKeycap}>
+                <Text style={s.tvRevealKeycapText}>OK</Text>
+              </View>
+              <Text style={s.tvRevealText}>لإظهار الأدوات</Text>
             </Animated.View>
           )}
         </Pressable>
@@ -5219,16 +5222,11 @@ function ExpoRiftPlayer({
           ANDROID TV MODALS: أبعاد الشاشة + سرعة التشغيل (تركيز D-pad مضمون بدون رجوع للمكان نفسه)
       ════════════════════════════════════════ */}
       {tvMode && showFitMenu && (
-        <Animated.View style={[s.tvModalBackdrop, { opacity: tvMenuAnim }]} pointerEvents="auto">
-          <Animated.View
+        <View style={s.tvModalBackdrop} pointerEvents="auto">
+          <View
             testID="nova-tv-modal-root"
             collapsable={false}
-            style={[
-              s.tvModalCard,
-              {
-                transform: [{ scale: tvMenuAnim.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] }) }],
-              },
-            ]}
+            style={s.tvModalCard}
           >
             <View style={s.tvModalHeader}>
               <Ionicons name="expand-outline" size={22} color="#c4b5fd" />
@@ -5272,21 +5270,16 @@ function ExpoRiftPlayer({
                 </Pressable>
               );
             })}
-          </Animated.View>
-        </Animated.View>
+          </View>
+        </View>
       )}
 
       {tvMode && showSpeedMenu && (
-        <Animated.View style={[s.tvModalBackdrop, { opacity: tvMenuAnim }]} pointerEvents="auto">
-          <Animated.View
+        <View style={s.tvModalBackdrop} pointerEvents="auto">
+          <View
             testID="nova-tv-modal-root"
             collapsable={false}
-            style={[
-              s.tvModalCard,
-              {
-                transform: [{ scale: tvMenuAnim.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] }) }],
-              },
-            ]}
+            style={s.tvModalCard}
           >
             <View style={s.tvModalHeader}>
               <MaterialIcons name="speed" size={24} color="#c4b5fd" />
@@ -5327,8 +5320,8 @@ function ExpoRiftPlayer({
                 </Pressable>
               );
             })}
-          </Animated.View>
-        </Animated.View>
+          </View>
+        </View>
       )}
 
       {/* ════════════════════════════════════════
@@ -5971,8 +5964,8 @@ const s = StyleSheet.create({
   seekFeedbackDelta: { color: "rgba(255,255,255,0.40)", fontSize: 12, fontFamily: "Cairo_400Regular" },
 
   /* Long press badge */
-  longPressBadge: { position: "absolute", top: 72, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(0,0,0,0.72)", borderRadius: 20, paddingHorizontal: 16, paddingVertical: 8, borderWidth: 1, borderColor: "rgba(251,191,36,0.28)", zIndex: 30 },
-  longPressBadgeText: { color: "rgba(253,224,71,0.90)", fontSize: 12, fontFamily: "Cairo_700Bold" },
+  longPressBadge: { position: "absolute", top: 14, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(0,0,0,0.68)", borderRadius: 14, paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1, borderColor: "rgba(251,191,36,0.30)", zIndex: 30 },
+  longPressBadgeText: { color: "rgba(253,224,71,0.92)", fontSize: 10.5, fontFamily: "Cairo_700Bold", lineHeight: 15 },
 
   /* Skip buttons */
   skipBtn: { position: "absolute", right: 14, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 14, borderWidth: 1.5, zIndex: 20 },
@@ -6464,24 +6457,39 @@ const s = StyleSheet.create({
   tvRevealTarget: {
     ...StyleSheet.absoluteFillObject,
     alignItems: "center",
-    justifyContent: "center",
+    justifyContent: "flex-end",
+    paddingBottom: 34,
     zIndex: 12,
   },
   tvRevealHint: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 22,
-    paddingVertical: 14,
-    borderRadius: 18,
-    backgroundColor: "rgba(8,7,18,0.72)",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: "rgba(10,10,18,0.72)",
     borderWidth: 1,
-    borderColor: "rgba(167,139,250,0.34)",
+    borderColor: "rgba(255,255,255,0.14)",
+  },
+  tvRevealKeycap: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: "rgba(139,92,246,0.28)",
+    borderWidth: 1,
+    borderColor: "rgba(196,181,253,0.48)",
+  },
+  tvRevealKeycapText: {
+    color: "#ede9fe",
+    fontSize: 11,
+    fontFamily: "Cairo_700Bold",
+    letterSpacing: 0.5,
   },
   tvRevealText: {
-    color: "rgba(255,255,255,0.78)",
-    fontSize: 17,
-    fontFamily: "Cairo_700Bold",
+    color: "rgba(255,255,255,0.82)",
+    fontSize: 13,
+    fontFamily: "Cairo_600SemiBold",
   },
 
   /* ── Center overlay (مرفوع قليلاً للأعلى) ── */

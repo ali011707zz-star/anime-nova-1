@@ -1041,6 +1041,8 @@ export default function FilmWatchScreen() {
             }
             focusable={tvMode}
             nativeFocusOnly
+            testID="nova-tv-header-action"
+            hasTVPreferredFocus={false}
             accessibilityLabel="التعليقات"
             style={({ focused }) => [d.headerBack, tvMode && d.tvHeaderActionBtn, tvMode && tvFocusStyle(focused)]}
           >
@@ -1053,6 +1055,8 @@ export default function FilmWatchScreen() {
                 onPress={handlePrevEpisode}
                 focusable={tvMode && canGoPrevEpisode}
                 nativeFocusOnly
+                testID="nova-tv-header-action"
+                hasTVPreferredFocus={false}
                 style={({ focused }) => [
                   d.epNavBtn,
                   tvMode && d.tvEpNavBtn,
@@ -1069,6 +1073,8 @@ export default function FilmWatchScreen() {
                 onPress={handleNextEpisode}
                 focusable={tvMode && canGoNextEpisode}
                 nativeFocusOnly
+                testID="nova-tv-header-action"
+                hasTVPreferredFocus={false}
                 style={({ focused }) => [
                   d.epNavBtn,
                   tvMode && d.tvEpNavBtn,
@@ -1087,6 +1093,8 @@ export default function FilmWatchScreen() {
             onPress={() => setRefreshNonce((n) => n + 1)}
             focusable={tvMode}
             nativeFocusOnly
+            testID="nova-tv-header-action"
+            hasTVPreferredFocus={false}
             style={({ focused }) => [d.headerRefreshBtn, tvMode && d.tvHeaderActionBtn, tvMode && tvFocusStyle(focused)]}
           >
             <Ionicons name="refresh" size={tvMode ? 24 : 13} color={colors.accent} />

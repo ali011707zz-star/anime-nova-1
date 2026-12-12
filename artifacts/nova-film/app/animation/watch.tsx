@@ -800,13 +800,13 @@ export default function AnimationWatchScreen() {
   }, [titleStr, type, tmdbId, season, ep]);
 
 
-  const goNextEpisode = useCallback(async () => {
+  const goNextEpisode = useCallback(async (autoplayOnTv = false) => {
     if (!canGoNextEpisode) return;
     const t = encodeURIComponent(titleStr);
     const p = encodeURIComponent(posterUrl);
     const base = `/animation/watch?id=${tmdbId}&type=${type}&ep=${ep + 1}&season=${season}&totalEps=${totalEps}&title=${t}&poster=${p}`;
     const enabled = await getAutoNextSameServer().catch(() => true);
-    if (!enabled || tvMode) {
+    if (!enabled || (tvMode && !autoplayOnTv)) {
       router.replace(base as any);
       return;
     }
@@ -1237,7 +1237,7 @@ export default function AnimationWatchScreen() {
           seenKeys.current.clear();
           setScreen("picker");
         }}
-        onNextEpisode={canGoNextEpisode ? () => { void goNextEpisode(); } : undefined}
+        onNextEpisode={canGoNextEpisode ? () => { void goNextEpisode(true); } : undefined}
         onPrevEpisode={type === "tv" && ep > 1 ? () => {
           const t = encodeURIComponent(titleStr);
           const p = encodeURIComponent(posterUrl);
