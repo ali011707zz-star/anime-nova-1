@@ -219,6 +219,8 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;}
     <button class="anip__error-btn" style="background:rgba(255,255,255,0.12);margin-top:4px" onclick="post({k:'back'})">العودة</button>
   </div>
 
+  <div id="hold2x" style="display:none;position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:30;background:rgba(0,0,0,0.68);border:1px solid rgba(251,191,36,0.30);border-radius:12px;padding:3px 8px;color:rgba(253,224,71,0.92);font-size:9.5px;font-weight:700;line-height:13px;pointer-events:none">⚡ تشغيل سريع ×2</div>
+
   <!-- Controls overlay -->
   <div class="anip__overlay" id="overlay">
     <div class="anip__grad-top"></div>
@@ -366,6 +368,9 @@ var stallCheckPos = -1;
 var stallCheckAt  = 0;
 var rebufferTimes = [];
 var gesture      = null;
+var holdTimer    = null;
+var holdActive   = false;
+var holdPrevRate = 1;
 var swipeTimeout = null;
 
 /* ── Elements ── */
@@ -882,6 +887,14 @@ player.addEventListener('touchstart', function(e) {
     startVol: volume, startBri: bright,
     moved: false, startTime: Date.now()
   };
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(function() {
+    if (!gesture || gesture.moved) return;
+    holdActive = true;
+    holdPrevRate = v.playbackRate || 1;
+    v.playbackRate = 2;
+    document.getElementById('hold2x').style.display = 'block';
+  }, 440);
 }, { passive: true });
 
 player.addEventListener('touchmove', function(e) {
@@ -890,6 +903,7 @@ player.addEventListener('touchmove', function(e) {
   var dx = Math.abs(t.clientX - gesture.startX);
   var dy = Math.abs(t.clientY - gesture.startY);
   if (!gesture.moved) {
+    if (dx > 10 || dy > 10) { clearTimeout(holdTimer); }
     if (dx > 12 || dy > 12) {
       if (dx > dy) { gesture = null; return; } // horizontal = skip (handled by double-tap)
       gesture.moved = true;
@@ -916,6 +930,13 @@ player.addEventListener('touchend', function(e) {
   if (!gesture || isCtrlTarget(e.target)) return;
   var g = gesture;
   gesture = null;
+  clearTimeout(holdTimer);
+  if (holdActive) {
+    holdActive = false;
+    v.playbackRate = holdPrevRate;
+    document.getElementById('hold2x').style.display = 'none';
+    return;
+  }
   if (g.moved) {
     hideSwipe(swipeBri); hideSwipe(swipeVol);
     return;
@@ -941,6 +962,14 @@ player.addEventListener('touchend', function(e) {
     }, 280);
   }
 }, { passive: true });
+
+document.addEventListener('keydown', function(e) {
+  var k = e.keyCode || e.which;
+  if (k === 37) { skip(-10); e.preventDefault(); }
+  else if (k === 39) { skip(10); e.preventDefault(); }
+  else if (k === 13 || k === 23 || k === 32 || k === 66 || k === 85 || k === 126 || k === 127) { togglePlay(); e.preventDefault(); }
+  else if (k === 38 || k === 40) { showCtrl(true); e.preventDefault(); }
+});
 
 function showSwipe(el) {
   el.classList.add('anip__swipe--on');
