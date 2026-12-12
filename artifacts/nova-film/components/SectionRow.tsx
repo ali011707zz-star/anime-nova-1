@@ -70,8 +70,9 @@ export const SectionRow = React.memo(function SectionRow({
       viewabilityConfig={focusScroll.viewabilityConfig}
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={[styles.scroll, { paddingHorizontal: sidePadding }]}
-      initialNumToRender={tvMode ? 5 : 4}
-      maxToRenderPerBatch={tvMode ? 4 : 2}
+      nestedScrollEnabled
+      initialNumToRender={tvMode ? 8 : 4}
+      maxToRenderPerBatch={tvMode ? 6 : 2}
       updateCellsBatchingPeriod={40}
       windowSize={tvMode ? 5 : 3}
       getItemLayout={(_, index) => ({
@@ -79,6 +80,12 @@ export const SectionRow = React.memo(function SectionRow({
         offset: (cardWidth + 14) * index,
         index,
       })}
+      onScrollToIndexFailed={({ index }) => {
+        railRef.current?.scrollToOffset({
+          offset: Math.max(0, index * (cardWidth + 14)),
+          animated: true,
+        });
+      }}
       removeClippedSubviews={false}
     />
   );
@@ -109,7 +116,7 @@ export function SkeletonRow() {
   return (
     <View style={styles.container}>
       <View style={[styles.skeletonTitle, { backgroundColor: colors.card }]} />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+      <ScrollView focusable={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {Array.from({ length: 5 }).map((_, i) => (
           <View key={i} style={styles.skeletonCard}>
             <View style={[styles.skeletonImg, { backgroundColor: colors.card }]} />

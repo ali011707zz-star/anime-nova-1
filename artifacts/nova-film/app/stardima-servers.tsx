@@ -586,7 +586,7 @@ export default function StardimaServersScreen() {
           </TvPressable>
         </View>
       ) : (
-        <ScrollView contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 20) + 28 }]}>
+        <ScrollView focusable={false} contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 20) + 28 }]}>
           <View style={styles.infoCard}>
             {poster ? (
               <Image source={{ uri: poster }} style={styles.posterThumb} resizeMode="cover" />

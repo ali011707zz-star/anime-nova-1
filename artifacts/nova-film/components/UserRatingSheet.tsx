@@ -36,6 +36,7 @@ export function UserRatingSheet({
               key={n}
               onPress={() => onSelect(n)}
               focusable={tvMode}
+              nativeFocusOnly
               hasTVPreferredFocus={isPreferred}
               testID={isPreferred ? "nova-tv-preferred-focus" : undefined}
               accessibilityRole="button"
@@ -64,6 +65,7 @@ export function UserRatingSheet({
         <Pressable
           onPress={() => onSelect(0)}
           focusable={tvMode}
+          nativeFocusOnly
           accessibilityRole="button"
           accessibilityLabel="حذف التقييم"
           style={({ focused }: { focused: boolean }) => [
@@ -79,6 +81,7 @@ export function UserRatingSheet({
       <Pressable
         onPress={onClose}
         focusable={tvMode}
+        nativeFocusOnly
         accessibilityRole="button"
         accessibilityLabel="إغلاق"
         style={({ focused }: { focused: boolean }) => [

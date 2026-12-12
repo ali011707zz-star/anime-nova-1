@@ -851,6 +851,7 @@ export default function DownloadsScreen() {
       </View>
 
       <ScrollView
+        focusable={false}
         ref={scrollRef}
         contentContainerStyle={[s.scrollContent, { paddingBottom: insets.bottom + 96 }]}
         showsVerticalScrollIndicator={false}

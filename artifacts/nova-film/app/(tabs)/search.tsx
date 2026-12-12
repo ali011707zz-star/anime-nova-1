@@ -270,7 +270,7 @@ export default function SearchScreen() {
 
         {/* ── Search History (Idle State) ── */}
         {!loading && showEmpty && (
-          <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 40 }}>
+          <ScrollView focusable={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 40 }}>
             {history.length > 0 && (
               <View style={{ marginBottom: 20 }}>
                 <View style={s.historyHeader}>
@@ -290,6 +290,7 @@ export default function SearchScreen() {
                       key={i}
                       onPress={() => setQuery(h)}
                       focusable={tvMode}
+                      nativeFocusOnly
                       style={({ focused }) => [s.historyChip, tvMode && tvFocusStyle(focused)]}
                     >
                       <Ionicons name="time" size={12} color={colors.textMuted} />
@@ -321,6 +322,11 @@ export default function SearchScreen() {
             columnWrapperStyle={{ gap: 10, marginBottom: 10 }}
             contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 88 }}
             showsVerticalScrollIndicator={false}
+            initialNumToRender={6}
+            maxToRenderPerBatch={3}
+            updateCellsBatchingPeriod={50}
+            windowSize={5}
+            removeClippedSubviews={false}
             ListHeaderComponent={
               <View style={s.resultsHeader}>
                 <Text style={s.resultsCount}>النتائج ({results.length})</Text>
@@ -344,6 +350,7 @@ export default function SearchScreen() {
                     })
                   }
                   focusable={tvMode}
+                  nativeFocusOnly
                   style={({ focused }) => [
                     s.card,
                     { width: cardW, height: cardH, flex: 0 },

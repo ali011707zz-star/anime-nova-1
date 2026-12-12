@@ -334,10 +334,10 @@ export default function AnimationEpisodesScreen() {
             contentContainerStyle={[s.listContent, tvMode && s.tvListContent]}
             showsVerticalScrollIndicator={false}
             removeClippedSubviews={false}
-            initialNumToRender={8}
-            maxToRenderPerBatch={6}
+            initialNumToRender={tvMode ? 10 : 8}
+            maxToRenderPerBatch={tvMode ? 8 : 6}
             updateCellsBatchingPeriod={40}
-            windowSize={5}
+            windowSize={tvMode ? 7 : 5}
             onScrollToIndexFailed={({ index }) => episodeListRef.current?.scrollToOffset({
               offset: Math.max(0, index * (tvMode ? 310 : 80)),
               animated: false,

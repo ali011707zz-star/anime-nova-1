@@ -29,6 +29,7 @@ import {
   loadSavedCast,
   toggleSavedCastMember,
 } from "@/utils/filmCatalog";
+import { getGridColumnCount } from "@/components/AnimeCard";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import {
   WATCHLIST_STATUSES,
@@ -51,7 +52,9 @@ export default function LibraryScreen() {
   const C = useColors();
   const s = useMemo(() => createStyles(C), [C]);
   const insets = useSafeAreaInsets();
-  const { isTv: tvMode } = useTvMetrics();
+  const { isTv: tvMode, width, height } = useTvMetrics();
+  // TV-only wider grid (Anime NOVA getGridColumnCount); phone keeps 3 columns.
+  const gridColumns = tvMode ? getGridColumnCount(width, height) : 3;
   const [activeTab, setActiveTab] = useState(0);
   const [history, setHistory] = useState<FilmPlaybackProgress[]>([]);
   const [favorites, setFavorites] = useState<FavoriteFilmItem[]>([]);
@@ -288,6 +291,7 @@ export default function LibraryScreen() {
       {/* Tabs */}
       <View style={s.tabWrapper}>
         <ScrollView
+          focusable={false}
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={s.tabRow}
@@ -298,6 +302,8 @@ export default function LibraryScreen() {
               <Pressable
                 key={t.label}
                 focusable={tvMode}
+                nativeFocusOnly
+                hasTVPreferredFocus={tvMode && isActive}
                 style={({ focused }) => [s.tab, isActive && s.tabActive, tvMode && tvFocusStyle(focused)]}
                 onPress={() => {
                   setActiveTab(i);
@@ -352,6 +358,7 @@ export default function LibraryScreen() {
           >
             <Pressable
               focusable={tvMode}
+              nativeFocusOnly
               onPress={() => setStatusFilter("all")}
               style={({ focused }) => [
                 s.filterChip,
@@ -375,6 +382,7 @@ export default function LibraryScreen() {
                 <Pressable
                   key={st.id}
                   focusable={tvMode}
+                  nativeFocusOnly
                   onPress={() => setStatusFilter(st.id)}
                   style={({ focused }) => [
                     s.filterChip,
@@ -404,6 +412,7 @@ export default function LibraryScreen() {
 
         {activeTab === 2 && (allGenres.length > 0 || allYears.length > 0) && (
           <ScrollView
+            focusable={false}
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={s.filtersRow}
@@ -413,7 +422,9 @@ export default function LibraryScreen() {
               return (
                 <Pressable
                   key={`year-${year}`}
-                  style={[s.filterChip, isSelected && s.filterChipActive]}
+                  focusable={tvMode}
+                  nativeFocusOnly
+                  style={({ focused }) => [s.filterChip, isSelected && s.filterChipActive, tvMode && tvFocusStyle(focused)]}
                   onPress={() => setSelectedYear(isSelected ? null : year)}
                 >
                   <Text
@@ -435,7 +446,9 @@ export default function LibraryScreen() {
               return (
                 <Pressable
                   key={`genre-${genre}`}
-                  style={[s.filterChip, isSelected && s.filterChipActive]}
+                  focusable={tvMode}
+                  nativeFocusOnly
+                  style={({ focused }) => [s.filterChip, isSelected && s.filterChipActive, tvMode && tvFocusStyle(focused)]}
                   onPress={() => setSelectedGenre(isSelected ? null : genre)}
                 >
                   <Text
@@ -527,8 +540,9 @@ export default function LibraryScreen() {
       {activeTab === 2 && (
         <FlatList
           data={filteredFavorites}
+          key={`fav-grid-${gridColumns}`}
           keyExtractor={(item) => String(item.id)}
-          numColumns={3}
+          numColumns={gridColumns}
           contentContainerStyle={s.grid}
           columnWrapperStyle={s.gridRow}
           showsVerticalScrollIndicator={false}
@@ -562,9 +576,11 @@ export default function LibraryScreen() {
             return (
               <Pressable
                 focusable={tvMode}
+                nativeFocusOnly
                 style={({ focused, pressed }) => [
                   s.favCard,
                   { opacity: pressed ? 0.85 : 1 },
+                  tvMode && { maxWidth: `${Math.floor(100 / gridColumns) - 1}%` as any },
                   tvMode && tvFocusStyle(focused),
                 ]}
                 onPress={() =>
@@ -592,6 +608,7 @@ export default function LibraryScreen() {
                   />
                   <Pressable
                     focusable={tvMode}
+                    nativeFocusOnly
                     style={({ focused }) => [
                       s.favStatusBadge,
                       { backgroundColor: "rgba(9,9,11,0.84)", borderColor: stMeta.border },
@@ -629,8 +646,9 @@ export default function LibraryScreen() {
       {activeTab === 3 && (
         <FlatList
           data={filteredCast}
+          key={`cast-grid-${gridColumns}`}
           keyExtractor={(item) => String(item.id)}
-          numColumns={3}
+          numColumns={gridColumns}
           contentContainerStyle={s.grid}
           columnWrapperStyle={s.gridRow}
           showsVerticalScrollIndicator={false}
@@ -661,9 +679,13 @@ export default function LibraryScreen() {
           }
           renderItem={({ item }) => (
             <Pressable
-              style={({ pressed }) => [
+              focusable={tvMode}
+              nativeFocusOnly
+              style={({ focused, pressed }) => [
                 s.charCard,
                 { opacity: pressed ? 0.85 : 1 },
+                tvMode && { maxWidth: `${Math.floor(100 / gridColumns) - 1}%` as any },
+                tvMode && tvFocusStyle(focused),
               ]}
               onPress={() => {
                 if (item.filmId) {

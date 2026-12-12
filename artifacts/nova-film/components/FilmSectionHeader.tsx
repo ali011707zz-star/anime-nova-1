@@ -68,6 +68,7 @@ export function FilmSectionHeader({
           onPress={onSeeAll}
           onFocus={onFocus}
           focusable={tvMode && focusable}
+          nativeFocusOnly
           hitSlop={tvMode ? 12 : 8}
           style={({ focused, pressed }) => [
             styles.seeAll,

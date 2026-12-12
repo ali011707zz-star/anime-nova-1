@@ -30,7 +30,7 @@ import {
 } from "@/utils/filmApi";
 import { type FilmSummary } from "@/utils/filmCatalog";
 import { isTvDevice, TvPressable as Pressable, usePhoneScale } from "@/utils/tv";
-import { tvFocusStyle } from "@/utils/tvFocus";
+import { tvFocusStyle, useTvFocusMemory } from "@/utils/tvFocus";
 
 const ROW_RTL = I18nManager.isRTL ? ("row" as const) : ("row-reverse" as const);
 
@@ -87,12 +87,16 @@ const DramaCard = React.memo(function DramaCard({
   posterH,
   colors,
   tvMode,
+  hasTVPreferredFocus = false,
+  onFocus,
 }: {
   item: FilmSummary;
   cardW: number;
   posterH: number;
   colors: ThemePalette;
   tvMode: boolean;
+  hasTVPreferredFocus?: boolean;
+  onFocus?: () => void;
 }) {
   const router = useRouter();
   const primaryPoster = toFastGridPosterUrl(item.posterUrl) || item.posterUrl || item.backdropUrl;
@@ -106,6 +110,9 @@ const DramaCard = React.memo(function DramaCard({
         })
       }
       focusable={tvMode}
+      nativeFocusOnly
+      hasTVPreferredFocus={hasTVPreferredFocus}
+      onFocus={onFocus}
       style={({ pressed, focused }) => [
         {
           width: cardW,
@@ -224,6 +231,8 @@ export default function DramaTabScreen() {
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
 
   const listRef = useRef<FlatList<FilmSummary>>(null);
+  const { preferredKey, ready: focusMemoryReady, rememberFocus } = useTvFocusMemory(`browse:drama:${activeTab}`);
+  const userInteractedHeaderRef = useRef(false);
   const inputRef = useRef<TextInput>(null);
   const reqIdRef = useRef(0);
 
@@ -437,6 +446,12 @@ export default function DramaTabScreen() {
 
   const topPad = Platform.OS === "web" ? 16 : Math.max(insets.top, Platform.OS === "android" ? 28 : 44);
   const tabMeta = TAB_CONFIG[activeTab];
+  const focusKeyOf = useCallback((item: FilmSummary) => `${item.tmdbType}-${item.id}`, []);
+  const hasPreferredGridCard = Boolean(
+    tvMode && !userInteractedHeaderRef.current && focusMemoryReady && preferredKey &&
+    items.some((it) => focusKeyOf(it) === preferredKey),
+  );
+  const preferActiveSegment = Boolean(tvMode && !userInteractedHeaderRef.current && !hasPreferredGridCard);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: topPad }]}>
@@ -454,6 +469,8 @@ export default function DramaTabScreen() {
             <Pressable
               onPress={handleBack}
               focusable={tvMode}
+              nativeFocusOnly
+              onFocus={() => { userInteractedHeaderRef.current = true; }}
               accessibilityRole="button"
               accessibilityLabel="رجوع"
               style={({ pressed, focused }) => [
@@ -504,6 +521,8 @@ export default function DramaTabScreen() {
           <Pressable
             onPress={handleToggleSearch}
             focusable={tvMode}
+            nativeFocusOnly
+            onFocus={() => { userInteractedHeaderRef.current = true; }}
             accessibilityRole="button"
             accessibilityLabel={`بحث في ${tabMeta.label}`}
             style={({ pressed, focused }) => [
@@ -542,6 +561,9 @@ export default function DramaTabScreen() {
                 key={tabKey}
                 onPress={() => handleSwitchTab(tabKey)}
                 focusable={tvMode}
+                nativeFocusOnly
+                hasTVPreferredFocus={preferActiveSegment && isActive}
+                onFocus={() => { userInteractedHeaderRef.current = true; }}
                 style={({ pressed, focused }) => [
                   styles.segmentBtn,
                   isActive && { backgroundColor: colors.primary },
@@ -688,6 +710,8 @@ export default function DramaTabScreen() {
               posterH={posterH}
               colors={colors}
               tvMode={tvMode}
+              hasTVPreferredFocus={hasPreferredGridCard && preferredKey === focusKeyOf(item)}
+              onFocus={tvMode ? () => { userInteractedHeaderRef.current = false; rememberFocus(focusKeyOf(item)); } : undefined}
             />
           )}
         />

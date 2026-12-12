@@ -26,7 +26,7 @@ import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
-import { isTvDevice, toggleTvMode, tvFocusStyle, TvPressable as Pressable, useTvModeOverride } from "@/utils/tv";
+import { isTvDevice, setTvFullScreenOverlayActive, toggleTvMode, tvFocusStyle, TvPressable as Pressable, useTvModeOverride } from "@/utils/tv";
 import { loadAllPlaybackProgress, loadFavoriteFilms } from "@/utils/filmCatalog";
 import {
   clampDrawerDragX,
@@ -386,6 +386,17 @@ export function DrawerMenu({ visible, onClose }: Props) {
   }, [drawerWidth, mounted, opacity, sectionAnims, slideX, tvMode, visible]);
 
   useEffect(() => {
+    if (!tvMode) {
+      setTvFullScreenOverlayActive(false);
+      return;
+    }
+    setTvFullScreenOverlayActive(visible);
+    return () => {
+      setTvFullScreenOverlayActive(false);
+    };
+  }, [tvMode, visible]);
+
+  useEffect(() => {
     if (!visible || Platform.OS !== "android") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       animateAndClose();
@@ -401,7 +412,11 @@ export function DrawerMenu({ visible, onClose }: Props) {
   if (!mounted) return null;
 
   const content = (
-    <View style={[StyleSheet.absoluteFillObject, { zIndex: 9999, elevation: 9999 }]}>
+    <View
+      testID={tvMode && visible ? "nova-tv-modal-root" : undefined}
+      nativeID={tvMode && visible ? "nova-tv-modal-root" : undefined}
+      style={[StyleSheet.absoluteFillObject, { zIndex: 9999, elevation: 9999 }]}
+    >
       {/* Backdrop */}
       <Animated.View style={[s.backdrop, { opacity }]}>
         <Pressable style={StyleSheet.absoluteFill} focusable={false} accessible={false} onPress={() => animateAndClose()} />
@@ -430,10 +445,14 @@ export function DrawerMenu({ visible, onClose }: Props) {
         ]}
       >
         <ScrollView
+          focusable={false}
           showsVerticalScrollIndicator={false}
-          overScrollMode="never"
-          bounces={false}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 30 }}
+          bounces={true}
+          overScrollMode="always"
+          decelerationRate="normal"
+          scrollEventThrottle={16}
+          nestedScrollEnabled={true}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 36, paddingTop: 4 }}
         >
           {/* ── Logo header ── */}
           <View style={[s.logoRow, tvMode && s.tvLogoRow, { borderBottomColor: colors.border, flexDirection: ROW_RTL, justifyContent: "space-between" }]}>
@@ -448,7 +467,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
             </View>
             <Pressable
               onPress={() => animateAndClose()}
-              focusable={tvMode}
+              focusable={tvMode && visible}
               hitSlop={12}
               style={({ focused, pressed }) => [
                 s.closeBtn,
@@ -470,7 +489,8 @@ export function DrawerMenu({ visible, onClose }: Props) {
           <Animated.View style={{ opacity: sectionAnims[0], transform: [{ translateX: sectionAnims[0].interpolate({ inputRange: [0, 1], outputRange: [-14, 0] }) }] }}>
           <Pressable
             onPress={() => nav(isLogged ? "/profile" : "/settings")}
-            focusable={tvMode}
+            focusable={tvMode && visible}
+            nativeFocusOnly
             style={({ focused, pressed }) => [
               s.userCard,
               tvMode && s.tvUserCard,
@@ -537,8 +557,8 @@ export function DrawerMenu({ visible, onClose }: Props) {
             <DrawerItem
               key={item.label}
               item={item}
-              tvMode={tvMode}
-              hasTVPreferredFocus={tvMode && idx === 0}
+              tvMode={tvMode && visible}
+              hasTVPreferredFocus={tvMode && visible && idx === 0}
               colors={colors}
               onPress={() => nav(item.route)}
             />
@@ -554,7 +574,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
               key={item.label}
               item={item}
               badge={item.label === "المفضلة" ? filmFavCount : filmHistoryCount}
-              tvMode={tvMode}
+              tvMode={tvMode && visible}
               colors={colors}
               onPress={() => nav(item.route)}
             />
@@ -574,7 +594,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
               showChevron: false,
               color: tvMode ? "#06b6d4" : "#8B5CF6",
             }}
-            tvMode={tvMode}
+            tvMode={tvMode && visible}
             colors={colors}
             onPress={() => toggleTvMode()}
           />
@@ -587,7 +607,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
               showChevron: false,
               color: "#0EA5E9",
             }}
-            tvMode={tvMode}
+            tvMode={tvMode && visible}
             colors={colors}
             onPress={() => {
               animateAndClose(() => {

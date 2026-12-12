@@ -60,7 +60,7 @@ import {
   resolveWatchlistStatus,
 } from "@/utils/watchlistStatus";
 import { TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
-import { tvFocusStyle } from "@/utils/tvFocus";
+import { tvFocusStyle, useTvFocusMemory } from "@/utils/tvFocus";
 
 const { width: W } = Dimensions.get("window");
 const ROW_RTL = I18nManager.isRTL ? ("row" as const) : ("row-reverse" as const);
@@ -156,10 +156,16 @@ export default function FilmDetailScreen() {
   const [savedCastIds, setSavedCastIds] = useState<Set<number>>(new Set());
   const [warnDismissed, setWarnDismissed] = useState(false);
 
-  const lastDetailFocusRef = useRef("watch");
+  const { preferredKey: detailPreferredKey, ready: detailFocusReady, rememberFocus: rememberDetailFocusRaw } =
+    useTvFocusMemory(`detail:${filmId || "unknown"}`);
   const rememberDetailFocus = useCallback((key: string) => {
-    lastDetailFocusRef.current = key;
-  }, []);
+    if (tvMode) rememberDetailFocusRaw(key);
+  }, [rememberDetailFocusRaw, tvMode]);
+  const detailKnownFocusKeys = ["back", "watch", "comments", "watchlist", "rating", "malStats", "synopsis", "metadata", "trailer"];
+  const detailPreferred = (key: string) => tvMode && detailFocusReady && (
+    detailPreferredKey === key ||
+    (key === "watch" && (!detailPreferredKey || (!detailKnownFocusKeys.includes(detailPreferredKey) && !detailPreferredKey.startsWith("tab-"))))
+  );
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
@@ -388,6 +394,7 @@ export default function FilmDetailScreen() {
           <Pressable
             onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))}
             focusable={tvMode}
+            nativeFocusOnly
             hasTVPreferredFocus={tvMode}
             onFocus={() => rememberDetailFocus("back")}
             style={({ focused }) => [d.topBarBack, d.topBarBackRight, tvMode && d.tvTopBarBack, tvMode && tvFocusStyle(focused)]}
@@ -413,6 +420,7 @@ export default function FilmDetailScreen() {
           <Pressable
             onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))}
             focusable={tvMode}
+            nativeFocusOnly
             hasTVPreferredFocus={tvMode}
             style={({ focused }) => [d.topBarBack, d.topBarBackRight, tvMode && d.tvTopBarBack, tvMode && tvFocusStyle(focused)]}
           >
@@ -434,6 +442,7 @@ export default function FilmDetailScreen() {
           <Pressable
             onPress={() => setRetryTick((t) => t + 1)}
             focusable={tvMode}
+            nativeFocusOnly
             style={({ focused }) => [
               {
                 flexDirection: ROW_RTL,
@@ -496,6 +505,8 @@ export default function FilmDetailScreen() {
         <Pressable
           onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))}
           focusable={tvMode}
+          nativeFocusOnly
+          hasTVPreferredFocus={detailPreferred("back")}
           onFocus={() => rememberDetailFocus("back")}
           style={({ focused }) => [d.topBarBack, d.topBarBackRight, tvMode && d.tvTopBarBack, tvMode && tvFocusStyle(focused)]}
         >
@@ -675,7 +686,8 @@ export default function FilmDetailScreen() {
           <Pressable
             onPress={handlePrimaryWatch}
             focusable={tvMode}
-            hasTVPreferredFocus={tvMode && lastDetailFocusRef.current === "watch"}
+            nativeFocusOnly
+            hasTVPreferredFocus={detailPreferred("watch")}
             onFocus={() => rememberDetailFocus("watch")}
             testID={tvMode ? "nova-tv-preferred-focus" : undefined}
             style={({ focused }) => {
@@ -769,6 +781,7 @@ export default function FilmDetailScreen() {
                 AsyncStorage.setItem(`nova-film-adult-warn-${filmId}`, "1").catch(() => {});
               }}
               focusable={tvMode}
+              nativeFocusOnly
               style={({ focused }) => [d.warnBtn, tvMode && tvFocusStyle(focused)]}
             >
               <Text style={d.warnBtnText}>فهمتُ، لا تُظهر مجدداً</Text>
@@ -797,11 +810,14 @@ export default function FilmDetailScreen() {
           myRating={myRating}
           onRating={() => setShowRating(true)}
           onFocusAction={rememberDetailFocus}
+          preferredActionKey={detailFocusReady ? detailPreferredKey : null}
         />
 
         {/* ── Global Stats Box (matching Anime NOVA malBox) ── */}
         <Pressable
           focusable={tvMode}
+          nativeFocusOnly
+          hasTVPreferredFocus={detailPreferred("malStats")}
           onFocus={() => rememberDetailFocus("malStats")}
           style={({ focused }) => [
             d.malBox,
@@ -891,6 +907,8 @@ export default function FilmDetailScreen() {
             <Pressable
               onPress={() => setShowFull((f) => !f)}
               focusable={tvMode}
+              nativeFocusOnly
+              hasTVPreferredFocus={detailPreferred("synopsis")}
               onFocus={() => rememberDetailFocus("synopsis")}
               style={({ focused }) => [d.descBox, tvMode && d.tvDescBox, tvMode && tvFocusStyle(focused)]}
             >
@@ -932,6 +950,7 @@ export default function FilmDetailScreen() {
                   })
                 }
                 focusable={tvMode}
+                nativeFocusOnly
                 style={({ focused }) => [d.genreChip, tvMode && d.tvGenreChip, tvMode && tvFocusStyle(focused)]}
               >
                 <Text style={[d.genreChipText, tvMode && d.tvGenreChipText]}>{g}</Text>
@@ -945,6 +964,8 @@ export default function FilmDetailScreen() {
           <SectionHeader title="معلومات الإنتاج" tvMode={tvMode} />
           <Pressable
             focusable={tvMode}
+            nativeFocusOnly
+            hasTVPreferredFocus={detailPreferred("metadata")}
             onFocus={() => rememberDetailFocus("metadata")}
             style={({ focused }) => [
               d.metaGrid,
@@ -983,6 +1004,8 @@ export default function FilmDetailScreen() {
             <Pressable
               onPress={() => setShowTrailer(true)}
               focusable={tvMode}
+              nativeFocusOnly
+              hasTVPreferredFocus={detailPreferred("trailer")}
               onFocus={() => rememberDetailFocus("trailer")}
               style={({ focused }) => [d.trailerBtn, tvMode && tvFocusStyle(focused)]}
             >
@@ -1018,6 +1041,8 @@ export default function FilmDetailScreen() {
                 key={key}
                 onPress={() => setTab(key)}
                 focusable={tvMode}
+                nativeFocusOnly
+                hasTVPreferredFocus={detailPreferred(`tab-${key}`)}
                 onFocus={() => rememberDetailFocus(`tab-${key}`)}
                 style={({ focused }) => [
                   d.tabBtn,
@@ -1069,6 +1094,7 @@ export default function FilmDetailScreen() {
                           <Pressable
                             onPress={() => handleToggleCastSave(member)}
                             focusable={tvMode}
+                            nativeFocusOnly
                             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                             style={({ focused }) => [
                               d.charHeartBtn,
@@ -1110,6 +1136,7 @@ export default function FilmDetailScreen() {
                       })
                     }
                     focusable={tvMode}
+                    nativeFocusOnly
                     style={({ focused }) => [
                       d.relCard,
                       tvMode && { borderRadius: 12, padding: 2 },
@@ -1162,6 +1189,7 @@ export default function FilmDetailScreen() {
                       })
                     }
                     focusable={tvMode}
+                    nativeFocusOnly
                     style={({ focused }) => [
                       d.simCard,
                       tvMode && { width: Math.floor((width - 88 - 48) / 5), borderRadius: 12, padding: 2 },
@@ -1227,6 +1255,7 @@ export default function FilmDetailScreen() {
                     key={n}
                     onPress={() => submitRating(n)}
                     focusable={tvMode}
+                    nativeFocusOnly
                     hasTVPreferredFocus={isPreferred}
                     testID={isPreferred ? "nova-tv-preferred-focus" : undefined}
                     style={({ focused }) => [
@@ -1244,6 +1273,7 @@ export default function FilmDetailScreen() {
               <Pressable
                 onPress={() => submitRating(0)}
                 focusable={tvMode}
+                nativeFocusOnly
                 style={({ focused }) => [
                   { marginTop: 10, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 10 },
                   tvMode && tvFocusStyle(focused),
@@ -1257,6 +1287,7 @@ export default function FilmDetailScreen() {
             <Pressable
               onPress={() => setShowRating(false)}
               focusable={tvMode}
+              nativeFocusOnly
               style={({ focused }) => [
                 {
                   marginTop: 8,

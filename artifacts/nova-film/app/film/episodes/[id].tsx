@@ -27,8 +27,8 @@ import {
   makeEpisodeKey,
   toggleEpisodeWatched,
 } from "@/utils/filmCatalog";
-import { TvFocusGuideView, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
-import { tvFocusStyle } from "@/utils/tvFocus";
+import { TvFocusGuideView, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
+import { tvFocusStyle, useTvFocusMemory } from "@/utils/tvFocus";
 
 const ROW_RTL = I18nManager.isRTL ? ("row" as const) : ("row-reverse" as const);
 
@@ -75,6 +75,7 @@ const EpisodeRow = React.memo(function EpisodeRow({
         onPress={() => onWatch(n)}
         onFocus={onFocus}
         focusable={tvMode}
+        nativeFocusOnly
         hasTVPreferredFocus={hasTVPreferredFocus}
         testID={hasTVPreferredFocus ? "nova-tv-preferred-focus" : `film-ep-${n}`}
         style={({ focused, pressed }) => [
@@ -136,6 +137,7 @@ const EpisodeRow = React.memo(function EpisodeRow({
         <Pressable
           onPress={() => onComment(n)}
           focusable={tvMode}
+          nativeFocusOnly
           style={({ focused, pressed }) => [
             ep_s.commentBtn,
             tvMode && ep_s.tvSmallButton,
@@ -149,6 +151,7 @@ const EpisodeRow = React.memo(function EpisodeRow({
         <Pressable
           onPress={() => onToggleWatched(n)}
           focusable={tvMode}
+          nativeFocusOnly
           style={({ focused, pressed }) => [
             ep_s.eyeBtn,
             watched && ep_s.eyeBtnWatched,
@@ -200,9 +203,19 @@ export default function FilmEpisodesScreen() {
   const [search, setSearch] = useState<string>("");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
   const [rangeStart, setRangeStart] = useState<number | null>(null);
-  const [preferredKey, setPreferredKey] = useState<string>("continue");
 
   const episodeListRef = useRef<FlatList<FilmEpisode>>(null);
+  // Anime NOVA episodes pattern: persisted focus memory (no local state, so
+  // a D-pad press never re-renders the whole screen) + list focus scroll.
+  const { preferredKey, ready: focusMemoryReady, rememberFocus } = useTvFocusMemory(
+    `film-episodes:${filmId}:${selectedSeason}`,
+  );
+  const episodeFocusScroll = useTvListFocusScroll(episodeListRef, 0.35);
+  const handleFocusEpisode = useCallback((epNum: number, index: number) => {
+    if (!tvMode) return;
+    rememberFocus(String(epNum));
+    episodeFocusScroll.scrollToFocusedIndex(index);
+  }, [tvMode, rememberFocus, episodeFocusScroll]);
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
   useFocusEffect(
@@ -320,6 +333,11 @@ export default function FilmEpisodesScreen() {
     );
   }, [episodes, sortOrder, rangeStart, search]);
 
+  const preferredEpisodeNumber = Number(preferredKey);
+  const shouldFocusContinue = !preferredKey
+    || preferredKey === "continue"
+    || !displayedEps.some((ep) => ep.episodeNumber === preferredEpisodeNumber);
+
   const handleToggleWatched = useCallback(
     async (epNum: number) => {
       const next = await toggleEpisodeWatched(filmId, selectedSeason, epNum, reqType);
@@ -396,6 +414,7 @@ export default function FilmEpisodesScreen() {
           <Pressable
             onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))}
             focusable={tvMode}
+            nativeFocusOnly
             style={({ focused }) => [ep_s.topBarBack, tvMode && ep_s.tvTopBarBack, tvMode && tvFocusStyle(focused)]}
           >
             <Ionicons name="chevron-forward" size={20} color={colors.textPrimary} />
@@ -415,6 +434,7 @@ export default function FilmEpisodesScreen() {
           <Pressable
             onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))}
             focusable={tvMode}
+            nativeFocusOnly
             style={({ focused }) => [ep_s.topBarBack, tvMode && ep_s.tvTopBarBack, tvMode && tvFocusStyle(focused)]}
           >
             <Ionicons name="chevron-forward" size={20} color={colors.textPrimary} />
@@ -442,8 +462,10 @@ export default function FilmEpisodesScreen() {
         <Pressable
           onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))}
           focusable={tvMode}
+          nativeFocusOnly
+          hasTVPreferredFocus={tvMode && focusMemoryReady && preferredKey === "back"}
           onFocus={() => {
-            if (tvMode) setPreferredKey("back");
+            if (tvMode) rememberFocus("back");
           }}
           style={({ focused }) => [ep_s.topBarBack, tvMode && ep_s.tvTopBarBack, tvMode && tvFocusStyle(focused)]}
         >
@@ -466,6 +488,7 @@ export default function FilmEpisodesScreen() {
           <Pressable
             onPress={scrollToTop}
             focusable={tvMode}
+            nativeFocusOnly
             style={({ focused, pressed }) => [
               ep_s.topBarJumpBtn,
               tvMode && tvFocusStyle(focused),
@@ -477,6 +500,7 @@ export default function FilmEpisodesScreen() {
           <Pressable
             onPress={scrollToBottom}
             focusable={tvMode}
+            nativeFocusOnly
             style={({ focused, pressed }) => [
               ep_s.topBarJumpBtn,
               tvMode && tvFocusStyle(focused),
@@ -491,6 +515,7 @@ export default function FilmEpisodesScreen() {
               episodeListRef.current?.scrollToOffset({ offset: 0, animated: false });
             }}
             focusable={tvMode}
+            nativeFocusOnly
             style={({ focused, pressed }) => [
               ep_s.topBarSort,
               tvMode && ep_s.tvTopBarSort,
@@ -516,10 +541,18 @@ export default function FilmEpisodesScreen() {
           keyExtractor={(item) => item.id || String(item.episodeNumber)}
           showsVerticalScrollIndicator={false}
           removeClippedSubviews={false}
-          initialNumToRender={tvMode ? 8 : 12}
-          maxToRenderPerBatch={tvMode ? 6 : 12}
+          initialNumToRender={12}
+          maxToRenderPerBatch={tvMode ? 10 : 12}
           updateCellsBatchingPeriod={40}
-          windowSize={tvMode ? 5 : 9}
+          windowSize={tvMode ? 7 : 9}
+          onViewableItemsChanged={episodeFocusScroll.onViewableItemsChanged}
+          viewabilityConfig={episodeFocusScroll.viewabilityConfig}
+          onScrollToIndexFailed={({ index }) => {
+            episodeListRef.current?.scrollToOffset({
+              offset: Math.max(0, index * (tvMode ? 116 : 76)),
+              animated: false,
+            });
+          }}
           contentContainerStyle={[{ paddingTop: 6, paddingBottom: 100 }, tvMode && ep_s.tvListContent]}
           ListHeaderComponent={
             <View>
@@ -591,6 +624,7 @@ export default function FilmEpisodesScreen() {
                 {detail.seasons.length > 0 && (
                   <View style={ep_s.seasonSection}>
                     <ScrollView
+                      focusable={false}
                       horizontal
                       showsHorizontalScrollIndicator={false}
                       contentContainerStyle={ep_s.seasonTabs}
@@ -602,6 +636,7 @@ export default function FilmEpisodesScreen() {
                             key={String(season.seasonNumber)}
                             onPress={() => handleSelectSeason(season.seasonNumber)}
                             focusable={tvMode}
+                            nativeFocusOnly
                             style={({ focused, pressed }) => [
                               ep_s.seasonTab,
                               isActive && ep_s.seasonTabActive,
@@ -640,9 +675,10 @@ export default function FilmEpisodesScreen() {
                     <Pressable
                       onPress={() => watchEp(continueEpisode)}
                       focusable={tvMode}
-                      hasTVPreferredFocus={tvMode && preferredKey === "continue"}
+                      nativeFocusOnly
+                      hasTVPreferredFocus={tvMode && focusMemoryReady && shouldFocusContinue}
                       onFocus={() => {
-                        if (tvMode) setPreferredKey("continue");
+                        if (tvMode) rememberFocus("continue");
                       }}
                       style={({ focused, pressed }) => [
                         ep_s.quickWatchBtn,
@@ -681,6 +717,7 @@ export default function FilmEpisodesScreen() {
                       <Pressable
                         onPress={() => setSearch("")}
                         focusable={tvMode}
+                        nativeFocusOnly
                         style={({ focused }) => [tvMode && tvFocusStyle(focused)]}
                       >
                         <Ionicons name="close" size={16} color={colors.textMuted} />
@@ -691,6 +728,7 @@ export default function FilmEpisodesScreen() {
 
                 {total > 12 ? (
                   <ScrollView
+                    focusable={false}
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={ep_s.rangeChips}
@@ -706,6 +744,7 @@ export default function FilmEpisodesScreen() {
                             setRangeStart(option.start);
                           }}
                           focusable={tvMode}
+                          nativeFocusOnly
                           style={({ focused, pressed }) => [
                             ep_s.rangeChip,
                             isActive && ep_s.rangeChipActive,
@@ -737,7 +776,7 @@ export default function FilmEpisodesScreen() {
               </View>
             </View>
           }
-          renderItem={({ item: ep }) => (
+          renderItem={({ item: ep, index }) => (
             <EpisodeRow
               ep={ep}
               fallbackThumb={fallbackThumb}
@@ -745,10 +784,8 @@ export default function FilmEpisodesScreen() {
               onToggleWatched={handleToggleWatched}
               onWatch={watchEp}
               onComment={openComments}
-              onFocus={() => {
-                if (tvMode) setPreferredKey(String(ep.episodeNumber));
-              }}
-              hasTVPreferredFocus={tvMode && preferredKey === String(ep.episodeNumber)}
+              onFocus={() => handleFocusEpisode(ep.episodeNumber, index)}
+              hasTVPreferredFocus={tvMode && focusMemoryReady && preferredKey === String(ep.episodeNumber)}
             />
           )}
           ItemSeparatorComponent={() => <View style={ep_s.rowSeparator} />}

@@ -32,7 +32,7 @@ import {
 } from "@/utils/filmApi";
 import { type FilmSummary } from "@/utils/filmCatalog";
 import { isTvDevice, TvPressable as Pressable, usePhoneScale } from "@/utils/tv";
-import { tvFocusStyle } from "@/utils/tvFocus";
+import { tvFocusStyle, useTvFocusMemory } from "@/utils/tvFocus";
 
 const ROW_RTL = I18nManager.isRTL ? ("row" as const) : ("row-reverse" as const);
 
@@ -162,6 +162,7 @@ const GenreCard = React.memo(function GenreCard({
     <Pressable
       onPress={handlePress}
       focusable={tvMode}
+      nativeFocusOnly
       style={({ focused }) => [
         g.genreCard,
         horizontal ? g.horizontalGenreCard : { flex: 1 / columns },
@@ -210,6 +211,8 @@ const FilmBrowseCard = React.memo(function FilmBrowseCard({
   cardH,
   g,
   tvMode,
+  hasTVPreferredFocus = false,
+  onFocus,
 }: {
   film: FilmSummary;
   onSelect: (film: FilmSummary) => void;
@@ -217,6 +220,8 @@ const FilmBrowseCard = React.memo(function FilmBrowseCard({
   cardH: number;
   g: BrowseStyles;
   tvMode: boolean;
+  hasTVPreferredFocus?: boolean;
+  onFocus?: () => void;
 }) {
   const isSeries = film.tmdbType === "tv";
   const fmtLabel =
@@ -226,6 +231,9 @@ const FilmBrowseCard = React.memo(function FilmBrowseCard({
     <Pressable
       onPress={handlePress}
       focusable={tvMode}
+      nativeFocusOnly
+      hasTVPreferredFocus={hasTVPreferredFocus}
+      onFocus={onFocus}
       style={({ focused }) => [
         g.card,
         { width: cardW, height: cardH, flex: 0, borderRadius: tvMode ? 16 : 13 },
@@ -330,6 +338,8 @@ export default function BrowseScreen() {
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
 
   const listRef = useRef<FlatList<FilmSummary>>(null);
+  const { preferredKey, ready: focusMemoryReady, rememberFocus } = useTvFocusMemory(`browse:${format}`);
+  const userInteractedHeaderRef = useRef(false);
 
   useEffect(() => {
     const rawCat = params.category ?? params.type;
@@ -538,6 +548,19 @@ export default function BrowseScreen() {
     [rowStride],
   );
 
+  const focusKeyOf = useCallback((item: FilmSummary) => `${item.tmdbType}-${item.id}`, []);
+  const hasPreferredGridCard = Boolean(
+    tvMode && !userInteractedHeaderRef.current && focusMemoryReady && preferredKey &&
+    items.some((it) => focusKeyOf(it) === preferredKey),
+  );
+  const preferActiveFormat = Boolean(
+    tvMode && view === "list" && !userInteractedHeaderRef.current && !hasPreferredGridCard,
+  );
+  const handleFocusFilm = useCallback((item: FilmSummary) => {
+    userInteractedHeaderRef.current = false;
+    rememberFocus(focusKeyOf(item));
+  }, [rememberFocus, focusKeyOf]);
+
   const renderFilmItem = useCallback(
     ({ item }: { item: FilmSummary }) => (
       <FilmBrowseCard
@@ -547,9 +570,11 @@ export default function BrowseScreen() {
         cardH={cardH}
         g={g}
         tvMode={tvMode}
+        hasTVPreferredFocus={hasPreferredGridCard && preferredKey === focusKeyOf(item)}
+        onFocus={tvMode ? () => handleFocusFilm(item) : undefined}
       />
     ),
-    [handleSelectFilm, cardW, cardH, g, tvMode],
+    [handleSelectFilm, cardW, cardH, g, tvMode, hasPreferredGridCard, preferredKey, focusKeyOf, handleFocusFilm],
   );
 
   useEffect(() => {
@@ -599,6 +624,7 @@ export default function BrowseScreen() {
               accessibilityRole="button"
               accessibilityLabel="رجوع"
               focusable={tvMode}
+              onFocus={() => { userInteractedHeaderRef.current = true; }}
               onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)" as any))}
               style={g.mobileBackButton}
             >
@@ -618,6 +644,7 @@ export default function BrowseScreen() {
             <View style={g.modeSwitch}>
               <Pressable
                 focusable={tvMode}
+                onFocus={() => { userInteractedHeaderRef.current = true; }}
                 onPress={() => router.push("/(tabs)/search" as any)}
                 style={g.modeButton}
               >
@@ -626,6 +653,7 @@ export default function BrowseScreen() {
               </Pressable>
               <Pressable
                 focusable={tvMode}
+                onFocus={() => { userInteractedHeaderRef.current = true; }}
                 onPress={() => setView("list")}
                 style={[g.modeButton, view === "list" && g.modeButtonActive]}
               >
@@ -643,6 +671,7 @@ export default function BrowseScreen() {
             <Pressable
               accessibilityLabel="التصنيفات"
               focusable={tvMode}
+              onFocus={() => { userInteractedHeaderRef.current = true; }}
               onPress={() => setView(view === "genres" ? "list" : "genres")}
               style={[g.mobileFilterButton, view === "genres" && g.genreToggleBtnActive]}
             >
@@ -656,6 +685,7 @@ export default function BrowseScreen() {
             <Pressable
               accessibilityLabel="فتح الفلاتر"
               focusable={tvMode}
+              onFocus={() => { userInteractedHeaderRef.current = true; }}
               onPress={() => setFilterVisible(true)}
               style={[g.mobileFilterButton, hasFilters && g.mobileFilterButtonActive]}
             >
@@ -670,6 +700,7 @@ export default function BrowseScreen() {
               <Pressable
                 accessibilityLabel="مسح الفلاتر"
                 focusable={tvMode}
+                onFocus={() => { userInteractedHeaderRef.current = true; }}
                 onPress={clearAll}
                 style={g.clearBtn}
               >
@@ -682,6 +713,7 @@ export default function BrowseScreen() {
 
         <Pressable
           focusable={tvMode}
+          onFocus={() => { userInteractedHeaderRef.current = true; }}
           onPress={() => setFilterVisible(true)}
           style={g.mobileSortButton}
         >
@@ -696,6 +728,7 @@ export default function BrowseScreen() {
         </Pressable>
 
         <ScrollView
+          focusable={false}
           horizontal
           showsHorizontalScrollIndicator={false}
           overScrollMode="never"
@@ -706,19 +739,26 @@ export default function BrowseScreen() {
             return (
               <Pressable
                 key={opt.value}
+                focusable={tvMode}
+                nativeFocusOnly
+                hasTVPreferredFocus={preferActiveFormat && active}
+                onFocus={() => { userInteractedHeaderRef.current = true; }}
                 onPress={() => {
                   setFormat(opt.value);
                   setView("list");
                   listRef.current?.scrollToOffset({ offset: 0, animated: false });
                 }}
-                style={{
-                  paddingHorizontal: 12,
-                  paddingVertical: 6,
-                  borderRadius: 10,
-                  backgroundColor: active ? colors.accent : colors.surfaceElevated,
-                  borderWidth: 1,
-                  borderColor: active ? colors.accent : colors.border,
-                }}
+                style={({ focused }) => [
+                  {
+                    paddingHorizontal: 12,
+                    paddingVertical: 6,
+                    borderRadius: 10,
+                    backgroundColor: active ? colors.accent : colors.surfaceElevated,
+                    borderWidth: 1,
+                    borderColor: active ? colors.accent : colors.border,
+                  },
+                  tvMode && tvFocusStyle(focused),
+                ]}
               >
                 <Text
                   style={{
@@ -734,6 +774,7 @@ export default function BrowseScreen() {
           })}
         </ScrollView>
         <ScrollView
+          focusable={false}
           horizontal
           showsHorizontalScrollIndicator={false}
           overScrollMode="never"
@@ -768,9 +809,10 @@ export default function BrowseScreen() {
           showsVerticalScrollIndicator={false}
           overScrollMode="never"
           initialNumToRender={12}
-          maxToRenderPerBatch={8}
-          windowSize={5}
-          removeClippedSubviews={Platform.OS === "android" && !tvMode}
+          maxToRenderPerBatch={9}
+          updateCellsBatchingPeriod={40}
+          windowSize={7}
+          removeClippedSubviews={false}
           renderItem={({ item }) => (
             <GenreCard
               item={item}
@@ -803,10 +845,10 @@ export default function BrowseScreen() {
               columnWrapperStyle={{ gap: 10, marginBottom: 10 }}
               showsVerticalScrollIndicator={false}
               overScrollMode="never"
-              initialNumToRender={tvMode ? 12 : 15}
-              maxToRenderPerBatch={tvMode ? 6 : 15}
+              initialNumToRender={15}
+              maxToRenderPerBatch={tvMode ? 10 : 15}
               updateCellsBatchingPeriod={tvMode ? 40 : 25}
-              windowSize={tvMode ? 5 : 9}
+              windowSize={tvMode ? 7 : 9}
               getItemLayout={getItemLayout}
               removeClippedSubviews={false}
               onEndReachedThreshold={0.7}

@@ -53,7 +53,7 @@ import {
 import { getAuthToken, getDownloadToken } from "@/utils/secureApi";
 import { isNovaVipDownloadSource } from "@/utils/downloadRoutingLogic.mjs";
 import { TvFocusGuideView, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
-import { tvFocusStyle } from "@/utils/tvFocus";
+import { tvFocusStyle, useTvFocusMemory } from "@/utils/tvFocus";
 import { getWatchContentId, useApp } from "@/context/AppContext";
 import { getAutoNextSameServer } from "@/utils/autoNextSetting";
 import { getPlaybackQualityPref, pickPreferredQualityIndex } from "@/utils/playbackQualitySetting";
@@ -179,7 +179,11 @@ export default function FilmWatchScreen() {
   const [activePlayerSrcIdx, setActivePlayerSrcIdx] = useState<number>(0);
   const [screen, setScreen] = useState<"picker" | "player">("picker");
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
-  const [pickerFocusKey, setPickerFocusKey] = useState<string>("");
+  // Anime NOVA watch-picker pattern: persisted focus memory instead of local
+  // state, so moving across server rows never re-renders the whole picker.
+  const { preferredKey: pickerPreferredKey, rememberFocus: rememberPickerFocus } =
+    useTvFocusMemory(`watch-picker:${tmdbType}:${filmId}:${currentSeason}:${currentEpNum}`);
+  const pickerFocusKey = pickerPreferredKey || "";
 
   const [watchedMap, setWatchedMap] = useState<Record<string, boolean>>({});
   const [savedResumeSec, setSavedResumeSec] = useState<number>(0);
@@ -1009,6 +1013,7 @@ export default function FilmWatchScreen() {
         <Pressable
           onPress={handleBack}
           focusable={tvMode}
+          nativeFocusOnly
           testID="nova-tv-header-action"
           hasTVPreferredFocus={false}
           style={({ focused }) => [d.headerBack, tvMode && d.tvHeaderActionBtn, tvMode && tvFocusStyle(focused)]}
@@ -1035,6 +1040,7 @@ export default function FilmWatchScreen() {
               )
             }
             focusable={tvMode}
+            nativeFocusOnly
             accessibilityLabel="التعليقات"
             style={({ focused }) => [d.headerBack, tvMode && d.tvHeaderActionBtn, tvMode && tvFocusStyle(focused)]}
           >
@@ -1046,6 +1052,7 @@ export default function FilmWatchScreen() {
                 disabled={!canGoPrevEpisode}
                 onPress={handlePrevEpisode}
                 focusable={tvMode && canGoPrevEpisode}
+                nativeFocusOnly
                 style={({ focused }) => [
                   d.epNavBtn,
                   tvMode && d.tvEpNavBtn,
@@ -1061,6 +1068,7 @@ export default function FilmWatchScreen() {
                 disabled={!canGoNextEpisode}
                 onPress={handleNextEpisode}
                 focusable={tvMode && canGoNextEpisode}
+                nativeFocusOnly
                 style={({ focused }) => [
                   d.epNavBtn,
                   tvMode && d.tvEpNavBtn,
@@ -1078,6 +1086,7 @@ export default function FilmWatchScreen() {
           <Pressable
             onPress={() => setRefreshNonce((n) => n + 1)}
             focusable={tvMode}
+            nativeFocusOnly
             style={({ focused }) => [d.headerRefreshBtn, tvMode && d.tvHeaderActionBtn, tvMode && tvFocusStyle(focused)]}
           >
             <Ionicons name="refresh" size={tvMode ? 24 : 13} color={colors.accent} />
@@ -1087,6 +1096,7 @@ export default function FilmWatchScreen() {
 
       <TvFocusGuideView autoFocus={false} style={d.tvFocusGuide}>
         <ScrollView
+          focusable={false}
           showsVerticalScrollIndicator={false}
           removeClippedSubviews={false}
           keyboardShouldPersistTaps="handled"
@@ -1131,6 +1141,7 @@ export default function FilmWatchScreen() {
                 <Pressable
                   onPress={handleToggleWatched}
                   focusable={tvMode}
+                  nativeFocusOnly
                   style={({ focused }) => [
                     d.infoEpBadge,
                     tvMode && d.tvInfoEpBadge,
@@ -1183,6 +1194,7 @@ export default function FilmWatchScreen() {
               <Pressable
                 onPress={() => setRefreshNonce((n) => n + 1)}
                 focusable={tvMode}
+                nativeFocusOnly
                 hasTVPreferredFocus={tvMode}
                 style={({ focused }) => [d.retryBtn, tvMode && tvFocusStyle(focused)]}
               >
@@ -1256,9 +1268,10 @@ export default function FilmWatchScreen() {
                         testID={shouldPreferTvFocus ? "nova-tv-preferred-focus" : undefined}
                         onPress={() => startPlaybackAt(index)}
                         focusable={tvMode}
+                        nativeFocusOnly
                         hasTVPreferredFocus={shouldPreferTvFocus}
                         onFocus={() => {
-                          if (tvMode) setPickerFocusKey(slotKey);
+                          if (tvMode) rememberPickerFocus(slotKey);
                         }}
                         style={({ focused, pressed }) => [
                           d.webRow,
@@ -1551,6 +1564,7 @@ export default function FilmWatchScreen() {
                           <Pressable
                             onPress={() => handleDownloadSource(src, idx)}
                             focusable={tvMode}
+                            nativeFocusOnly
                             style={({ focused }) => [
                               d.downloadAction,
                               {

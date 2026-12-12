@@ -30,6 +30,7 @@ export function DetailActionRow({
   myRating,
   onRating,
   onFocusAction,
+  preferredActionKey,
 }: {
   tvMode?: boolean;
   onComments: () => void;
@@ -37,6 +38,7 @@ export function DetailActionRow({
   myRating: number;
   onRating: () => void;
   onFocusAction?: (label: string) => void;
+  preferredActionKey?: string | null;
 }) {
   const colors = useColors();
   const actions = [
@@ -76,9 +78,10 @@ export function DetailActionRow({
           onPress={onPress}
           focusable={tvMode}
           nativeFocusOnly
+          hasTVPreferredFocus={tvMode && preferredActionKey === key}
           accessibilityRole="button"
           accessibilityLabel={label}
-          onFocus={() => onFocusAction?.(label)}
+          onFocus={() => onFocusAction?.(key)}
           style={({ focused }: { focused: boolean }) => [
             styles.actionBtn,
             { backgroundColor: colors.card, borderColor: colors.border },

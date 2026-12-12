@@ -225,7 +225,7 @@ function ReportSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
           </View>
           <View style={{ width: 36 }} />
         </View>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20 }} showsVerticalScrollIndicator={false}>
+        <ScrollView focusable={false} style={{ flex: 1 }} contentContainerStyle={{ padding: 20 }} showsVerticalScrollIndicator={false}>
           {status === "ok" ? (
             <View style={{ alignItems: "center", gap: 16, paddingVertical: 32 }}>
               <View style={ts.successIcon}>
@@ -764,7 +764,7 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
         />
         <View style={[ts.sheetHandle, isWhite && { backgroundColor: "rgba(0,0,0,0.14)" }]} />
 
-        <ScrollView
+        <ScrollView focusable={false}
           style={{ flex: 1 }}
           contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 6, paddingBottom: 40 }}
           keyboardShouldPersistTaps="handled"
@@ -1246,7 +1246,7 @@ function PremiumSheet({ open, onClose, user }: {
           </View>
         </View>
 
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 44 }}>
+        <ScrollView focusable={false} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 44 }}>
           {/* Hero */}
           <View style={ts.premiumHeroCard}>
             <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 12 }}>
@@ -1528,7 +1528,7 @@ function ProfileSheet({ open, onClose, user, onUpdate, onLogout, onLinkTv }: {
             <Text style={{ fontSize: 11, fontFamily: "Cairo_400Regular", color: colors.textMuted }}>{user.email}</Text>
           </View>
 
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingBottom: 48 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          <ScrollView focusable={false} style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingBottom: 48 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
 
             {/* Error / Success */}
             {!!error && (
@@ -1720,7 +1720,7 @@ function TvLinkSheet({ open, onClose, initialTvCode }: { open: boolean; onClose:
             </View>
           </View>
 
-          <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 38 }} showsVerticalScrollIndicator={false}>
+          <ScrollView focusable={false} contentContainerStyle={{ padding: 20, paddingBottom: 38 }} showsVerticalScrollIndicator={false}>
             {!tvMode && (
               <View style={{ borderRadius: 20, padding: 18, marginBottom: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
                 <Text style={{ fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary, textAlign: "right" }}>
@@ -2231,7 +2231,7 @@ export default function SettingsScreen() {
         </View>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 60 }}>
+      <ScrollView focusable={false} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 60 }}>
 
         {/* ── Profile / Login card ── */}
         <View style={{ paddingHorizontal: 16, marginTop: 20 }}>
@@ -2817,7 +2817,7 @@ export default function SettingsScreen() {
               </Text>
               <View style={{ width: 36 }} />
             </View>
-            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 10 }}>
+            <ScrollView focusable={false} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 10 }}>
               {crashEntries.length === 0 ? (
                 <View style={{ alignItems: "center", paddingVertical: 40, gap: 12 }}>
                   <Ionicons name="checkmark-circle" size={40} color="#34d399" />

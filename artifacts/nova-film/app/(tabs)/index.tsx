@@ -36,6 +36,7 @@ import {
   type FilmSummary,
 } from "@/utils/filmCatalog";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
+import { useTvFocusMemory } from "@/utils/tvFocus";
 
 const HEADER_ROW = I18nManager.isRTL ? "row-reverse" : "row";
 const SEARCH_ROW = I18nManager.isRTL ? "row" : "row-reverse";
@@ -97,6 +98,7 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
         focusable={isTv}
       />
       <ScrollView
+        focusable={false}
         horizontal
         showsHorizontalScrollIndicator={false}
         overScrollMode="never"
@@ -114,6 +116,7 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
             <Pressable
               key={tabOpt.key}
               focusable={isTv}
+              nativeFocusOnly
               onPress={() => {
                 setActiveKey(tabOpt.key);
                 listRef.current?.scrollToOffset({ offset: 0, animated: false });
@@ -179,6 +182,7 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
               watchedCount={watchedCount}
               progress={0}
               tvFocusable={isTv}
+              hasTVPreferredFocus={false}
               onFocus={isTv ? () => focusScroll.scrollToFocusedIndex(index) : undefined}
             />
           );
@@ -196,6 +200,7 @@ export default function NovaFilmHomeScreen() {
   const { size: scaleSize } = useTvMetrics();
   const isTv = isTvDevice(width, height);
 
+  const { ready: homeFocusReady } = useTvFocusMemory("home");
   const continueListRef = useRef<FlatList<{ rec: FilmPlaybackRecord; title: FilmSummary }>>(null);
   const {
     onViewableItemsChanged: onContinueViewable,
@@ -402,6 +407,7 @@ export default function NovaFilmHomeScreen() {
             accessibilityLabel="فتح القائمة"
             onPress={() => setDrawerVisible(true)}
             focusable={isTv}
+            nativeFocusOnly
             hitSlop={10}
             style={({ focused, pressed }) => [
               s.menuBtn,
@@ -426,6 +432,7 @@ export default function NovaFilmHomeScreen() {
               accessibilityLabel="بحث"
               onPress={() => router.push("/(tabs)/browse" as any)}
               focusable={isTv}
+              nativeFocusOnly
               style={({ focused, pressed }) => [
                 s.searchPill,
                 {
@@ -456,6 +463,7 @@ export default function NovaFilmHomeScreen() {
               accessibilityLabel="اقتراحات عشوائية"
               onPress={() => setShowRandomPicker(true)}
               focusable={isTv}
+              nativeFocusOnly
               style={({ focused, pressed }) => [
                 {
                   height: scaleSize(40, 48),
@@ -554,7 +562,7 @@ export default function NovaFilmHomeScreen() {
           </View>
         ) : (
           <>
-            <FilmHeroSection items={heroItems} tvFocusable={isTv} />
+            <FilmHeroSection items={heroItems} initialTVFocus={isTv && homeFocusReady} tvFocusable={isTv} />
             <View style={{ height: 10 }} />
             <AnnouncementBanner />
 
@@ -569,6 +577,7 @@ export default function NovaFilmHomeScreen() {
                   accentColor="#0EA5E9"
                   seeAllLabel="السجل الكامل"
                   onSeeAll={() => router.push("/(tabs)/library" as any)}
+                  focusable={isTv}
                 />
                 <FlatList
                   ref={continueListRef}
@@ -596,6 +605,8 @@ export default function NovaFilmHomeScreen() {
                     return (
                       <Pressable
                         focusable={isTv}
+                        nativeFocusOnly
+                        hasTVPreferredFocus={false}
                         onFocus={isTv ? () => scrollContinueToFocus(index) : undefined}
                         onPress={() =>
                           router.push({
@@ -691,6 +702,7 @@ export default function NovaFilmHomeScreen() {
       onContinueViewable,
       continueViewability,
       scrollContinueToFocus,
+      homeFocusReady,
     ],
   );
 

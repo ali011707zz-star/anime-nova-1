@@ -20,10 +20,11 @@ const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
 type Props = {
   items: FilmSummary[];
+  initialTVFocus?: boolean;
   tvFocusable?: boolean;
 };
 
-export function FilmHeroSection({ items, tvFocusable = true }: Props) {
+export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = true }: Props) {
   const router = useRouter();
   const [isFocused, setIsFocused] = useState(true);
   useFocusEffect(
@@ -68,6 +69,7 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
     : items.map((item, slideIdx) => ({ item, slideIdx }));
 
   const lastHeroNavAtRef = useRef(0);
+  const initialFocusDoneRef = useRef(false);
   const openDetails = (item: FilmSummary) => {
     const now = Date.now();
     if (now - lastHeroNavAtRef.current < 750) return;
@@ -97,6 +99,7 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
       <View style={[styles.frame, { width: slideWidth, height: heroHeight }]}>
         <ScrollView
           ref={scrollRef}
+          focusable={false}
           horizontal
           pagingEnabled
           scrollEnabled={!tvMode && items.length > 1}
@@ -201,6 +204,11 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
                   <Pressable
                     onPress={() => quickWatch(item)}
                     focusable={tvMode && tvFocusable && slideIdx === safeIdx}
+                    nativeFocusOnly
+                    hasTVPreferredFocus={tvMode && initialTVFocus && slideIdx === safeIdx && !initialFocusDoneRef.current}
+                    onFocus={() => {
+                      initialFocusDoneRef.current = true;
+                    }}
                     style={({ focused, pressed }) => [
                       styles.watchBtn,
                       {
@@ -226,6 +234,10 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
                   <Pressable
                     onPress={() => openDetails(item)}
                     focusable={tvMode && tvFocusable && slideIdx === safeIdx}
+                    nativeFocusOnly
+                    onFocus={() => {
+                      initialFocusDoneRef.current = true;
+                    }}
                     style={({ focused, pressed }) => [
                       styles.detailBtn,
                       {
@@ -263,6 +275,7 @@ export function FilmHeroSection({ items, tvFocusable = true }: Props) {
             {items.map((h, i) => (
               <Pressable
                 key={h.id}
+                focusable={false}
                 onPress={() => {
                   idxRef.current = i;
                   setIdx(i);

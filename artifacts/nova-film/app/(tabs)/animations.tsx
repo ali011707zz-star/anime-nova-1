@@ -31,7 +31,7 @@ import {
 } from "@/utils/filmApi";
 import { type FilmSummary } from "@/utils/filmCatalog";
 import { isTvDevice, TvPressable as Pressable, usePhoneScale } from "@/utils/tv";
-import { tvFocusStyle } from "@/utils/tvFocus";
+import { tvFocusStyle, useTvFocusMemory } from "@/utils/tvFocus";
 
 const ROW_RTL = I18nManager.isRTL ? ("row" as const) : ("row-reverse" as const);
 
@@ -106,12 +106,16 @@ const AnimCard = React.memo(function AnimCard({
   posterH,
   colors,
   tvMode,
+  hasTVPreferredFocus = false,
+  onFocus,
 }: {
   item: UnifiedAnimItem;
   cardW: number;
   posterH: number;
   colors: ThemePalette;
   tvMode: boolean;
+  hasTVPreferredFocus?: boolean;
+  onFocus?: () => void;
 }) {
   const router = useRouter();
 
@@ -126,6 +130,9 @@ const AnimCard = React.memo(function AnimCard({
     <Pressable
       onPress={handlePress}
       focusable={tvMode}
+      nativeFocusOnly
+      hasTVPreferredFocus={hasTVPreferredFocus}
+      onFocus={onFocus}
       style={({ pressed, focused }) => [
         {
           width: cardW,
@@ -243,6 +250,8 @@ export default function AnimationsTabScreen() {
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
 
   const listRef = useRef<FlatList<UnifiedAnimItem>>(null);
+  const { preferredKey, ready: focusMemoryReady, rememberFocus } = useTvFocusMemory(`browse:animation:${activeTab}`);
+  const userInteractedHeaderRef = useRef(false);
   const inputRef = useRef<TextInput>(null);
   const reqIdRef = useRef(0);
 
@@ -444,6 +453,11 @@ export default function AnimationsTabScreen() {
 
   const topPad = Platform.OS === "web" ? 16 : Math.max(insets.top, Platform.OS === "android" ? 28 : 44);
   const tabMeta = TAB_CONFIG[activeTab];
+  const hasPreferredGridCard = Boolean(
+    tvMode && !userInteractedHeaderRef.current && focusMemoryReady && preferredKey &&
+    items.some((it) => it.uid === preferredKey),
+  );
+  const preferActiveSegment = Boolean(tvMode && !userInteractedHeaderRef.current && !hasPreferredGridCard);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: topPad }]}>
@@ -461,6 +475,8 @@ export default function AnimationsTabScreen() {
             <Pressable
               onPress={handleBack}
               focusable={tvMode}
+              nativeFocusOnly
+              onFocus={() => { userInteractedHeaderRef.current = true; }}
               accessibilityRole="button"
               accessibilityLabel="رجوع"
               style={({ pressed, focused }) => [
@@ -511,6 +527,8 @@ export default function AnimationsTabScreen() {
           <Pressable
             onPress={handleToggleSearch}
             focusable={tvMode}
+            nativeFocusOnly
+            onFocus={() => { userInteractedHeaderRef.current = true; }}
             accessibilityRole="button"
             accessibilityLabel={`بحث في ${tabMeta.label}`}
             style={({ pressed, focused }) => [
@@ -549,6 +567,9 @@ export default function AnimationsTabScreen() {
                 key={tabKey}
                 onPress={() => handleSwitchTab(tabKey)}
                 focusable={tvMode}
+                nativeFocusOnly
+                hasTVPreferredFocus={preferActiveSegment && isActive}
+                onFocus={() => { userInteractedHeaderRef.current = true; }}
                 style={({ pressed, focused }) => [
                   styles.segmentBtn,
                   isActive && { backgroundColor: colors.primary },
@@ -695,6 +716,8 @@ export default function AnimationsTabScreen() {
               posterH={posterH}
               colors={colors}
               tvMode={tvMode}
+              hasTVPreferredFocus={hasPreferredGridCard && preferredKey === item.uid}
+              onFocus={tvMode ? () => { userInteractedHeaderRef.current = false; rememberFocus(item.uid); } : undefined}
             />
           )}
         />
