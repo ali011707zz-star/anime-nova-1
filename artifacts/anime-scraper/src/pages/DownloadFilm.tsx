@@ -7,8 +7,8 @@ import {
 
 const FILM_VERSION = "1.1.1";
 const FILM_APK_URL = `/nova-film.apk?v=${FILM_VERSION}`;
-// يُملأ بعد إنشاء كود Downloader الخاص بنوفا فيلم وتجربته على التلفاز
-const FILM_DOWNLOADER_CODE = "";
+// كود Downloader الخاص بنوفا فيلم، أنشأه المالك ويوجّه إلى nova-film.apk
+const FILM_DOWNLOADER_CODE = "8820433";
 
 const SECTIONS = [
   { icon: Clapperboard, title: "أفلام", desc: "أحدث الأفلام العالمية بجودات متعددة", grad: "from-violet-600 to-fuchsia-600" },
@@ -137,7 +137,7 @@ export default function DownloadFilm() {
                 <li>افتح تطبيق Downloader على التلفاز.</li>
                 <li>
                   أدخل الكود{" "}
-                  <span dir="ltr" className="rounded-lg bg-white/10 px-2 py-0.5 font-mono text-base font-black text-white">{FILM_DOWNLOADER_CODE}</span>
+                  <span dir="ltr" className="rounded-lg bg-fuchsia-500/25 px-3 py-1 font-mono text-2xl font-black tracking-widest text-white ring-1 ring-fuchsia-300/50">{FILM_DOWNLOADER_CODE}</span>
                 </li>
                 <li>ثبّت التطبيق وافتحه بالريموت.</li>
               </ol>
@@ -167,6 +167,10 @@ export default function DownloadFilm() {
             <Download size={20} />
             تحميل نوفا فيلم <span dir="ltr">{FILM_VERSION}</span>
           </a>
+          <p className="mt-5 text-sm font-bold text-violet-100">
+            على التلفاز: افتح تطبيق Downloader وأدخل الكود{" "}
+            <span dir="ltr" className="rounded-lg bg-white/20 px-3 py-1 font-mono text-xl font-black tracking-widest text-white">{FILM_DOWNLOADER_CODE}</span>
+          </p>
         </section>
 
         <footer className="mt-10 text-center text-sm text-zinc-500">
