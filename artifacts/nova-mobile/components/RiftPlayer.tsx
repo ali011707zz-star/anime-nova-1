@@ -36,6 +36,7 @@ import {
   getHybridBufferProfile,
   resolveHybridLoadTimeoutMs,
   resolveHybridStallTimings,
+  shouldPromoteOnRebufferBurst,
   type ProxyFallbackDescriptor,
 } from "@/utils/hybridStreamLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
@@ -600,6 +601,7 @@ function ExpoRiftPlayer({
     progressLogged: false,
     rebufferStartedAt: 0,
     rebufferCount: 0,
+    rebufferTimestamps: [] as number[],
   });
   useEffect(() => {
     const url = currentSrc?.url || "";
@@ -612,6 +614,7 @@ function ExpoRiftPlayer({
       progressLogged: false,
       rebufferStartedAt: 0,
       rebufferCount: 0,
+      rebufferTimestamps: [] as number[],
     };
     logPlaybackStage(url, "source_assigned");
   }, [currentSrc?.url]);
@@ -1428,13 +1431,35 @@ function ExpoRiftPlayer({
         const traceState = playbackTraceStateRef.current;
         const isSeekLoading = !!seekRecoveryRef.current || !!pendingSeekRef.current;
         if (traceState.playingLogged && !isSeekLoading && !traceState.rebufferStartedAt) {
-          traceState.rebufferStartedAt = Date.now();
+          const nowMs = Date.now();
+          traceState.rebufferStartedAt = nowMs;
           traceState.rebufferCount += 1;
+          traceState.rebufferTimestamps = [
+            ...traceState.rebufferTimestamps.filter((t) => nowMs - t <= 60_000),
+            nowMs,
+          ];
           logPlaybackStage(
             traceState.url,
             "rebuffer_start",
             `count=${traceState.rebufferCount}`,
           );
+          /* Repeated stutter on this source: move to the next source at the
+             same position instead of leaving the viewer buffering. The error
+             effect owns the actual switch and its cycle cap. */
+          if (
+            !isLocalPlayback &&
+            shouldPromoteOnRebufferBurst({
+              hasAlternative: srcIdxRef.current + 1 < playableSourcesRef.current.length,
+              rebufferTimestamps: traceState.rebufferTimestamps,
+              nowMs,
+            })
+          ) {
+            traceState.rebufferTimestamps = [];
+            logPlaybackStage(traceState.url, "rebuffer_burst_switch", `count=${traceState.rebufferCount}`);
+            setError(true);
+            setBuffering(false);
+            return;
+          }
         }
         /* loading الناتج عن تغيير الموضع ليس بداية تحميل مصدر جديد. */
         if (seekRecoveryRef.current) return;

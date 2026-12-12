@@ -10,16 +10,19 @@
  * - VPS Proxy directly from start: SA (sanime), NOVA VIP (nova_tg/nova_vip),
  *   stream.foupix.com, Referer-locked HLS (carateen/sp/arabic-toons/stardima),
  *   and any server-only /api/ stream.
- * - Keeps balanced native buffer profile (32s forward cushion + 1.8s minBufferForPlayback).
+ * - Keeps a deep native buffer profile (45s forward cushion + 2.5s
+ *   minBufferForPlayback) so variable mobile networks ride out dips, and
+ *   promotes to the next source after repeated rebuffering instead of
+ *   leaving the viewer on a stuttering source.
  */
 
 export const DIRECT_PROBE_TIMEOUT_MS = 25_000;
 export const DIRECT_ASSIGN_GUARD_MS = 25_000;
-export const DIRECT_REBUFFER_TIMEOUT_MS = 40_000;
-export const DIRECT_STALL_TIMEOUT_MS = 25_000;
-export const DIRECT_STALL_RECOVERY_MS = 12_000;
+export const DIRECT_REBUFFER_TIMEOUT_MS = 20_000;
+export const DIRECT_STALL_TIMEOUT_MS = 15_000;
+export const DIRECT_STALL_RECOVERY_MS = 8_000;
 export const DIRECT_REBUFFER_BURST_COUNT = 3;
-export const DIRECT_REBUFFER_BURST_WINDOW_MS = 45_000;
+export const DIRECT_REBUFFER_BURST_WINDOW_MS = 60_000;
 
 export const VPS_ONLY_SITES = new Set([
   "sanime",
@@ -447,9 +450,9 @@ export function resolveDirectInternalMp4Download({
  */
 export function getHybridBufferProfile() {
   return {
-    preferredForwardBufferDuration: 32,
+    preferredForwardBufferDuration: 45,
     waitsToMinimizeStalling: true,
-    minBufferForPlayback: 1.8,
+    minBufferForPlayback: 2.5,
   };
 }
 
@@ -458,15 +461,15 @@ export function resolveHybridLoadTimeoutMs({
   animePlayback,
 }) {
   if (animePlayback) {
-    return hasStartedPlayback ? 40_000 : 25_000;
+    return hasStartedPlayback ? DIRECT_REBUFFER_TIMEOUT_MS : 25_000;
   }
   return 18_000;
 }
 
 export function resolveHybridStallTimings() {
   return {
-    stallTimeoutMs: 25_000,
-    stallRecoveryMs: 12_000,
+    stallTimeoutMs: DIRECT_STALL_TIMEOUT_MS,
+    stallRecoveryMs: DIRECT_STALL_RECOVERY_MS,
   };
 }
 
@@ -478,8 +481,18 @@ export function shouldSkipStallNudge() {
   return false;
 }
 
-export function shouldPromoteOnRebufferBurst() {
-  return false;
+export function shouldPromoteOnRebufferBurst({
+  hasAlternative,
+  rebufferTimestamps,
+  nowMs,
+} = {}) {
+  if (!hasAlternative || !Array.isArray(rebufferTimestamps)) return false;
+  const now = Number(nowMs);
+  if (!Number.isFinite(now)) return false;
+  const recent = rebufferTimestamps.filter(
+    (t) => Number.isFinite(t) && now - t >= 0 && now - t <= DIRECT_REBUFFER_BURST_WINDOW_MS,
+  );
+  return recent.length >= DIRECT_REBUFFER_BURST_COUNT;
 }
 
 export function resolvePreservePosition(posSeconds) {

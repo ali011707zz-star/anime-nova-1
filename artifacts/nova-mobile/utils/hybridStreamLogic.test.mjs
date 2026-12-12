@@ -216,16 +216,19 @@ test("resolveDirectInternalMp4Download uses 0% VPS for direct MP4s and preserves
 
 test("buffer profile preserves smooth 1080p direct cushions and disables probe-abort timers", () => {
   const buf = getHybridBufferProfile();
-  assert.equal(buf.preferredForwardBufferDuration, 32);
+  assert.equal(buf.preferredForwardBufferDuration, 45);
   assert.equal(buf.waitsToMinimizeStalling, true);
-  assert.equal(buf.minBufferForPlayback, 1.8);
+  assert.equal(buf.minBufferForPlayback, 2.5);
 
   assert.equal(resolveHybridLoadTimeoutMs({ hasProxyFallback: true, hasStartedPlayback: false, animePlayback: true }), 25_000);
-  assert.equal(resolveHybridLoadTimeoutMs({ hasProxyFallback: false, hasStartedPlayback: true, animePlayback: true }), 40_000);
+  assert.equal(resolveHybridLoadTimeoutMs({ hasProxyFallback: false, hasStartedPlayback: true, animePlayback: true }), 20_000);
   assert.equal(resolveHybridLoadTimeoutMs({ hasProxyFallback: false, hasStartedPlayback: false, animePlayback: false }), 18_000);
 
-  assert.deepEqual(resolveHybridStallTimings({ hasProxyFallback: true }), { stallTimeoutMs: DIRECT_STALL_TIMEOUT_MS, stallRecoveryMs: 12_000 });
+  assert.deepEqual(resolveHybridStallTimings({ hasProxyFallback: true }), { stallTimeoutMs: DIRECT_STALL_TIMEOUT_MS, stallRecoveryMs: 8_000 });
   assert.equal(shouldTriggerAssignGuard({ hasProxyFallback: true, readyLogged: false }), false);
   assert.equal(shouldSkipStallNudge({ hasProxyFallback: true }), false);
-  assert.equal(shouldPromoteOnRebufferBurst({ hasProxyFallback: true, rebufferTimestamps: [1, 2, 3], nowMs: 10 }), false);
+  assert.equal(shouldPromoteOnRebufferBurst({ hasAlternative: true, rebufferTimestamps: [1, 2], nowMs: 10 }), false);
+  assert.equal(shouldPromoteOnRebufferBurst({ hasAlternative: true, rebufferTimestamps: [1, 20_000, 40_000], nowMs: 50_000 }), true);
+  assert.equal(shouldPromoteOnRebufferBurst({ hasAlternative: false, rebufferTimestamps: [1, 20_000, 40_000], nowMs: 50_000 }), false);
+  assert.equal(shouldPromoteOnRebufferBurst({ hasAlternative: true, rebufferTimestamps: [1, 2, 3], nowMs: 120_000 }), false);
 });
