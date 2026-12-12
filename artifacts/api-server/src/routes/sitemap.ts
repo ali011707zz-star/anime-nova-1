@@ -84,6 +84,7 @@ function buildSitemapXml(trendingAnime: Array<{ id: number; updatedAt?: number }
       { loc: `${BASE}/app-screens/screen-manga.png`,    title: "قارئ المانجا والمانهوا في تطبيق انمي نوفا" },
       { loc: `${BASE}/app-screens/screen-spacetoon.png`, title: "قسم سبيستون والمدبلج في تطبيق انمي نوفا" },
     ]),
+    url(`${BASE}/film`,    "0.9", "daily",  today),
     url(`${BASE}/browse`,    "0.9", "daily",  today),
     url(`${BASE}/manga`,     "0.9", "daily",  today),
     url(`${BASE}/dubbed`,    "0.9", "daily",  today),
