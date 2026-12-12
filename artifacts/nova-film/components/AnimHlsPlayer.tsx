@@ -360,6 +360,11 @@ var retryCount   = 0;
 var loadTimeout  = null;
 var initPosDone  = false;
 var hasStarted   = false;
+var hasLoadedMeta = false;
+var pendingSwitchSeek = 0;
+var stallCheckPos = -1;
+var stallCheckAt  = 0;
+var rebufferTimes = [];
 var gesture      = null;
 var swipeTimeout = null;
 
@@ -481,8 +486,13 @@ function makeRefLoader(ref) {
 function loadSrc(idx, seekTo) {
   srcIdx = idx;
   retryCount = 0;
-  initPosDone = false;
+  pendingSwitchSeek = (seekTo && seekTo > 2.5) ? seekTo : 0;
+  initPosDone = pendingSwitchSeek > 2.5;
   hasStarted = false;
+  hasLoadedMeta = false;
+  stallCheckPos = -1;
+  stallCheckAt = 0;
+  rebufferTimes = [];
   showSpinner(true);
   hideErr();
   buildSrcList();
@@ -499,7 +509,9 @@ function loadSrc(idx, seekTo) {
   clearTimeout(loadTimeout);
   loadTimeout = setTimeout(function() {
     loadTimeout = null;
-    handleErr('timeout loading source');
+    if (!hasLoadedMeta && !hasStarted) {
+      handleErr('timeout loading source');
+    }
   }, 25000);
 
   function doLoad() {
@@ -511,8 +523,9 @@ function loadSrc(idx, seekTo) {
     } else if (typeof Hls !== 'undefined' && Hls.isSupported()) {
       var cfg = {
         enableWorker: false,
-        maxBufferLength: 30,
+        maxBufferLength: 32,
         maxMaxBufferLength: 60,
+        backBufferLength: 30,
         startLevel: -1,
         fragLoadingTimeOut: 20000,
         manifestLoadingTimeOut: 15000,
@@ -547,11 +560,15 @@ function loadSrc(idx, seekTo) {
     }
   }
 
-  if (seekTo && seekTo > 5) {
+  if (seekTo && seekTo > 0.5) {
     doLoad();
     setTimeout(function() {
-      if (!initPosDone) { initPosDone = true; v.currentTime = seekTo; }
-    }, 3000);
+      if (pendingSwitchSeek > 0.5 && v.readyState >= 1) {
+        var t = pendingSwitchSeek;
+        pendingSwitchSeek = 0;
+        v.currentTime = t;
+      }
+    }, 1500);
   } else {
     doLoad();
   }
@@ -574,6 +591,21 @@ function handleErr(msg) {
   }
 }
 
+setInterval(function() {
+  if (!hasStarted || v.paused || seekDrag) {
+    stallCheckAt = 0;
+    return;
+  }
+  var cur = v.currentTime || 0;
+  if (cur > stallCheckPos + 0.1) {
+    stallCheckPos = cur;
+    stallCheckAt = Date.now();
+  } else if (stallCheckAt > 0 && Date.now() - stallCheckAt > 6000) {
+    stallCheckAt = 0;
+    handleErr('direct_stall');
+  }
+}, 1000);
+
 function retryNext() {
   var next = srcIdx + 1;
   if (next < SOURCES.length) { loadSrc(next); }
@@ -595,9 +627,13 @@ function switchSrc(idx) {
 
 /* ── Video events ── */
 v.addEventListener('loadedmetadata', function() {
+  hasLoadedMeta = true;
   dur = v.duration;
   durEl.textContent = fmt(dur);
-  if (!initPosDone && INIT_POS > 5) { initPosDone = true; v.currentTime = INIT_POS; }
+  if (pendingSwitchSeek > 0.5) {
+    v.currentTime = pendingSwitchSeek;
+    pendingSwitchSeek = 0;
+  } else if (!initPosDone && INIT_POS > 5) { initPosDone = true; v.currentTime = INIT_POS; }
   clearTimeout(loadTimeout);
   showSpinner(false);
   if (loadBg) { loadBg.style.display = 'none'; loadBg = null; }
@@ -623,7 +659,19 @@ v.addEventListener('timeupdate', function() {
   post({ k: 't', t: ct, d: dur });
 });
 
-v.addEventListener('waiting', function() { showSpinner(true); post({ k: 'buf', v: true }); });
+v.addEventListener('waiting', function() {
+  showSpinner(true);
+  post({ k: 'buf', v: true });
+  if (hasStarted) {
+    var now = Date.now();
+    rebufferTimes = rebufferTimes.filter(function(t) { return now - t <= 45000; });
+    rebufferTimes.push(now);
+    if (rebufferTimes.length >= 3) {
+      rebufferTimes = [];
+      handleErr('frequent_rebuffer');
+    }
+  }
+});
 v.addEventListener('canplay', function() { showSpinner(false); post({ k: 'buf', v: false }); });
 v.addEventListener('playing', function() {
   showSpinner(false);

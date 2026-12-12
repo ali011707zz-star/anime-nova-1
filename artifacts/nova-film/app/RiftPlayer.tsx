@@ -20,6 +20,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system";
 import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/api";
+import { convertSubtitleToVtt, normalizeAndSortSubtitleCues } from "@/utils/donghuaLogic.mjs";
 import { TvPressable } from "@/utils/tv";
 
 const Pressable = TvPressable;
@@ -154,10 +155,7 @@ function parseVTTTime(s: string): number {
 
 /* ─── Merge + sort subtitle cue arrays by start time ─── */
 function _mergeCues(existing: SubCue[], incoming: SubCue[]): SubCue[] {
-  if (!existing.length) return incoming;
-  const out = [...existing, ...incoming];
-  out.sort((a, b) => a.start - b.start);
-  return out;
+  return normalizeAndSortSubtitleCues([...existing, ...incoming]);
 }
 
 /**
@@ -237,8 +235,13 @@ async function _fetchStreamedSubtitles(
   return total;
 }
 
-function parseVTT(text: string): SubCue[] {
+function parseVTT(rawText: string): SubCue[] {
   const cues: SubCue[] = [];
+  let text = String(rawText || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  if (!/^WEBVTT\b/i.test(text.trim())) {
+    const converted = convertSubtitleToVtt(text);
+    if (converted) text = converted;
+  }
   // ── X-TIMESTAMP-MAP: HLS-native VTT (e.g. Videasy cc.boopigcdn.com) ──
   // Header: X-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000
   // → offset = 900000/90000 = 10 s → subtract from every cue to fix late-subtitle bug.
@@ -255,7 +258,7 @@ function parseVTT(text: string): SubCue[] {
     let ti = 0;
     if (ti < lines.length && !lines[ti].includes("-->")) ti++;
     if (ti >= lines.length) continue;
-    const m = lines[ti].match(/(\d[\d:.]*)\s*-->\s*(\d[\d:.]*)/);
+    const m = lines[ti].match(/(\d[\d:.,]*)\s*-->\s*(\d[\d:.,]*)/);
     if (!m) continue;
     const start = Math.max(0, parseVTTTime(m[1]) - tsOffset);
     const end   = Math.max(0, parseVTTTime(m[2]) - tsOffset);
@@ -266,7 +269,7 @@ function parseVTT(text: string): SubCue[] {
       .filter(Boolean);
     if (textLines.length > 0) cues.push({ start, end, text: textLines.join("\n") });
   }
-  return cues;
+  return normalizeAndSortSubtitleCues(cues);
 }
 
 /* ─── PulseRing (نبض أرجواني حول زر التشغيل عند الإيقاف المؤقت) ─── */
@@ -895,29 +898,18 @@ export function RiftPlayer({
   // }, [currentSrc?.subtitleUrl]);
 
   /* ─── Screen brightness — حصري للمشغل فقط ─── */
-  const origBrightnessRef = useRef<number | null>(null);
-  const brightnessTouchedRef = useRef(false);
+  const brightnessReadyRef = useRef(false);
   useEffect(() => {
-    /* اقرأ سطوع الجهاز الحقيقي كنقطة بداية للإيماءة فقط — لا نفرض أي قيمة عند الدخول */
-    Brightness.getBrightnessAsync()
+    Brightness.getSystemBrightnessAsync()
       .then(b => {
         const clamped = Math.max(0.05, Math.min(1, b));
-        origBrightnessRef.current = clamped;
         brightnessRef.current = clamped;
         setBrightness(clamped);
+        brightnessReadyRef.current = true;
       })
       .catch(() => {});
     return () => {
-      /* عند الخروج: أعد سطوع النظام فقط إن غيّره المستخدم بالإيماءة،
-         ولا تفرض قيمة افتراضية ترفع الإضاءة وحدها */
-      if (brightnessTouchedRef.current) {
-        brightnessTouchedRef.current = false;
-        Brightness.restoreSystemBrightnessAsync().catch(() => {
-          if (origBrightnessRef.current !== null) {
-            Brightness.setBrightnessAsync(origBrightnessRef.current).catch(() => {});
-          }
-        });
-      }
+      Brightness.restoreSystemBrightnessAsync().catch(() => {});
     };
   }, []);
 
@@ -1338,12 +1330,12 @@ export function RiftPlayer({
           setVolume(newVol);
           setFeedback({ type: "volume", value: newVol });
         } else {
+          if (!brightnessReadyRef.current) return;
           /* السطوع: سحب للأعلى يرفع — نستخدم expo-brightness لسطوع الشاشة الحقيقي */
           const delta = (gs.moveY - gestureStartY.current) / (H * 0.7);
           const newBri = Math.max(0.05, Math.min(1, gestureStartVal.current - delta));
           brightnessRef.current = newBri;
           setBrightness(newBri);
-          brightnessTouchedRef.current = true;
           Brightness.setBrightnessAsync(newBri).catch(() => {});
           setFeedback({ type: "brightness", value: newBri });
         }
@@ -1579,13 +1571,7 @@ export function RiftPlayer({
         playWhenInactive={false}
       />
 
-      {/* ── Brightness overlay ── */}
-      {brightness > 0 && (
-        <View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { backgroundColor: "#000", opacity: brightness, zIndex: 2 }]}
-        />
-      )}
+      {/* السطوع يُضبط عبر expo-brightness الحقيقي — لا طبقة تعتيم فوقه */}
 
       {/* ── Screenshot flash ── */}
       <ScreenshotFlash visible={screenshotFlash} />
@@ -1752,7 +1738,7 @@ export function RiftPlayer({
       {/* ── Long press 2× badge ── */}
       {longPressSpeed && (
         <View style={s.longPressBadge} pointerEvents="none">
-          <Ionicons name="flash" size={14} color="#fde68a" />
+          <Ionicons name="flash" size={9} color="#fde68a" />
           <Text style={s.longPressBadgeText}>تشغيل سريع ×2</Text>
         </View>
       )}
@@ -2442,8 +2428,8 @@ const s = StyleSheet.create({
   seekFeedbackDelta: { color: "rgba(255,255,255,0.40)", fontSize: 12, fontFamily: "Cairo_400Regular" },
 
   /* Long press badge */
-  longPressBadge: { position: "absolute", top: 72, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(0,0,0,0.72)", borderRadius: 20, paddingHorizontal: 16, paddingVertical: 8, borderWidth: 1, borderColor: "rgba(251,191,36,0.28)", zIndex: 30 },
-  longPressBadgeText: { color: "rgba(253,224,71,0.90)", fontSize: 12, fontFamily: "Cairo_700Bold" },
+  longPressBadge: { position: "absolute", top: 14, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 3, backgroundColor: "rgba(0,0,0,0.68)", borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: "rgba(251,191,36,0.30)", zIndex: 30 },
+  longPressBadgeText: { color: "rgba(253,224,71,0.92)", fontSize: 9.5, fontFamily: "Cairo_700Bold", lineHeight: 13 },
 
   /* Skip buttons */
   skipBtn: { position: "absolute", right: 14, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 14, borderWidth: 1.5, zIndex: 20 },

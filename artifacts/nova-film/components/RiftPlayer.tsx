@@ -799,8 +799,6 @@ function ExpoRiftPlayer({
 
   /* ─── Double tap ─── */
   const [dblTap, setDblTap]           = useState<{ side: "L" | "R"; id: number; delta: number } | null>(null);
-  const dblTapAccumRef                = useRef<{ side: "L" | "R"; delta: number; basePos: number; expiresAt: number } | null>(null);
-  const dblTapCommitTimerRef          = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /* ─── Auto-play countdown ─── */
   const [autoCountdown, setAutoCountdown] = useState(0);
@@ -817,9 +815,6 @@ function ExpoRiftPlayer({
 
   /* ─── Web player features ported to mobile ─── */
   const [bufferedPct, setBufferedPct]       = useState(0);        // buffer bar
-  const [sleepTimer, setSleepTimer]         = useState(0);
-  const [sleepRemaining, setSleepRemaining] = useState(0);
-  const [showSleepSheet, setShowSleepSheet] = useState(false);
 
   /* ─── New UI state ─── */
   const [isMuted, setIsMuted]             = useState(false);
@@ -1198,7 +1193,6 @@ function ExpoRiftPlayer({
       if (downloadToastTimerRef.current) { clearTimeout(downloadToastTimerRef.current); downloadToastTimerRef.current = null; }
       if (feedbackTimer.current) { clearTimeout(feedbackTimer.current); feedbackTimer.current = null; }
       if (tapTimer.current) { clearTimeout(tapTimer.current); tapTimer.current = null; }
-      if (dblTapCommitTimerRef.current) { clearTimeout(dblTapCommitTimerRef.current); dblTapCommitTimerRef.current = null; }
       if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null; }
       if (unlockTimer.current) { clearTimeout(unlockTimer.current); unlockTimer.current = null; }
       if (postSeekTimer.current) { clearTimeout(postSeekTimer.current); postSeekTimer.current = null; }
@@ -2537,27 +2531,6 @@ function ExpoRiftPlayer({
       if (v) { const n = Number(v); setSeekDuration(n); seekDurationRef.current = n; }
     });
   }, []);
-
-  /* ─── Sleep timer countdown ─── */
-  useEffect(() => {
-    if (sleepTimer === 0) { setSleepRemaining(0); return; }
-    setSleepRemaining(sleepTimer * 60);
-    const tick = setInterval(() => {
-      setSleepRemaining(r => {
-        if (r <= 1) {
-          clearInterval(tick);
-          if (aliveRef.current) {
-            if (animePlayback) animePlaybackIntentRef.current = false;
-            try { player.pause(); } catch {}
-          }
-          setSleepTimer(0);
-          return 0;
-        }
-        return r - 1;
-      });
-    }, 1000);
-    return () => clearInterval(tick);
-  }, [sleepTimer, animePlayback]); // eslint-disable-line
 
   /* ─── Auto-play countdown — DISABLED: user must press next manually ─── */
   useEffect(() => {
@@ -4373,7 +4346,7 @@ function ExpoRiftPlayer({
           style={[s.longPressBadge, { top: Math.max(insets.top + 6, 14) }]}
           pointerEvents="none"
         >
-          <Ionicons name="flash" size={11} color="#fde68a" />
+          <Ionicons name="flash" size={9} color="#fde68a" />
           <Text style={s.longPressBadgeText}>تشغيل سريع ×2</Text>
         </View>
       )}
@@ -5971,8 +5944,8 @@ const s = StyleSheet.create({
   seekFeedbackDelta: { color: "rgba(255,255,255,0.40)", fontSize: 12, fontFamily: "Cairo_400Regular" },
 
   /* Long press badge */
-  longPressBadge: { position: "absolute", top: 14, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(0,0,0,0.68)", borderRadius: 14, paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1, borderColor: "rgba(251,191,36,0.30)", zIndex: 30 },
-  longPressBadgeText: { color: "rgba(253,224,71,0.92)", fontSize: 10.5, fontFamily: "Cairo_700Bold", lineHeight: 15 },
+  longPressBadge: { position: "absolute", top: 14, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 3, backgroundColor: "rgba(0,0,0,0.68)", borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3, borderWidth: 1, borderColor: "rgba(251,191,36,0.30)", zIndex: 30 },
+  longPressBadgeText: { color: "rgba(253,224,71,0.92)", fontSize: 9.5, fontFamily: "Cairo_700Bold", lineHeight: 13 },
 
   /* Skip buttons */
   skipBtn: { position: "absolute", right: 14, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 14, borderWidth: 1.5, zIndex: 20 },
@@ -6923,13 +6896,4 @@ const s = StyleSheet.create({
   epListItemText: { color: "rgba(255,255,255,0.72)", fontSize: 13, fontFamily: "Cairo_700Bold" },
   epListItemTextActive: { color: "#fff" },
 
-  /* ══════ Sleep timer sheet (web player port) ══════ */
-  sleepBadge: {
-    backgroundColor: "rgba(139,92,246,0.18)",
-    borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3,
-    borderWidth: 1, borderColor: "rgba(139,92,246,0.38)",
-  },
-  sleepBadgeText: {
-    color: "#c4b5fd", fontSize: 10, fontFamily: "Cairo_700Bold",
-  },
 });
