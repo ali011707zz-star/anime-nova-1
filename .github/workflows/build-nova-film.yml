@@ -472,9 +472,7 @@ jobs:
           retention-days: 30
 
       - name: 🚀 Publish Direct APK Release
-        # Trial builds stay as Actions artifacts only; publishing a Release
-        # (download link) requires explicit owner approval.
-        if: false
+        # Owner approved Nova Film launch 2026-12-12: publish Release APK.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
