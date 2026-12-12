@@ -185,6 +185,7 @@ export default function FilmDetailScreen() {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (showCustomLists) {
         setShowCustomLists(false);
+        return true;
       } else if (showWatchlist) {
         setShowWatchlist(false);
         return true;

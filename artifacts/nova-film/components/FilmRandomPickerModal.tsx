@@ -131,7 +131,7 @@ export function FilmRandomPickerModal({ visible, onClose }: Props) {
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={s.backdrop}>
+      <View style={s.backdrop} testID={tvMode && visible ? "nova-tv-modal-root" : undefined} nativeID={tvMode && visible ? "nova-tv-modal-root" : undefined}>
         <Pressable focusable={false} style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={[s.sheet, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={s.headerRow}>

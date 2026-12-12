@@ -474,7 +474,7 @@ export default function LibraryScreen() {
           contentContainerStyle={s.list}
           showsVerticalScrollIndicator={false}
           overScrollMode="never"
-          initialNumToRender={9}
+          initialNumToRender={tvMode ? 12 : 9}
           maxToRenderPerBatch={6}
           windowSize={5}
           removeClippedSubviews={Platform.OS === "android" && !tvMode}
@@ -509,7 +509,7 @@ export default function LibraryScreen() {
           contentContainerStyle={s.list}
           showsVerticalScrollIndicator={false}
           overScrollMode="never"
-          initialNumToRender={9}
+          initialNumToRender={tvMode ? 12 : 9}
           maxToRenderPerBatch={6}
           windowSize={5}
           removeClippedSubviews={Platform.OS === "android" && !tvMode}
@@ -547,7 +547,7 @@ export default function LibraryScreen() {
           columnWrapperStyle={s.gridRow}
           showsVerticalScrollIndicator={false}
           overScrollMode="never"
-          initialNumToRender={9}
+          initialNumToRender={tvMode ? 12 : 9}
           maxToRenderPerBatch={6}
           windowSize={5}
           removeClippedSubviews={Platform.OS === "android" && !tvMode}
@@ -653,7 +653,7 @@ export default function LibraryScreen() {
           columnWrapperStyle={s.gridRow}
           showsVerticalScrollIndicator={false}
           overScrollMode="never"
-          initialNumToRender={9}
+          initialNumToRender={tvMode ? 12 : 9}
           maxToRenderPerBatch={6}
           windowSize={5}
           removeClippedSubviews={Platform.OS === "android" && !tvMode}

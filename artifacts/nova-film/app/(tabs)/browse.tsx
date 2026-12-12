@@ -31,7 +31,7 @@ import {
   toFastGridPosterUrl,
 } from "@/utils/filmApi";
 import { type FilmSummary } from "@/utils/filmCatalog";
-import { TvPressable as Pressable, usePhoneScale, useTvMetrics } from "@/utils/tv";
+import { TvPressable as Pressable, usePhoneScale, useTvMetrics, requestTvFocusRecovery } from "@/utils/tv";
 import { tvFocusStyle, useTvFocusMemory } from "@/utils/tvFocus";
 
 const ROW_RTL = I18nManager.isRTL ? ("row" as const) : ("row-reverse" as const);
@@ -878,7 +878,7 @@ export default function BrowseScreen() {
 
       <AnimeFilterSheet
         visible={filterVisible}
-        onClose={() => setFilterVisible(false)}
+        onClose={() => { setFilterVisible(false); if (tvMode) requestTvFocusRecovery(160); }}
         onReset={clearAll}
         resultCount={totalResults || items.length}
         sortOptions={SORT_OPTIONS}

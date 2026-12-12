@@ -784,7 +784,10 @@ export default function NovaFilmHomeScreen() {
       <DrawerMenu visible={drawerVisible} onClose={closeDrawer} />
       <FilmRandomPickerModal
         visible={showRandomPicker}
-        onClose={() => setShowRandomPicker(false)}
+        onClose={() => {
+          setShowRandomPicker(false);
+          if (isTv) requestTvFocusRecovery(160);
+        }}
       />
     </View>
   );

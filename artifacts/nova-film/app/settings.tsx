@@ -12,7 +12,7 @@ import {
   Image, Share, StyleSheet, Switch, Text, TextInput, View, ActivityIndicator, I18nManager,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { isTvDevice, TvPressable, tvFocusStyle, useTvModeOverride, type TvModeOverride, useTvMetrics } from "@/utils/tv";
+import { TvPressable, tvFocusStyle, useTvModeOverride, type TvModeOverride, useTvMetrics } from "@/utils/tv";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -67,7 +67,8 @@ const THEMES: { label: string; value: string; dot: string; desc: string }[] = [
 type SettingsPressableProps = React.ComponentProps<typeof TvPressable>;
 
 function Pressable(props: SettingsPressableProps) {
-  if (isTvDevice()) {
+  const { tv: tvMode } = useTvMetrics();
+  if (tvMode) {
     return <TvPressable {...props} />;
   }
   return <NativePressable {...(props as React.ComponentProps<typeof NativePressable>)} />;
@@ -144,6 +145,7 @@ function ConfirmSheet({ open, title, desc, confirmLabel = "تأكيد", danger =
   open: boolean; title: string; desc?: string; confirmLabel?: string;
   danger?: boolean; onConfirm: () => void; onCancel: () => void;
 }) {
+  const { tv: tvMode } = useTvMetrics();
   if (!open) return null;
   return (
     <Modal transparent animationType="slide" onRequestClose={onCancel}>
@@ -163,7 +165,7 @@ function ConfirmSheet({ open, title, desc, confirmLabel = "تأكيد", danger =
           </Pressable>
           <Pressable
             testID="nova-tv-preferred-focus"
-            hasTVPreferredFocus={isTvDevice() && open}
+            hasTVPreferredFocus={tvMode && open}
             onPress={() => { onConfirm(); onCancel(); }}
             style={[ts.sheetConfirmBtn, danger && ts.sheetConfirmDanger]}
           >

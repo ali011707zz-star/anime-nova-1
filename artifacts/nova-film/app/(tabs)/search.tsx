@@ -23,7 +23,7 @@ import type { ThemePalette } from "@/constants/colors";
 import { useColors } from "@/hooks/useColors";
 import { fetchFilmBrowse } from "@/utils/filmApi";
 import { type FilmSummary, NOVA_FILM_GENRES } from "@/utils/filmCatalog";
-import { TvPressable as Pressable, usePhoneScale, useTvMetrics } from "@/utils/tv";
+import { requestTvFocusRecovery, TvPressable as Pressable, usePhoneScale, useTvMetrics } from "@/utils/tv";
 import { tvFocusStyle } from "@/utils/tvFocus";
 
 const ROW_RTL = I18nManager.isRTL ? ("row" as const) : ("row-reverse" as const);
@@ -209,7 +209,7 @@ export default function SearchScreen() {
                 <Ionicons name="compass-outline" size={14} color={colors.textMuted} />
                 <Text style={s.mobileModeText}>تصفح</Text>
               </Pressable>
-              <Pressable focusable={tvMode} style={[s.mobileModeButton, s.mobileModeButtonActive]}>
+              <Pressable focusable={false} style={[s.mobileModeButton, s.mobileModeButtonActive]}>
                 <Ionicons name="search" size={14} color="#ffffff" />
                 <Text style={[s.mobileModeText, s.mobileModeTextActive]}>بحث</Text>
               </Pressable>
@@ -412,7 +412,7 @@ export default function SearchScreen() {
 
         <AnimeFilterSheet
           visible={showFilters}
-          onClose={() => setShowFilters(false)}
+          onClose={() => { setShowFilters(false); if (tvMode) requestTvFocusRecovery(160); }}
           onReset={clearFilters}
           resultCount={results.length}
           sortOptions={SORT_OPTIONS}

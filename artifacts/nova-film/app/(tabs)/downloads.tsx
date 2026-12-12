@@ -17,7 +17,7 @@ import {
 import { RiftPlayer, PlayerSource } from "@/components/RiftPlayer";
 import * as FileSystem from "expo-file-system";
 import { isPlaylistPath } from "@/utils/gallerySaveLogic.mjs";
-import { setTvFullScreenOverlayActive, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { setTvFullScreenOverlayActive, tvFocusStyle, TvPressable as Pressable, useTvMetrics, requestTvFocusRecovery } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import type { ThemePalette } from "@/constants/colors";
 
@@ -906,6 +906,7 @@ export default function DownloadsScreen() {
                     focusable={tvMode}
                     style={({ focused }) => [s.detailPlayButton, tvMode && tvFocusStyle(focused)]}
                     accessibilityRole="button"
+                    hasTVPreferredFocus={tvMode}
                     accessibilityLabel="تشغيل من البداية"
                   >
                     <Text style={s.detailPlayText}>تشغيل من البداية</Text>
