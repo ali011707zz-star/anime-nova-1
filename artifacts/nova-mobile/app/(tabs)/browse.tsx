@@ -7,7 +7,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
-import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { getGridColumnCount } from "@/components/AnimeCard";
@@ -403,6 +403,7 @@ export default function BrowseScreen() {
   const [searchLoading, setSearchLoading] = useState(false);
 
   const listRef = useRef<FlatList<AnimeResult>>(null);
+  const gridFocusScroll = useTvListFocusScroll(listRef, 0.35);
   const { preferredKey, ready, rememberFocus } = useTvFocusMemory(`browse:${browseSection}`);
   const userInteractedHeaderRef = useRef(false);
   const genRef = useRef(0);
@@ -856,6 +857,15 @@ export default function BrowseScreen() {
                 contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 88 }}
                 columnWrapperStyle={{ gap: 10, marginBottom: 10 }}
                 showsVerticalScrollIndicator={false}
+                onViewableItemsChanged={gridFocusScroll.onViewableItemsChanged}
+                viewabilityConfig={gridFocusScroll.viewabilityConfig}
+                onScrollToIndexFailed={({ index }) => {
+                  const row = Math.floor(index / gridColumns);
+                  listRef.current?.scrollToOffset({
+                    offset: Math.max(0, row * (gridCardH + 10)),
+                    animated: true,
+                  });
+                }}
                 getItemLayout={(_data, rowIndex) => ({
                   length: gridCardH + 10,
                   offset: (gridCardH + 10) * rowIndex,
@@ -881,7 +891,7 @@ export default function BrowseScreen() {
                     <ActivityIndicator color={colors.accent} />
                   </View>
                 ) : null}
-                renderItem={({ item }) => (
+                renderItem={({ item, index }) => (
                   <AnimeCard
                     anime={item}
                     cardW={gridCardW}
@@ -891,7 +901,10 @@ export default function BrowseScreen() {
                     hasTVPreferredFocus={
                       hasPreferredGridCard && preferredKey === String(item.id)
                     }
-                    onFocusAnime={handleFocusAnime}
+                    onFocusAnime={(id) => {
+                      handleFocusAnime(id);
+                      if (tvMode) gridFocusScroll.scrollToFocusedIndex(index);
+                    }}
                     onPressAnime={handlePressAnime}
                   />
                 )}

@@ -16,7 +16,7 @@ import { getBaseUrl } from "@/utils/api";
 import { translateMangaGenre } from "@/utils/mangaLocalization";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { useColors } from "@/hooks/useColors";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 import { proxyPosterUrl } from "@/utils/media";
 import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
 
@@ -194,6 +194,7 @@ export function MediaCatalogGrid({
   const requestSequence = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
   const flatListRef = useRef<FlatList<CatalogMedia>>(null);
+  const focusScroll = useTvListFocusScroll(flatListRef, 0.35);
 
   const cacheKey = `${mediaType}_${variant}_${countryOfOrigin || ""}_${status || ""}_${format || ""}_${search || ""}_${sort}`;
 
@@ -388,6 +389,7 @@ export function MediaCatalogGrid({
         hasTVPreferredFocus={tvMode && index === 0}
         onPress={() => openMedia(item)}
         focusable={tvMode}
+        onFocus={() => { if (tvMode) focusScroll.scrollToFocusedIndex(index); }}
         style={({ focused }) => [
           styles.card,
           { width: cardWidth, borderRadius: 14, padding: tvMode ? 3 : 0 },
@@ -508,6 +510,15 @@ export function MediaCatalogGrid({
       columnWrapperStyle={columns > 1 ? styles.row : undefined}
       contentContainerStyle={[styles.grid, !items.length && styles.emptyGrid]}
       showsVerticalScrollIndicator={false}
+      onViewableItemsChanged={focusScroll.onViewableItemsChanged}
+      viewabilityConfig={focusScroll.viewabilityConfig}
+      onScrollToIndexFailed={({ index }) => {
+        const row = Math.floor(index / columns);
+        flatListRef.current?.scrollToOffset({
+          offset: Math.max(0, row * (posterHeight + 72)),
+          animated: true,
+        });
+      }}
       onEndReached={() => {
         if (!loading && !loadingMore && hasMore && !error) void loadPage(page + 1, true);
       }}

@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -26,7 +26,7 @@ import {
   type LatestEpisodeItem,
 } from "@/utils/latestEpisodes";
 import { getPosterUri, getTvPosterUri } from "@/utils/media";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 
 const CACHE_KEY = "nova-latest-episodes";
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
@@ -183,7 +183,16 @@ export default function LatestEpisodesScreen() {
     return items;
   }, [filter, items]);
 
-  const cardWidth = Math.max(96, (width - 32 - 20) / 3);
+  // TV must not reuse the phone 3-column grid: on a 1080p TV each card was
+  // ~620px wide with a ~920px poster, taller than the viewport, so the
+  // focused card (and its ring) sat mostly off-screen and the cursor
+  // appeared to vanish. Match the other catalog grids: 6/5/4 columns.
+  const columns = tvMode ? (width >= 1200 ? 6 : width >= 900 ? 5 : 4) : 3;
+  const gridPadding = tvMode ? 28 : 14;
+  const gridGap = tvMode ? 14 : 10;
+  const cardWidth = Math.max(96, Math.floor((width - gridPadding * 2 - gridGap * (columns - 1)) / columns));
+  const listRef = useRef<FlatList<LatestEpisodeItem>>(null);
+  const focusScroll = useTvListFocusScroll(listRef, 0.35);
   const filters: Array<{ id: LatestFilter; label: string }> = [
     { id: "subbed", label: "أحدث الأنمي" },
     { id: "dubbed", label: "أحدث الكرتون" },
@@ -251,6 +260,7 @@ export default function LatestEpisodesScreen() {
               accessibilityState={{ selected: active }}
               onPress={() => setFilter(option.id)}
               focusable={tvMode}
+              hasTVPreferredFocus={tvMode && active}
               style={({ focused }) => [
                 styles.filterButton,
                 {
@@ -283,13 +293,26 @@ export default function LatestEpisodesScreen() {
         </View>
       ) : (
         <FlatList
-          key={tvMode ? "latest-tv" : "latest-phone"}
+          ref={listRef}
+          key={tvMode ? `latest-tv-${columns}` : "latest-phone"}
           removeClippedSubviews={false}
           data={visibleItems}
-          numColumns={3}
-          keyExtractor={(item, index) => `${item.source}-${item.animeId || item.anslayerId || item.awAnimeId}-${item.episode}-${index}`}
-          contentContainerStyle={styles.grid}
-          columnWrapperStyle={styles.gridRow}
+          numColumns={columns}
+          initialNumToRender={tvMode ? 18 : 9}
+          maxToRenderPerBatch={tvMode ? 12 : 6}
+          windowSize={tvMode ? 7 : 5}
+          onViewableItemsChanged={focusScroll.onViewableItemsChanged}
+          viewabilityConfig={focusScroll.viewabilityConfig}
+          onScrollToIndexFailed={({ index }) => {
+            const row = Math.floor(index / columns);
+            listRef.current?.scrollToOffset({
+              offset: Math.max(0, row * (Math.round(cardWidth * 1.48) + 64)),
+              animated: true,
+            });
+          }}
+          keyExtractor={(item) => `${item.source}-${item.dubbedKind || ""}-${item.dubbedSlug || item.awKey || item.sd2Slug || item.animeId || item.anslayerId || item.awAnimeId}-${item.episode}`}
+          contentContainerStyle={[styles.grid, tvMode && { paddingHorizontal: gridPadding, paddingTop: 18 }]}
+          columnWrapperStyle={[styles.gridRow, { gap: gridGap }]}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
@@ -299,7 +322,7 @@ export default function LatestEpisodesScreen() {
               colors={["#0284c7"]}
             />
           }
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`مشاهدة ${item.name} الحلقة ${item.episode}`}
@@ -312,9 +335,11 @@ export default function LatestEpisodesScreen() {
                 }
               }}
               focusable={tvMode}
+              onFocus={() => { if (tvMode) focusScroll.scrollToFocusedIndex(index); }}
               style={({ focused, pressed }) => [
                 styles.episodeCard,
                 { width: cardWidth, opacity: pressed ? 0.8 : 1 },
+                tvMode && { padding: 3, borderRadius: 18 },
                 tvMode && tvFocusStyle(focused),
               ]}
             >

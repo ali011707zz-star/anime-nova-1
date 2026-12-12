@@ -365,7 +365,9 @@ export function useTvListFocusScroll<T>(
 
     const prevIndex = lastIndexRef.current;
     lastIndexRef.current = index;
-    if (prevIndex === index) return;
+    // No same-index early return: after a data refresh or tab switch the
+    // same index can be re-focused while clipped at an edge, and the plan
+    // below already no-ops for safely interior items.
 
     const plan = computeTvRailScrollPlan({
       index,
@@ -429,7 +431,7 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
   {
     style,
     children,
-    nativeFocusOnly = false,
+    nativeFocusOnly: _nativeFocusOnly = false,
     hasTVPreferredFocus = false,
     focusable,
     onFocus,
@@ -441,7 +443,12 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
   const tvFlags = React.useSyncExternalStore(subscribeTvStore, getTvCombinedSnapshot, getTvCombinedSnapshot);
   const tv = (tvFlags & 1) !== 0;
   const nativeRing = (tvFlags & 2) !== 0;
-  const needsJsFocusState = !nativeRing || (!nativeFocusOnly && (typeof style === "function" || typeof children === "function"));
+  // Always track JS focus on TV, even for nativeFocusOnly cards: the native
+  // foreground ring does not attach on every view (overflow-hidden poster
+  // cards, some TV boxes), and without JS state there is no fallback ring
+  // at all, so the cursor simply disappears. nativeFocusOnly now only
+  // means "prefer the native ring", never "no visible ring".
+  const needsJsFocusState = tv;
   const [focused, setFocused] = React.useState<boolean>(false);
   const innerRef = React.useRef<View | null>(null);
   const nodeTagRef = React.useRef<number | null>(null);
@@ -581,7 +588,19 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
           nativeRingAppliedForView: nativeAppliedForSelf,
         });
         if (nativeRing && !renderJsRing) {
-          return state.pressed ? [baseStyle, { opacity: 0.85 }] : baseStyle;
+          // Native ring is drawing; still add a slim JS border (no scale)
+          // so the focused element is visibly outlined even if the native
+          // foreground ring failed to attach to this particular view.
+          return [
+            { borderWidth: 1.5, borderColor: "transparent" },
+            baseStyle,
+            isFocused && {
+              borderWidth: 2.5,
+              borderColor: activeThemeIsWhite ? "#EA580C" : "#FACC15",
+              zIndex: 12,
+            },
+            state.pressed && { opacity: 0.85 },
+          ];
         }
         return [
           { borderWidth: 1.5, borderColor: "transparent" },

@@ -99,3 +99,75 @@ test("selectBestTvFocusTarget prioritizes active modal and preferred primary tar
   ]);
   assert.equal(pick?.id, "modal-ok");
 });
+
+test("edge landing from another row (prevIndex -1) pulls the card inward at both edges", () => {
+  const viewable = new Set([3, 4, 5, 6, 7]);
+  // Far-left edge (RTL high index) entered vertically: must scroll inward
+  const left = computeTvRailScrollPlan({ index: 7, prevIndex: -1, viewableIndices: viewable, minViewable: 3, maxViewable: 7 });
+  assert.equal(left.shouldScroll, true);
+  assert.ok(left.viewPosition >= 0.5 && left.viewPosition <= 0.75);
+  // Far-right edge entered vertically: must scroll inward the other way
+  const right = computeTvRailScrollPlan({ index: 3, prevIndex: -1, viewableIndices: viewable, minViewable: 3, maxViewable: 7 });
+  assert.equal(right.shouldScroll, true);
+  assert.ok(right.viewPosition <= 0.4);
+  // Interior landing stays steady
+  const mid = computeTvRailScrollPlan({ index: 5, prevIndex: -1, viewableIndices: viewable, minViewable: 3, maxViewable: 7 });
+  assert.equal(mid.shouldScroll, false);
+});
+
+test("remote simulation: latest rail full traverse, both edges, and return", () => {
+  // Simulate a 24-card RTL rail, 5 fully viewable at a time. Every focus
+  // step must either be safely interior or produce a scroll plan that
+  // reveals the next card; no step may leave the ring clipped at an edge.
+  const total = 24;
+  const visibleCount = 5;
+  let minV = 0;
+  let prev = -1;
+  const step = (index) => {
+    const maxV = Math.min(total - 1, minV + visibleCount - 1);
+    const viewable = new Set();
+    for (let i = minV; i <= maxV; i++) viewable.add(i);
+    const plan = computeTvRailScrollPlan({ index, prevIndex: prev, viewableIndices: viewable, minViewable: minV, maxViewable: maxV });
+    if (plan.shouldScroll) {
+      // Approximate the list settling with the focused card at viewPosition
+      minV = Math.max(0, Math.min(total - visibleCount, Math.round(index - plan.viewPosition * (visibleCount - 1))));
+    }
+    prev = index;
+    return plan;
+  };
+  // Enter from the row above onto the first card, traverse to far left
+  for (let i = 0; i < total; i++) {
+    const plan = step(i);
+    assert.ok(i === 0 || plan.shouldScroll || (i > minV && i < minV + visibleCount - 1), `step ${i} clipped`);
+  }
+  // At the true far-left edge, further left presses keep focus (no wrap/jump)
+  const atEdge = step(total - 1);
+  assert.ok(!atEdge.shouldScroll || atEdge.viewPosition >= 0.5);
+  // Traverse back to far right
+  for (let i = total - 2; i >= 0; i--) {
+    const plan = step(i);
+    assert.ok(plan.shouldScroll || i === 0 || (i > minV && i < minV + visibleCount - 1), `return step ${i} clipped`);
+  }
+  assert.equal(minV, 0);
+});
+
+test("remote simulation: latest grid (6 columns) vertical traverse keeps focused row revealed", () => {
+  const columns = 6;
+  const total = 36;
+  const visibleRows = 2;
+  let minRow = 0;
+  let prev = -1;
+  for (let row = 0; row < total / columns; row++) {
+    const index = row * columns; // first card of each row, moving down
+    const minV = minRow * columns;
+    const maxV = Math.min(total - 1, (minRow + visibleRows) * columns - 1);
+    const viewable = new Set();
+    for (let i = minV; i <= maxV; i++) viewable.add(i);
+    const plan = computeTvRailScrollPlan({ index, prevIndex: prev, viewableIndices: viewable, minViewable: minV, maxViewable: maxV });
+    if (plan.shouldScroll) {
+      minRow = Math.max(0, Math.min(total / columns - visibleRows, Math.round(row - plan.viewPosition * (visibleRows - 1))));
+    }
+    prev = index;
+    assert.ok(row >= minRow && row < minRow + visibleRows, `row ${row} not revealed (minRow ${minRow})`);
+  }
+});

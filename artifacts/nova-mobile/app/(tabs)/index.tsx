@@ -514,10 +514,10 @@ export default function HomeScreen() {
   const getRailItemLayout = useCallback(
     (_data: ArrayLike<any> | null | undefined, index: number) => ({
       length: railStride,
-      offset: railStride * index,
+      offset: railSidePadding + railStride * index,
       index,
     }),
-    [railStride],
+    [railStride, railSidePadding],
   );
 
   const renderHomeSection = ({ item: section }: { item: HomeSectionItem; index: number }) => {
@@ -1196,7 +1196,7 @@ export default function HomeScreen() {
                   contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: 14 }}
                   getItemLayout={(_, index) => ({
                     length: railCardWidth + 14,
-                    offset: (railCardWidth + 14) * index,
+                    offset: railSidePadding + (railCardWidth + 14) * index,
                     index,
                   })}
                   renderItem={({ item, index }) => (

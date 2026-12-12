@@ -63,15 +63,20 @@ export function computeTvRailScrollPlan({
 
   // Proactive lookahead when stepping horizontally toward the leading edge (far-left in RTL):
   // focusing the last visible card scrolls it slightly inward so the NEXT card mounts & peeks on screen!
-  if (isMovingForward && index >= maxViewable) {
+  // Landing on an edge card from ANY direction (including vertically from
+  // another row, prevIndex === -1) must also pull it inward: otherwise the
+  // focus ring sits clipped at the screen edge and looks invisible, and the
+  // next left/right press has no mounted neighbour to move to.
+  if (index >= maxViewable && index > 0 && (isMovingForward || prevIndex === -1 || prevIndex === undefined)) {
     return { shouldScroll: true, viewPosition: 0.62 };
   }
 
-  // Proactive lookahead when stepping back toward index 0:
-  if (isMovingBackward && index <= minViewable && index > 0) {
+  // Proactive lookahead when stepping back toward index 0, and the same
+  // edge-landing protection at the trailing (far-right in RTL) edge:
+  if (index <= minViewable && index > 0 && (isMovingBackward || prevIndex === -1 || prevIndex === undefined)) {
     return { shouldScroll: true, viewPosition: 0.32 };
   }
-  if (isMovingBackward && index === 0 && minViewable > 0) {
+  if (index === 0 && minViewable > 0) {
     return { shouldScroll: true, viewPosition: 0 };
   }
 

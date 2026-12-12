@@ -75,12 +75,12 @@ export const SectionRow = React.memo(function SectionRow({
       windowSize={tvMode ? 5 : 3}
       getItemLayout={(_, index) => ({
         length: cardWidth + 14,
-        offset: (cardWidth + 14) * index,
+        offset: sidePadding + (cardWidth + 14) * index,
         index,
       })}
       onScrollToIndexFailed={({ index }) => {
         railRef.current?.scrollToOffset({
-          offset: Math.max(0, index * (cardWidth + 14)),
+          offset: Math.max(0, sidePadding + index * (cardWidth + 14) - sidePadding),
           animated: true,
         });
       }}
