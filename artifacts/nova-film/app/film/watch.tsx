@@ -128,6 +128,13 @@ function serverShortTag(src: FilmStreamSource, idx: number): string {
   return s ? s.slice(0, 2).toUpperCase() : `S${idx + 1}`;
 }
 
+// Stable TV focus-memory key for a picker row (Anime NOVA pickerSlotKey
+// pattern): site + quality only, never the list index, so streaming in more
+// sources or reordering rows cannot orphan the remembered focus.
+function pickerSlotKey(src: FilmStreamSource, quality: string, tag: string): string {
+  return `${String(src.site || tag).toLowerCase()}::${quality}`;
+}
+
 function serverDisplayName(src: FilmStreamSource, idx: number): string {
   const raw = String(src.label || "").trim();
   if (raw) return raw;
@@ -187,6 +194,10 @@ export default function FilmWatchScreen() {
 
   const [watchedMap, setWatchedMap] = useState<Record<string, boolean>>({});
   const [savedResumeSec, setSavedResumeSec] = useState<number>(0);
+  // Latest playback position (Anime NOVA lastTimeRef/saveProgress pattern):
+  // refreshed on every progress tick so leaving the player can restore the
+  // exact resume point instead of the stale value loaded at picker time.
+  const lastTimeRef = useRef(0);
   const [refreshNonce, setRefreshNonce] = useState<number>(0);
 
   const [downloadStates, setDownloadStates] = useState<Record<string, "idle" | "downloading" | "done" | "error">>({});
@@ -655,6 +666,8 @@ export default function FilmWatchScreen() {
 
   const [sessionPlaySources, setSessionPlaySources] = useState<PlayerSource[]>([]);
   const handleRiftBack = useCallback(() => {
+    const last = lastTimeRef.current;
+    if (last > 3) setSavedResumeSec(Math.floor(last));
     setScreen("picker");
   }, []);
   const startPlaybackAt = useCallback(
@@ -674,6 +687,7 @@ export default function FilmWatchScreen() {
       }
       setSelectedIndex(index);
       setActivePlayerSrcIdx(0);
+      lastTimeRef.current = 0;
       setSessionPlaySources(ordered);
       setScreen("player");
       void addToHistory({
@@ -739,6 +753,7 @@ export default function FilmWatchScreen() {
 
   const handleProgress = useCallback(
     (posSec: number, durSec: number) => {
+      if (Number.isFinite(posSec) && posSec > 0) lastTimeRef.current = posSec;
       if (durSec <= 0) return;
       const key = buildFilmPlaybackKey(filmId, currentSeason, currentEpNum, tmdbType);
       void savePlaybackProgress({
@@ -762,12 +777,18 @@ export default function FilmWatchScreen() {
   );
 
   const handleRiftError = useCallback(() => {
-    const failedSrc = orderedPlaySources[0];
+    // Mark the source that was actually playing (tracked via RiftPlayer
+    // onSourceChange -> activePlayerSrcIdx), not the first ordered source:
+    // the player may have failed over to a later source before erroring.
+    const sessionList = sessionPlaySources.length > 0 ? sessionPlaySources : orderedPlaySources;
+    const failedSrc = sessionList[activePlayerSrcIdx] || sessionList[0];
     if (failedSrc?.url) {
       setFailedUrls((prev) => ({ ...prev, [failedSrc.url]: true }));
     }
+    const last = lastTimeRef.current;
+    if (last > 3) setSavedResumeSec(Math.floor(last));
     setScreen("picker");
-  }, [orderedPlaySources]);
+  }, [orderedPlaySources, sessionPlaySources, activePlayerSrcIdx]);
 
   const handleInternalDownloadSource = useCallback(
     async (src: FilmStreamSource, idx: number) => {
@@ -898,6 +919,29 @@ export default function FilmWatchScreen() {
     });
     return map;
   }, [sources]);
+
+  // TV picker preferred focus: the remembered watch-picker row when it is
+  // still present and not failed, otherwise the first available row in
+  // displayed (quality-group) order, excluding failedUrls. Resolved to a
+  // single row index so duplicate site+quality rows never both claim
+  // hasTVPreferredFocus; the memory key itself stays index-free.
+  const preferredPickerIndex = useMemo(() => {
+    const orderedSlots = (["1080p", "720p", "480p", "360p"] as const).flatMap(
+      (qk) => qualityGroups[qk].map((slot) => ({ ...slot, qk })),
+    );
+    const isAvailable = (slot: (typeof orderedSlots)[number]) => {
+      const playUrl = resolveFilmPlayableUrl(slot.src);
+      return Boolean(playUrl) && !failedUrls[playUrl];
+    };
+    if (pickerFocusKey) {
+      const remembered = orderedSlots.find(
+        (slot) => isAvailable(slot) && pickerSlotKey(slot.src, slot.qk, slot.tag) === pickerFocusKey,
+      );
+      if (remembered) return remembered.index;
+    }
+    const firstAvailable = orderedSlots.find(isAvailable);
+    return firstAvailable ? firstAvailable.index : -1;
+  }, [qualityGroups, failedUrls, pickerFocusKey]);
 
   /* ══════════════ RIFT PLAYER (Original Glassy v5 Player) ══════════════ */
   const activePlayerSources = useMemo(() => {
@@ -1264,15 +1308,14 @@ export default function FilmWatchScreen() {
                   {slots.map(({ src, index, tag }, idx) => {
                     const playUrl = resolveFilmPlayableUrl(src);
                     const isFailed = Boolean(playUrl && failedUrls[playUrl]);
-                    const slotKey = `${tag}:${qk}:${index}`;
-                    const isFirstSlot = index === 0;
+                    const slotKey = pickerSlotKey(src, qk, tag);
                     const shouldPreferTvFocus = Boolean(
-                      tvMode && (pickerFocusKey ? pickerFocusKey === slotKey : isFirstSlot),
+                      tvMode && index === preferredPickerIndex,
                     );
 
                     return (
                       <Pressable
-                        key={slotKey}
+                        key={`${slotKey}:${index}`}
                         testID={shouldPreferTvFocus ? "nova-tv-preferred-focus" : undefined}
                         onPress={() => startPlaybackAt(index)}
                         focusable={tvMode}

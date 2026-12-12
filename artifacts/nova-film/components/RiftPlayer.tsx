@@ -2645,6 +2645,13 @@ function ExpoRiftPlayer({
     isHidingControlsRef.current = false;
     controlsVisibleRef.current = true;
     controlsAtFullOpacityRef.current = true;
+    // Refresh the shown-at stamp on an actual (re)show only — including a
+    // fade-out interrupted before showControls toggled, where the
+    // showControls effect would not rerun. Deliberately NOT refreshed on
+    // the already-visible early return above, so focusing another control
+    // while controls are up is never erased from the progress-focus guard
+    // (lastFocusedOtherAt < controlsShownAt).
+    controlsShownAtRef.current = Date.now();
     setShowControls(true);
     controlsOpacity.stopAnimation();
     Animated.timing(controlsOpacity, {
@@ -5922,7 +5929,7 @@ const s = StyleSheet.create({
   errorBtnBackText: { color: "rgba(255,255,255,0.6)", fontFamily: "Cairo_600SemiBold", fontSize: 13 },
 
   /* Subtitle */
-  subtitleWrap: { position: "absolute", left: 16, right: 16, alignItems: "stretch", zIndex: 8 },
+  subtitleWrap: { position: "absolute", left: 16, right: 16, alignItems: "stretch", zIndex: 14, elevation: 14 },
   subMoveRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
   subMoveButton: { minWidth: 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, backgroundColor: "rgba(139,92,246,0.14)", borderWidth: 1, borderColor: "rgba(139,92,246,0.28)", alignItems: "center", justifyContent: "center" },
   subMoveLabel: { fontSize: 11, color: "#c4b5fd", fontFamily: "Cairo_700Bold" },
