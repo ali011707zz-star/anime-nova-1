@@ -156,28 +156,6 @@ async function searchDonghua(q: string, limit: number): Promise<UnifiedItem[]> {
 }
 
 
-async function trendingAnime(limit: number): Promise<UnifiedItem[]> {
-  const media = await anilistMedia({
-    query: `query ($page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(type: ANIME, isAdult: false, genre_not_in: ["Hentai"], sort: [POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
-    variables: { page: 1, perPage: Math.min(30, limit * 2) },
-  });
-  return media
-    .filter((m) => m.countryOfOrigin !== "CN")
-    .map((m) => animeItem(m, "anime", "subbed"))
-    .filter(Boolean)
-    .slice(0, limit) as UnifiedItem[];
-}
-
-async function trendingDonghua(limit: number): Promise<UnifiedItem[]> {
-  const media = await anilistMedia({
-    query: `query ($page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(type: ANIME, countryOfOrigin: "CN", isAdult: false, genre_not_in: ["Hentai"], sort: [POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
-    variables: { page: 1, perPage: limit },
-  });
-  return media
-    .map((m) => animeItem(m, "donghua", "donghua"))
-    .filter(Boolean) as UnifiedItem[];
-}
-
 const enc = encodeURIComponent;
 
 async function searchDubbedAnime(q: string, limit: number): Promise<UnifiedItem[]> {
@@ -437,100 +415,5 @@ router.get("/search/unified", async (req, res) => {
   res.json(payload);
 });
 
-
-/* Idle-state mini poster suggestions, shown inside the tabs area before
-   typing. Reuses each section's existing catalog/trending source with an
-   empty query (light, already cached upstream) and caches the mixed
-   payload server-side for 30 minutes; the client additionally caches it
-   on-device and poster images use force-cache. */
-const SUGGESTIONS_TTL_MS = 30 * 60 * 1000;
-const suggestionsCache = new Map<string, { ts: number; payload: any }>();
-
-function interleave(groups: Record<Section, UnifiedItem[]>, limit: number): UnifiedItem[] {
-  const order: Section[] = ["anime", "dubbed", "donghua", "manga"];
-  const out: UnifiedItem[] = [];
-  for (let i = 0; out.length < limit; i += 1) {
-    let added = false;
-    for (const section of order) {
-      const item = groups[section][i];
-      if (item) { out.push(item); added = true; if (out.length >= limit) break; }
-    }
-    if (!added) break;
-  }
-  return dedupe(out);
-}
-
-router.get("/search/unified/suggestions", async (req, res) => {
-  const tabRaw = String(req.query.tab || "all").toLowerCase();
-  const tab = ["all", "anime", "dubbed", "donghua", "manga"].includes(tabRaw) ? tabRaw : "all";
-  const hit = suggestionsCache.get(tab);
-  if (hit && Date.now() - hit.ts < SUGGESTIONS_TTL_MS) {
-    res.setHeader("Cache-Control", "public, max-age=1800");
-    res.json({ ...hit.payload, cached: true });
-    return;
-  }
-  const perGroup = tab === "all" ? 8 : 18;
-  const perDubbedSource = tab === "all" ? 3 : 5;
-  const withPoster = (items: UnifiedItem[]) => items.filter((i) => i.poster);
-  const tasks: Record<Section, Promise<UnifiedItem[]> | null> = {
-    anime: tab === "all" || tab === "anime" ? trendingAnime(perGroup) : null,
-    donghua: tab === "all" || tab === "donghua" ? trendingDonghua(perGroup) : null,
-    dubbed:
-      tab === "all" || tab === "dubbed"
-        ? Promise.allSettled([
-            searchDubbedAnime("", perDubbedSource),
-            searchAnimationDubbed("", perDubbedSource),
-            searchSpacetoon("", perDubbedSource),
-            searchCartoon2("", perDubbedSource),
-            searchCartoonLegacy("", perDubbedSource),
-          ]).then((settled) => {
-            const lists = settled.map((x) => (x.status === "fulfilled" ? x.value : []));
-            const mixed: UnifiedItem[] = [];
-            for (let i = 0; mixed.length < 20; i += 1) {
-              let added = false;
-              for (const list of lists) {
-                if (list[i]) { mixed.push(list[i]); added = true; }
-              }
-              if (!added) break;
-            }
-            return withPoster(dedupe(mixed)).slice(0, tab === "all" ? 12 : 20);
-          })
-        : null,
-    manga:
-      tab === "all" || tab === "manga"
-        ? Promise.allSettled([
-            searchMangaSource("", "manga", tab === "all" ? 5 : 10),
-            searchMangaSource("", "manhwa", tab === "all" ? 5 : 10),
-          ]).then((settled) => {
-            const lists = settled.map((x) => (x.status === "fulfilled" ? x.value : []));
-            const mixed: UnifiedItem[] = [];
-            for (let i = 0; mixed.length < 20; i += 1) {
-              let added = false;
-              for (const list of lists) {
-                if (list[i]) { mixed.push(list[i]); added = true; }
-              }
-              if (!added) break;
-            }
-            return withPoster(dedupe(mixed));
-          })
-        : null,
-  };
-  const entries = Object.entries(tasks) as [Section, Promise<UnifiedItem[]> | null][];
-  const settled = await Promise.allSettled(
-    entries.map(([, task]) => task ?? Promise.resolve([] as UnifiedItem[])),
-  );
-  const groups: Record<Section, UnifiedItem[]> = { anime: [], dubbed: [], donghua: [], manga: [] };
-  entries.forEach(([section], idx) => {
-    const x = settled[idx];
-    groups[section] = x.status === "fulfilled" ? withPoster(x.value) : [];
-  });
-  const items = tab === "all"
-    ? interleave(groups, 20)
-    : groups[tab as Section].slice(0, 20);
-  const payload = { tab, groups, items, total: items.length };
-  suggestionsCache.set(tab, { ts: Date.now(), payload });
-  res.setHeader("Cache-Control", "public, max-age=1800");
-  res.json(payload);
-});
 
 export default router;
