@@ -120,6 +120,10 @@ const EMPTY_GROUPS: Record<UnifiedSection, UnifiedItem[]> = {
 /* Short client cache for repeated identical queries. */
 const unifiedResultCache = new Map<string, { ts: number; items: UnifiedItem[] }>();
 const UNIFIED_CACHE_TTL = 5 * 60 * 1000;
+/* Idle mini-poster suggestions: cached on-device for 12h so reopening
+   search does not re-request the server; posters use force-cache. */
+const suggestionsMemoryCache = new Map<string, { ts: number; items: UnifiedItem[] }>();
+const SUGGESTIONS_CACHE_TTL = 12 * 60 * 60 * 1000;
 
 /* ── Filter options ── */
 const FORMAT_OPTIONS = [
@@ -437,6 +441,50 @@ const UnifiedCard = React.memo(function UnifiedCard({
   );
 });
 
+/* Compact mini poster integrated with the tabs area in the idle state:
+   small thumbnail, tiny section badge, title + year underneath. */
+const MiniPosterCard = React.memo(function MiniPosterCard({
+  item, onPressItem, s, tvMode,
+}: {
+  item: UnifiedItem;
+  onPressItem: (item: UnifiedItem) => void;
+  s: ReturnType<typeof createSearchStyles>;
+  tvMode: boolean;
+}) {
+  const badge = BADGE_STYLES[item.badge] || BADGE_STYLES.subbed;
+  const coverUri = item.poster ? upgradePosterUrl(item.poster, { tvMode }) : "";
+  return (
+    <Pressable
+      onPress={() => onPressItem(item)}
+      focusable={tvMode}
+      nativeFocusOnly
+      accessibilityRole="button"
+      accessibilityLabel={`${item.title} ${badge.label}`}
+      style={({ focused }) => [s.miniCard, tvMode && s.miniCardTv, tvMode && tvFocusStyle(focused)]}
+    >
+      <View style={[s.miniPosterWrap, tvMode && s.miniPosterWrapTv]}>
+        {coverUri ? (
+          <Image
+            source={{ uri: coverUri, cache: "force-cache" } as any}
+            style={s.cardImg}
+            resizeMethod={getPosterResizeMethod(tvMode)}
+            fadeDuration={tvMode ? 0 : 100}
+          />
+        ) : (
+          <View style={[s.cardImg, s.noImg]} />
+        )}
+        <View style={[s.miniBadge, tvMode && s.miniBadgeTv, { backgroundColor: badge.bg }]}>
+          <Text style={[s.miniBadgeText, tvMode && s.miniBadgeTextTv, { color: badge.fg }]} numberOfLines={1}>
+            {badge.label}
+          </Text>
+        </View>
+      </View>
+      <Text style={[s.miniTitle, tvMode && s.miniTitleTv]} numberOfLines={2}>{item.title}</Text>
+      {item.year ? <Text style={[s.miniYear, tvMode && s.miniYearTv]} numberOfLines={1}>{item.year}</Text> : null}
+    </Pressable>
+  );
+});
+
 export default function SearchScreen() {
   const { colors, s, sm } = useSearchTheme();
   const insets = useSafeAreaInsets();
@@ -472,6 +520,7 @@ export default function SearchScreen() {
   const [groups, setGroups]       = useState<Record<UnifiedSection, UnifiedItem[]>>(EMPTY_GROUPS);
   const [groupsLoading, setGroupsLoading] = useState(false);
   const [groupsSearched, setGroupsSearched] = useState(false);
+  const [suggestions, setSuggestions] = useState<UnifiedItem[]>([]);
 
   /* ── trace.moe state ── */
   const [showTrace,    setShowTrace]    = useState(false);
@@ -665,6 +714,56 @@ export default function SearchScreen() {
     };
   }, [query, tab, tvMode, activeFilterCountForUnified]);
 
+
+  /* Idle mini posters for the selected tab, integrated with the tabs area.
+     On-device cache (memory + AsyncStorage, 12h) means reopening search
+     does not re-request the server; only visible posters are prefetched
+     into the image cache. Hidden as soon as the user types (showEmpty). */
+  useEffect(() => {
+    if (!showEmpty) return;
+    const ctrl = new AbortController();
+    const cacheKey = `unifiedSuggestions:v1:${tab}`;
+    const visible = (items: UnifiedItem[]) =>
+      (tvMode ? items.filter((i) => i.section !== "manga") : items).filter((i) => i.poster && i.route);
+    const apply = (items: UnifiedItem[]) => {
+      if (ctrl.signal.aborted) return;
+      const list = visible(items);
+      setSuggestions(list);
+      list.slice(0, 8).forEach((item) => {
+        if (item.poster) Image.prefetch(upgradePosterUrl(item.poster, { tvMode })).catch(() => {});
+      });
+    };
+    (async () => {
+      let cached: { ts: number; items: UnifiedItem[] } | null =
+        suggestionsMemoryCache.get(cacheKey) || null;
+      if (!cached) {
+        try {
+          const raw = await AsyncStorage.getItem(cacheKey);
+          if (raw) cached = JSON.parse(raw);
+        } catch { cached = null; }
+      }
+      if (cached?.items?.length) {
+        suggestionsMemoryCache.set(cacheKey, cached);
+        apply(cached.items);
+        if (Date.now() - cached.ts < SUGGESTIONS_CACHE_TTL) return;
+      } else {
+        setSuggestions([]);
+      }
+      try {
+        const res = await fetch(`${API_BASE}/search/unified/suggestions?tab=${tab}`, { signal: ctrl.signal });
+        const data = res.ok ? await res.json() : null;
+        const items: UnifiedItem[] = Array.isArray(data?.items) ? data.items : [];
+        if (items.length) {
+          const entry = { ts: Date.now(), items };
+          suggestionsMemoryCache.set(cacheKey, entry);
+          AsyncStorage.setItem(cacheKey, JSON.stringify(entry)).catch(() => {});
+          apply(items);
+        }
+      } catch { /* offline/aborted: keep cached mini posters if any */ }
+    })();
+    return () => ctrl.abort();
+  }, [showEmpty, tab, tvMode]);
+
   /* ── trace.moe handlers ── */
   async function runTraceSearch(imageUri: string, mimeType?: string, base64Data?: string | null) {
     setTraceLoading(true);
@@ -841,6 +940,27 @@ export default function SearchScreen() {
             );
           })}
         </View>
+
+
+        {/* ── Idle mini posters, integrated with the tabs area ── */}
+        {showEmpty && suggestions.length > 0 && (
+          <View style={s.miniRailWrap}>
+            <Text style={[s.miniRailLabel, tvMode && s.miniRailLabelTv]}>مقترحات لك</Text>
+            <FlatList
+              horizontal
+              data={suggestions}
+              keyExtractor={(item) => `mini-${item.key}`}
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={s.miniRailContent}
+              initialNumToRender={8}
+              maxToRenderPerBatch={4}
+              windowSize={5}
+              renderItem={({ item }) => (
+                <MiniPosterCard item={item} s={s} tvMode={tvMode} onPressItem={handlePressUnified} />
+              )}
+            />
+          </View>
+        )}
 
         {/* ── Loading ── */}
         {(loading || (unifiedMode && groupsLoading && unifiedTotal === 0)) && (
@@ -1275,4 +1395,20 @@ const createSearchStyles = (colors: ThemePalette, s = 1) => StyleSheet.create({
   sectionBadgeTv: { minWidth: 84, height: 28, top: 8, right: 8 },
   sectionBadgeText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold" },
   sectionBadgeTextTv: { fontSize: 13 },
+  miniRailWrap: { paddingTop: 8, paddingBottom: 2 },
+  miniRailLabel: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.textMuted, paddingHorizontal: 14, marginBottom: 6, textAlign: "right", writingDirection: "rtl" },
+  miniRailLabelTv: { fontSize: 15, paddingHorizontal: 20 },
+  miniRailContent: { paddingHorizontal: 12, gap: 8 },
+  miniCard: { width: 58 },
+  miniCardTv: { width: 78 },
+  miniPosterWrap: { width: 58, height: 87, borderRadius: 9, overflow: "hidden", backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border, position: "relative" },
+  miniPosterWrapTv: { width: 78, height: 117, borderRadius: 11 },
+  miniBadge: { position: "absolute", top: 3, right: 3, maxWidth: 52, height: 15, paddingHorizontal: 5, borderRadius: 999, alignItems: "center", justifyContent: "center" },
+  miniBadgeTv: { maxWidth: 72, height: 19, top: 4, right: 4, paddingHorizontal: 7 },
+  miniBadgeText: { fontSize: 7.5, fontFamily: "Cairo_800ExtraBold" },
+  miniBadgeTextTv: { fontSize: 10 },
+  miniTitle: { fontSize: 8.5, lineHeight: 11, fontFamily: "Cairo_700Bold", color: colors.textPrimary, marginTop: 4, textAlign: "right", writingDirection: "rtl" },
+  miniTitleTv: { fontSize: 11, lineHeight: 14 },
+  miniYear: { fontSize: 7.5, fontFamily: "Cairo_400Regular", color: colors.textMuted, textAlign: "right" },
+  miniYearTv: { fontSize: 9.5 },
 });
