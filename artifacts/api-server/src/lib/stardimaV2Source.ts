@@ -1149,10 +1149,47 @@ function serverPriorityByProvider(providerKey: "uqload" | "lulu" | "mixdrop" | "
   return 50;
 }
 
+
+export interface Sd2HlsVariant {
+  uri: string;
+  bandwidth: number;
+  height: number;
+}
+
+/**
+ * Pick an SD2 master variant by declared RESOLUTION/BANDWIDTH instead of
+ * trusting playlist order. The server label is the target quality
+ * (1080p for the first/Uqload server, 720p otherwise): choose the best
+ * variant at or below that height, or the smallest above it when none
+ * fits. Bandwidth breaks ties and stands in for height when RESOLUTION
+ * is absent, so a low-bitrate first entry no longer wins by position.
+ */
+export function selectSd2HlsVariant(
+  variants: Sd2HlsVariant[],
+  targetQuality: string,
+): Sd2HlsVariant | null {
+  if (!variants.length) return null;
+  const targetHeight = targetQuality.includes("1080") ? 1080 : 720;
+  const heightOf = (v: Sd2HlsVariant) => {
+    if (v.height > 0) return v.height;
+    if (v.bandwidth >= 2_500_000) return 1080;
+    if (v.bandwidth >= 1_200_000) return 720;
+    if (v.bandwidth >= 500_000) return 480;
+    return v.bandwidth > 0 ? 360 : 0;
+  };
+  const rank = (v: Sd2HlsVariant) => heightOf(v) * 10_000_000 + v.bandwidth;
+  const atOrBelow = variants.filter((v) => heightOf(v) > 0 && heightOf(v) <= targetHeight + 60);
+  if (atOrBelow.length) return [...atOrBelow].sort((a, b) => rank(b) - rank(a))[0];
+  const known = variants.filter((v) => heightOf(v) > 0);
+  if (known.length) return [...known].sort((a, b) => rank(a) - rank(b))[0];
+  return [...variants].sort((a, b) => b.bandwidth - a.bandwidth)[0];
+}
+
 async function verifyAndNormalizeStream(
   streamUrl: string,
   referer: string,
   type: "hls" | "mp4",
+  targetQuality = "720p",
 ): Promise<string | null> {
   try {
     const res = await fetch(streamUrl, {
@@ -1183,18 +1220,19 @@ async function verifyAndNormalizeStream(
             }
           }
         }
-        let variantLine = "";
+        const variants: Sd2HlsVariant[] = [];
         for (let i = 0; i < lines.length; i++) {
-          if (lines[i].startsWith("#EXT-X-STREAM-INF")) {
-            for (let j = i + 1; j < lines.length; j++) {
-              if (!lines[j].startsWith("#")) {
-                variantLine = lines[j];
-                break;
-              }
+          if (!lines[i].startsWith("#EXT-X-STREAM-INF")) continue;
+          const bandwidth = Number(lines[i].match(/BANDWIDTH=(\d+)/i)?.[1] || 0);
+          const height = Number(lines[i].match(/RESOLUTION=\d+x(\d+)/i)?.[1] || 0);
+          for (let j = i + 1; j < lines.length; j++) {
+            if (!lines[j].startsWith("#")) {
+              variants.push({ uri: lines[j], bandwidth, height });
+              break;
             }
-            if (variantLine) break;
           }
         }
+        const variantLine = selectSd2HlsVariant(variants, targetQuality)?.uri || "";
         if (variantLine) {
           const variantUrl = new URL(variantLine, streamUrl).toString();
           if (arabicTrackId && variantUrl.includes("-v1-a1.m3u8") && arabicTrackId !== "a1") {
@@ -1375,7 +1413,7 @@ async function resolveSingleStardimaV2Server(
   const extracted = extractDirectStreamFromHtml(embedHtml, embedUrl);
   if (!extracted?.url) return null;
 
-  const normalizedUrl = await verifyAndNormalizeStream(extracted.url, embedHost, extracted.type);
+  const normalizedUrl = await verifyAndNormalizeStream(extracted.url, embedHost, extracted.type, srv.quality);
   if (!normalizedUrl) return null;
 
   const resolved: StardimaV2ResolvedStream = {

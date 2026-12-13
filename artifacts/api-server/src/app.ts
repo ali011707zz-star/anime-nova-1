@@ -192,20 +192,37 @@ export async function createApp(): Promise<Express> {
     cors(corsOptions)(req, res, next);
   });
 
-  // ── Global Rate Limit — 300 طلب/دقيقة لكل IP (مع استثناء مسارات البوسترات) ──
+  // ── Global Rate Limit — 300 طلب/دقيقة لكل IP ──
+  // Media segments are not API calls: one active viewer (plus seeks and
+  // several viewers behind one shared/NAT IP) legitimately requests far
+  // more than 300 segment/manifest/range responses per minute. They get a
+  // separate, still bounded bucket; downstream token/encrypted-URL/grace
+  // authorization is unchanged, so this does not open the proxy.
   const POSTER_IMAGE_PATH = /^\/api\/(?:dubbed\/(?:animezid\/poster|carateen\/poster|sd2\/poster|img)|source-catalog\/tmdb-poster\/|tg-media\/poster\/|avatars\/|film\/poster(?:\?|$))/;
+  const MEDIA_STREAM_PATH = /^\/api\/(?:(?:anime|animation)\/(?:seg-proxy|hls-proxy|video-proxy)|aw-dubbed\/mf-stream|tg-media\/stream\/.+)$/;
   app.use(async (req, res, next) => {
     if (isTrustedInternalRequest(req)) return next();
     const ip = getClientIp(req);
     if (POSTER_IMAGE_PATH.test(req.path)) {
       if (!checkRateLimit(`poster:${ip}`, 2400, 60_000)) {
+        res.setHeader("Retry-After", "60");
         res.status(429).json({ error: "Too many poster requests." });
         return;
       }
       next();
       return;
     }
+    if (MEDIA_STREAM_PATH.test(req.path)) {
+      if (!checkRateLimit(`media:${ip}`, 6000, 60_000)) {
+        res.setHeader("Retry-After", "60");
+        res.status(429).json({ error: "Too many media requests. Please slow down." });
+        return;
+      }
+      next();
+      return;
+    }
     if (!checkRateLimit(`global:${ip}`, 300, 60_000)) {
+      res.setHeader("Retry-After", "60");
       res.status(429).json({ error: "Too many requests. Please slow down." });
       return;
     }

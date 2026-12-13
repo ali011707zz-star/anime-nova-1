@@ -2665,8 +2665,15 @@ router.get("/aw-dubbed/mf-stream", async (req, res) => {
   const range = req.headers.range;
   if (range) hdrs["Range"] = range;
 
+  // The 30s budget covers reaching upstream headers only. Passing a
+  // whole-request AbortSignal.timeout() here also aborts the response
+  // body mid-playback once 30s elapse, cutting a healthy stream.
+  const upstreamAbort = new AbortController();
+  const headersTimer = setTimeout(() => upstreamAbort.abort(), 30_000);
+  req.on("close", () => upstreamAbort.abort());
   try {
-    const r = await fetch(cdnUrl, { headers: hdrs, signal: AbortSignal.timeout(30000) });
+    const r = await fetch(cdnUrl, { headers: hdrs, signal: upstreamAbort.signal });
+    clearTimeout(headersTimer);
     if (trace) {
       let cdnHost = "invalid";
       try { cdnHost = new URL(cdnUrl).hostname; } catch {}
@@ -2686,10 +2693,15 @@ router.get("/aw-dubbed/mf-stream", async (req, res) => {
     if (!r.body) { res.end(); return; }
     const { Readable } = await import("node:stream");
     const nodeStream = Readable.fromWeb(r.body as any);
+    nodeStream.on("error", () => {
+      if (!res.headersSent) res.status(502).json({ error: "انقطع بث Mediafire" });
+      else if (!res.writableEnded) res.destroy();
+    });
     nodeStream.pipe(res);
     req.on("close", () => nodeStream.destroy());
   } catch (e: any) {
-    if (!res.headersSent) res.status(502).json({ error: String(e?.message) });
+    clearTimeout(headersTimer);
+    if (!res.headersSent && !res.destroyed) res.status(502).json({ error: String(e?.message) });
   }
 });
 
