@@ -74,6 +74,53 @@ interface AnimeResult {
   genres?: string[];
 }
 
+
+/* ── Unified search ── */
+type UnifiedTab = "all" | "anime" | "dubbed" | "donghua" | "manga";
+type UnifiedSection = "anime" | "dubbed" | "donghua" | "manga";
+interface UnifiedItem {
+  key: string;
+  section: UnifiedSection;
+  badge: string;
+  title: string;
+  titleAr?: string;
+  year?: string;
+  poster?: string;
+  score?: number;
+  route: { pathname: string; params: Record<string, string> };
+}
+const UNIFIED_TABS: { key: UnifiedTab; label: string }[] = [
+  { key: "all", label: "الكل" },
+  { key: "anime", label: "الأنمي" },
+  { key: "dubbed", label: "المدبلج" },
+  { key: "donghua", label: "الدونغهوا" },
+  { key: "manga", label: "المانجا والمانهوا" },
+];
+const SECTION_LABELS: Record<UnifiedSection, string> = {
+  anime: "الأنمي المترجم",
+  dubbed: "المدبلج",
+  donghua: "الدونغهوا",
+  manga: "المانجا والمانهوا",
+};
+/* Capsule badge per section: agreed colors, no purple. Dark text only on
+   light capsules (yellow/white/light gray) where white is unreadable. */
+const BADGE_STYLES: Record<string, { label: string; bg: string; fg: string }> = {
+  subbed:    { label: "مترجم",    bg: "rgba(14,165,233,0.92)",  fg: "#ffffff" },
+  donghua:   { label: "دونغهوا",  bg: "rgba(220,38,38,0.92)",   fg: "#ffffff" },
+  dubbed:    { label: "مدبلج",    bg: "rgba(22,163,74,0.92)",   fg: "#ffffff" },
+  cartoon:   { label: "كرتون",    bg: "rgba(249,115,22,0.92)",  fg: "#ffffff" },
+  spacetoon: { label: "سبيستون",  bg: "rgba(250,204,21,0.95)",  fg: "#1a1a1a" },
+  animation: { label: "أنيميشن",  bg: "rgba(236,72,153,0.92)",  fg: "#ffffff" },
+  manga:     { label: "مانجا",    bg: "rgba(255,255,255,0.95)", fg: "#1a1a1a" },
+  manhwa:    { label: "مانهوا",   bg: "rgba(209,213,219,0.95)", fg: "#1a1a1a" },
+};
+const EMPTY_GROUPS: Record<UnifiedSection, UnifiedItem[]> = {
+  anime: [], dubbed: [], donghua: [], manga: [],
+};
+/* Short client cache for repeated identical queries. */
+const unifiedResultCache = new Map<string, { ts: number; items: UnifiedItem[] }>();
+const UNIFIED_CACHE_TTL = 5 * 60 * 1000;
+
 /* ── Filter options ── */
 const FORMAT_OPTIONS = [
   { label: "الكل", value: "" }, { label: "مسلسل", value: "TV" },
@@ -254,8 +301,6 @@ const AnimeCard = React.memo(function AnimeCard({
   s: ReturnType<typeof createSearchStyles>;
   tvMode: boolean;
 }) {
-  const fmt = anime.format ? FORMAT_AR[anime.format] || anime.format : null;
-  const isFilm = anime.format === "MOVIE";
   const coverUri = upgradePosterUrl(anime.coverImage?.large || anime.coverImage?.extraLarge || "", { tvMode });
   return (
     <Pressable
@@ -267,7 +312,7 @@ const AnimeCard = React.memo(function AnimeCard({
       <View style={s.cardImgWrap}>
         {coverUri ? (
           <Image
-            source={{ uri: coverUri }}
+            source={{ uri: coverUri, cache: "force-cache" } as any}
             style={s.cardImg}
             resizeMethod={getPosterResizeMethod(tvMode)}
             fadeDuration={tvMode ? 0 : 100}
@@ -281,11 +326,9 @@ const AnimeCard = React.memo(function AnimeCard({
             <Text style={s.scoreText}>{(anime.averageScore / 10).toFixed(1)}</Text>
           </View>
         ) : null}
-        {fmt ? (
-          <View style={[s.fmtBadge, { backgroundColor: isFilm ? "#3B82F6" : "#7C3AED" }]}>
-            <Text style={s.fmtText}>{fmt}</Text>
-          </View>
-        ) : null}
+        <View style={[s.sectionBadge, { backgroundColor: BADGE_STYLES.subbed.bg }]}>
+          <Text style={[s.sectionBadgeText, { color: BADGE_STYLES.subbed.fg }]}>مترجم</Text>
+        </View>
         {(() => {
           const arTitle = anime.title_ar || getKnownArabicAnimeTitle(anime.id, anime.title?.english, anime.title?.romaji);
           const h = formatMediaTitleHierarchy({
@@ -326,6 +369,74 @@ const AnimeCard = React.memo(function AnimeCard({
   );
 });
 
+
+const UnifiedCard = React.memo(function UnifiedCard({
+  item, onPressItem, s, tvMode, railWidth,
+}: {
+  item: UnifiedItem;
+  onPressItem: (item: UnifiedItem) => void;
+  s: ReturnType<typeof createSearchStyles>;
+  tvMode: boolean;
+  railWidth?: number;
+}) {
+  const badge = BADGE_STYLES[item.badge] || BADGE_STYLES.subbed;
+  const coverUri = item.poster
+    ? upgradePosterUrl(item.poster, { tvMode })
+    : "";
+  const showAr = item.titleAr && item.titleAr !== item.title;
+  return (
+    <Pressable
+      onPress={() => onPressItem(item)}
+      focusable={tvMode}
+      nativeFocusOnly
+      style={({ focused }) => [
+        s.card,
+        railWidth ? { width: railWidth, flex: undefined } : null,
+        tvMode && tvFocusStyle(focused),
+      ]}
+    >
+      <View style={s.cardImgWrap}>
+        {coverUri ? (
+          <Image
+            source={{ uri: coverUri, cache: "force-cache" } as any}
+            style={s.cardImg}
+            resizeMethod={getPosterResizeMethod(tvMode)}
+            fadeDuration={tvMode ? 0 : 100}
+          />
+        ) : (
+          <View style={[s.cardImg, s.noImg]} />
+        )}
+        <View style={[s.sectionBadge, tvMode && s.sectionBadgeTv, { backgroundColor: badge.bg }]}>
+          <Text style={[s.sectionBadgeText, tvMode && s.sectionBadgeTextTv, { color: badge.fg }]}>
+            {badge.label}
+          </Text>
+        </View>
+        {item.score ? (
+          <View style={s.scoreBadge}>
+            <Ionicons name="star" size={8} color="#FBBF24" />
+            <Text style={s.scoreText}>{item.score.toFixed(1)}</Text>
+          </View>
+        ) : null}
+        <View style={s.cardBottom}>
+          <Text style={[s.cardTitle, { color: "#fff" }]} numberOfLines={2}>
+            {item.title}
+          </Text>
+          {showAr ? (
+            <Text numberOfLines={1} style={[s.cardTitleAr, { color: "rgba(255,255,255,0.88)" }]}>
+              {item.titleAr}
+            </Text>
+          ) : null}
+          {item.year ? (
+            <Text numberOfLines={1} style={[s.cardTitle, { color: "rgba(255,255,255,0.65)", fontSize: tvMode ? 10 : 8 }]}>
+              {item.year}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    </Pressable>
+  );
+});
+
 export default function SearchScreen() {
   const { colors, s, sm } = useSearchTheme();
   const insets = useSafeAreaInsets();
@@ -357,6 +468,10 @@ export default function SearchScreen() {
   const [showFilters, setShowFilters] = useState(false);
   const [showGenres, setShowGenres]   = useState(false);
   const [history, setHistory]     = useState<string[]>([]);
+  const [tab, setTab]             = useState<UnifiedTab>("all");
+  const [groups, setGroups]       = useState<Record<UnifiedSection, UnifiedItem[]>>(EMPTY_GROUPS);
+  const [groupsLoading, setGroupsLoading] = useState(false);
+  const [groupsSearched, setGroupsSearched] = useState(false);
 
   /* ── trace.moe state ── */
   const [showTrace,    setShowTrace]    = useState(false);
@@ -431,6 +546,18 @@ export default function SearchScreen() {
     if (timer.current) clearTimeout(timer.current);
     searchAbortRef.current?.abort();
     const hasFilters = format || status || genre || season || year;
+    /* Unified mode owns text search; the legacy AniList path only serves
+       anime-tab filtering/browsing. */
+    if (query.trim().length >= 2 && !(tab === "anime" && hasFilters)) {
+      setResults([]);
+      setLoading(false);
+      return;
+    }
+    if (tab !== "anime" && tab !== "all") {
+      setResults([]);
+      setLoading(false);
+      return;
+    }
     if (!query.trim() && !hasFilters) { setResults([]); setLoading(false); return; }
     const ctrl = new AbortController();
     searchAbortRef.current = ctrl;
@@ -441,7 +568,7 @@ export default function SearchScreen() {
       if (timer.current) clearTimeout(timer.current);
       ctrl.abort();
     };
-  }, [query, sort, format, status, genre, season, year]);
+  }, [query, sort, format, status, genre, season, year, tab]);
 
   function clearFilters() {
     setSort("POPULARITY_DESC");
@@ -453,6 +580,90 @@ export default function SearchScreen() {
   }
   const activeSeason = SEASON_OPTIONS.find(opt => opt.value === season);
   const showEmpty = !query && !format && !status && !genre && !season && !year;
+
+
+  const handlePressUnified = useCallback((item: UnifiedItem) => {
+    router.push({ pathname: item.route.pathname as any, params: item.route.params });
+  }, [router]);
+
+  const visibleTabs = tvMode
+    ? UNIFIED_TABS.filter((t) => t.key !== "manga")
+    : UNIFIED_TABS;
+  const activeFilterCountForUnified = [format, status, genre, season, year].filter(Boolean).length;
+  const unifiedMode =
+    query.trim().length >= 2 && !(tab === "anime" && activeFilterCountForUnified > 0);
+  const unifiedTotal =
+    groups.anime.length + groups.dubbed.length + groups.donghua.length + groups.manga.length;
+
+  /* Unified search: in "all" each section is fetched in parallel and
+     rendered as soon as it arrives, so slow manga never blocks dubbed. */
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2 || (tab === "anime" && activeFilterCountForUnified > 0)) {
+      setGroups(EMPTY_GROUPS);
+      setGroupsLoading(false);
+      setGroupsSearched(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    const sections: UnifiedSection[] =
+      tab === "all"
+        ? (tvMode ? ["anime", "dubbed", "donghua"] : ["anime", "dubbed", "donghua", "manga"])
+        : [tab as UnifiedSection];
+    const timerId = setTimeout(() => {
+      setGroupsLoading(true);
+      setGroupsSearched(true);
+      setHistory(prev => {
+        const updated = [q, ...prev.filter(h => h !== q)].slice(0, 8);
+        AsyncStorage.setItem("searchHistory", JSON.stringify(updated));
+        return updated;
+      });
+      let pending = sections.length;
+      sections.forEach(async (section) => {
+        const cacheKey = `${section}:${q.toLowerCase()}`;
+        const hit = unifiedResultCache.get(cacheKey);
+        if (hit && Date.now() - hit.ts < UNIFIED_CACHE_TTL) {
+          if (!ctrl.signal.aborted) {
+            setGroups(prev => ({ ...prev, [section]: hit.items }));
+          }
+          pending -= 1;
+          if (pending === 0 && !ctrl.signal.aborted) setGroupsLoading(false);
+          return;
+        }
+        try {
+          const res = await fetch(
+            `${API_BASE}/search/unified?tab=${section}&q=${encodeURIComponent(q)}`,
+            { signal: ctrl.signal },
+          );
+          const data = res.ok ? await res.json() : null;
+          const items: UnifiedItem[] = Array.isArray(data?.groups?.[section])
+            ? data.groups[section]
+            : [];
+          unifiedResultCache.set(cacheKey, { ts: Date.now(), items });
+          if (unifiedResultCache.size > 60) {
+            const oldest = unifiedResultCache.keys().next().value;
+            if (oldest) unifiedResultCache.delete(oldest);
+          }
+          /* Prefetch visible posters into the on-device image cache. */
+          items.slice(0, 12).forEach((item) => {
+            if (item.poster) Image.prefetch(item.poster).catch(() => {});
+          });
+          if (!ctrl.signal.aborted) {
+            setGroups(prev => ({ ...prev, [section]: items }));
+          }
+        } catch {
+          /* Aborted or offline: keep whatever sections already arrived. */
+        } finally {
+          pending -= 1;
+          if (pending === 0 && !ctrl.signal.aborted) setGroupsLoading(false);
+        }
+      });
+    }, 400);
+    return () => {
+      clearTimeout(timerId);
+      ctrl.abort();
+    };
+  }, [query, tab, tvMode, activeFilterCountForUnified]);
 
   /* ── trace.moe handlers ── */
   async function runTraceSearch(imageUri: string, mimeType?: string, base64Data?: string | null) {
@@ -579,7 +790,7 @@ export default function SearchScreen() {
               ref={inputRef}
               value={query}
               onChangeText={setQuery}
-              placeholder="ابحث عن أنمي بالعربية أو الإنجليزية..."
+              placeholder="ابحث عن أي عمل بالعربية أو الإنجليزية"
               placeholderTextColor={colors.textMuted}
               selectionColor={colors.accent}
               underlineColorAndroid="transparent"
@@ -604,15 +815,42 @@ export default function SearchScreen() {
           </View>
         </View>
 
+        {/* ── Unified section tabs (above recent searches) ── */}
+        <View style={s.unifiedTabsRow}>
+          {visibleTabs.map((t) => {
+            const active = tab === t.key;
+            return (
+              <Pressable
+                key={t.key}
+                focusable={tvMode}
+                nativeFocusOnly
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => setTab(t.key)}
+                style={({ focused }) => [
+                  s.unifiedTab,
+                  tvMode && s.unifiedTabTv,
+                  active && s.unifiedTabActive,
+                  tvMode && tvFocusStyle(focused),
+                ]}
+              >
+                <Text style={[s.unifiedTabText, tvMode && s.unifiedTabTextTv, active && s.unifiedTabTextActive]}>
+                  {t.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
         {/* ── Loading ── */}
-        {loading && (
+        {(loading || (unifiedMode && groupsLoading && unifiedTotal === 0)) && (
           <View style={s.loadingWrap}>
             <ActivityIndicator color={colors.accent} size="large" />
           </View>
         )}
 
         {/* ── Search history (idle state) ── */}
-        {!loading && showEmpty && (
+        {!loading && !unifiedMode && showEmpty && (
           <ScrollView focusable={false} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 14, paddingBottom: 40 }}>
             {history.length > 0 && (
               <View style={{ marginBottom: 20 }}>
@@ -637,14 +875,92 @@ export default function SearchScreen() {
               <View style={s.idleIcon}>
                 <Ionicons name="search" size={28} color={colors.accent} />
               </View>
-              <Text style={s.idleText}>ابحث عن أنميك المفضل</Text>
-              <Text style={s.idleSub}>أو استخدم الفلاتر لاستكشاف الأنميات</Text>
+              <Text style={s.idleText}>ابحث عن عملك المفضل</Text>
+              <Text style={s.idleSub}>أنمي ومدبلج ودونغهوا ومانجا في مكان واحد</Text>
             </View>
           </ScrollView>
         )}
 
+        {/* ── Unified results ── */}
+        {unifiedMode && unifiedTotal > 0 && tab === "all" && (
+          <ScrollView
+            focusable={false}
+            contentContainerStyle={{ paddingTop: 12, paddingBottom: 100 }}
+            showsVerticalScrollIndicator={false}
+          >
+            {(["anime", "dubbed", "donghua", "manga"] as UnifiedSection[])
+              .filter((section) => groups[section].length > 0)
+              .map((section) => (
+                <View key={section} style={{ marginBottom: 18 }}>
+                  <View style={s.unifiedGroupHeader}>
+                    <Text style={s.unifiedGroupTitle}>{SECTION_LABELS[section]}</Text>
+                    <Pressable
+                      focusable={tvMode}
+                      nativeFocusOnly
+                      onPress={() => setTab(section)}
+                      style={({ focused }) => [s.unifiedViewAll, tvMode && tvFocusStyle(focused)]}
+                    >
+                      <Text style={s.unifiedViewAllText}>عرض الكل</Text>
+                    </Pressable>
+                  </View>
+                  <FlatList
+                    horizontal
+                    data={groups[section].slice(0, 12)}
+                    keyExtractor={(item) => item.key}
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ paddingHorizontal: 14, gap: 10 }}
+                    initialNumToRender={6}
+                    maxToRenderPerBatch={4}
+                    windowSize={5}
+                    renderItem={({ item }) => (
+                      <UnifiedCard
+                        item={item}
+                        s={s}
+                        tvMode={tvMode}
+                        railWidth={tvMode ? 150 : 108}
+                        onPressItem={handlePressUnified}
+                      />
+                    )}
+                  />
+                </View>
+              ))}
+            {groupsLoading ? (
+              <ActivityIndicator color={colors.accent} style={{ marginVertical: 12 }} />
+            ) : null}
+          </ScrollView>
+        )}
+        {unifiedMode && tab !== "all" && groups[tab as UnifiedSection].length > 0 && (
+          <FlatList
+            data={groups[tab as UnifiedSection]}
+            style={{ width: gridWidth, alignSelf: "center" }}
+            key={`unified-grid-${tab}-${gridColumns}`}
+            keyExtractor={(item) => item.key}
+            numColumns={gridColumns}
+            columnWrapperStyle={{ gap: 10, marginBottom: 10 }}
+            contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 12, paddingBottom: 100 }}
+            showsVerticalScrollIndicator={false}
+            initialNumToRender={9}
+            maxToRenderPerBatch={6}
+            updateCellsBatchingPeriod={50}
+            windowSize={5}
+            removeClippedSubviews={false}
+            ListHeaderComponent={
+              <View style={s.resultsHeader}>
+                <Text style={s.resultsCount}>
+                  {SECTION_LABELS[tab as UnifiedSection]} ({groups[tab as UnifiedSection].length})
+                </Text>
+              </View>
+            }
+            renderItem={({ item }) => (
+              <View style={{ flex: 1 / gridColumns }}>
+                <UnifiedCard item={item} s={s} tvMode={tvMode} onPressItem={handlePressUnified} />
+              </View>
+            )}
+          />
+        )}
+
         {/* ── Results grid ── */}
-        {!loading && results.length > 0 && (
+        {!unifiedMode && !loading && results.length > 0 && (
           <FlatList
             data={results}
             style={{ width: gridWidth, alignSelf: "center" }}
@@ -685,7 +1001,8 @@ export default function SearchScreen() {
         )}
 
         {/* ── Empty results ── */}
-        {!loading && results.length === 0 && !showEmpty && (
+        {((unifiedMode && groupsSearched && !groupsLoading && unifiedTotal === 0) ||
+          (!unifiedMode && !loading && results.length === 0 && !showEmpty)) && (
           <View style={s.emptyWrap}>
             <View style={s.emptyIcon}>
             <Ionicons name="search" size={28} color={colors.textMuted} />
@@ -927,7 +1244,7 @@ const createSearchStyles = (colors: ThemePalette, s = 1) => StyleSheet.create({
   cardImgWrap: { borderRadius: 14, overflow: "hidden", aspectRatio: 2 / 3, backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border, position: "relative" },
   cardImg: { width: "100%", height: "100%" },
   noImg: { backgroundColor: colors.accentSurface, alignItems: "center", justifyContent: "center" },
-  scoreBadge: { position: "absolute", top: 6, right: 6, flexDirection: "row", alignItems: "center", gap: 2, backgroundColor: "rgba(0,0,0,0.7)", borderRadius: 8, paddingHorizontal: 5, paddingVertical: 2, borderWidth: 1, borderColor: "rgba(251,191,36,0.2)" },
+  scoreBadge: { position: "absolute", top: 6, left: 6, flexDirection: "row", alignItems: "center", gap: 2, backgroundColor: "rgba(0,0,0,0.7)", borderRadius: 8, paddingHorizontal: 5, paddingVertical: 2, borderWidth: 1, borderColor: "rgba(251,191,36,0.2)" },
   scoreText: { fontSize: 7, fontFamily: "Cairo_700Bold", color: "#fff" },
   fmtBadge: { position: "absolute", top: 6, left: 6, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 6 },
   fmtText: { fontSize: 7, fontFamily: "Cairo_700Bold", color: "#fff" },
@@ -943,4 +1260,19 @@ const createSearchStyles = (colors: ThemePalette, s = 1) => StyleSheet.create({
   emptyText: { fontSize: 14, fontFamily: "Cairo_700Bold", color: colors.textSecondary, textAlign: "center", marginBottom: 16 },
   emptyBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 14, backgroundColor: colors.accentSurface, borderWidth: 1, borderColor: colors.accentBorder },
   emptyBtnText: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.accent },
+  unifiedTabsRow: { flexDirection: ROW_RTL, gap: 6, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 2, flexWrap: "wrap" },
+  unifiedTab: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border },
+  unifiedTabTv: { paddingHorizontal: 20, paddingVertical: 12, minHeight: 48, justifyContent: "center" },
+  unifiedTabActive: { backgroundColor: "#0ea5e9", borderColor: "#0ea5e9" },
+  unifiedTabText: { fontSize: 11.5, fontFamily: "Cairo_700Bold", color: colors.textSecondary },
+  unifiedTabTextTv: { fontSize: 15 },
+  unifiedTabTextActive: { color: "#ffffff" },
+  unifiedGroupHeader: { flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, marginBottom: 10 },
+  unifiedGroupTitle: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
+  unifiedViewAll: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border },
+  unifiedViewAllText: { fontSize: 10.5, fontFamily: "Cairo_700Bold", color: colors.textSecondary },
+  sectionBadge: { position: "absolute", top: 6, right: 6, minWidth: 64, height: 22, paddingHorizontal: 8, borderRadius: 999, alignItems: "center", justifyContent: "center" },
+  sectionBadgeTv: { minWidth: 84, height: 28, top: 8, right: 8 },
+  sectionBadgeText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold" },
+  sectionBadgeTextTv: { fontSize: 13 },
 });

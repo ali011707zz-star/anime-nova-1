@@ -12,6 +12,7 @@ import pushRouter from "./push.js";
 import mangaRouter from "./manga.js";
 import discoverRouter from "./discover.js";
 import partyRouter from "./party.js";
+import unifiedSearchRouter from "./unifiedSearch.js";
 
 const router: IRouter = Router();
 
@@ -28,5 +29,6 @@ router.use(pushRouter);
 router.use(mangaRouter);
 router.use(discoverRouter);
 router.use(partyRouter);
+router.use(unifiedSearchRouter);
 
 export default router;

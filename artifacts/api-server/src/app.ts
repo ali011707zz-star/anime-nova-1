@@ -385,7 +385,7 @@ export async function createApp(): Promise<Express> {
   const SOURCE_EXTRACTION_PATH =
     /^\/api\/(?:film\/(?:sources-stream|source-resolve|download-mp4)|anime\/(?:fetch-source|sources-stream|extract-video|stardima\/resolve)|animation\/(?:sources-stream|source-resolve))(?:\/|$)/;
   const SEARCH_BROWSE_PATH =
-    /^\/api\/(?:film\/(?:search|browse|home|detail|season)|animation\/(?:search|browse)|anime\/title-ar\/search)(?:\/|$)/;
+    /^\/api\/(?:film\/(?:search|browse|home|detail|season)|animation\/(?:search|browse)|anime\/title-ar\/search|search\/unified)(?:\/|$)/;
   app.use((req, res, next) => {
     const p = req.path;
     const isFilmPath = p === "/api/film" || p.startsWith("/api/film/");
