@@ -935,8 +935,11 @@ export default function DubbedWatchScreen() {
           if (srvRes.ok && !ctrl.signal.aborted && mountedRef.current) {
             const srvJson = await srvRes.json();
             const list: any[] = Array.isArray(srvJson?.watchSources) ? srvJson.watchSources : [];
-            const nativeFirst = list.filter((s) => s.supportsNative);
-            const shown = (nativeFirst.length > 0 ? nativeFirst : list).slice(0, 4);
+            // Show every real server the source returns, in its order.
+            // Filtering to supportsNative hid real servers (e.g. Bleach
+            // DoodStream/StreamWish) and left only server 1 on screen;
+            // a server that fails extraction falls back automatically.
+            const shown = list.slice(0, 8);
             if (shown.length > 0) {
               const dynamicSlots: DubbedServerSlot[] = shown.map((srv, idx) => {
                 const numName = String(idx + 1);

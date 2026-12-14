@@ -1222,7 +1222,8 @@ function scoreProvider(provider: string): { supportsNative: boolean; priority: n
   if (p.includes("uqload")) return { supportsNative: true, priority: 90 };
   if (p.includes("vidtube")) return { supportsNative: false, priority: 60 };
   if (p.includes("streamruby")) return { supportsNative: false, priority: 55 };
-  if (p.includes("dood")) return { supportsNative: false, priority: 40 };
+  if (p.includes("streamwish")) return { supportsNative: true, priority: 20 };
+  if (p.includes("dood")) return { supportsNative: true, priority: 40 };
   if (p.includes("abyss")) return { supportsNative: false, priority: 35 };
   return { supportsNative: false, priority: 20 };
 }
@@ -1743,6 +1744,37 @@ async function resolveLaunchRedirect(session: CachedSession, sourceId: string): 
   throw new Error("animezid_embed_redirect_missing");
 }
 
+async function extractDoodStream(embedUrl: string): Promise<{ url: string; type: "hls" | "mp4"; referer: string } | null> {
+  try {
+    const pageRes = await fetch(embedUrl, {
+      headers: { "User-Agent": EMBED_PROXY_UA, Referer: `${ANIMEZID_ORIGIN}/`, "Accept-Language": "ar,en-US;q=0.9,en;q=0.8" },
+      redirect: "follow",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!pageRes.ok) { console.warn("[dood] embed http", pageRes.status, new URL(embedUrl).hostname); return null; }
+    const html = await pageRes.text();
+    const found = extractDirectFromTexts([...unpackDeanEdwards(html), html]);
+    const finalUrl = pageRes.url || embedUrl;
+    const origin = new URL(finalUrl).origin;
+    if (found) return { ...found, referer: origin + "/" };
+    const passPath = html.match(/(\/pass_md5\/[^'"\s<>]+)/)?.[1];
+    if (!passPath) { console.warn("[dood] no pass_md5", new URL(finalUrl).hostname, html.length); return null; }
+    const token = passPath.split("/").filter(Boolean).pop() || "";
+    const passRes = await fetch(origin + passPath, {
+      headers: { "User-Agent": EMBED_PROXY_UA, Referer: finalUrl },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!passRes.ok) { console.warn("[dood] pass http", passRes.status); return null; }
+    const base = (await passRes.text()).trim();
+    if (!isSafeExternalHttpUrl(base)) { console.warn("[dood] bad base", base.slice(0, 60)); return null; }
+    const rand = Array.from({ length: 10 }, () => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"[Math.floor(Math.random() * 62)]).join("");
+    const url = `${base}${rand}?token=${encodeURIComponent(token)}&expiry=${Date.now()}`;
+    return { url, type: url.includes(".m3u8") ? "hls" : "mp4", referer: origin + "/" };
+  } catch {
+    return null;
+  }
+}
+
 async function resolveSingleSourceOnce(session: CachedSession, source: AnimeZidServerSource): Promise<AnimeZidResolvedStream | null> {
   const cacheKey = `${session.vid}|${source.id}`;
   const cached = streamCache.get(cacheKey);
@@ -1777,6 +1809,8 @@ async function resolveSingleSourceOnce(session: CachedSession, source: AnimeZidS
     }
   } else if (host.includes("megamax") || host.includes("share4max")) {
     extracted = await extractMegaMaxStream(embedUrl, tier);
+  } else if (source.provider.toLowerCase().includes("dood") || host.includes("dood") || host.includes("ds2play") || host.includes("d000d") || host.includes("playmogo")) {
+    extracted = await extractDoodStream(embedUrl);
   } else {
     const embedRes = await fetch(embedUrl, {
       headers: {
