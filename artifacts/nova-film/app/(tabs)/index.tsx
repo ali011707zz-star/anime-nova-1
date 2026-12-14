@@ -5,6 +5,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  findNodeHandle,
   FlatList,
   I18nManager,
   Image,
@@ -69,6 +70,8 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
   isTv,
   onSeeAll,
   colors,
+  seeAllRef,
+  nextFocusUpTag,
 }: {
   section: TabbedSectionSpec;
   railCardWidth: number;
@@ -76,6 +79,8 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
   isTv: boolean;
   onSeeAll: (browseType: string, browseSort: string) => void;
   colors: ReturnType<typeof useColors>;
+  seeAllRef?: (node: View | null) => void;
+  nextFocusUpTag?: number;
 }) {
   const [activeKey, setActiveKey] = useState<string>(section.tabs[0]?.key || "");
   const listRef = useRef<FlatList<FilmSummary>>(null);
@@ -96,6 +101,8 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
         accentColor={activeTab.color}
         onSeeAll={() => onSeeAll(activeTab.browseType, activeTab.browseSort)}
         focusable={isTv}
+        seeAllRef={seeAllRef}
+        nextFocusUpTag={nextFocusUpTag}
       />
       <ScrollView
         focusable={false}
@@ -201,6 +208,18 @@ export default function NovaFilmHomeScreen() {
 
   const { ready: homeFocusReady } = useTvFocusMemory("home");
   const heroInitialFocusDoneRef = useRef(false);
+  // Explicit hero<->first-row D-pad wiring (Anime Nova geometry plus a hard
+  // nextFocusDown/Up link, so Down from the hero can never be trapped).
+  const [heroWatchTag, setHeroWatchTag] = useState<number | undefined>(undefined);
+  const [continueSeeAllTag, setContinueSeeAllTag] = useState<number | undefined>(undefined);
+  const [firstSectionSeeAllTag, setFirstSectionSeeAllTag] = useState<number | undefined>(undefined);
+  const tagOf = useCallback((node: View | null, set: (v: number | undefined) => void) => {
+    const tag = node ? findNodeHandle(node) : null;
+    set(typeof tag === "number" ? tag : undefined);
+  }, []);
+  const heroWatchNode = useCallback((n: View | null) => tagOf(n, setHeroWatchTag), [tagOf]);
+  const continueSeeAllNode = useCallback((n: View | null) => tagOf(n, setContinueSeeAllTag), [tagOf]);
+  const firstSectionSeeAllNode = useCallback((n: View | null) => tagOf(n, setFirstSectionSeeAllTag), [tagOf]);
   const continueListRef = useRef<FlatList<{ rec: FilmPlaybackRecord; title: FilmSummary }>>(null);
   const {
     onViewableItemsChanged: onContinueViewable,
@@ -570,6 +589,8 @@ export default function NovaFilmHomeScreen() {
               items={heroItems}
               initialTVFocus={isTv && homeFocusReady && !heroInitialFocusDoneRef.current}
               tvFocusable={isTv}
+              nextFocusDownTag={isTv ? (continueItems.length > 0 ? continueSeeAllTag : firstSectionSeeAllTag) : undefined}
+              onWatchNode={heroWatchNode}
               onInitialFocus={() => {
                 heroInitialFocusDoneRef.current = true;
               }}
@@ -586,6 +607,8 @@ export default function NovaFilmHomeScreen() {
                   seeAllLabel="السجل الكامل"
                   onSeeAll={() => router.push("/(tabs)/library" as any)}
                   focusable={isTv}
+                  seeAllRef={continueSeeAllNode}
+                  nextFocusUpTag={isTv ? heroWatchTag : undefined}
                 />
                 <FlatList
                   ref={continueListRef}
@@ -711,6 +734,11 @@ export default function NovaFilmHomeScreen() {
       continueViewability,
       scrollContinueToFocus,
       homeFocusReady,
+      continueSeeAllTag,
+      firstSectionSeeAllTag,
+      heroWatchTag,
+      heroWatchNode,
+      continueSeeAllNode,
     ],
   );
 
@@ -723,52 +751,14 @@ export default function NovaFilmHomeScreen() {
 
   return (
     <View style={[s.container, { backgroundColor: colors.background }]}>
-      {isTv ? (
-        // TV: a plain ScrollView, not a virtualized FlatList. The native TV
-        // focus engine only walks focusables inside a ScrollView ancestor;
-        // with FlatList the sections below the fold are not mounted/laid out,
-        // so D-pad Down from the hero finds no target and the cursor is
-        // trapped on the home screen. All three sections stay mounted here,
-        // so Down/Up always has a real target and the page scrolls to it.
-        // Phone keeps the virtualized FlatList below, unchanged.
-        <ScrollView
-          focusable={false}
-          showsVerticalScrollIndicator={false}
-          overScrollMode="never"
-          contentContainerStyle={{ paddingBottom: 98 }}
-        >
-          {renderListHeader()}
-          {sections.map((item) => (
-            <TabbedHomeSection
-              key={item.key}
-              section={item}
-              railCardWidth={railCardWidth}
-              watchedMap={watchedMap}
-              isTv={isTv}
-              onSeeAll={handleSeeAll}
-              colors={colors}
-            />
-          ))}
-        </ScrollView>
-      ) : (
+      {/* Anime Nova home container exactly: one vertical FlatList, hero in
+          the list header, sections as items. On TV initialNumToRender=3
+          mounts all three film sections at once, so D-pad Down from the
+          hero always has a real laid-out target below it. */}
       <FlatList
         data={sections}
         keyExtractor={(item) => item.key}
-        ListHeaderComponent={renderListHeader()}
-        showsVerticalScrollIndicator={false}
-        overScrollMode="never"
-        initialNumToRender={isTv ? 3 : 2}
-        maxToRenderPerBatch={2}
-        updateCellsBatchingPeriod={40}
-        windowSize={5}
-        removeClippedSubviews={false}
-        contentContainerStyle={{ paddingBottom: 98 }}
-        refreshControl={
-          isTv ? undefined : (
-            <RefreshControl refreshing={isRefetching} onRefresh={handleRefresh} tintColor={colors.homeAccent} />
-          )
-        }
-        renderItem={({ item }) => (
+        renderItem={({ item, index }) => (
           <TabbedHomeSection
             section={item}
             railCardWidth={railCardWidth}
@@ -776,10 +766,25 @@ export default function NovaFilmHomeScreen() {
             isTv={isTv}
             onSeeAll={handleSeeAll}
             colors={colors}
+            seeAllRef={index === 0 ? firstSectionSeeAllNode : undefined}
+            nextFocusUpTag={isTv && index === 0 && continueItems.length === 0 ? heroWatchTag : undefined}
           />
         )}
+        ListHeaderComponent={renderListHeader()}
+        ListFooterComponent={<View style={{ height: 90 }} />}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          isTv ? undefined : (
+            <RefreshControl refreshing={isRefetching} onRefresh={handleRefresh} tintColor={colors.homeAccent} />
+          )
+        }
+        removeClippedSubviews={false}
+        initialNumToRender={isTv ? 3 : 2}
+        maxToRenderPerBatch={isTv ? 2 : 2}
+        updateCellsBatchingPeriod={40}
+        windowSize={5}
       />
-      )}
 
       <DrawerMenu visible={drawerVisible} onClose={closeDrawer} />
       <FilmRandomPickerModal

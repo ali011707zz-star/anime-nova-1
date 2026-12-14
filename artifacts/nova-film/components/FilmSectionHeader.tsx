@@ -14,6 +14,8 @@ type Props = {
   onSeeAll?: () => void;
   focusable?: boolean;
   onFocus?: () => void;
+  seeAllRef?: (node: View | null) => void;
+  nextFocusUpTag?: number;
 };
 
 export function FilmSectionHeader({
@@ -24,6 +26,8 @@ export function FilmSectionHeader({
   onSeeAll,
   focusable = false,
   onFocus,
+  seeAllRef,
+  nextFocusUpTag,
 }: Props) {
   const colors = useColors();
   const { tv: tvMode, size: scaleSize } = useTvMetrics();
@@ -65,6 +69,8 @@ export function FilmSectionHeader({
 
       {onSeeAll ? (
         <Pressable
+          ref={seeAllRef}
+          nextFocusUp={nextFocusUpTag}
           onPress={onSeeAll}
           onFocus={onFocus}
           focusable={tvMode && focusable}

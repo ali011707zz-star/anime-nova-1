@@ -23,9 +23,13 @@ type Props = {
   initialTVFocus?: boolean;
   tvFocusable?: boolean;
   onInitialFocus?: () => void;
+  // Explicit D-pad Down target below the hero (first section header), wired
+  // by the home screen exactly so Down can never be trapped on the hero.
+  nextFocusDownTag?: number;
+  onWatchNode?: (node: View | null) => void;
 };
 
-export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = true, onInitialFocus }: Props) {
+export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = true, onInitialFocus, nextFocusDownTag, onWatchNode }: Props) {
   const router = useRouter();
   const [isFocused, setIsFocused] = useState(true);
   useFocusEffect(
@@ -37,7 +41,11 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
   const { width: screenWidth } = useWindowDimensions();
   const { tv: tvMode, size: scaleSize } = useTvMetrics();
 
-  const slideWidth = Math.max(240, screenWidth - 24);
+  // Anime Nova hero geometry on TV: width-64 capped at 1400, centred, so
+  // the row below peeks into the viewport and Down has a visible target.
+  const slideWidth = tvMode
+    ? Math.min(screenWidth - 64, 1400)
+    : Math.max(240, screenWidth - 24);
   const isNarrowPhone = !tvMode && slideWidth < 380;
   const heroHeight = tvMode
     ? // Same TV hero height as Anime Nova (250-316) so the first row below
@@ -98,7 +106,7 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
   };
 
   return (
-    <View style={styles.outerWrap}>
+    <View style={[styles.outerWrap, tvMode && { height: heroHeight + 22, width: screenWidth, alignSelf: "center" }]}>
       <View style={[styles.frame, { width: slideWidth, height: heroHeight }]}>
         {tvMode ? (
           // Anime Nova behaviour: on TV the hero is a plain View, not a
@@ -190,8 +198,10 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
 
                 {/* Buttons row: flex shares of the slide width so neither
                     button can overflow or clip on narrow phones. */}
-                <View style={[styles.btnRow, { gap: isNarrowPhone ? 8 : 10 }]}>
+                <View style={[styles.btnRow, { gap: 8, width: "auto", flexDirection: "row-reverse", alignItems: "center", zIndex: 10, elevation: 6 }]}>
                   <Pressable
+                    ref={onWatchNode}
+                    nextFocusDown={nextFocusDownTag}
                     onPress={() => quickWatch(item)}
                     focusable={tvMode && tvFocusable && slideIdx === safeIdx}
                     nativeFocusOnly
@@ -204,8 +214,11 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                       styles.watchBtn,
                       {
                         opacity: pressed ? 0.88 : 1,
-                        paddingHorizontal: isNarrowPhone ? 10 : 18,
-                        paddingVertical: isNarrowPhone ? 8 : 9,
+                        flex: undefined,
+                        paddingHorizontal: 17,
+                        paddingVertical: 8,
+                        borderWidth: 2,
+                        borderColor: focused ? "#FACC15" : "transparent",
                       },
                       tvMode && tvFocusStyle(focused),
                     ]}
@@ -223,6 +236,7 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                   </Pressable>
 
                   <Pressable
+                    nextFocusDown={nextFocusDownTag}
                     onPress={() => openDetails(item)}
                     focusable={tvMode && tvFocusable && slideIdx === safeIdx}
                     nativeFocusOnly
@@ -234,8 +248,11 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                       styles.detailBtn,
                       {
                         opacity: pressed ? 0.85 : 1,
-                        paddingHorizontal: isNarrowPhone ? 10 : 15,
-                        paddingVertical: isNarrowPhone ? 8 : 9,
+                        flex: undefined,
+                        paddingHorizontal: 15,
+                        paddingVertical: 8,
+                        borderWidth: 2,
+                        borderColor: focused ? "#FACC15" : "rgba(255, 255, 255, 0.24)",
                       },
                       tvMode && tvFocusStyle(focused),
                     ]}
@@ -255,6 +272,34 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                       التفاصيل والحلقات
                     </Text>
                   </Pressable>
+                  {items.length > 1 && (
+                    <View style={{ flexDirection: "row-reverse", gap: 6, marginRight: 6 }}>
+                      <Pressable
+                        nextFocusDown={nextFocusDownTag}
+                        onPress={() => { const n = (safeIdx - 1 + items.length) % items.length; idxRef.current = n; setIdx(n); }}
+                        focusable={tvFocusable}
+                        accessibilityLabel="العمل السابق"
+                        style={({ focused }) => [
+                          styles.tvSlideBtn,
+                          focused && { borderColor: "#FACC15", backgroundColor: "rgba(250,204,21,0.22)" },
+                        ]}
+                      >
+                        <Ionicons name="chevron-forward" size={18} color="#fff" />
+                      </Pressable>
+                      <Pressable
+                        nextFocusDown={nextFocusDownTag}
+                        onPress={() => { const n = (safeIdx + 1) % items.length; idxRef.current = n; setIdx(n); }}
+                        focusable={tvFocusable}
+                        accessibilityLabel="العمل التالي"
+                        style={({ focused }) => [
+                          styles.tvSlideBtn,
+                          focused && { borderColor: "#FACC15", backgroundColor: "rgba(250,204,21,0.22)" },
+                        ]}
+                      >
+                        <Ionicons name="chevron-back" size={18} color="#fff" />
+                      </Pressable>
+                    </View>
+                  )}
                 </View>
               </View>
             </View>
@@ -435,8 +480,8 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
         </ScrollView>
         )}
 
-        {/* Bottom dot indicators */}
-        {items.length > 1 ? (
+        {/* Phone dot indicators inside the frame (pressable, non-focusable). */}
+        {!tvMode && items.length > 1 ? (
           <View style={styles.dots} pointerEvents="box-none">
             {items.map((h, i) => (
               <Pressable
@@ -445,9 +490,7 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                 onPress={() => {
                   idxRef.current = i;
                   setIdx(i);
-                  if (!tvMode) {
-                    scrollRef.current?.scrollTo({ x: i * slideWidth, animated: true });
-                  }
+                  scrollRef.current?.scrollTo({ x: i * slideWidth, animated: true });
                 }}
                 style={[
                   styles.dot,
@@ -461,6 +504,22 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
           </View>
         ) : null}
       </View>
+      {/* TV dots: plain Views below the frame, exactly like Anime Nova. */}
+      {tvMode && items.length > 1 ? (
+        <View style={{ marginTop: 8, flexDirection: "row", justifyContent: "center", gap: 5 }}>
+          {items.slice(0, 5).map((_, i) => (
+            <View
+              key={i}
+              style={{
+                height: 4,
+                borderRadius: 2,
+                backgroundColor: i === (safeIdx % 5) ? "#0EA5E9" : "rgba(255,255,255,0.22)",
+                width: i === (safeIdx % 5) ? 20 : 10,
+              }}
+            />
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -629,4 +688,5 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   dot: { height: 4.5, borderRadius: 3 },
+  tvSlideBtn: { width: 36, height: 36, borderRadius: 11, backgroundColor: "rgba(15, 23, 42, 0.82)", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.22)", alignItems: "center", justifyContent: "center" },
 });
