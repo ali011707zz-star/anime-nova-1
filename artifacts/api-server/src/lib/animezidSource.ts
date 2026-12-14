@@ -130,6 +130,25 @@ export interface AnimeZidResolvedStream {
   type: "hls" | "mp4";
   provider: string;
   embedUrl: string;
+  quality?: string;
+  fallbackFrom?: string;
+}
+
+export class AnimeZidPremiereError extends Error {
+  readonly code = "animezid_premiere";
+  readonly releaseAt: number;
+  constructor(releaseAt: number) {
+    super("animezid_premiere");
+    this.name = "AnimeZidPremiereError";
+    this.releaseAt = releaseAt;
+  }
+}
+
+export function parseAnimeZidPremiereReleaseAt(html: string, nowMs = Date.now()): number | null {
+  const countdown = Number.parseInt(String(html || "").match(/data-az-countdown="(\d{10,13})"/)?.[1] || "", 10);
+  if (!Number.isFinite(countdown) || countdown <= 0) return null;
+  const releaseAt = countdown < 10_000_000_000 ? countdown * 1000 : countdown;
+  return releaseAt > nowMs + 60_000 ? releaseAt : null;
 }
 
 interface CachedSession {
@@ -147,8 +166,11 @@ const catalogCache = new Map<string, { expiresAt: number; value: AnimeZidCatalog
 const detailCache = new Map<string, { expiresAt: number; value: AnimeZidDetailResult }>();
 const anilistCache = new Map<string, { expiresAt: number; value: AnimeZidAnilistInfo | null }>();
 const sessionCache = new Map<string, CachedSession>();
+const sessionInFlight = new Map<string, Promise<CachedSession>>();
+const premiereCache = new Map<string, { releaseAt: number; expiresAt: number }>();
 const execFileAsync = promisify(execFile);
 const streamCache = new Map<string, { expiresAt: number; value: AnimeZidResolvedStream }>();
+const streamInFlight = new Map<string, Promise<AnimeZidResolvedStream | null>>();
 
 function decodeSlugSafe(raw: string): string {
   const s = String(raw || "").trim().replace(/^\/+|\/+$/g, "");
@@ -1205,7 +1227,7 @@ function scoreProvider(provider: string): { supportsNative: boolean; priority: n
   return { supportsNative: false, priority: 20 };
 }
 
-async function createPlaybackSession(vid: string): Promise<CachedSession> {
+async function createPlaybackSessionOnce(vid: string): Promise<CachedSession> {
   const existing = sessionCache.get(vid);
   if (existing && existing.expiresAt > Date.now()) {
     return existing;
@@ -1225,6 +1247,14 @@ async function createPlaybackSession(vid: string): Promise<CachedSession> {
   if (!pageRes.ok) throw new Error(`animezid_play_http_${pageRes.status}`);
   mergeCookies(cookies, pageRes);
   const html = await pageRes.text();
+  const premiereReleaseAt = parseAnimeZidPremiereReleaseAt(html);
+  if (premiereReleaseAt) {
+    premiereCache.set(vid, {
+      releaseAt: premiereReleaseAt,
+      expiresAt: Math.min(premiereReleaseAt, Date.now() + 10 * 60_000),
+    });
+    throw new AnimeZidPremiereError(premiereReleaseAt);
+  }
 
   const csrf = html.match(/data-playback-csrf="([^"]+)"/)?.[1] || "";
   const pbA = html.match(/data-pb-a="([^"]+)"/)?.[1] || "";
@@ -1293,6 +1323,33 @@ async function createPlaybackSession(vid: string): Promise<CachedSession> {
   };
   sessionCache.set(vid, session);
   return session;
+}
+
+async function createPlaybackSession(vid: string): Promise<CachedSession> {
+  const existing = sessionCache.get(vid);
+  if (existing && existing.expiresAt > Date.now()) return existing;
+  const premiere = premiereCache.get(vid);
+  if (premiere && premiere.expiresAt > Date.now() && premiere.releaseAt > Date.now()) {
+    throw new AnimeZidPremiereError(premiere.releaseAt);
+  }
+  let pending = sessionInFlight.get(vid);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        return await createPlaybackSessionOnce(vid);
+      } catch (err) {
+        const msg = String((err as any)?.message || err || "");
+        // A stale page/token pair can make the source answer 403/404 once;
+        // one fresh page+session attempt separates that from a real outage.
+        if (msg === "animezid_session_http_403" || msg === "animezid_session_http_404") {
+          return createPlaybackSessionOnce(vid);
+        }
+        throw err;
+      }
+    })().finally(() => sessionInFlight.delete(vid));
+    sessionInFlight.set(vid, pending);
+  }
+  return pending;
 }
 
 export async function getAnimeZidServers(vid: string): Promise<{
@@ -1493,7 +1550,7 @@ async function extractMegaMaxStream(
   embedUrl: string,
   tier: "mm720" | "mm1080" | "mmalt" | "default" = "default",
   preferNonUqload = true,
-): Promise<{ url: string; type: "hls" | "mp4"; referer: string } | null> {
+): Promise<{ url: string; type: "hls" | "mp4"; referer: string; mirrorEmbedUrl?: string } | null> {
   if (!isSafeExternalHttpUrl(embedUrl)) return null;
   const pageRes = await fetch(embedUrl, {
     headers: { "User-Agent": EMBED_PROXY_UA, Referer: `${ANIMEZID_ORIGIN}/`, Accept: "text/html" },
@@ -1563,60 +1620,68 @@ async function extractMegaMaxStream(
     return 10;
   };
 
+  const attemptMirror = async (mirror: any) => {
+    let link = String(mirror?.link || "").trim();
+    if (link.startsWith("//")) link = "https:" + link;
+    if (!isSafeExternalHttpUrl(link)) return null;
+    const drv = String(mirror?.driver || "").toLowerCase();
+    if (drv === "ok" || link.includes("ok.ru/videoembed/")) {
+      const okId = link.match(/\/videoembed\/(\d+)/)?.[1];
+      if (!okId) return null;
+      try {
+        const okStream = await extractOkRuDirect(okId);
+        return okStream ? { ...okStream, referer: "https://ok.ru/", mirrorEmbedUrl: link } : null;
+      } catch { return null; }
+    }
+    if (drv === "voe" || link.includes("voe.sx/")) {
+      const voeStream = await extractVoeDirect(link, embedUrl);
+      return voeStream ? { ...voeStream, mirrorEmbedUrl: link } : null;
+    }
+    if (
+      drv === "uqload" || drv === "lulustream" || drv === "streamhg" || drv === "mixdrop" ||
+      link.includes("uqload") || link.includes("lulustream") || link.includes("streamwish")
+    ) {
+      try {
+        const r = await fetch(link, {
+          headers: {
+            "User-Agent": EMBED_PROXY_UA,
+            Referer: embedUrl,
+            "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
+          },
+          redirect: "follow",
+          signal: AbortSignal.timeout(7_000),
+        });
+        if (!r.ok) return null;
+        const h = await r.text();
+        const found = extractDirectFromTexts([...unpackDeanEdwards(h), h]);
+        if (!found) return null;
+        const finalOrigin = (() => {
+          try { return new URL(r.url || link).origin + "/"; }
+          catch { return new URL(link).origin + "/"; }
+        })();
+        return { ...found, referer: finalOrigin, mirrorEmbedUrl: r.url || link };
+      } catch { return null; }
+    }
+    return null;
+  };
+
   for (const q of qualities) {
     const mirrors = [...(q?.mirrors || [])].sort(
       (a: any, b: any) => mirrorScore(String(b?.driver || "").toLowerCase()) - mirrorScore(String(a?.driver || "").toLowerCase()),
     );
-    for (const mirror of mirrors) {
-      let link = String(mirror?.link || "").trim();
-      if (link.startsWith("//")) link = "https:" + link;
-      if (!isSafeExternalHttpUrl(link)) continue;
-      const drv = String(mirror?.driver || "").toLowerCase();
-
-      if (drv === "ok" || link.includes("ok.ru/videoembed/")) {
-        const okId = link.match(/\/videoembed\/(\d+)/)?.[1];
-        if (okId) {
-          try {
-            const okStream = await extractOkRuDirect(okId);
-            if (okStream) return { ...okStream, referer: "https://ok.ru/", mirrorEmbedUrl: link };
-          } catch {}
-        }
-      } else if (drv === "voe" || link.includes("voe.sx/")) {
-        const voeStream = await extractVoeDirect(link, embedUrl);
-        if (voeStream) return { ...voeStream, mirrorEmbedUrl: link };
-      } else if (
-        drv === "uqload" ||
-        drv === "lulustream" ||
-        drv === "streamhg" ||
-        drv === "mixdrop" ||
-        link.includes("uqload") ||
-        link.includes("lulustream") ||
-        link.includes("streamwish")
-      ) {
-        try {
-          const r = await fetch(link, {
-            headers: {
-              "User-Agent": EMBED_PROXY_UA,
-              Referer: embedUrl,
-              "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
-            },
-            redirect: "follow",
-            signal: AbortSignal.timeout(7_000),
-          });
-          if (r.ok) {
-            const h = await r.text();
-            const found = extractDirectFromTexts([...unpackDeanEdwards(h), h]);
-            const finalOrigin = (() => {
-              try {
-                return new URL(r.url || link).origin + "/";
-              } catch {
-                return new URL(link).origin + "/";
-              }
-            })();
-            if (found) return { ...found, referer: finalOrigin, mirrorEmbedUrl: r.url || link };
-          }
-        } catch {}
-      }
+    // Race the best mirrors of the preferred quality instead of paying each
+    // dead/slow mirror's full timeout in sequence. Batches of three keep
+    // upstream pressure bounded; first playable mirror wins.
+    for (let i = 0; i < mirrors.length; i += 3) {
+      const batch = mirrors.slice(i, i + 3);
+      const winner = await Promise.any(
+        batch.map(async (mirror: any) => {
+          const found = await attemptMirror(mirror);
+          if (!found) throw new Error("mirror_unavailable");
+          return found;
+        }),
+      ).catch(() => null);
+      if (winner) return winner;
     }
   }
   return null;
@@ -1678,7 +1743,7 @@ async function resolveLaunchRedirect(session: CachedSession, sourceId: string): 
   throw new Error("animezid_embed_redirect_missing");
 }
 
-async function resolveSingleSource(session: CachedSession, source: AnimeZidServerSource): Promise<AnimeZidResolvedStream | null> {
+async function resolveSingleSourceOnce(session: CachedSession, source: AnimeZidServerSource): Promise<AnimeZidResolvedStream | null> {
   const cacheKey = `${session.vid}|${source.id}`;
   const cached = streamCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
@@ -1744,10 +1809,23 @@ async function resolveSingleSource(session: CachedSession, source: AnimeZidServe
     type: extracted.type,
     provider: source.provider,
     embedUrl: extracted.mirrorEmbedUrl || embedUrl,
+    quality: tier === "mm1080" ? "1080p" : tier === "mm720" || tier === "mmalt" ? "720p" : source.quality,
   };
 
   streamCache.set(cacheKey, { expiresAt: Date.now() + 3 * 60_000, value: resolved });
   return resolved;
+}
+
+async function resolveSingleSource(session: CachedSession, source: AnimeZidServerSource): Promise<AnimeZidResolvedStream | null> {
+  const cacheKey = `${session.vid}|${source.id}`;
+  const cached = streamCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+  let pending = streamInFlight.get(cacheKey);
+  if (!pending) {
+    pending = resolveSingleSourceOnce(session, source).finally(() => streamInFlight.delete(cacheKey));
+    streamInFlight.set(cacheKey, pending);
+  }
+  return pending;
 }
 
 export function parseAnimeZidSourceTier(sourceId: string): {
@@ -1791,12 +1869,47 @@ export async function resolveAnimeZidWatchSrc(
         const retryTarget = retrySources.find((s) => s.id === sourceId || s.id === baseId);
         if (!retryTarget) throw new Error("animezid_source_not_found");
         resolved = await resolveSingleSource(session, { ...retryTarget, id: sourceId });
-      } else {
+      } else if (err instanceof AnimeZidPremiereError) {
         throw err;
+      } else {
+        resolved = null;
       }
     }
-    if (!resolved) throw new Error("animezid_stream_extract_failed");
-    return resolved;
+    if (resolved) return resolved;
+    // The picked server failed extraction: fall back automatically to the
+    // other native servers (same quality family first) instead of leaving
+    // the viewer on a manual retry. Announced server order is unchanged;
+    // this only runs after a proven failure of the chosen source.
+    const expanded: AnimeZidServerSource[] = [];
+    for (const src of watchSources.filter((x) => x.supportsNative)) {
+      if (src.provider.toLowerCase().includes("megamax")) {
+        expanded.push(
+          { ...src, id: src.id + "__mm720", provider: "MegaMax HD", quality: "720p", priority: 100 },
+          { ...src, id: src.id + "__mm1080", provider: "MegaMax FHD", quality: "1080p", priority: 97 },
+          { ...src, id: src.id + "__mmalt", provider: "MegaMax احتياطي", quality: "720p", priority: 92 },
+        );
+      } else {
+        expanded.push(src);
+      }
+    }
+    const wantedQuality = sourceId.includes("__mm1080") || target.quality === "1080p" ? "1080p" : "720p";
+    const fallbacks = expanded
+      .filter((x) => x.id !== sourceId)
+      .sort((a, b) => {
+        const aq = a.quality === wantedQuality ? 0 : 1;
+        const bq = b.quality === wantedQuality ? 0 : 1;
+        return aq - bq || b.priority - a.priority;
+      })
+      .slice(0, 4);
+    for (const candidate of fallbacks) {
+      try {
+        const alt = await resolveSingleSource(session, candidate);
+        if (alt) return { ...alt, fallbackFrom: sourceId };
+      } catch {
+        // try next fallback
+      }
+    }
+    throw new Error("animezid_stream_extract_failed");
   }
 
   const candidates = watchSources.filter((s) => s.supportsNative);

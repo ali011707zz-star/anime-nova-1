@@ -10,6 +10,7 @@ import {
   extractSpacedMetaText,
   parseMetaCounts,
   extractAnimeZidSeasonPageUrls,
+  parseAnimeZidPremiereReleaseAt,
 } from "./animezidSource.js";
 import { load } from "cheerio";
 
@@ -64,4 +65,11 @@ test("extractAnimeZidSeasonPageUrls collects unique sorted page 2+ URLs", () => 
       "https://animezid.org/series/dragon-ball-super-ar/season/1/?page=3",
     ],
   );
+});
+
+test("parseAnimeZidPremiereReleaseAt detects a future premiere countdown only", () => {
+  const now = 1_797_000_000_000;
+  assert.equal(parseAnimeZidPremiereReleaseAt('<main data-az-countdown="1797357600"></main>', now), 1_797_357_600_000);
+  assert.equal(parseAnimeZidPremiereReleaseAt('<main data-az-countdown="1796000000"></main>', now), null);
+  assert.equal(parseAnimeZidPremiereReleaseAt('<main></main>', now), null);
 });

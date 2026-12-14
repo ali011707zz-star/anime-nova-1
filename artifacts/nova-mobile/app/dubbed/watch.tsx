@@ -153,6 +153,7 @@ export default function DubbedWatchScreen() {
   const selectedSlotKeyRef = useRef<string | null>(null);
   selectedSlotKeyRef.current = selectedSlotKey;
   const failedSlotKeysRef = useRef<Set<string>>(new Set());
+  const lastAzErrorRef = useRef<string>("");
   const [slots, setSlots] = useState<DubbedServerSlot[]>([]);
   slotsRef.current = slots;
   const [checkingAvailability, setCheckingAvailability] = useState(true);
@@ -801,8 +802,20 @@ export default function DubbedWatchScreen() {
       if (serverId) params.set("sourceId", serverId);
       withDirectStreamParams(params);
       const res = await fetch(`${BASE}/api/dubbed/animezid/watch-src?${params}`, { signal, cache: "no-store", headers: { "X-App-Token": (await getAuthToken().catch(() => null)) || "" } });
-      if (signal.aborted || !res.ok) return null;
-      const d = await res.json();
+      if (signal.aborted) return null;
+      const d = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (d?.code === "animezid_premiere" && d?.releaseAt) {
+          const when = new Date(d.releaseAt).toLocaleString("ar-EG", {
+            timeZone: "Asia/Riyadh", day: "numeric", month: "long", hour: "numeric", minute: "2-digit",
+          });
+          lastAzErrorRef.current = `هذه الحلقة لم تُتح للمشاهدة بعد من المصدر. تُفتح المشاهدة ${when} بتوقيت الرياض.`;
+        } else if (typeof d?.error === "string" && /[\u0600-\u06FF]/.test(d.error)) {
+          lastAzErrorRef.current = d.error;
+        }
+        return null;
+      }
+      lastAzErrorRef.current = "";
       if (isDirectStreamActive() && d?.clientExtract?.embedUrl) {
         const descriptor: ClientExtractDescriptor = {
           ...d.clientExtract,
@@ -889,20 +902,11 @@ export default function DubbedWatchScreen() {
     if (isAzSource) {
       const defaultAzSlots: DubbedServerSlot[] = [
         {
-          key: "AZ_AUTO_1080p",
-          site: "dubbed_az_1",
-          shortName: "1",
-          label: "السيرفر 1 · MegaMax",
+          key: "AZ_AUTO",
+          site: "dubbed_az_auto",
+          shortName: "تلقائي",
+          label: "تشغيل تلقائي",
           quality: "720p",
-          mode: "api",
-          state: "checking",
-        },
-        {
-          key: "AZ_MEGAMAX_1080p",
-          site: "dubbed_az_2",
-          shortName: "2",
-          label: "السيرفر 2 · Uqload",
-          quality: "1080p",
           mode: "api",
           state: "checking",
         },
@@ -913,6 +917,21 @@ export default function DubbedWatchScreen() {
         const resolvedVid = await ensureAzEpisodeId(ctrl.signal);
         if (resolvedVid && !ctrl.signal.aborted) {
           const srvRes = await fetch(`${BASE}/api/dubbed/animezid/servers?vid=${encodeURIComponent(resolvedVid)}`, { signal: ctrl.signal });
+          if (srvRes.status === 423 && !ctrl.signal.aborted && mountedRef.current) {
+            const srvErr = await srvRes.json().catch(() => null);
+            const when = srvErr?.releaseAt
+              ? new Date(srvErr.releaseAt).toLocaleString("ar-EG", {
+                  timeZone: "Asia/Riyadh", day: "numeric", month: "long", hour: "numeric", minute: "2-digit",
+                })
+              : "";
+            lastAzErrorRef.current = when
+              ? `هذه الحلقة لم تُتح للمشاهدة بعد من المصدر. تُفتح المشاهدة ${when} بتوقيت الرياض.`
+              : "هذه الحلقة لم تُتح للمشاهدة بعد من المصدر.";
+            setSlots([]);
+            setError(lastAzErrorRef.current);
+            setCheckingAvailability(false);
+            return;
+          }
           if (srvRes.ok && !ctrl.signal.aborted && mountedRef.current) {
             const srvJson = await srvRes.json();
             const list: any[] = Array.isArray(srvJson?.watchSources) ? srvJson.watchSources : [];
@@ -1470,7 +1489,7 @@ export default function DubbedWatchScreen() {
     }
   }, [screen, epUrl, episodeId]);
 
-  const handlePickSlot = useCallback(async (slot: DubbedServerSlot, bypassTvGuard = false) => {
+  const handlePickSlot = useCallback(async (slot: DubbedServerSlot, bypassTvGuard = false, isAutoFallback = false) => {
     if (!bypassTvGuard && tvMode && Date.now() - pickerOpenedAtRef.current < 750) return;
     if (slot.state === "fetching") return;
     const isReusingPreload = Boolean(
@@ -1484,18 +1503,20 @@ export default function DubbedWatchScreen() {
     const ctrl = new AbortController();
     ctrlRef.current = ctrl;
 
-    failedSlotKeysRef.current.clear();
-    autoRetryCountRef.current = 0;
+    if (!isAutoFallback) {
+      failedSlotKeysRef.current.clear();
+      autoRetryCountRef.current = 0;
+    }
     lastPlayedSlotRef.current = { site: slot.site, quality: slot.quality, label: slot.label };
     setSelectedSlotKey(slot.key);
     selectedSlotKeyRef.current = slot.key;
     setResolvingClientExtract(null);
-    setError(null);
+    if (!isAutoFallback) setError(null);
     setSlots((prev) =>
       prev.map((s) => (s.key === slot.key ? { ...s, state: "fetching" } : s)),
     );
 
-    if (!(await ensureWatchAccess())) {
+    if (!isAutoFallback && !(await ensureWatchAccess())) {
       if (mountedRef.current) {
         setSlots((prev) =>
           prev.map((s) => (s.key === slot.key ? { ...s, state: "available" } : s)),
@@ -1527,8 +1548,16 @@ export default function DubbedWatchScreen() {
       setSlots((prev) =>
         prev.map((s) => (s.key === slot.key ? { ...s, state: "failed" } : s)),
       );
+      const nextSlot = slotsRef.current.find(
+        (s) => s.key !== slot.key && s.state !== "failed" && !failedSlotKeysRef.current.has(s.key),
+      );
+      if (nextSlot && !ctrl.signal.aborted && mountedRef.current) {
+        setError("تعذّر استخراج رابط الحلقة من هذا السيرفر — جارٍ تجربة سيرفر آخر تلقائياً...");
+        await handlePickSlot(nextSlot, true, true);
+        return;
+      }
       setAutoNextState("idle");
-      setError("تعذّر استخراج رابط الحلقة من هذا السيرفر — جرب سيرفر آخر أو أعد المحاولة");
+      setError(lastAzErrorRef.current || "تعذّر استخراج رابط الحلقة من السيرفرات المتاحة — أعد المحاولة بعد قليل");
       return;
     }
 
@@ -2602,7 +2631,15 @@ export default function DubbedWatchScreen() {
             setSlots((prev) =>
               prev.map((s) => (s.key === active.slot.key ? { ...s, state: "failed" } : s)),
             );
-            setError("تعذّر استخراج رابط الحلقة من هذا السيرفر — جرب سيرفر آخر أو أعد المحاولة");
+            const nextSlot = slotsRef.current.find(
+              (s) => s.key !== active.slot.key && s.state !== "failed" && !failedSlotKeysRef.current.has(s.key),
+            );
+            if (nextSlot) {
+              setError("تعذّر استخراج رابط الحلقة من هذا السيرفر — جارٍ تجربة سيرفر آخر تلقائياً...");
+              void handlePickSlot(nextSlot, true, true);
+            } else {
+              setError(lastAzErrorRef.current || "تعذّر استخراج رابط الحلقة من السيرفرات المتاحة — أعد المحاولة بعد قليل");
+            }
           }}
         />
       )}
