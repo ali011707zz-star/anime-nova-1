@@ -471,7 +471,8 @@ export async function getQueueStatusSummary(): Promise<string> {
     pool.query<{ status: string; cnt: string }>(
       `SELECT status, COUNT(*)::text AS cnt
          FROM telegram_upload_queue
-        WHERE updated_at > NOW() - INTERVAL '24 hours'
+        WHERE status IN ('queued','downloading','uploading','awaiting_replacement','paused')
+           OR (status = 'done' AND updated_at > NOW() - INTERVAL '24 hours')
         GROUP BY status`
     ),
     getActiveBatchSession(),
@@ -864,10 +865,21 @@ export async function kickQueueWorker(): Promise<void> {
   _workerRunning = true;
   try {
     await ensureAutoUploaderSchema();
+    // Recover orphaned in-flight items (restart mid download/upload).
+    const recovered = await pool.query(
+      `UPDATE telegram_upload_queue
+          SET status = 'queued', next_retry_at = NULL,
+              last_error = COALESCE(last_error, 'recovered_stale_inflight'),
+              updated_at = NOW()
+        WHERE status IN ('downloading','uploading')
+          AND updated_at < NOW() - INTERVAL '30 minutes'`
+    );
+    if ((recovered.rowCount || 0) > 0) {
+      console.log(`[tg-auto] recovered ${recovered.rowCount} stale in-flight queue item(s)`);
+    }
     while (!_stopRequested) {
-      // Do not advance past an item waiting for admin replacement so order stays predictable
-      const awaiting = await hasAwaitingReplacementItem();
-      if (awaiting) break;
+      // An item awaiting a replacement link must NOT freeze the whole queue:
+      // it stays parked (admin was notified) while other episodes proceed.
 
       const nextRes = await pool.query<QueueRow>(
         `UPDATE telegram_upload_queue
