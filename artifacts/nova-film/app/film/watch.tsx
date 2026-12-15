@@ -51,6 +51,7 @@ import {
   toggleEpisodeWatched,
 } from "@/utils/filmCatalog";
 import { getAuthToken, getDownloadToken } from "@/utils/secureApi";
+import { startMobileWatchAnalytics } from "@/utils/analytics";
 import { isNovaVipDownloadSource } from "@/utils/downloadRoutingLogic.mjs";
 import { TvFocusGuideView, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { tvFocusStyle, useTvFocusMemory } from "@/utils/tvFocus";
@@ -459,6 +460,33 @@ export default function FilmWatchScreen() {
   const displayTitle = titleSnapshot.titleAr || titleSnapshot.titleEn;
   const coverUrl = titleSnapshot.posterUrl || params.poster || "";
 
+  // عدّ المشاهدات المؤكدة: نفس منطق مشغلي الأنيميشن وStarDima حرفياً —
+  // تُسجَّل المشاهدة بعد 10 ثوانٍ تشغيل فعلي، مرة واحدة لكل عمل/حلقة،
+  // والخادم يمنع التكرار لنفس الزائر والعمل والحلقة في اليوم نفسه
+  // (event_key upsert) حتى لو أُعيد فتح المشغل أو بُدِّل السيرفر.
+  const analyticsRef = useRef<ReturnType<typeof startMobileWatchAnalytics> | null>(null);
+  const analyticsTitleRef = useRef(displayTitle);
+  analyticsTitleRef.current = displayTitle;
+  useEffect(() => {
+    const workKey = filmId > 0
+      ? `film:${tmdbType}:${filmId}:s${currentSeason}`
+      : paramEwId > 0
+        ? `film:ew:${paramEwId}:s${currentSeason}`
+        : "";
+    if (!workKey) return;
+    const tracker = startMobileWatchAnalytics({
+      animeId: workKey,
+      episode: currentEpNum,
+      title: analyticsTitleRef.current,
+      source: "film",
+    });
+    analyticsRef.current = tracker;
+    return () => {
+      analyticsRef.current = null;
+      tracker.stop();
+    };
+  }, [filmId, paramEwId, tmdbType, currentSeason, currentEpNum]);
+
   const currentEpIndex = useMemo(
     () => episodes.findIndex((e) => e.episodeNumber === currentEpNum),
     [episodes, currentEpNum],
@@ -753,6 +781,7 @@ export default function FilmWatchScreen() {
 
   const handleProgress = useCallback(
     (posSec: number, durSec: number) => {
+      analyticsRef.current?.markProgress(posSec);
       if (Number.isFinite(posSec) && posSec > 0) lastTimeRef.current = posSec;
       if (durSec <= 0) return;
       const key = buildFilmPlaybackKey(filmId, currentSeason, currentEpNum, tmdbType);
