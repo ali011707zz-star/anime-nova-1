@@ -273,6 +273,16 @@ class NovaDownloadModule : Module() {
       }
     }
 
+    AsyncFunction("exportMediaToGallery") {
+      sourcePath: String, displayName: String, mimeType: String, albumName: String ->
+      NovaMediaExporter.exportToGallery(appContext(), sourcePath, displayName, mimeType, albumName)
+    }
+
+    AsyncFunction("exportMediaToSafTree") {
+      sourcePath: String, treeUri: String, displayName: String, mimeType: String ->
+      NovaMediaExporter.exportToSafTree(appContext(), sourcePath, treeUri, displayName, mimeType)
+    }
+
     AsyncFunction("requestIgnoreBatteryOptimizations") {
       val ctx = appContext()
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {

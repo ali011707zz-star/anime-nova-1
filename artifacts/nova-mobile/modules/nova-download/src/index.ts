@@ -68,6 +68,18 @@ type NovaDownloadModule = {
   forgetMp4Download?: (appId: string) => Promise<boolean>;
   listMp4Downloads?: () => Promise<NativeHlsRecord[]>;
   isIgnoringBatteryOptimizations?: () => Promise<boolean>;
+  exportMediaToGallery?: (
+    sourcePath: string,
+    displayName: string,
+    mimeType: string,
+    albumName: string,
+  ) => Promise<{ uri: string; bytesWritten: number }>;
+  exportMediaToSafTree?: (
+    sourcePath: string,
+    treeUri: string,
+    displayName: string,
+    mimeType: string,
+  ) => Promise<{ uri: string; bytesWritten: number }>;
   requestIgnoreBatteryOptimizations?: () => Promise<boolean>;
 };
 
@@ -275,4 +287,37 @@ export async function requestIgnoreBatteryOptimizations(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function hasNativeMediaExporter(): boolean {
+  return typeof nativeModule?.exportMediaToGallery === "function"
+    && typeof nativeModule?.exportMediaToSafTree === "function";
+}
+
+export async function exportMediaToGalleryNative(input: {
+  sourcePath: string;
+  displayName: string;
+  mimeType: string;
+  albumName: string;
+}): Promise<{ uri: string; bytesWritten: number }> {
+  if (typeof nativeModule?.exportMediaToGallery !== "function") {
+    throw new Error("native media exporter unavailable");
+  }
+  return nativeModule.exportMediaToGallery(
+    input.sourcePath, input.displayName, input.mimeType, input.albumName,
+  );
+}
+
+export async function exportMediaToSafTreeNative(input: {
+  sourcePath: string;
+  treeUri: string;
+  displayName: string;
+  mimeType: string;
+}): Promise<{ uri: string; bytesWritten: number }> {
+  if (typeof nativeModule?.exportMediaToSafTree !== "function") {
+    throw new Error("native media exporter unavailable");
+  }
+  return nativeModule.exportMediaToSafTree(
+    input.sourcePath, input.treeUri, input.displayName, input.mimeType,
+  );
 }

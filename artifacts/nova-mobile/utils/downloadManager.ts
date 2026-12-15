@@ -83,7 +83,10 @@ import {
   cancelNativeMp4Download,
   forgetNativeDownload,
   forgetNativeHlsDownload,
+  exportMediaToGalleryNative,
+  exportMediaToSafTreeNative,
   forgetNativeMp4Download,
+  hasNativeMediaExporter,
   hasNativeHlsDownloader,
   hasNativeMp4Downloader,
   isIgnoringBatteryOptimizations,
@@ -140,6 +143,10 @@ export interface DownloadItem {
   gallerySavedAt?: number;
   gallerySavedVia?: "gallery" | "saf";
   galleryExportUri?: string;
+  /** True only when the asset verifiably landed in the Nova Anime album. */
+  galleryAlbumPlaced?: boolean;
+  /** Display name of the exported copy, so the user can find it. */
+  galleryExportName?: string;
 }
 
 export interface ActiveDownload {
@@ -527,6 +534,8 @@ async function saveViaSafFolder(
       gallerySavedAt: Date.now(),
       gallerySavedVia: "saf",
       galleryExportUri: destUri,
+      galleryAlbumPlaced: false,
+      galleryExportName: `${baseName}${plan.ext}`,
     };
     const items = await getDownloads();
     await saveDownloads(items.map((entry) => (entry.id === item.id ? updated : entry)));
@@ -541,6 +550,67 @@ async function saveViaSafFolder(
       { sizeBytes, ext: plan.ext },
     );
     logGallerySaveFailure(stage, classified.code, plan.ext, sizeBytes);
+    throw new GallerySaveError(classified.code, classified.messageAr);
+  }
+}
+
+async function saveViaNativeExporter(
+  item: DownloadItem,
+  fileUri: string,
+  plan: { ext: string; mime: string; code: string },
+  sizeBytes: number,
+): Promise<DownloadItem> {
+  const unique = `${Date.now().toString(36)}${item.id.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}`;
+  const exportName = `${sanitizeExportBaseName(item.title, item.ep, unique)}${plan.ext}`;
+  const toFolder =
+    plan.code === "legacy_android" ||
+    plan.code === "legacy_android_large" ||
+    plan.code === "container_folder" ||
+    plan.ext === ".ts" ||
+    plan.ext === ".mkv";
+  try {
+    if (toFolder) {
+      const confirmed = await confirmSafExport(plan.code);
+      if (!confirmed) {
+        throw new GallerySaveError("cancelled", "أُلغي الحفظ. لم يُنسخ أي ملف، وبقي الفيديو داخل التطبيق كما هو.");
+      }
+      const perm = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+      if (!perm.granted || !perm.directoryUri) {
+        throw new GallerySaveError("cancelled", "أُلغي اختيار المجلد، فلم يُحفظ أي ملف. بقي الفيديو داخل التطبيق كما هو.");
+      }
+      const result = await exportMediaToSafTreeNative({
+        sourcePath: fileUri, treeUri: perm.directoryUri,
+        displayName: exportName, mimeType: plan.mime,
+      });
+      const updated: DownloadItem = {
+        ...item, galleryAssetId: undefined, gallerySavedAt: Date.now(),
+        gallerySavedVia: "saf", galleryExportUri: result.uri,
+        galleryAlbumPlaced: false, galleryExportName: exportName,
+      };
+      const items = await getDownloads();
+      await saveDownloads(items.map((e) => (e.id === item.id ? updated : e)));
+      return updated;
+    }
+    const result = await exportMediaToGalleryNative({
+      sourcePath: fileUri, displayName: exportName,
+      mimeType: plan.mime, albumName: GALLERY_ALBUM_NAME,
+    });
+    const assetId = result.uri.split("/").pop() || undefined;
+    const updated: DownloadItem = {
+      ...item, galleryAssetId: assetId, gallerySavedAt: Date.now(),
+      gallerySavedVia: "gallery", galleryExportUri: undefined,
+      galleryAlbumPlaced: true, galleryExportName: exportName,
+    };
+    const items = await getDownloads();
+    await saveDownloads(items.map((e) => (e.id === item.id ? updated : e)));
+    return updated;
+  } catch (error) {
+    if (error instanceof GallerySaveError) throw error;
+    const classified = classifyGalleryError(
+      error instanceof Error ? error.message : String(error),
+      { sizeBytes, ext: plan.ext },
+    );
+    logGallerySaveFailure("native_export", classified.code, plan.ext, sizeBytes);
     throw new GallerySaveError(classified.code, classified.messageAr);
   }
 }
@@ -596,6 +666,18 @@ export async function saveDownloadToGallery(item: DownloadItem): Promise<Downloa
     legacyStorageBlocked: GALLERY_LEGACY_STORAGE_BLOCKED,
   });
 
+  // Native streaming exporter (next APK): no 2 GiB transferTo ceiling, no
+  // 64 MiB SAF base64 cap, real Movies/Nova Anime album. On the current
+  // APK hasNativeMediaExporter() is false and the OTA path below applies.
+  if (
+    Platform.OS === "android" &&
+    hasNativeMediaExporter() &&
+    plan.code !== "playlist" &&
+    plan.code !== "space" &&
+    plan.code !== "missing"
+  ) {
+    return saveViaNativeExporter(item, fileUri, plan, size);
+  }
   if (plan.action === "blocked") {
     logGallerySaveFailure("plan", plan.code, plan.ext, size);
     throw new GallerySaveError(plan.code, plan.messageAr || "تعذّر الحفظ في المعرض.");
@@ -605,7 +687,7 @@ export async function saveDownloadToGallery(item: DownloadItem): Promise<Downloa
   }
 
   const permission = await MediaLibrary.requestPermissionsAsync(true);
-  if (permission.status !== "granted") {
+  if (permission.status !== "granted" && String(Platform.OS) !== "android") {
     if (Platform.OS === "android" && size <= SAF_MEMORY_MAX_BYTES) {
       return saveViaSafFolder(item, fileUri, { ...plan, code: "permission_fallback" }, size);
     }
@@ -616,27 +698,28 @@ export async function saveDownloadToGallery(item: DownloadItem): Promise<Downloa
   // If the real container differs from the stored extension (e.g. MKV
   // stored as .mp4), copy to a correctly named temp file first so the
   // gallery records the right name/MIME. The original is never renamed.
+  // Always export under a findable Arabic display name (title + episode),
+  // not the generic internal "ep-quality.mp4". The temp copy needs a second
+  // file worth of free space on top of the gallery copy; when space is
+  // tight, fall back to the original name instead of failing the save.
   let sourceUri = fileUri;
   let tempUri: string | null = null;
-  if (needsRenamedTempCopy(plan)) {
-    if (freeBytes != null && freeBytes < size * 2) {
-      logGallerySaveFailure("plan", "space", plan.ext, size);
-      throw new GallerySaveError(
-        "space",
-        `لا توجد مساحة كافية للحفظ بصيغة صحيحة: يحتاج الأمر نحو ${formatFileSize(size * 2)} مؤقتًا، والمتاح ${formatFileSize(freeBytes)}. حرّر مساحة ثم حاول مرة أخرى.`,
-      );
-    }
+  let exportName = `${sanitizeExportBaseName(item.title, item.ep, "")}${plan.ext}`;
+  if (freeBytes == null || freeBytes >= size * 2 || needsRenamedTempCopy(plan)) {
     try {
       const unique = `${Date.now().toString(36)}${item.id.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}`;
-      const tempName = `${sanitizeExportBaseName(item.title, item.ep, unique)}${plan.ext}`;
-      tempUri = `${DOWNLOADS_ROOT}gallery-export/${tempName}`;
+      exportName = `${sanitizeExportBaseName(item.title, item.ep, unique)}${plan.ext}`;
+      tempUri = `${DOWNLOADS_ROOT}gallery-export/${exportName}`;
       await ensureDirectoryFor(tempUri);
       await FileSystem.copyAsync({ from: fileUri, to: tempUri });
       sourceUri = tempUri;
     } catch {
       tempUri = null;
       sourceUri = fileUri; // Fall back to the original name rather than fail.
+      exportName = fileUri.split("/").pop() || exportName;
     }
+  } else {
+    exportName = fileUri.split("/").pop() || exportName;
   }
 
   let asset: MediaLibrary.Asset;
@@ -660,25 +743,24 @@ export async function saveDownloadToGallery(item: DownloadItem): Promise<Downloa
     try { await FileSystem.deleteAsync(tempUri, { idempotent: true }); } catch {}
   }
 
-  try {
-    const existingAlbum = await MediaLibrary.getAlbumAsync(GALLERY_ALBUM_NAME);
-    if (existingAlbum) {
-      await MediaLibrary.addAssetsToAlbumAsync([asset], existingAlbum, false);
-    } else {
-      await MediaLibrary.createAlbumAsync(GALLERY_ALBUM_NAME, asset, false);
-    }
-  } catch {
-    /* Asset is already in the gallery; album placement is best-effort and
-       must not turn a successful save into a reported failure. */
-    logGallerySaveFailure("album", "album_failed", plan.ext, size);
-  }
-
+  /* Album placement through expo-media-library is legacy filesystem code:
+     getAlbumAsync demands a read permission this APK does not hold for
+     video, and createAlbum/addAssets move files through public-directory
+     File APIs that scoped storage rejects on Android 11+. Every logged
+     gallery save on Android 13-16 failed exactly there (album_failed)
+     while the asset itself had already landed in DCIM, and the UI still
+     claimed "inside the Nova Anime album". Stop attempting it and stop
+     claiming it: the copy is in DCIM under exportName. Real album
+     placement (MediaStore RELATIVE_PATH Movies/Nova Anime) needs the
+     native exporter in the next APK. */
   const updated: DownloadItem = {
     ...item,
     galleryAssetId: asset.id,
     gallerySavedAt: Date.now(),
     gallerySavedVia: "gallery",
     galleryExportUri: undefined,
+    galleryAlbumPlaced: false,
+    galleryExportName: exportName,
   };
   const items = await getDownloads();
   await saveDownloads(items.map((entry) => (entry.id === item.id ? updated : entry)));
