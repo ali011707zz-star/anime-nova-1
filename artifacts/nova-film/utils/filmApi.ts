@@ -2,6 +2,7 @@ import { resolveVixSrcClient } from "./vixsrcClient";
 import { resolveEgyWatchOnPhone } from "./egyWatchClient";
 import { extractDirectStreamOnPhone, type ClientExtractDescriptor } from "./directClientExtractor";
 import { ServerHealthGate } from "./serverHealth";
+import { BODY_CAPS, readBoundedText } from "./boundedBody";
 import { Image, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl } from "./baseUrl";
@@ -611,7 +612,9 @@ export async function streamFilmSources(params: {
   let extractRunning = 0;
   const extractQueue: Array<() => void> = [];
   const runExtractBounded = async <T,>(fn: () => Promise<T>): Promise<T> => {
-    if (extractRunning >= 4) await new Promise<void>((r) => extractQueue.push(r));
+    // Budget 2 (was 4): EgyWatch (3) + VixSrc (1) + health probes (2) run
+    // alongside this; the scan total stays in single digits.
+    if (extractRunning >= 2) await new Promise<void>((r) => extractQueue.push(r));
     extractRunning += 1;
     try { return await fn(); } finally {
       extractRunning -= 1;
@@ -620,6 +623,7 @@ export async function streamFilmSources(params: {
   };
   let discoveredRealTmdbId: number | null = params.realTmdbId ? Number(params.realTmdbId) : null;
   const pendingExtracts: Promise<void>[] = [];
+  const seenExtractEmbeds = new Set<string>();
 
   const processLineBatch = (chunkText: string, state: { currentEvent: string }) => {
     const lines = chunkText.split("\n");
@@ -659,6 +663,9 @@ export async function streamFilmSources(params: {
         } else if (ev === "source" || (!ev && (data.url || data.directUrl || data.proxyUrl || data.clientExtract?.embedUrl))) {
           if (data.clientExtract && typeof data.clientExtract.embedUrl === "string" && data.clientExtract.embedUrl) {
             const desc: ClientExtractDescriptor = data.clientExtract;
+            const extractKey = `${desc.hostKind || "standard"}|${desc.embedUrl}`;
+            if (seenExtractEmbeds.has(extractKey)) continue;
+            seenExtractEmbeds.add(extractKey);
             const extractIdx = idxCounter++;
             const job = runExtractBounded(() => extractDirectStreamOnPhone(desc, params.signal))
               .then((extracted) => {
@@ -705,15 +712,21 @@ export async function streamFilmSources(params: {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let sseBytes = 0;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        sseBytes += value?.length || 0;
+        // Cap the stream: a runaway/looping SSE body must not grow the
+        // JS heap without bound while extractions run beside it.
+        if (sseBytes > BODY_CAPS.sse) { try { await reader.cancel(); } catch {} break; }
         buffer += decoder.decode(value, { stream: true });
         buffer = processLineBatch(buffer, state);
+        if (buffer.length > 256 * 1024) buffer = ""; // no newline in 256KiB: drop the junk tail
       }
       if (buffer.trim()) processLineBatch(`${buffer}\n\n`, state);
     } else {
-      const fullText = await response.text();
+      const fullText = await readBoundedText(response, { maxBytes: BODY_CAPS.sse, timeoutMs: 15000 });
       processLineBatch(`${fullText}\n\n`, state);
     }
   } catch {
@@ -773,15 +786,21 @@ export async function streamFilmSources(params: {
           const reader = fbRes.body.getReader();
           const decoder = new TextDecoder();
           let buffer = "";
+          let sseBytes = 0;
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
+            sseBytes += value?.length || 0;
+            // Cap the stream: a runaway/looping SSE body must not grow the
+            // JS heap without bound while extractions run beside it.
+            if (sseBytes > BODY_CAPS.sse) { try { await reader.cancel(); } catch {} break; }
             buffer += decoder.decode(value, { stream: true });
             buffer = processLineBatch(buffer, fbState);
+            if (buffer.length > 256 * 1024) buffer = ""; // no newline in 256KiB: drop the junk tail
           }
           if (buffer.trim()) processLineBatch(`${buffer}\n\n`, fbState);
         } else {
-          const fullText = await fbRes.text();
+          const fullText = await readBoundedText(fbRes, { maxBytes: BODY_CAPS.sse, timeoutMs: 15000 });
           processLineBatch(`${fullText}\n\n`, fbState);
         }
       }

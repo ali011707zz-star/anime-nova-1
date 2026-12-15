@@ -15,6 +15,7 @@ const MAX_ENTRIES = 100;
 
 export interface CrashEntry {
   ts: number;
+  app: "nova-film";
   type: "js" | "promise" | "render" | "player" | "network";
   message: string;
   stack?: string;
@@ -26,8 +27,10 @@ export interface CrashEntry {
 }
 
 /* ─── حفظ محلي ─── */
-export async function logCrash(entry: Omit<CrashEntry, "ts">): Promise<void> {
-  const full: CrashEntry = { ...entry, ts: Date.now() };
+export async function logCrash(entry: Omit<CrashEntry, "ts" | "app">): Promise<void> {
+  // Always tag the app: Nova Film and Anime Nova share the crash endpoint,
+  // and untagged reports were indistinguishable in the admin panel.
+  const full: CrashEntry = { ...entry, app: "nova-film", ts: Date.now() };
   uploadCrash(full).catch(() => {});
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
@@ -63,6 +66,7 @@ async function uploadCrash(entry: CrashEntry): Promise<void> {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...entry,
+        app: "nova-film",
         platform: Platform.OS,
         version: Platform.Version,
         appVersion,
@@ -132,16 +136,49 @@ export function installGlobalCrashHandlers(): void {
 }
 
 /* ─── تسجيل أخطاء المشغّل (يُستدعى من RiftPlayer) ─── */
+// Rate limit: a failing source can fire statusChange(error) repeatedly
+// while auto-cycling; one report per message+site per minute, max 10/min.
+const playerErrorSeen = new Map<string, number>();
+let playerErrorWindowStart = 0;
+let playerErrorWindowCount = 0;
+
+function sanitizePlayerUrl(url?: string): string {
+  if (!url) return "";
+  try {
+    const u = new URL(url);
+    // Host + path only: signed query tokens never leave the device.
+    return `${u.hostname}${u.pathname}`.slice(0, 160);
+  } catch {
+    return url.split("?")[0].slice(0, 160);
+  }
+}
+
 export function logPlayerError(opts: {
   message: string;
   url?: string;
   site?: string;
   isFatal?: boolean;
 }): void {
+  const now = Date.now();
+  if (now - playerErrorWindowStart > 60_000) {
+    playerErrorWindowStart = now;
+    playerErrorWindowCount = 0;
+  }
+  const dedupeKey = `${opts.site || ""}|${opts.message}`;
+  const last = playerErrorSeen.get(dedupeKey) || 0;
+  if (now - last < 60_000 || playerErrorWindowCount >= 10) return;
+  playerErrorSeen.set(dedupeKey, now);
+  if (playerErrorSeen.size > 50) {
+    for (const [k, ts] of playerErrorSeen) {
+      if (now - ts > 60_000) playerErrorSeen.delete(k);
+    }
+  }
+  playerErrorWindowCount += 1;
+  const safeUrl = sanitizePlayerUrl(opts.url);
   logCrash({
     type: "player",
     message: opts.message,
-    context: [opts.site, opts.url?.slice(0, 120)].filter(Boolean).join(" | "),
+    context: [opts.site, safeUrl].filter(Boolean).join(" | "),
     isFatal: opts.isFatal,
   }).catch(() => {});
   /* Breadcrumb: لو حصل كراش أصلي (native) بعد ثوانٍ من هذا الخطأ، سيظهر هذا
@@ -151,7 +188,7 @@ export function logPlayerError(opts: {
     Sentry.addBreadcrumb({
       category: "player",
       message: opts.message,
-      data: { url: opts.url?.slice(0, 200), site: opts.site },
+      data: { app: "nova-film", url: safeUrl, site: opts.site },
       level: opts.isFatal ? "error" : "warning",
     });
   } catch {}

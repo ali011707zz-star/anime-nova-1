@@ -56,21 +56,36 @@ const DEAD_HOST_PATTERNS = [
  * used by XFileSharing / JWPlayer video hosts (egybestvid, vidspeed, vidoba, anafast,
  * stmruby, 1vid, film77, mp4plus, uqload, arabveturk, okhd, hanerix, etc.).
  */
+// Unpacker caps: the replace loop is O(tokens x payload), so an uncapped
+// packed block (count up to 20000 over a multi-MB payload) could pin the
+// JS thread and heap for seconds per server during a scan. Real embed
+// packers are far below these limits.
+const UNPACK_MAX_INPUT = 2 * 1024 * 1024;
+const UNPACK_MAX_PAYLOAD = 512 * 1024;
+const UNPACK_MAX_TOKENS = 4000;
+const UNPACK_MAX_TOKEN_LEN = 256;
+const UNPACK_MAX_OUTPUT = 1024 * 1024;
+const UNPACK_MAX_BLOCKS = 3;
+
 export function unpackPackedJs(html) {
   if (!html || typeof html !== "string" || !html.includes("eval(function(p,a,c,k,e,")) {
     return "";
   }
+  if (html.length > UNPACK_MAX_INPUT) html = html.slice(0, UNPACK_MAX_INPUT);
   const out = [];
+  let outLen = 0;
   const re =
     /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\(\s*(['"])((?:\\[\s\S]|(?!\1)[\s\S])*)\1\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['"])((?:\\[\s\S]|(?!\5)[\s\S])*)\5\.split\(['"]\|['"]\)/g;
   let m;
-  while ((m = re.exec(html)) !== null) {
+  while ((m = re.exec(html)) !== null && out.length < UNPACK_MAX_BLOCKS) {
     try {
+      if (m[2].length > UNPACK_MAX_PAYLOAD || m[6].length > UNPACK_MAX_PAYLOAD) continue;
       let p = m[2].replace(/\\(['"\\])/g, "$1");
       const a = parseInt(m[3], 10);
       let c = parseInt(m[4], 10);
       const k = m[6].split("|");
-      if (!Number.isFinite(a) || a < 2 || a > 62 || !Number.isFinite(c) || c > 20000) continue;
+      if (!Number.isFinite(a) || a < 2 || a > 62 || !Number.isFinite(c) || c < 0 || c > UNPACK_MAX_TOKENS) continue;
+      if (k.length > UNPACK_MAX_TOKENS || k.some((t) => t.length > UNPACK_MAX_TOKEN_LEN)) continue;
       const encodeBase = (n) => {
         const prefix = n < a ? "" : encodeBase(Math.floor(n / a));
         const rem = n % a;
@@ -79,8 +94,12 @@ export function unpackPackedJs(html) {
       while (c--) {
         if (k[c]) {
           p = p.replace(new RegExp(`\\b${encodeBase(c)}\\b`, "g"), k[c]);
+          if (p.length > UNPACK_MAX_OUTPUT) break;
         }
       }
+      if (p.length > UNPACK_MAX_OUTPUT) continue;
+      outLen += p.length;
+      if (outLen > UNPACK_MAX_OUTPUT) break;
       out.push(p);
     } catch {
       // Ignore malformed packed block

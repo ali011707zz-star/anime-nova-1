@@ -1,6 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
+  BODY_CAPS,
+  getStreamingFetch,
+  readBoundedBytes,
+} from "./boundedBody";
+import {
   HEALTH_MAX_CONCURRENT,
+  HEALTH_MAX_QUEUED_PROBES,
   HEALTH_PROBE_TIMEOUT_MS,
   firstHlsUri,
   hostOf,
@@ -61,37 +67,17 @@ export async function reputationScoreFor(url: string): Promise<number> {
   return hostScore(rep[hostOf(unwrapProxyForProbe(url).url)]);
 }
 
-/** Read at most `limit` bytes then cancel, so a Range-ignoring CDN cannot flood the phone. */
+/**
+ * Read at most `limit` bytes then cancel, so a Range-ignoring CDN cannot
+ * flood the phone. Shared bounded reader: the old fallback here called
+ * a whole-body buffer read when no reader existed.
+ */
 async function readLimited(res: Response, limit: number): Promise<Uint8Array> {
-  const body: any = (res as any).body;
-  if (body && typeof body.getReader === "function") {
-    const reader = body.getReader();
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-    try {
-      while (total < limit) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(value);
-          total += value.length;
-        }
-      }
-    } finally {
-      try { await reader.cancel(); } catch {}
-    }
-    const out = new Uint8Array(Math.min(total, limit));
-    let off = 0;
-    for (const c of chunks) {
-      const take = Math.min(c.length, out.length - off);
-      if (take <= 0) break;
-      out.set(c.subarray(0, take), off);
-      off += take;
-    }
-    return out;
-  }
-  const buf = new Uint8Array(await res.arrayBuffer());
-  return buf.subarray(0, limit);
+  return readBoundedBytes(res, {
+    maxBytes: Math.min(limit, BODY_CAPS.probe),
+    timeoutMs: HEALTH_PROBE_TIMEOUT_MS,
+    truncate: true,
+  });
 }
 
 function looksLikeHtml(bytes: Uint8Array, contentType: string): boolean {
@@ -107,7 +93,8 @@ async function probeOnce(
   signal: AbortSignal,
 ): Promise<boolean> {
   const hls = isHlsUrl(url, kind);
-  const res = await fetch(url, {
+  const streamingFetch = await getStreamingFetch();
+  const res = await streamingFetch(url, {
     method: "GET",
     headers: {
       ...headers,
@@ -130,7 +117,7 @@ async function probeOnce(
     if (!next) return false;
     // Variant playlist -> one more level; segment -> tiny range probe.
     if (isHlsUrl(next)) return probeOnce(next, headers, "hls", signal);
-    const seg = await fetch(next, {
+    const seg = await streamingFetch(next, {
       method: "GET",
       headers: { ...headers, Range: "bytes=0-16383" },
       signal,
@@ -150,7 +137,7 @@ async function probeOnce(
  * WebView, so they pass the zero layer only (film UI hides embeds anyway;
  * animation keeps its embed section). Direct/HLS must prove bytes flow.
  */
-export async function probeServerHealth(
+async function probeServerHealthInner(
   cand: HealthCandidate,
   outerSignal?: AbortSignal,
 ): Promise<HealthResult> {
@@ -186,11 +173,30 @@ export async function probeServerHealth(
   }
 }
 
+// In-flight probe dedup: the health gate and the watch screen probe the
+// same freshly emitted server at the same time. One shared probe (its own
+// 1.2s deadline) serves both; reputation is recorded once.
+const inflightProbes = new Map<string, Promise<HealthResult>>();
+
+export function probeServerHealth(
+  cand: HealthCandidate,
+  outerSignal?: AbortSignal,
+): Promise<HealthResult> {
+  const key = `${cand.kind || ""}|${cand.url}`;
+  const existing = inflightProbes.get(key);
+  if (existing) return existing;
+  const job = probeServerHealthInner(cand, outerSignal).finally(() => {
+    if (inflightProbes.get(key) === job) inflightProbes.delete(key);
+  });
+  inflightProbes.set(key, job);
+  return job;
+}
+
 /**
  * Smooth-appearance gate (user directive): NEVER deletes a server, NEVER
  * reorders the list, NEVER delays appearance. Each candidate is emitted
  * immediately in original arrival order; the fast probe runs in background
- * (max 4 concurrent) purely for prewarming, fastest-start choice and
+ * (max 2 concurrent) purely for prewarming, fastest-start choice and
  * failover, then annotates the already-shown item in place.
  */
 export class ServerHealthGate<T> {
@@ -211,6 +217,10 @@ export class ServerHealthGate<T> {
     this.candidates += 1;
     this.shownCount += 1;
     this.emit(item, { ok: false, ms: 0, reason: "probing" }, 0);
+    // Probe budget: the server is already shown (never deleted/reordered);
+    // beyond the queue cap we simply skip its background probe instead of
+    // piling unbounded jobs behind a slow scan.
+    if (this.queue.length >= HEALTH_MAX_QUEUED_PROBES) return;
     const job = new Promise<void>((resolve) => {
       const run = async () => {
         this.running += 1;

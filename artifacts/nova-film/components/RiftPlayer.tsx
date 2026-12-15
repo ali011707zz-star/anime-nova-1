@@ -41,6 +41,8 @@ import {
   type ProxyFallbackDescriptor,
 } from "@/utils/hybridStreamLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
+import { BODY_CAPS, readBoundedJson, readBoundedText } from "@/utils/boundedBody";
+import { logPlayerError } from "@/utils/crashLogger";
 import { canAdvanceToNextEpisode } from "@/utils/nextEpisodeLogic.mjs";
 import { secureFetch, getAuthToken, peekCachedAuthToken, refreshAuthToken } from "@/utils/secureApi";
 import { withMediaToken, shouldRetryWithFreshToken } from "@/utils/mediaTokenLogic.mjs";
@@ -165,7 +167,16 @@ function logPlaybackStage(url: string | undefined, stage: string, detail = ""): 
 }
 
 function getPlaybackBufferOptions(_animePlayback: boolean): BufferOptions {
-  return getHybridBufferProfile();
+  const profile = getHybridBufferProfile();
+  // Tablet (Pad6 class): a 32s forward buffer at FHD is a large native
+  // allocation on top of the server scan still running behind the player.
+  // Halve the forward cushion on large non-TV screens; phones/TV unchanged.
+  const { width, height } = Dimensions.get("window");
+  const isTablet = Math.min(width, height) >= 600 && Math.max(width, height) < 1600;
+  if (isTablet) {
+    return { ...profile, preferredForwardBufferDuration: 16 };
+  }
+  return profile;
 }
 
 /** Never pass malformed URLs into the native player.
@@ -374,8 +385,8 @@ async function _fetchStreamedSubtitles(
 
   const reader = r.body?.getReader();
   if (!reader) {
-    // Fallback: read body as text and treat as single chunk
-    const text = await r.text();
+    // Fallback: bounded read, treat as single chunk
+    const text = await readBoundedText(r, { maxBytes: BODY_CAPS.sse, timeoutMs: 30000 });
     try {
       const lines = text.split("\n");
       for (const line of lines) {
@@ -396,12 +407,16 @@ async function _fetchStreamedSubtitles(
   const decoder = new TextDecoder();
   let buffer = "";
   let total = 0;
+  let streamBytes = 0;
 
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     if (signal?.aborted) { reader.cancel(); break; }
+    streamBytes += value?.length || 0;
+    if (streamBytes > BODY_CAPS.sse) { try { await reader.cancel(); } catch {} break; }
     buffer += decoder.decode(value, { stream: true });
+    if (buffer.length > 512 * 1024 && !buffer.includes("\n\n")) buffer = "";
 
     // Parse complete SSE events (delimited by \n\n)
     let sepIdx: number;
@@ -633,6 +648,11 @@ function ExpoRiftPlayer({
   const [isAutoCycling, setIsAutoCycling] = useState(false);
   const [isWaitingForSources, setIsWaitingForSources] = useState(false);
   const [isEnded, setIsEnded]         = useState(false);
+  // Subtitle network loads wait for first readyToPlay: fetching/parsing
+  // cues while the native player is still opening its first segment (and
+  // the server scan is still running) is pure contention at the most
+  // fragile moment. Local-file cues are not gated.
+  const [playbackStarted, setPlaybackStarted] = useState(false);
 
   /* ─── UI state ─── */
   // Keep the normal overlay available on TV; its controls are enlarged below
@@ -901,30 +921,25 @@ function ExpoRiftPlayer({
 
   /* ─── Animated values ─── */
   const entryFadeAnim     = useRef(new Animated.Value(0)).current;
-  const entryScaleAnim    = useRef(new Animated.Value(0.985)).current;
   const controlsOpacity   = useRef(new Animated.Value(1)).current;
   const dblTapLeft        = useRef(new Animated.Value(0)).current;
   const dblTapRight       = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    // Fade only. The old entry scale (0.985 -> 1) transformed the
+    // container holding the native VideoView/TextureView during its
+    // first frames; on tablets that forces surface re-composition at
+    // exactly the moment ExoPlayer allocates its first buffers.
     const raf = requestAnimationFrame(() => {
-      Animated.parallel([
-        Animated.timing(entryFadeAnim, {
-          toValue: 1,
-          duration: 220,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.timing(entryScaleAnim, {
-          toValue: 1,
-          duration: 220,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]).start();
+      Animated.timing(entryFadeAnim, {
+        toValue: 1,
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
     });
     return () => cancelAnimationFrame(raf);
-  }, [entryFadeAnim, entryScaleAnim]);
+  }, [entryFadeAnim]);
 
   /* ─── Refs ─── */
   const hideTimer         = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1473,6 +1488,7 @@ function ExpoRiftPlayer({
           }
         }
         if (e.status === "readyToPlay") {
+          setPlaybackStarted(true);
           setBuffering(false);
           setError(false);
           if (manualSeekErrorTimeoutRef.current) {
@@ -1612,6 +1628,12 @@ function ExpoRiftPlayer({
           /* تفاصيل الخطأ — ضرورية لتشخيص مشاكل ExoPlayer/AVPlayer مع المصادر */
           logPlaybackStage(playbackTraceStateRef.current.url, "player_error");
           console.error("[RiftPlayer] ❌ خطأ في التشغيل");
+          // Rate-limited inside crashLogger; app is tagged nova-film there.
+          logPlayerError({
+            message: `player_error:${playableSourcesRef.current[srcIdxRef.current]?.label || "unknown"}`,
+            url: playableSourcesRef.current[srcIdxRef.current]?.url,
+            site: playableSourcesRef.current[srcIdxRef.current]?.site,
+          });
         }
       }
     });
@@ -2006,6 +2028,8 @@ function ExpoRiftPlayer({
       };
     }
 
+    if (!playbackStarted) return; // subtitle gate: wait for readyToPlay
+
     /* ── حساب الـ URL الإنجليزي الخام (قبل أي ترجمة) ── */
     const base = getBaseUrl();
     // proxy-text only fixes CORS/referer; it does not translate. Treating it
@@ -2138,7 +2162,7 @@ function ExpoRiftPlayer({
         }).then(async r => {
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           if (cancelled) return;
-          const text = await r.text();
+          const text = await readBoundedText(r, { maxBytes: BODY_CAPS.subtitle, timeoutMs: 25000 });
           if (cancelled) return;
           const cues = parseVTT(text);
           if (cues.length > 0) setCueCacheEntry(url, cues);
@@ -2166,7 +2190,7 @@ function ExpoRiftPlayer({
       }
       if (aliveRef.current) setSubLoading(false);
     };
-  }, [currentSrc?.subtitleUrl, currentSrc?.subtitleTracks, currentSrc?.hardsubbed, currentSrc?.url, currentSrc?.site, srcIdx, anilistId, episode, subLang, subtitlesDisabled]); // eslint-disable-line
+  }, [currentSrc?.subtitleUrl, currentSrc?.subtitleTracks, currentSrc?.hardsubbed, currentSrc?.url, currentSrc?.site, srcIdx, anilistId, episode, subLang, subtitlesDisabled, playbackStarted]); // eslint-disable-line
 
   /* ─── Auto-enable subtitles when source provides a subtitle URL (NEVER on hardsubbed streams!) ─── */
   useEffect(() => {
@@ -2379,7 +2403,7 @@ function ExpoRiftPlayer({
           `${base}/api/anime/skip-times?${params.toString()}`,
           { signal: ctrl.signal },
         );
-        const payload = await response.json().catch(() => null);
+        const payload = await readBoundedJson(response, { timeoutMs: 10000 }).catch(() => null);
         if (!payload || ctrl.signal.aborted) return;
         const nextIntro = validateSkipInterval(payload?.intro);
         const nextOutro = validateSkipInterval(payload?.outro);
@@ -2437,6 +2461,7 @@ function ExpoRiftPlayer({
       return;
     }
     if (currentSrc?.url?.startsWith("file://")) return;
+    if (!playbackStarted) return; // subtitle gate: wait for readyToPlay
     if (!anilistId || !episode) return;
     if (subCues?.length) return; // already provided as prop
     const ctrl = new AbortController(); // يُلغى عند unmount أو تغيير الحلقة
@@ -2454,7 +2479,7 @@ function ExpoRiftPlayer({
           { signal: ctrl.signal },
         );
         if (!res.ok || ctrl.signal.aborted) return;
-        const data = await res.json();
+        const data = await readBoundedJson(res, { timeoutMs: 15000 });
         const tracks: any[] = data.tracks || [];
         if (ctrl.signal.aborted || tracks.length === 0) return;
 
@@ -2493,7 +2518,7 @@ function ExpoRiftPlayer({
 
         let cues: SubCue[] = [];
         if (trackUrl.includes("translate-vtt")) {
-          const d = await vttRes.json() as { cues?: Array<{timing: string; text: string}> };
+          const d = await readBoundedJson(vttRes, { maxBytes: BODY_CAPS.subtitle, timeoutMs: 25000 }) as { cues?: Array<{timing: string; text: string}> };
           cues = (d.cues || [])
             .map((c: any) => {
               const [s, e] = (c.timing || "").split("-->").map((x: string) => x.trim());
@@ -2501,7 +2526,7 @@ function ExpoRiftPlayer({
             })
             .filter((c: SubCue) => c.start < c.end && c.text.length > 0);
         } else {
-          const text = await vttRes.text();
+          const text = await readBoundedText(vttRes, { maxBytes: BODY_CAPS.subtitle, timeoutMs: 25000 });
           if (ctrl.signal.aborted) return;
           cues = parseVTT(text);
         }
@@ -2515,7 +2540,7 @@ function ExpoRiftPlayer({
       finally { if (!ctrl.signal.aborted) setSubLoading(false); }
     })();
     return () => { ctrl.abort(); setSubLoading(false); };
-  }, [anilistId, episode, subLang, srcIdx, subtitlesDisabled]); // eslint-disable-line
+  }, [anilistId, episode, subLang, srcIdx, subtitlesDisabled, playbackStarted]); // eslint-disable-line
 
   /* ─── Subtitle panel slide animation ─── */
   useEffect(() => {
@@ -3512,7 +3537,7 @@ function ExpoRiftPlayer({
         signal: ctrl.signal,
       });
       if (!r.ok) throw new Error(`${r.status}`);
-      const d = await r.json() as {
+      const d = await readBoundedJson(r, { maxBytes: BODY_CAPS.subtitle, timeoutMs: 60000 }) as {
         language?: string; language_ar?: string;
         cues?: Array<{ start: number; end: number; text: string }>;
       };
@@ -4204,13 +4229,13 @@ function ExpoRiftPlayer({
       <Animated.View
         style={[
           StyleSheet.absoluteFill,
-          { opacity: entryFadeAnim, transform: [{ scale: entryScaleAnim }] },
+          { opacity: entryFadeAnim },
         ]}
       >
       {/* ── Video ── */}
       <VideoView
         player={player}
-        style={tvMode ? s.tvVideo : s.video}
+        style={s.video}
         nativeControls={false}
         contentFit={contentFit}
         /* TextureView keeps the shared surface capture-friendly and avoids
@@ -5916,7 +5941,9 @@ const s = StyleSheet.create({
   root:  { flex: 1, backgroundColor: "#000", position: "relative" },
   entryLoadingOverlay: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(3,3,8,0.44)" },
   entryLoadingText: { marginTop: 12, color: "rgba(255,255,255,0.78)", fontSize: 13, fontFamily: "System" },
-  video: { width: "100%", height: "100%" },
+  // absoluteFill (was 100%x100% on phone/tablet): pin the TextureView to
+  // the viewport so rotation/entry layout cannot leave it at a stale size.
+  video: { ...StyleSheet.absoluteFillObject },
   /* TextureView must be explicitly pinned to the TV viewport after the
      landscape orientation lock; otherwise the native view can retain a
      pre-rotation width and expose a differently composited side region. */

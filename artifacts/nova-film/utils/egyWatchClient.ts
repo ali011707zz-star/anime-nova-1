@@ -23,6 +23,11 @@ import {
   type ClassifiedEgyWatchServer,
 } from "./egyWatchLogic.mjs";
 import type { FilmServerLink, TmdbMediaType } from "./filmCatalog";
+import {
+  BODY_CAPS,
+  mapWithConcurrency,
+  readBoundedText,
+} from "./boundedBody";
 
 const MATCH_CACHE_TTL_MS = 60 * 60_000;
 const DETAIL_CACHE_TTL_MS = 60 * 60_000;
@@ -99,7 +104,7 @@ async function fetchOneMirror(
   try {
     const res = await fetchWithTimeout(`${base}${path}`, { headers: EGYWATCH_HEADERS }, timeoutMs, signal, true);
     if (!res.ok) return null;
-    const text = await res.text();
+    const text = await readBoundedText(res, { maxBytes: BODY_CAPS.json, timeoutMs: 3000 });
     if (!text || text === '{"message":""}') return null;
     const json = JSON.parse(text);
     if (json && Object.keys(json).length === 1 && json.message === "") return null;
@@ -252,13 +257,19 @@ async function verifyPlayableOnPhone(
       ...(kind === "direct" ? { Range: "bytes=0-511" } : {}),
     };
     const r = await fetchWithTimeout(url, { headers: reqHeaders }, 2200, signal, true);
-    if (!r.ok && r.status !== 206) return { ok: false, quality: fallbackQuality };
+    if (!r.ok && r.status !== 206) {
+      try { await (r as any).body?.cancel?.(); } catch {}
+      return { ok: false, quality: fallbackQuality };
+    }
     const ct = String(r.headers.get("content-type") || "").toLowerCase();
     if (kind === "hls") {
-      const txt = await r.text();
+      const txt = await readBoundedText(r, { maxBytes: BODY_CAPS.m3u8, timeoutMs: 2500 });
       if (!txt.includes("#EXTM3U")) return { ok: false, quality: fallbackQuality };
       return { ok: true, quality: detectQualityFromM3u8(txt, fallbackQuality) };
     }
+    // Direct media: headers proved it; cancel the body instead of letting
+    // a Range-ignoring CDN stream the whole file into the socket buffer.
+    try { await (r as any).body?.cancel?.(); } catch {}
     if (ct.includes("text/html") || ct.includes("application/json")) {
       return { ok: false, quality: fallbackQuality };
     }
@@ -292,6 +303,7 @@ async function extractOnPhone(
     try {
       const r = await fetchWithTimeout(srv.link, { headers: consistentHeaders, redirect: "manual" }, 2600, signal, false);
       const loc = r.headers.get("location");
+      try { await (r as any).body?.cancel?.(); } catch {}
       if (loc && /^https?:\/\//i.test(loc)) {
         candidates = [{ url: loc, quality: "720p", kind: loc.includes(".m3u8") ? "hls" : "direct" }];
       }
@@ -305,8 +317,10 @@ async function extractOnPhone(
     try {
       const r = await fetchWithTimeout(targetUrl, { headers: consistentHeaders }, 3000, signal, true);
       if (r.ok) {
-        const body = await r.text();
+        const body = await readBoundedText(r, { maxBytes: BODY_CAPS.html, timeoutMs: 3000 });
         candidates = parseExtractedMediaLinks(body);
+      } else {
+        try { await (r as any).body?.cancel?.(); } catch {}
       }
     } catch {}
   }
@@ -321,24 +335,24 @@ async function extractOnPhone(
     }));
   }
 
-  // Verify candidates in parallel instead of sequentially
-  const checks = await Promise.all(
-    candidates.slice(0, 2).map(async (c) => {
-      if (signal?.aborted) return null;
-      const check = await verifyPlayableOnPhone(c.url, c.kind, c.quality, consistentHeaders, signal);
-      return check.ok
-        ? { url: c.url, kind: c.kind, quality: check.quality, headers: consistentHeaders }
-        : null;
-    }),
-  );
-  return checks.filter((x): x is NonNullable<typeof x> => Boolean(x));
+  // Verify sequentially: with up to 8 servers extracting at once this was
+  // 16 simultaneous verify fetches on top of the embed fetches.
+  const verified: Array<{ url: string; kind: "hls" | "direct"; quality: string; headers: Record<string, string> }> = [];
+  for (const c of candidates.slice(0, 2)) {
+    if (signal?.aborted) break;
+    const check = await verifyPlayableOnPhone(c.url, c.kind, c.quality, consistentHeaders, signal);
+    if (check.ok) {
+      verified.push({ url: c.url, kind: c.kind, quality: check.quality, headers: consistentHeaders });
+    }
+  }
+  return verified;
 }
 
 /**
  * Background prewarm called on the film detail & episodes screens so metadata
  * (ewId, movie videos, series seasons & episodes) is already in phone RAM before the user taps Watch.
  */
-export async function prewarmEgyWatchOnPhone(params: {
+async function prewarmEgyWatchOnPhoneInner(params: {
   tmdbId?: number | null;
   tmdbType: TmdbMediaType;
   titleAr?: string;
@@ -365,21 +379,22 @@ export async function prewarmEgyWatchOnPhone(params: {
       const queries = Array.from(
         new Set([params.titleAr, params.titleEn].map((s) => String(s || "").trim()).filter((s) => s.length >= 2)),
       );
-      const results = await Promise.all(
-        queries.slice(0, 2).map(async (q) => {
-          const sr = await egyApiFetch(`search/${encodeURIComponent(q)}/${EGYWATCH_API_CODE}`, undefined, 2000);
-          const list = Array.isArray(sr?.search) ? sr.search : Array.isArray(sr?.data) ? sr.data : [];
-          if (list.length === 0) return null;
-          return pickBestEgyWatchMatch(list, {
-            tmdbId: params.tmdbId,
-            tmdbType: params.tmdbType,
-            titleAr: params.titleAr,
-            titleEn: params.titleEn,
-            year: Number(params.year || 0) || undefined,
-            preferDubbed: params.preferDubbed,
-          });
-        }),
-      );
+      // Prewarm is background work: search titles sequentially instead of
+      // racing both (each already hedges two mirrors).
+      const results: Array<ReturnType<typeof pickBestEgyWatchMatch>> = [];
+      for (const q of queries.slice(0, 2)) {
+        const sr = await egyApiFetch(`search/${encodeURIComponent(q)}/${EGYWATCH_API_CODE}`, undefined, 2000);
+        const list = Array.isArray(sr?.search) ? sr.search : Array.isArray(sr?.data) ? sr.data : [];
+        results.push(list.length === 0 ? null : pickBestEgyWatchMatch(list, {
+          tmdbId: params.tmdbId,
+          tmdbType: params.tmdbType,
+          titleAr: params.titleAr,
+          titleEn: params.titleEn,
+          year: Number(params.year || 0) || undefined,
+          preferDubbed: params.preferDubbed,
+        }));
+        if (results[results.length - 1] && (results[results.length - 1] as any).score >= 600) break;
+      }
       let best = null as ReturnType<typeof pickBestEgyWatchMatch>;
       for (const r of results) {
         if (r && (!best || r.score > best.score)) best = r;
@@ -432,7 +447,7 @@ export interface EgyWatchPhoneParams {
  * Resolves live-verified direct playable & downloadable EgyWatch streams (`EG`, `TK`, `UQ`, `EB`, `VS`)
  * straight on the user's phone with 0% VPS bandwidth and phone-IP+UA-matched tokens.
  */
-export async function resolveEgyWatchOnPhone(params: EgyWatchPhoneParams): Promise<number> {
+async function resolveEgyWatchOnPhoneInner(params: EgyWatchPhoneParams): Promise<number> {
   if (Platform.OS === "web" || params.signal?.aborted) return 0;
 
   let ewId = Number(params.egyWatchId || 0) || 0;
@@ -578,8 +593,10 @@ export async function resolveEgyWatchOnPhone(params: EgyWatchPhoneParams): Promi
     let emitted = 0;
     const seenUrls = new Set<string>();
 
-    await Promise.all(
-      classified.map(async (srv) => {
+    // Budget: at most 3 EgyWatch extractions at once (was: all 8, each
+    // with its own verify fetch). Start order = classified order; every
+    // server still runs, none is dropped or reordered in the list.
+    await mapWithConcurrency(classified, 3, async (srv) => {
         const extracted = await extractOnPhone(srv, undefined, Boolean(params.hasOtherServers?.()));
         for (const media of extracted.slice(0, 2)) {
           const key = media.url.includes(".m3u8") ? media.url.split("?")[0] : media.url;
@@ -613,8 +630,7 @@ export async function resolveEgyWatchOnPhone(params: EgyWatchPhoneParams): Promi
             try { fn(linkObj); } catch {}
           });
         }
-      }),
-    );
+    });
 
     if (emittedList.length > 0) {
       episodeStreamsCache.set(epKey, { ts: Date.now(), items: emittedList });
@@ -632,4 +648,84 @@ export async function resolveEgyWatchOnPhone(params: EgyWatchPhoneParams): Promi
     egyFailureCache.delete(failKey);
   }
   return finalItems.length;
+}
+
+// In-flight dedup across triggers: filmApi starts EgyWatch from the SSE
+// scan and the watch screen starts it again when detail.egyWatchId lands.
+// The inner inflightEpisode map only dedups after the ewId is known, so a
+// search-based run and an ewId-based run for the same episode used to run
+// side by side. This wrapper keys on the request itself and replays
+// already-emitted servers to late callers.
+const egyInflightByRequest = new Map<
+  string,
+  {
+    promise: Promise<number>;
+    emitted: FilmServerLink[];
+    listeners: Set<(srv: FilmServerLink) => void>;
+  }
+>();
+
+export function resolveEgyWatchOnPhone(params: EgyWatchPhoneParams): Promise<number> {
+  if (params.forceRefresh) return resolveEgyWatchOnPhoneInner(params);
+  const key = [
+    params.tmdbType,
+    params.tmdbId || params.titleEn || params.titleAr || "",
+    `s${params.season}`,
+    `e${params.episode}`,
+    params.preferDubbed ? "dub" : "sub",
+  ].join("|");
+  const existing = egyInflightByRequest.get(key);
+  if (existing) {
+    for (const already of existing.emitted) {
+      if (!params.signal?.aborted) params.onSource(already);
+    }
+    const listener = (srv: FilmServerLink) => {
+      if (!params.signal?.aborted) params.onSource(srv);
+    };
+    existing.listeners.add(listener);
+    return existing.promise.finally(() => {
+      existing.listeners.delete(listener);
+    });
+  }
+  const entry = {
+    emitted: [] as FilmServerLink[],
+    listeners: new Set<(srv: FilmServerLink) => void>(),
+    promise: null as unknown as Promise<number>,
+  };
+  entry.listeners.add((srv) => {
+    if (!params.signal?.aborted) params.onSource(srv);
+  });
+  entry.promise = resolveEgyWatchOnPhoneInner({
+    ...params,
+    onSource: (srv) => {
+      entry.emitted.push(srv);
+      entry.listeners.forEach((fn) => {
+        try { fn(srv); } catch {}
+      });
+    },
+  }).finally(() => {
+    if (egyInflightByRequest.get(key) === entry) egyInflightByRequest.delete(key);
+  });
+  egyInflightByRequest.set(key, entry);
+  return entry.promise;
+}
+
+const egyPrewarmInflight = new Map<string, Promise<void>>();
+
+export function prewarmEgyWatchOnPhone(
+  params: Parameters<typeof prewarmEgyWatchOnPhoneInner>[0],
+): Promise<void> {
+  const key = [
+    params.tmdbType,
+    params.egyWatchId || params.tmdbId || params.titleEn || params.titleAr || "",
+    params.season || 1,
+    params.preferDubbed ? "dub" : "sub",
+  ].join("|");
+  const existing = egyPrewarmInflight.get(key);
+  if (existing) return existing;
+  const job = prewarmEgyWatchOnPhoneInner(params).finally(() => {
+    if (egyPrewarmInflight.get(key) === job) egyPrewarmInflight.delete(key);
+  });
+  egyPrewarmInflight.set(key, job);
+  return job;
 }

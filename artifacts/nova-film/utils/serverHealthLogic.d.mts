@@ -1,5 +1,6 @@
 export const HEALTH_PROBE_TIMEOUT_MS: number;
 export const HEALTH_MAX_CONCURRENT: number;
+export const HEALTH_MAX_QUEUED_PROBES: number;
 export const HEALTH_MAX_SHOWN: number;
 export const HEALTH_MAX_PER_HOST: number;
 export function hostOf(url: string): string;

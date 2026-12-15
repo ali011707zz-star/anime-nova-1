@@ -158,3 +158,14 @@ test("resolveEffectiveRealTmdbId preserves direct real TMDB IDs like 27205", () 
   assert.equal(resolveEffectiveRealTmdbId(1500011211, 11211, null, null, false), 11211);
   assert.equal(resolveEffectiveRealTmdbId(900001, null, null, null, true), null);
 });
+
+test("unpackPackedJs caps oversized payloads and token counts", () => {
+  // Token count over the cap: block is skipped, not unpacked.
+  const manyTokens = Array.from({ length: 5000 }, (_, i) => `t${i}`).join("|");
+  const overCount = `eval(function(p,a,c,k,e,d){}('0 1',62,5000,'${manyTokens}'.split('|')))`;
+  assert.equal(unpackPackedJs(overCount), "");
+  // Payload over the cap: skipped even with a small token table.
+  const bigPayload = "0 ".repeat(400_000);
+  const overPayload = `eval(function(p,a,c,k,e,d){}('${bigPayload}',62,1,'x'.split('|')))`;
+  assert.equal(unpackPackedJs(overPayload), "");
+});

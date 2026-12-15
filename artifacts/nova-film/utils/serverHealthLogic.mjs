@@ -1,7 +1,11 @@
 /** Pure logic for the Nova Film fast server-health gate. No network here. */
 
 export const HEALTH_PROBE_TIMEOUT_MS = 1200;
-export const HEALTH_MAX_CONCURRENT = 4;
+// Was 4: on top of extraction/EgyWatch/VixSrc that made ~20 simultaneous
+// phone fetches during a scan. 2 probes still annotate quickly (1.2s cap)
+// without competing with the player start.
+export const HEALTH_MAX_CONCURRENT = 2;
+export const HEALTH_MAX_QUEUED_PROBES = 24;
 export const HEALTH_MAX_SHOWN = 8;
 export const HEALTH_MAX_PER_HOST = 2;
 

@@ -62,19 +62,32 @@ export function classifyDeliveryBadge(url, deliveryModeHint) {
  * Unpacks Dean Edwards p,a,c,k,e,d obfuscated JS blocks commonly used by
  * Filemoon, StreamWish, EarnVids, LuluStream, Vidmoly, and similar embed hosts.
  */
+// Unpacker caps (same budget as egyWatchLogic): O(tokens x payload)
+// replace loop must never run uncapped during a parallel server scan.
+const UNPACK_MAX_INPUT = 2 * 1024 * 1024;
+const UNPACK_MAX_PAYLOAD = 512 * 1024;
+const UNPACK_MAX_TOKENS = 4000;
+const UNPACK_MAX_TOKEN_LEN = 256;
+const UNPACK_MAX_OUTPUT = 1024 * 1024;
+const UNPACK_MAX_BLOCKS = 3;
+
 export function unpackPackerBlocks(html) {
   if (typeof html !== "string" || !html.includes("eval(function(p,a,c,k,e,")) return [];
+  if (html.length > UNPACK_MAX_INPUT) html = html.slice(0, UNPACK_MAX_INPUT);
   const results = [];
+  let resultsLen = 0;
   const re =
     /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\(\s*(['"])((?:\\[\s\S]|(?!\1)[\s\S])*)\1\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['"])((?:\\[\s\S]|(?!\5)[\s\S])*)\5\.split\(['"]\|['"]\)/g;
   let m;
-  while ((m = re.exec(html)) !== null && results.length < 6) {
+  while ((m = re.exec(html)) !== null && results.length < UNPACK_MAX_BLOCKS) {
     try {
+      if (m[2].length > UNPACK_MAX_PAYLOAD || m[6].length > UNPACK_MAX_PAYLOAD) continue;
       const payload = m[2].replace(/\\(['"\\])/g, "$1");
       const radix = Number(m[3]);
       let count = Number(m[4]);
       const symtab = m[6].split("|");
-      if (!Number.isFinite(radix) || radix < 2 || radix > 62 || !Number.isFinite(count) || count > 20000) continue;
+      if (!Number.isFinite(radix) || radix < 2 || radix > 62 || !Number.isFinite(count) || count < 0 || count > UNPACK_MAX_TOKENS) continue;
+      if (symtab.length > UNPACK_MAX_TOKENS || symtab.some((t) => t.length > UNPACK_MAX_TOKEN_LEN)) continue;
       const encode = (num) => {
         const first = num < radix ? "" : encode(Math.floor(num / radix));
         const rem = num % radix;
@@ -84,8 +97,12 @@ export function unpackPackerBlocks(html) {
       while (count--) {
         if (symtab[count]) {
           unpacked = unpacked.replace(new RegExp(`\\b${encode(count)}\\b`, "g"), symtab[count]);
+          if (unpacked.length > UNPACK_MAX_OUTPUT) break;
         }
       }
+      if (unpacked.length > UNPACK_MAX_OUTPUT) continue;
+      resultsLen += unpacked.length;
+      if (resultsLen > UNPACK_MAX_OUTPUT) break;
       results.push(unpacked);
     } catch {
       /* skip malformed block */

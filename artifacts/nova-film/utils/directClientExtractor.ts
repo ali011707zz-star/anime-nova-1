@@ -1,5 +1,12 @@
 import { decryptBysePlaybackPayload } from "./byseDecryptLogic.mjs";
 import {
+  BODY_CAPS,
+  getStreamingFetch,
+  mapWithConcurrency,
+  readBoundedJson,
+  readBoundedText,
+} from "./boundedBody";
+import {
   buildEmbedHeaderStrategies,
   cookieHeaderFromSetCookie,
   extractMediaFireDirectUrlFromHtml,
@@ -79,7 +86,8 @@ async function resolveByseOnPhone(
 
   const tryVideoApi = async (apiOrigin: string, refUrl: string): Promise<ExtractedPhoneStream | null> => {
     try {
-      const res = await fetch(`${apiOrigin}/api/videos/${encodeURIComponent(code)}`, {
+      const streamingFetch = await getStreamingFetch();
+      const res = await streamingFetch(`${apiOrigin}/api/videos/${encodeURIComponent(code)}`, {
         method: "GET",
         headers: {
           "User-Agent": MOBILE_DIRECT_UA,
@@ -89,7 +97,7 @@ async function resolveByseOnPhone(
         signal,
       });
       if (!res.ok) return null;
-      const json: any = await res.json();
+      const json: any = await readBoundedJson(res, { timeoutMs: 4500 });
       const dec = decryptBysePlaybackPayload(json?.playback);
       if (dec?.url) {
         return {
@@ -111,7 +119,8 @@ async function resolveByseOnPhone(
 
   // Some Byse mirrors host the decrypted playback on embed_frame_url
   try {
-    const detRes = await fetch(`${origin}/api/videos/${encodeURIComponent(code)}/embed/details`, {
+    const streamingFetch = await getStreamingFetch();
+    const detRes = await streamingFetch(`${origin}/api/videos/${encodeURIComponent(code)}/embed/details`, {
       method: "GET",
       headers: {
         "User-Agent": MOBILE_DIRECT_UA,
@@ -121,7 +130,7 @@ async function resolveByseOnPhone(
       signal,
     });
     if (detRes.ok) {
-      const detJson: any = await detRes.json();
+      const detJson: any = await readBoundedJson(detRes, { timeoutMs: 4500 });
       const frameUrl = String(detJson?.embed_frame_url || "").trim();
       if (/^https?:\/\//i.test(frameUrl)) {
         const frameOrigin = new URL(frameUrl).origin;
@@ -149,7 +158,8 @@ export async function resolveMediaFireDirectOnPhone(
 
   try {
     const pageUrl = `https://www.mediafire.com/file/${key}/`;
-    const res = await fetch(pageUrl, {
+    const streamingFetch = await getStreamingFetch();
+    const res = await streamingFetch(pageUrl, {
       method: "GET",
       headers: {
         "User-Agent": DESKTOP_DIRECT_UA,
@@ -161,7 +171,7 @@ export async function resolveMediaFireDirectOnPhone(
       signal: ctrl.signal,
     });
     if (!res.ok) return null;
-    const html = await res.text();
+    const html = await readBoundedText(res, { maxBytes: BODY_CAPS.html, timeoutMs: 4500 });
     const directUrl = extractMediaFireDirectUrlFromHtml(html);
     if (!directUrl) return null;
     return {
@@ -180,7 +190,7 @@ export async function resolveMediaFireDirectOnPhone(
   }
 }
 
-export async function extractDirectStreamOnPhone(
+async function extractDirectStreamOnPhoneInner(
   descriptor: ClientExtractDescriptor,
   signal?: AbortSignal,
   timeoutMs = 9000,
@@ -236,7 +246,8 @@ export async function extractDirectStreamOnPhone(
         const onParentAbort = () => candCtrl.abort();
         ctrl.signal.addEventListener("abort", onParentAbort, { once: true });
         try {
-          const res = await fetch(candidateUrl, {
+          const streamingFetch = await getStreamingFetch();
+          const res = await streamingFetch(candidateUrl, {
             method: "GET",
             headers: {
               "User-Agent": strategy.userAgent,
@@ -250,7 +261,7 @@ export async function extractDirectStreamOnPhone(
           if (!res.ok) continue;
 
           let finalUrl = res.url || candidateUrl;
-          let html = await res.text();
+          let html = await readBoundedText(res, { maxBytes: BODY_CAPS.html, timeoutMs: 4500 });
           let found = extractMediaUrlFromHtml(html, finalUrl, descriptor.hostKind || "standard");
 
           if (!found?.url) {
@@ -260,7 +271,7 @@ export async function extractDirectStreamOnPhone(
                 ? (res.headers as any).getSetCookie()
                 : res.headers?.get?.("set-cookie");
               const cookie = cookieHeaderFromSetCookie(setCookie);
-              const res2 = await fetch(hopUrl, {
+              const res2 = await streamingFetch(hopUrl, {
                 method: "GET",
                 headers: {
                   "User-Agent": strategy.userAgent,
@@ -274,7 +285,7 @@ export async function extractDirectStreamOnPhone(
               });
               if (res2.ok) {
                 finalUrl = res2.url || hopUrl;
-                html = await res2.text();
+                html = await readBoundedText(res2, { maxBytes: BODY_CAPS.html, timeoutMs: 4500 });
                 found = extractMediaUrlFromHtml(html, finalUrl, descriptor.hostKind || "standard");
               }
             }
@@ -308,30 +319,29 @@ export async function extractDirectStreamOnPhone(
     if (candidates.length <= 1) {
       return candidates.length === 1 ? await tryCandidate(candidates[0]) : null;
     }
-    // Mirror candidates (e.g. VOE): race them in parallel and take the
-    // first success instead of trying each mirror sequentially.
+    // Mirror candidates (e.g. VOE): race at most 2 at a time (was: all
+    // mirrors x header strategies at once) and take the first success.
+    // Candidate order is unchanged; a queued mirror only starts if an
+    // earlier one failed, and the winner aborts the rest via ctrl.
     return await new Promise<ExtractedPhoneStream | null>((resolve) => {
       let settled = 0;
       let done = false;
-      for (const candidateUrl of candidates) {
-        void tryCandidate(candidateUrl).then((r) => {
-          settled++;
-          if (done) return;
-          if (r?.url) {
-            done = true;
-            resolve(r);
-          } else if (settled === candidates.length) {
-            done = true;
-            resolve(null);
-          }
-        }).catch(() => {
-          settled++;
-          if (!done && settled === candidates.length) {
-            done = true;
-            resolve(null);
-          }
-        });
-      }
+      void mapWithConcurrency(candidates, 2, async (candidateUrl) => {
+        if (done) return null;
+        const r = await tryCandidate(candidateUrl).catch(() => null);
+        settled++;
+        if (!done && r?.url) {
+          done = true;
+          resolve(r);
+          ctrl.abort();
+        } else if (!done && settled === candidates.length) {
+          done = true;
+          resolve(null);
+        }
+        return r;
+      }).catch(() => {
+        if (!done) { done = true; resolve(null); }
+      });
     });
   } catch {
     return null;
@@ -339,4 +349,23 @@ export async function extractDirectStreamOnPhone(
     clearTimeout(timer);
     signal?.removeEventListener("abort", onOuterAbort);
   }
+}
+
+// In-flight dedup: the same embed descriptor can arrive twice in one scan
+// (SSE retry/fallback); extract it once and share the result.
+const directInflight = new Map<string, Promise<ExtractedPhoneStream | null>>();
+
+export function extractDirectStreamOnPhone(
+  descriptor: ClientExtractDescriptor,
+  signal?: AbortSignal,
+  timeoutMs = 9000,
+): Promise<ExtractedPhoneStream | null> {
+  const key = `${descriptor?.hostKind || "standard"}|${String(descriptor?.embedUrl || "").trim()}`;
+  const existing = directInflight.get(key);
+  if (existing) return existing;
+  const job = extractDirectStreamOnPhoneInner(descriptor, signal, timeoutMs).finally(() => {
+    if (directInflight.get(key) === job) directInflight.delete(key);
+  });
+  directInflight.set(key, job);
+  return job;
 }

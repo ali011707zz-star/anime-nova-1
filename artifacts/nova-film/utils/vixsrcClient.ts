@@ -1,4 +1,10 @@
 import type { FilmServerLink, TmdbMediaType } from "./filmCatalog";
+import {
+  BODY_CAPS,
+  getStreamingFetch,
+  readBoundedJson,
+  readBoundedText,
+} from "./boundedBody";
 
 const VIXSRC_ORIGIN = "https://vixsrc.to";
 const VIX_UA =
@@ -40,7 +46,8 @@ async function fetchWithTimeout(
   }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { headers, signal: controller.signal });
+    const streamingFetch = await getStreamingFetch();
+    return await streamingFetch(url, { headers, signal: controller.signal });
   } finally {
     clearTimeout(timer);
     if (outerSignal) outerSignal.removeEventListener("abort", onOuterAbort);
@@ -51,7 +58,7 @@ async function fetchWithTimeout(
  * Client-side Cobalt (VixSrc) HLS resolver.
  * Executes directly on the user device IP (zero VPS proxy / zero VPS RAM or bandwidth).
  */
-export async function resolveVixSrcClient(params: {
+async function resolveVixSrcClientInner(params: {
   tmdbId: number;
   type: TmdbMediaType;
   season?: number;
@@ -96,7 +103,7 @@ export async function resolveVixSrcClient(params: {
       setCached(cacheKey, null);
       return null;
     }
-    const apiJson = (await apiRes.json().catch(() => null)) as { src?: string } | null;
+    const apiJson = (await readBoundedJson(apiRes, { timeoutMs: 5000 }).catch(() => null)) as { src?: string } | null;
     const rawSrc = String(apiJson?.src || "").trim();
     if (!rawSrc) {
       setCached(cacheKey, null);
@@ -118,7 +125,7 @@ export async function resolveVixSrcClient(params: {
       params.signal,
     );
     if (!embedRes.ok) return null;
-    const html = await embedRes.text();
+    const html = await readBoundedText(embedRes, { maxBytes: BODY_CAPS.html, timeoutMs: 5500 });
 
     // Capture full masterPlaylist block including nested params:{...} AND outer url:'...'
     const mpIdx = html.indexOf("masterPlaylist");
@@ -161,7 +168,7 @@ export async function resolveVixSrcClient(params: {
           params.signal,
         );
         if (!m3u8Res.ok) continue;
-        const txt = await m3u8Res.text();
+        const txt = await readBoundedText(m3u8Res, { maxBytes: BODY_CAPS.m3u8, timeoutMs: 5000 });
         if (txt.includes("#EXTM3U")) {
           playlistUrl = candidate;
           m3u8Text = txt;
@@ -195,4 +202,27 @@ export async function resolveVixSrcClient(params: {
   } catch {
     return null;
   }
+}
+
+// In-flight dedup: filmApi and the watch screen both trigger VixSrc for
+// the same title; without this they ran the whole api->embed->m3u8 chain
+// twice in parallel. One shared job, same result for every caller.
+const vixInflight = new Map<string, Promise<FilmServerLink | null>>();
+
+export function resolveVixSrcClient(params: {
+  tmdbId: number;
+  type: TmdbMediaType;
+  season?: number;
+  episode?: number;
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
+}): Promise<FilmServerLink | null> {
+  const key = `${params.type === "tv" ? "tv" : "movie"}:${Number(params.tmdbId || 0)}:s${Math.max(1, Number(params.season || 1))}:e${Math.max(1, Number(params.episode || 1))}`;
+  const existing = vixInflight.get(key);
+  if (existing && !params.forceRefresh) return existing;
+  const job = resolveVixSrcClientInner(params).finally(() => {
+    if (vixInflight.get(key) === job) vixInflight.delete(key);
+  });
+  vixInflight.set(key, job);
+  return job;
 }
