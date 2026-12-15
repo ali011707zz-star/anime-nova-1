@@ -12,9 +12,12 @@ import * as Sentry from "@sentry/react-native";
 
 const STORAGE_KEY = "nova-crash-log";
 const MAX_ENTRIES = 100;
+/** Sent with every report so Anime Nova and Nova Film stay distinguishable. */
+export const CRASH_APP_ID = "anime-nova";
 
 export interface CrashEntry {
   ts: number;
+  app?: string;
   type: "js" | "promise" | "render" | "player" | "network";
   message: string;
   stack?: string;
@@ -53,7 +56,7 @@ export async function logCrash(entry: Omit<CrashEntry, "ts">): Promise<void> {
       ? `${entry.context} | ${screenContext}`
       : entry.context
     : screenContext || undefined;
-  const full: CrashEntry = { ...entry, context, ts: Date.now() };
+  const full: CrashEntry = { ...entry, app: CRASH_APP_ID, context, ts: Date.now() };
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     const existing: CrashEntry[] = raw ? JSON.parse(raw) : [];
@@ -91,6 +94,7 @@ async function uploadCrash(entry: CrashEntry): Promise<void> {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...entry,
+        app: CRASH_APP_ID,
         platform: Platform.OS,
         version: Platform.Version,
         appVersion,

@@ -22,6 +22,7 @@ const router = Router();
 
 interface CrashEntry {
   ts: number;
+  app?: string;
   type: string;
   message: string;
   stack?: string;
@@ -54,6 +55,7 @@ router.post("/", (req, res) => {
 
     const bounded: CrashEntry = {
       ts: Date.now(),
+      app: entry.app === "anime-nova" || entry.app === "nova-film" ? entry.app : undefined,
       type: String(entry.type || "error").slice(0, 80),
       message: entry.message.slice(0, 1000),
       stack: typeof entry.stack === "string" ? entry.stack.slice(0, 2000) : undefined,

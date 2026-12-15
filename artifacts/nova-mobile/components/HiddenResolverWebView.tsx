@@ -426,7 +426,18 @@ export function HiddenResolverWebView({ pageUrl, refererOverride, timeoutMs = 12
   const finish = useCallback((fn: () => void) => {
     if (doneRef.current) return;
     doneRef.current = true;
+    /* Stop the hidden renderer as soon as we have an answer so it does not
+       keep decoding/competing with the native player that starts next. */
+    try { webRef.current?.stopLoading(); } catch {}
     fn();
+  }, []);
+
+  /* Unmount: stop loading even if the parent removes us without finish()
+     (episode change, screen exit) so no orphan renderer survives. */
+  React.useEffect(() => {
+    return () => {
+      try { webRef.current?.stopLoading(); } catch {}
+    };
   }, []);
 
   const handleMessage = useCallback((e: WebViewMessageEvent) => {
@@ -473,6 +484,7 @@ export function HiddenResolverWebView({ pageUrl, refererOverride, timeoutMs = 12
       injectedJavaScriptBeforeContentLoaded={AD_BLOCK_SCRIPT + SNIFF_SCRIPT}
       onMessage={handleMessage}
       onError={() => finish(() => onFailed("load-error"))}
+      onRenderProcessGone={() => finish(() => onFailed("render-process-gone"))}
       onHttpError={(ev) => {
         const status = ev?.nativeEvent?.statusCode;
         const m = currentUrl.match(/^https?:\/\/(?:www\.)?voe\.sx\/e\/([a-z0-9_-]+)/i);
