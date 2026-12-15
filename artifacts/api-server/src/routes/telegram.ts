@@ -79,6 +79,7 @@ import {
   parseLeechCommand,
   parseImportCommand,
   detectImplicitAutoCommand,
+  classifyPhotoCaptionAction,
   formatAutomationHelpMessage,
 } from "../lib/telegramAutoUploaderLogic.mjs";
 import {
@@ -2934,13 +2935,17 @@ function buildAiChatKeyboard(chatId?: number | string, proposals: AiCommandPropo
   return { inline_keyboard: rows };
 }
 
-async function executeBatchCommand(chatId: number | string, rawCmdText: string, startedBy: string) {
+async function executeBatchCommand(chatId: number | string, rawCmdText: string, startedBy: string, posterPhoto?: { fileId: string; messageId: number | null }) {
   const parsed = parseBatchCommand(rawCmdText);
   if (!parsed.ok) {
     await sendMessage(chatId, parsed.errorAr || "❌ صيغة أمر /دفعة غير مكتملة.");
     return;
   }
   const row = await startBatchSession(parsed.session, startedBy);
+  if (posterPhoto?.fileId) {
+    const boundTitle = await tryAttachBatchPosterPhoto(posterPhoto.fileId, posterPhoto.messageId || 0).catch(() => null);
+    if (boundTitle) (row as any).posterBound = true;
+  }
   const secInfo = getSectionDisplayInfo(row.section, row.audio_lang);
   const posterLine = row.posterBound
     ? `🖼️ البوستر: <b>تم حفظه وربطه بالعمل تلقائياً ✅</b>\n`
@@ -2966,13 +2971,22 @@ async function executeBatchCommand(chatId: number | string, rawCmdText: string, 
   );
 }
 
-async function executeLeechCommand(chatId: number | string, rawCmdText: string) {
+async function executeLeechCommand(chatId: number | string, rawCmdText: string, posterPhoto?: { fileId: string; messageId: number | null }) {
   const parsed = parseLeechCommand(rawCmdText);
   if (!parsed.ok) {
     await sendMessage(chatId, parsed.errorAr || "❌ صيغة أمر /سحب غير مكتملة.");
     return;
   }
-  const { queuedCount, skippedDupCount, seriesId, hasPoster } = await enqueueLeechJob(chatId, parsed.job);
+  const enq = await enqueueLeechJob(chatId, parsed.job);
+  const { queuedCount, skippedDupCount, seriesId } = enq;
+  let hasPoster = enq.hasPoster;
+  if (posterPhoto?.fileId && seriesId) {
+    const upd = await updateTelegramSeriesPoster(seriesId, {
+      posterFileId: posterPhoto.fileId,
+      posterMessageId: posterPhoto.messageId,
+    }).catch(() => null);
+    if (upd) { hasPoster = true; invalidateTelegramPosterCache(upd.id); }
+  }
   const secInfo = getSectionDisplayInfo(parsed.job.section, parsed.job.audioLang);
   if (queuedCount === 0) {
     await sendMessage(
@@ -3005,7 +3019,7 @@ async function executeLeechCommand(chatId: number | string, rawCmdText: string) 
   );
 }
 
-async function executeImportCommand(chatId: number | string, rawCmdText: string) {
+async function executeImportCommand(chatId: number | string, rawCmdText: string, posterPhoto?: { fileId: string; messageId: number | null }) {
   const parsed = parseImportCommand(rawCmdText);
   if (!parsed.ok) {
     await sendMessage(chatId, parsed.errorAr || "❌ صيغة أمر /استيراد غير مكتملة.");
@@ -3017,6 +3031,17 @@ async function executeImportCommand(chatId: number | string, rawCmdText: string)
   );
   try {
     const res = await resolveAndEnqueueImport(chatId, parsed.request);
+    if (posterPhoto?.fileId && res.ok && res.seriesId) {
+      const upd = await updateTelegramSeriesPoster(res.seriesId, {
+        posterFileId: posterPhoto.fileId,
+        posterMessageId: posterPhoto.messageId,
+      }).catch(() => null);
+      if (upd) {
+        res.hasPoster = true;
+        invalidateTelegramPosterCache(upd.id);
+        res.messageAr += `\n🖼️ البوستر: <b>حُفظ من الصورة المرفقة مع الأمر ✅</b>`;
+      }
+    }
     const importRows: Array<Array<{ text: string; callback_data: string }>> = [];
     if (res.ok && res.seriesId) {
       importRows.push([{
@@ -3823,6 +3848,8 @@ async function handleUpdate(update: any) {
     const bestPhoto = msg.photo[msg.photo.length - 1];
     const fileId = String(bestPhoto.file_id || "");
     const photoMsgId = Number(msg.message_id || 0) || null;
+    const photoCaption = String(msg.caption || "").trim();
+    const captionAction = classifyPhotoCaptionAction(photoCaption);
     const awaitingPoster = getAwaitingPosterForChat(chatId);
     if (awaitingPoster && fileId) {
       const updated = await updateTelegramSeriesPoster(awaitingPoster.seriesId, {
@@ -3839,11 +3866,77 @@ async function handleUpdate(update: any) {
       } else {
         await sendMessage(chatId, "⚠️ تعذر حفظ البوستر لهذا العمل.");
       }
+      // The photo was the awaited poster; an explicit caption command still runs.
+      if (captionAction.kind === "command" && captionAction.command === "import") {
+        await executeImportCommand(chatId, photoCaption.startsWith("/") ? photoCaption : `/استيراد ${photoCaption}`, { fileId, messageId: photoMsgId });
+      } else if (captionAction.kind === "command" && captionAction.command === "leech") {
+        await executeLeechCommand(chatId, photoCaption.startsWith("/") ? photoCaption : `/سحب ${photoCaption}`, { fileId, messageId: photoMsgId });
+      } else if (captionAction.kind === "command" && captionAction.command === "batch") {
+        await executeBatchCommand(chatId, photoCaption, String(from?.id || chatId), { fileId, messageId: photoMsgId });
+      }
       return;
     }
-    const photoCaption = String(msg.caption || "").trim();
-    // A screenshot of user requests is not a poster: read it first.
-    if (fileId && !/بوستر|poster/i.test(photoCaption)) {
+    // Caption first: an explicit command or a link in the caption is the
+    // instruction and the photo is its poster — never OCR it.
+    if (fileId && captionAction.kind === "command") {
+      if (captionAction.command === "import") {
+        await executeImportCommand(chatId, photoCaption.startsWith("/") ? photoCaption : `/استيراد ${photoCaption}`, { fileId, messageId: photoMsgId });
+        return;
+      }
+      if (captionAction.command === "leech") {
+        await executeLeechCommand(chatId, photoCaption.startsWith("/") ? photoCaption : `/سحب ${photoCaption}`, { fileId, messageId: photoMsgId });
+        return;
+      }
+      if (captionAction.command === "batch") {
+        await executeBatchCommand(chatId, photoCaption, String(from?.id || chatId), { fileId, messageId: photoMsgId });
+        return;
+      }
+      if (captionAction.command === "poster") {
+        const titleQ = photoCaption.replace(/^\/(?:poster|بوستر|البوستر)(?:@\S+)?\s*/i, "").trim();
+        const matches = titleQ ? await searchTelegramSeriesByTitle(titleQ, 5).catch(() => [] as any[]) : [];
+        if (matches.length === 1) {
+          const updated = await updateTelegramSeriesPoster(matches[0].id, {
+            posterFileId: fileId,
+            posterMessageId: photoMsgId,
+          });
+          if (updated) {
+            invalidateTelegramPosterCache(updated.id);
+            await sendMessage(chatId, `✅ <b>تم ربط البوستر بـ «${escapeTelegramHtml(updated.title)}» بنجاح!</b>`);
+            return;
+          }
+        }
+        pendingPhotoByChat.set(String(chatId), { fileId, messageId: photoMsgId || 0, expiresAt: Date.now() + 10 * 60_000 });
+        await sendPosterPickerMessage(chatId, "bind_photo");
+        return;
+      }
+      pendingPhotoByChat.set(String(chatId), { fileId, messageId: photoMsgId || 0, expiresAt: Date.now() + 10 * 60_000 });
+      await sendMessage(chatId, "🖼️ حفظت الصورة مؤقتاً، لكن هذا الأمر لا يُنفَّذ من تعليق صورة. أرسله نصاً، أو اختر العمل لربط الصورة كبوستر:");
+      await sendPosterPickerMessage(chatId, "bind_photo");
+      return;
+    }
+    if (fileId && captionAction.kind === "url") {
+      if (await hasAwaitingReplacementItem().catch(() => false)) {
+        const rep = await applyReplacementLinkToQueue(chatId, photoCaption).catch(() => null);
+        const repMsg = rep?.messageAr || (rep as any)?.message;
+        if (rep?.handled && repMsg) {
+          await sendMessage(chatId, repMsg);
+          return;
+        }
+      }
+      pendingPhotoByChat.set(String(chatId), { fileId, messageId: photoMsgId || 0, expiresAt: Date.now() + 10 * 60_000 });
+      await sendPosterPickerMessage(chatId, "bind_photo");
+      return;
+    }
+    if (fileId && captionAction.kind === "works") {
+      const captionWorks = parseRequestedWorks(photoCaption);
+      if (captionWorks.length >= 2) {
+        await handleRequestedWorks(chatId, captionWorks, "طلبك المكتوب مع الصورة");
+        return;
+      }
+    }
+    // No command/link in the caption: a screenshot of user requests is not a
+    // poster, so read it; a poster caption skips OCR entirely.
+    if (fileId && captionAction.shouldOcr) {
       const captionWorks = parseRequestedWorks(photoCaption);
       if (captionWorks.length >= 2) {
         await handleRequestedWorks(chatId, captionWorks, "طلبك المكتوب مع الصورة");
@@ -3875,7 +3968,7 @@ async function handleUpdate(update: any) {
         return;
       }
     }
-    if (photoCaption && fileId) {
+    if (photoCaption && fileId && captionAction.kind !== "command" && captionAction.kind !== "url") {
       const matches = await searchTelegramSeriesByTitle(photoCaption, 5);
       if (matches.length === 1) {
         const updated = await updateTelegramSeriesPoster(matches[0].id, {

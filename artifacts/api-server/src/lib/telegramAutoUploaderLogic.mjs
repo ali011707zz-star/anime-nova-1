@@ -497,6 +497,75 @@ export function detectImplicitAutoCommand(rawText) {
   return "import";
 }
 
+/* ── Photo caption priority: an explicit caption is an instruction, not OCR ── */
+
+export function classifyPhotoCaptionAction(rawCaption) {
+  const caption = String(rawCaption || "").trim();
+  if (!caption) return { kind: "none", command: null, shouldOcr: true };
+  if (/^\/(?:import|استيراد|سحب_مسلسل)(?:@\S+)?(?:\s|\n|$)/i.test(caption)) {
+    return { kind: "command", command: "import", shouldOcr: false };
+  }
+  if (/^\/(?:leech|سحب|رفع_رابط|رفع_روابط)(?:@\S+)?(?:\s|\n|$)/i.test(caption)) {
+    return { kind: "command", command: "leech", shouldOcr: false };
+  }
+  if (/^\/(?:batch|دفعة|دفعه)(?:@\S+)?(?:\s|\n|$)/i.test(caption)) {
+    return { kind: "command", command: "batch", shouldOcr: false };
+  }
+  if (/^\/(?:poster|بوستر|البوستر)(?:@\S+)?(?:\s|\n|$)/i.test(caption)) {
+    return { kind: "command", command: "poster", shouldOcr: false };
+  }
+  if (caption.startsWith("/")) {
+    return { kind: "command", command: "other", shouldOcr: false };
+  }
+  const implicit = detectImplicitAutoCommand(caption);
+  if (implicit) return { kind: "command", command: implicit, shouldOcr: false };
+  if (/https?:\/\//i.test(caption)) {
+    return { kind: "url", command: null, shouldOcr: false };
+  }
+  if (/بوستر|poster/i.test(caption)) {
+    return { kind: "poster", command: null, shouldOcr: false };
+  }
+  if (/\/\//.test(caption)) {
+    return { kind: "works", command: null, shouldOcr: false };
+  }
+  return { kind: "none", command: null, shouldOcr: true };
+}
+
+/* A homepage / error-landing link scraped from an episode page is not an episode. */
+export function isUsableImportCandidateUrl(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!isSafePublicMediaUrl(url)) return false;
+  let parsed;
+  try { parsed = new URL(url); } catch { return false; }
+  const host = parsed.hostname.toLowerCase();
+  if (host === "cloudflare.com" || host.endsWith(".cloudflare.com")) return false;
+  if (/5xx-error|error-landing|challenge-platform|captcha/i.test(parsed.pathname)) return false;
+  const isDirectMedia = /\.(?:mp4|m3u8|mkv|webm|mov)(?:$|[?#])/i.test(url);
+  if (!isDirectMedia && (parsed.pathname === "/" || parsed.pathname === "")) return false;
+  return true;
+}
+
+export function selectImportCandidates(candidates, sourceUrl, fromEp, toEp) {
+  const usable = (Array.isArray(candidates) ? candidates : [])
+    .filter((c) => c && isUsableImportCandidateUrl(c.url));
+  const inRange = usable
+    .filter((c) => c.episodeNumber != null && c.episodeNumber >= fromEp && c.episodeNumber <= toEp)
+    .map((c) => ({ episodeNumber: c.episodeNumber, url: c.url }));
+  if (inRange.length > 0) return inRange.slice(0, 50);
+  const unnumbered = usable.filter((c) => c.episodeNumber == null);
+  if (unnumbered.length > 0) {
+    return unnumbered
+      .slice(0, Math.min(50, toEp - fromEp + 1))
+      .map((c, idx) => ({ episodeNumber: fromEp + idx, url: c.url }));
+  }
+  // Single-episode import of an episode/watch page: the page the admin sent
+  // is the episode; never substitute a scraped homepage/error link for it.
+  if (fromEp === toEp && sourceUrl && isUsableImportCandidateUrl(sourceUrl)) {
+    return [{ episodeNumber: fromEp, url: sourceUrl }];
+  }
+  return [];
+}
+
 /* ── External HTML Series Page Link Extractor ─────────────────────────── */
 export function extractCandidateEpisodeLinksFromHtml(html, baseUrl) {
   const rawHtml = String(html || "");

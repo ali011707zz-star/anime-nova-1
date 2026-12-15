@@ -6,6 +6,9 @@ import {
   parseLeechCommand,
   parseImportCommand,
   detectImplicitAutoCommand,
+  classifyPhotoCaptionAction,
+  isUsableImportCandidateUrl,
+  selectImportCandidates,
   extractCandidateEpisodeLinksFromHtml,
   extractDirectMediaFromEpisodeHtml,
   extractDirectMediaCandidatesFromEpisodeHtml,
@@ -195,4 +198,48 @@ test("candidate extraction skips song/intro media and returns alternatives", () 
   const cands = extractDirectMediaCandidatesFromEpisodeHtml(html, "https://example.com/ep4.html");
   assert.ok(cands.length >= 2);
   assert.ok(!cands.some((c) => /song/.test(c.url)));
+});
+
+test("photo caption import command wins over OCR; no caption still OCRs", () => {
+  const caption = "/استيراد #كرتون مدبلج 2 | كونان الفيلم 14 | https://cartoony.net/watch/1070 | من 1 الى 1";
+  assert.deepEqual(classifyPhotoCaptionAction(caption), { kind: "command", command: "import", shouldOcr: false });
+  const parsed = parseImportCommand(caption);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.request.section, "cartoon2");
+  assert.equal(parsed.request.title, "كونان الفيلم 14");
+  assert.equal(parsed.request.sourceUrl, "https://cartoony.net/watch/1070");
+  assert.equal(parsed.request.fromEp, 1);
+  assert.equal(parsed.request.toEp, 1);
+  assert.equal(classifyPhotoCaptionAction("").shouldOcr, true);
+  assert.equal(classifyPhotoCaptionAction("بوستر كونان").shouldOcr, false);
+  assert.equal(classifyPhotoCaptionAction("https://example.com/watch/1").shouldOcr, false);
+  assert.equal(classifyPhotoCaptionAction("#كرتون مدبلج 2 | كونان الفيلم 16 | https://vid.mycima.cc/play.php?vid=b397e2e49 | من 1 الى 1").command, "import");
+});
+
+test("text import command keeps the exact user link (Conan 16)", () => {
+  const parsed = parseImportCommand("/استيراد #كرتون مدبلج 2 | كونان الفيلم 16 | https://vid.mycima.cc/play.php?vid=b397e2e49 | من 1 الي 1");
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.request.sourceUrl, "https://vid.mycima.cc/play.php?vid=b397e2e49");
+});
+
+test("junk scraped links never replace the sent episode page", () => {
+  assert.equal(isUsableImportCandidateUrl("https://vidspeeds.org/?design=2"), false);
+  assert.equal(isUsableImportCandidateUrl("https://www.cloudflare.com/5xx-error-landing"), false);
+  assert.equal(isUsableImportCandidateUrl("https://cartoony.net/watch/1070"), true);
+  const picked = selectImportCandidates(
+    [{ url: "https://www.cloudflare.com/5xx-error-landing", episodeNumber: 1 }],
+    "https://cartoony.net/watch/1070", 1, 1
+  );
+  assert.deepEqual(picked, [{ episodeNumber: 1, url: "https://cartoony.net/watch/1070" }]);
+  const picked16 = selectImportCandidates(
+    [{ url: "https://vidspeeds.org/?design=2", episodeNumber: 1 }],
+    "https://vid.mycima.cc/play.php?vid=b397e2e49", 1, 1
+  );
+  assert.deepEqual(picked16, [{ episodeNumber: 1, url: "https://vid.mycima.cc/play.php?vid=b397e2e49" }]);
+  const real = selectImportCandidates(
+    [{ url: "https://example.com/watch/ep-2", episodeNumber: 2 }, { url: "https://example.com/watch/ep-1", episodeNumber: 1 }],
+    "https://example.com/show", 1, 2
+  );
+  assert.equal(real.length, 2);
+  assert.deepEqual(selectImportCandidates([], "https://example.com/show", 1, 10), []);
 });

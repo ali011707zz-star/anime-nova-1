@@ -21,6 +21,8 @@ import {
   extractDirectMediaFromEpisodeHtml,
   extractDirectMediaCandidatesFromEpisodeHtml,
   validateEpisodeMediaProbe,
+  isUsableImportCandidateUrl,
+  selectImportCandidates,
   type BatchSessionSpec,
   type LeechJobSpec,
   type ImportRequestSpec,
@@ -636,12 +638,15 @@ export async function resolveAndEnqueueImport(
           };
         });
     }
+    candidates = candidates.filter((c) => isUsableImportCandidateUrl(c.url));
     if (candidates.length === 0) {
       // Try yt-dlp flat-playlist (handles YouTube playlists, OK.ru playlists, VK, etc.)
-      candidates = await extractPlaylistWithYtDlp(reqSpec.sourceUrl);
+      candidates = (await extractPlaylistWithYtDlp(reqSpec.sourceUrl))
+        .filter((c) => isUsableImportCandidateUrl(c.url));
     }
 
-    if (candidates.length === 0) {
+    const finalItems = selectImportCandidates(candidates, reqSpec.sourceUrl, reqSpec.fromEp, reqSpec.toEp);
+    if (finalItems.length === 0) {
       return {
         ok: false,
         messageAr:
@@ -650,20 +655,6 @@ export async function resolveAndEnqueueImport(
           `💡 أرسل رابط صفحة من موقع آخر، أو استخدم /grab لفحص الصفحة.`,
       };
     }
-
-    const mapped: Array<{ episodeNumber: number; url: string }> = [];
-    candidates.forEach((c, idx) => {
-      const epNum = c.episodeNumber ?? (idx + 1);
-      if (epNum >= reqSpec.fromEp && epNum <= reqSpec.toEp) {
-        mapped.push({ episodeNumber: epNum, url: c.url });
-      }
-    });
-    const finalItems = mapped.length > 0
-      ? mapped.slice(0, 50)
-      : candidates.slice(0, Math.min(50, reqSpec.toEp - reqSpec.fromEp + 1)).map((c, idx) => ({
-          episodeNumber: reqSpec.fromEp + idx,
-          url: c.url,
-        }));
 
     const enq = await enqueueLeechJob(adminChatId, {
       section: reqSpec.section,
