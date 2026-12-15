@@ -2724,6 +2724,15 @@ export default function MangaDetailScreen() {
               data={offlineLocalPages}
               keyExtractor={(uri, idx) => `offline-page-${idx}-${uri}`}
               horizontal={offlineIsHorizontal}
+              // OfflinePageImage width is always the full screen width, so the
+              // horizontal layout is exact. Vertical page height varies with
+              // image ratio, so no getItemLayout there. (ListMetricsAggregator
+              // FATAL guard for horizontal RTL lists.)
+              getItemLayout={
+                offlineIsHorizontal
+                  ? (_, index) => ({ length: width, offset: width * index, index })
+                  : undefined
+              }
               inverted={effectiveReadingMode === "rtl" || effectiveReadingMode === "continuous_rtl"}
               pagingEnabled={offlineIsPaged}
               style={{ flex: 1, backgroundColor: readerTheme.bg }}

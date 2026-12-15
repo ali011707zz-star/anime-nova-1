@@ -22,7 +22,7 @@ import { RequestContentModalHost } from "@/components/RequestContentModal";
 import { AppProvider, useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import { loadRuntimeApiUrl } from "@/utils/baseUrl";
-import { installGlobalCrashHandlers } from "@/utils/crashLogger";
+import { installGlobalCrashHandlers, setCurrentCrashScreen } from "@/utils/crashLogger";
 import { getRuntimeIntegrity, runtimeIntegrityMessage } from "@/utils/runtimeIntegrity";
 import { isTvDevice, requestTvFocusRecovery, useTvMetrics } from "@/utils/tv";
 import { pingMobileAppPresence } from "@/utils/analytics";
@@ -133,6 +133,11 @@ function RootLayoutNav() {
   const lastHandledDeepLinkRef = useRef<{ url: string; ts: number }>({ url: "", ts: 0 });
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
+
+  // سياق الشاشة الحالية لتقارير الأعطال (مسار فقط، بلا بيانات شخصية)
+  useEffect(() => {
+    setCurrentCrashScreen(pathname);
+  }, [pathname]);
 
   const openIncomingDeepLink = useCallback((rawUrl: string | null | undefined) => {
     if (!rawUrl) return;

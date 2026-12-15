@@ -520,6 +520,32 @@ export default function HomeScreen() {
     [railStride, railSidePadding],
   );
 
+  // ListMetricsAggregator FATAL guard: a horizontal (RTL) FlatList without
+  // getItemLayout can crash when a cell layout arrives before the list
+  // content layout. Card widths below are fixed, so give exact layouts.
+  const continueGap = isTvLayout ? railGap : scaleSize(7, 12);
+  const continueSidePadding = isTvLayout ? railSidePadding : scaleSize(12, 24);
+  const continueStride = historyCardWidth + continueGap;
+  const getContinueItemLayout = useCallback(
+    (_data: ArrayLike<any> | null | undefined, index: number) => ({
+      length: continueStride,
+      offset: continueSidePadding + continueStride * index,
+      index,
+    }),
+    [continueStride, continueSidePadding],
+  );
+  const newsCardWidth = isTvLayout ? 340 : 276;
+  const newsGap = isTvLayout ? 16 : 12;
+  const newsStride = newsCardWidth + newsGap;
+  const getNewsItemLayout = useCallback(
+    (_data: ArrayLike<any> | null | undefined, index: number) => ({
+      length: newsStride,
+      offset: railSidePadding + newsStride * index,
+      index,
+    }),
+    [newsStride, railSidePadding],
+  );
+
   const renderHomeSection = ({ item: section }: { item: HomeSectionItem; index: number }) => {
     const sectionFocusable = true;
     const handleSectionFocus = undefined as (() => void) | undefined;
@@ -562,11 +588,12 @@ export default function HomeScreen() {
                 viewabilityConfig={continueFocusScroll.viewabilityConfig}
               data={recentHistory}
               horizontal
+              getItemLayout={getContinueItemLayout}
                keyExtractor={(h) => `${h.contentKind || "anime"}-${h.contentKey || h.animeId}-${h.season || 1}-${h.ep}`}
               showsHorizontalScrollIndicator={false}
                contentContainerStyle={{
-                 paddingHorizontal: isTvLayout ? railSidePadding : scaleSize(12, 24),
-                 gap: isTvLayout ? railGap : scaleSize(7, 12),
+                 paddingHorizontal: continueSidePadding,
+                 gap: continueGap,
                }}
               renderItem={({ item: h, index: hIdx }) => {
                 const hasPlaybackPosition =
@@ -1270,13 +1297,14 @@ export default function HomeScreen() {
               ref={newsRailListRef}
               data={homeNewsList}
               horizontal
+              getItemLayout={getNewsItemLayout}
               onViewableItemsChanged={newsFocusScroll.onViewableItemsChanged}
               viewabilityConfig={newsFocusScroll.viewabilityConfig}
               keyExtractor={(art) => `home-news-${art.id}`}
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: isTvLayout ? 16 : 12 }}
+              contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: newsGap }}
               renderItem={({ item: art, index: newsIdx }) => {
-                const cardW = isTvLayout ? 340 : 276;
+                const cardW = newsCardWidth;
                 const imgH = isTvLayout ? 172 : 148;
                 return (
                   <Pressable

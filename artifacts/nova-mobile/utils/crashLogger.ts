@@ -25,9 +25,35 @@ export interface CrashEntry {
   platform?: string;
 }
 
+/* ─── الشاشة الحالية (سياق لتقارير الأعطال) ───
+   يُحدَّث من _layout عند كل تنقّل. المسار فقط بلا query، والمعرّفات
+   الرقمية/الطويلة تُستبدل بـ [id] — لا بيانات شخصية إضافية. */
+let _currentScreen = "";
+export function setCurrentCrashScreen(pathname: string | null | undefined): void {
+  try {
+    const clean = String(pathname || "")
+      .split("?")[0]
+      .split("#")[0]
+      .split("/")
+      .map((seg) => (/^\d+$/.test(seg) || /^[0-9a-f]{24,}$/i.test(seg) ? "[id]" : seg))
+      .join("/")
+      .slice(0, 120);
+    _currentScreen = clean;
+    if (clean) {
+      try { Sentry.setTag("screen", clean); } catch {}
+    }
+  } catch {}
+}
+
 /* ─── حفظ محلي ─── */
 export async function logCrash(entry: Omit<CrashEntry, "ts">): Promise<void> {
-  const full: CrashEntry = { ...entry, ts: Date.now() };
+  const screenContext = _currentScreen ? `screen:${_currentScreen}` : "";
+  const context = entry.context
+    ? screenContext && !entry.context.includes(screenContext)
+      ? `${entry.context} | ${screenContext}`
+      : entry.context
+    : screenContext || undefined;
+  const full: CrashEntry = { ...entry, context, ts: Date.now() };
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     const existing: CrashEntry[] = raw ? JSON.parse(raw) : [];

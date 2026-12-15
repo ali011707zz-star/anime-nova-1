@@ -464,6 +464,9 @@ export default function SearchScreen() {
   const { tv: tvMode } = useTvMetrics();
   const gridColumns = getGridColumnCount(width, height);
   const gridWidth = Math.min(Math.max(width - 24, 0), tvMode ? 1100 : 900);
+  // Fixed card width for the unified-search horizontal shelves; also feeds
+  // their getItemLayout (ListMetricsAggregator FATAL guard, see index.tsx).
+  const unifiedShelfCardWidth = tvMode ? 150 : 108;
 
   const [query, setQuery]         = useState(initialQuery);
   const [results, setResults]     = useState<AnimeResult[]>([]);
@@ -928,6 +931,11 @@ export default function SearchScreen() {
                     data={groups[section].slice(0, 12)}
                     keyExtractor={(item) => item.key}
                     showsHorizontalScrollIndicator={false}
+                    getItemLayout={(_, index) => ({
+                      length: unifiedShelfCardWidth + 10,
+                      offset: 14 + (unifiedShelfCardWidth + 10) * index,
+                      index,
+                    })}
                     contentContainerStyle={{ paddingHorizontal: 14, gap: 10 }}
                     initialNumToRender={6}
                     maxToRenderPerBatch={4}
@@ -937,7 +945,7 @@ export default function SearchScreen() {
                         item={item}
                         s={s}
                         tvMode={tvMode}
-                        railWidth={tvMode ? 150 : 108}
+                        railWidth={unifiedShelfCardWidth}
                         onPressItem={handlePressUnified}
                       />
                     )}
