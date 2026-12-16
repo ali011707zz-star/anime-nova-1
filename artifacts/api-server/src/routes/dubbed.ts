@@ -1374,9 +1374,10 @@ router.get("/dubbed/watch-src", async (req, res) => {
   }
 
   try {
-    // ── جلب صفحة الحلقة — نجرب direct و cfGet بالتوازي.
-    // الانتظار التسلسلي كان يجعل الطلب يستهلك 12s + 18s عند تعثر VPS
-    // في الوصول المباشر، وهو ما كان يظهر للمستخدم كتعليق طويل قبل المشغل.
+    // ── جلب صفحة الحلقة مباشرة أولاً بنفس BROWSER_UA المستعمل في البث.
+    // توكن foupix مربوط بـUA الذي أنشأه: صفحة مسار CF تنشئ توكناً يرفضه
+    // البث بـ403 دائماً (مثبت 5/5 عينات)، فسباق Promise.any كان يجعل
+    // السيرفر يعمل مرة ويتوقف مرة حسب أي مسار فاز. CF احتياط أخير فقط.
     let html: string | null = null;
     const fetchDirectPage = async (): Promise<string> => {
       const directR = await fetch(epUrl, {
@@ -1401,10 +1402,10 @@ router.get("/dubbed/watch-src", async (req, res) => {
       return t;
     };
     try {
-      // Promise.any keeps the fast successful path and only waits for the
-      // slower path when the first one is blocked or unavailable.
-      html = await Promise.any([fetchDirectPage(), fetchCfPage()]);
-    } catch { /* both retrieval paths failed */ }
+      html = await fetchDirectPage();
+    } catch {
+      try { html = await fetchCfPage(); } catch { /* both retrieval paths failed */ }
+    }
     if (!html) { res.status(502).json({ error: "failed to fetch episode page" }); return; }
 
     // Helper: build proxied URL + return rawUrl for mobile clients.

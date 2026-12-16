@@ -1812,6 +1812,48 @@ async function extractDoodStream(embedUrl: string): Promise<{ url: string; type:
   }
 }
 
+// Extraction success is not playback success: some mirrors (e.g. a dead
+// StreamWish CDN host) return a well-formed URL that times out or 403s,
+// and returning it blocks the automatic fallback to a live server.
+// Probe the first bytes with the same UA/referer the proxy will use;
+// a dead mirror then falls through to the next fallback candidate.
+export function isPlayableProbeResponse(status: number, contentType: string, bodyStart: string, type: "hls" | "mp4"): boolean {
+  if (status !== 200 && status !== 206) return false;
+  if (/text\/html/i.test(contentType)) return false;
+  if (type === "hls") return bodyStart.includes("#EXTM3U");
+  return bodyStart.length > 0;
+}
+
+async function probeExtractedStream(extracted: { url: string; type: "hls" | "mp4"; referer: string }): Promise<boolean> {
+  try {
+    const res = await fetch(extracted.url, {
+      headers: {
+        "User-Agent": EMBED_PROXY_UA,
+        Referer: extracted.referer,
+        Range: "bytes=0-2047",
+        Accept: "*/*",
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(5_000),
+    });
+    // Bounded read: a host ignoring Range must not make the probe download
+    // a whole MP4 just to check its first bytes.
+    let bodyStart = "";
+    if (res.body) {
+      const reader = res.body.getReader();
+      try {
+        const { value } = await reader.read();
+        bodyStart = new TextDecoder().decode(value || new Uint8Array()).slice(0, 4096);
+      } finally {
+        try { await reader.cancel(); } catch {}
+      }
+    }
+    return isPlayableProbeResponse(res.status, res.headers.get("content-type") || "", bodyStart, extracted.type);
+  } catch {
+    return false;
+  }
+}
+
 async function resolveSingleSourceOnce(session: CachedSession, source: AnimeZidServerSource): Promise<AnimeZidResolvedStream | null> {
   const cacheKey = `${session.vid}|${source.id}`;
   const cached = streamCache.get(cacheKey);
@@ -1867,6 +1909,10 @@ async function resolveSingleSourceOnce(session: CachedSession, source: AnimeZidS
   }
 
   if (!extracted?.url || !isSafeExternalHttpUrl(extracted.url)) {
+    return null;
+  }
+  if (!(await probeExtractedStream(extracted))) {
+    console.warn("[animezid] extracted stream failed playback probe", source.provider, new URL(extracted.url).hostname);
     return null;
   }
 

@@ -12,6 +12,7 @@ import {
   extractAnimeZidSeasonPageUrls,
   parseAnimeZidPremiereReleaseAt,
   isAnimeZidAppExclusivePage,
+  isPlayableProbeResponse,
 } from "./animezidSource.js";
 import { load } from "cheerio";
 
@@ -87,4 +88,12 @@ test("isAnimeZidAppExclusivePage detects app-only episodes, not app promos", () 
     false,
   );
   assert.equal(isAnimeZidAppExclusivePage("<main></main>"), false);
+});
+
+test("isPlayableProbeResponse rejects dead mirrors so fallback can run", () => {
+  assert.equal(isPlayableProbeResponse(200, "application/vnd.apple.mpegurl", "#EXTM3U\n#EXT-X-VERSION:3", "hls"), true);
+  assert.equal(isPlayableProbeResponse(403, "text/html", "<html>403</html>", "hls"), false);
+  assert.equal(isPlayableProbeResponse(200, "text/html", "<html>blocked</html>", "mp4"), false);
+  assert.equal(isPlayableProbeResponse(206, "video/mp4", "\x00\x00\x00 ftyp", "mp4"), true);
+  assert.equal(isPlayableProbeResponse(200, "application/vnd.apple.mpegurl", "not a manifest", "hls"), false);
 });
