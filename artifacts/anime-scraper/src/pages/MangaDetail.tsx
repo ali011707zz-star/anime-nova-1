@@ -97,7 +97,7 @@ export default function MangaDetail() {
       }}
       dir="rtl"
     >
-      <SEO title={title} description={description || `قراءة مانجا ${title} مترجمة بالعربية`} image={cover || undefined} path={`/manga/${mangaId}`} noIndex />
+      <SEO title={`قراءة مانجا ${title} مترجمة بالعربية | انمي نوفا`} description={description || `اقرأ جميع فصول مانجا ومانهوا ${title} مترجمة بالعربية مجاناً عبر انمي نوفا.`} image={cover || undefined} path={`/manga/${encodeURIComponent(mangaId)}`} />
       {/* Top Bar */}
       <div
         className="sticky top-0 z-20 backdrop-blur-xl border-b px-4 py-3 flex items-center gap-3"

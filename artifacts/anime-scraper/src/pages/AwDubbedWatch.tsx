@@ -47,7 +47,7 @@ export default function AwDubbedWatch() {
     } else if (keyParam) {
       navigate(`/aw-dubbed/${encodeURIComponent(decodeURIComponent(keyParam))}?seasons=${encodeURIComponent(seasonsParam)}&title=${encodeURIComponent(title)}&titleAr=${encodeURIComponent(titleAr)}&img=${encodeURIComponent(imgParam)}`);
     } else {
-      navigate("/aw-dubbed");
+      navigate("/dubbed");
     }
   }, [keyParam, seasonsParam, title, titleAr, imgParam, navigate]);
 

@@ -1428,7 +1428,7 @@ async function pollDubbedLatest(): Promise<void> {
             ? `/aw-dubbed/${encodeURIComponent(String(item.awKey))}`
             : item?.sd2Slug
               ? `/dubbed/${encodeURIComponent(String(item.sd2Slug))}?provider=sd2&slug=${encodeURIComponent(String(item.sd2Slug))}`
-              : "/aw-dubbed";
+              : "/dubbed";
       if (delivered || bellPush.matchedTokens.length > 0 || broadcastPush?.queueReady) {
         await markNotifKeys(keys);
         sent++;

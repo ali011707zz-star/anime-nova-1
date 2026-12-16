@@ -704,6 +704,42 @@ export async function createApp(): Promise<Express> {
     confirmedNotFound: boolean;
   }
   const _animeSeoExtraCache = new Map<number, ResolvedAnimeSeoMeta & { ts: number }>();
+  interface ResolvedMangaSeoMeta {
+    title: string;
+    description: string;
+    cover: string;
+    chaptersCount: number;
+  }
+  const _mangaSeoCache = new Map<string, ResolvedMangaSeoMeta & { ts: number }>();
+  const resolveMangaSeoMeta = async (rawId: string): Promise<ResolvedMangaSeoMeta | null> => {
+    const mangaId = decodeURIComponent(String(rawId || "").trim());
+    if (!mangaId) return null;
+    const cached = _mangaSeoCache.get(mangaId);
+    if (cached && Date.now() - cached.ts < 6 * 3_600_000) {
+      return { title: cached.title, description: cached.description, cover: cached.cover, chaptersCount: cached.chaptersCount };
+    }
+    try {
+      const internalPort = Number(process.env.PORT || 8080);
+      const r = await fetch(`http://127.0.0.1:${internalPort}/api/manga/detail?id=${encodeURIComponent(mangaId)}`, {
+        signal: AbortSignal.timeout(1800),
+      });
+      if (!r.ok) return null;
+      const d = (await r.json()) as any;
+      const m = d?.manga || d || {};
+      const title = String(m?.title_ar || m?.title?.english || m?.title?.romaji || m?.title || "").trim();
+      const rawDesc = String(m?.description_ar || m?.description || m?.synopsis || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 320);
+      const cover = String(m?.coverImage?.extraLarge || m?.coverImage?.large || m?.cover || m?.poster || "").trim();
+      const chList = Array.isArray(d?.chapters) ? d.chapters : Array.isArray(d?.chaptersList) ? d.chaptersList : Array.isArray(m?.chapters) ? m.chapters : [];
+      if (title) {
+        const meta: ResolvedMangaSeoMeta = { title, description: rawDesc, cover, chaptersCount: chList.length };
+        _mangaSeoCache.set(mangaId, { ...meta, ts: Date.now() });
+        return meta;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
   const escHtmlAttr = (v: string): string =>
     String(v || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -833,6 +869,7 @@ export async function createApp(): Promise<Express> {
       let animeGenres: string[] = [];
       let animeEpisodes: number | null = null;
       let animeYear: number | null = null;
+      let mangaName = "";
       const faqHtmlBlock = `<section aria-label="الأسئلة الشائعة"><h2>الأسئلة الشائعة حول انمي نوفا (Anime Nova)</h2>${OFFICIAL_FAQ_ITEMS.map((item) => `<article><h3>${escHtmlAttr(item.question)}</h3><p>${escHtmlAttr(item.answer)}</p></article>`).join("")}</section>`;
 
       const navFooter = `<nav aria-label="أقسام انمي نوفا"><ul>
@@ -848,9 +885,10 @@ export async function createApp(): Promise<Express> {
       </ul></nav>`;
 
       const animeMatch = cleanPath.match(/^\/anime\/(\d+)$/);
+      const mangaMatch = cleanPath.match(/^\/manga\/([^/]+)$/);
       const categoryPage = getCategorySeoPage(cleanPath, SITE_BASE);
       if (status === 404) {
-        title = "الصفحة غير موجودة (404) | انمي نوفا - Anime Nova";
+        title = "الصفحة غير موجودة (404) | انمي نوفا";
         desc = "عذراً، الصفحة التي تبحث عنها غير موجودة على موقع أنمي نوفا.";
         rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
           <h1>الصفحة غير موجودة (404)</h1>
@@ -892,7 +930,7 @@ export async function createApp(): Promise<Express> {
         if (!meta.titleAr && !meta.titleEn && meta.confirmedNotFound) {
           status = 404;
           robots = "noindex, nofollow";
-          title = "الأنمي غير موجود (404) | انمي نوفا - Anime Nova";
+          title = "الأنمي غير موجود (404) | انمي نوفا";
           desc = "عذراً، لم يتم العثور على هذا الأنمي في مكتبة أنمي نوفا.";
           rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
             <h1>الأنمي غير موجود (404)</h1>
@@ -902,7 +940,7 @@ export async function createApp(): Promise<Express> {
         } else if (!meta.titleAr && !meta.titleEn) {
           // Transient AniList timeout/rate-limit: stay 200 indexable with no-cache instead of poisoning with 404+noindex
           upstreamFallback = true;
-          title = `مشاهدة وتحميل حلقات الأنمي مترجمة | انمي نوفا - Anime Nova`;
+          title = `مشاهدة وتحميل حلقات الأنمي مترجمة | انمي نوفا`;
           desc = `شاهد وحمّل جميع حلقات الأنمي مترجمة بالعربية بجودة FHD 1080p مجاناً وبدون إعلانات على موقع وتطبيق انمي نوفا Anime Nova.`;
           ogImage = `https://img.anili.st/media/${animeId}`;
           rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
@@ -918,7 +956,7 @@ export async function createApp(): Promise<Express> {
           animeGenres = meta.genres;
           animeEpisodes = meta.episodes;
           animeYear = meta.seasonYear;
-          title = `مشاهدة أنمي ${mainTitle}${subTitle} مترجم | انمي نوفا - Anime Nova`;
+          title = `مشاهدة أنمي ${mainTitle}${subTitle} مترجم | انمي نوفا`;
           desc = `شاهد وحمّل جميع حلقات أنمي ${mainTitle}${subTitle} مترجمة بالعربية بجودة FHD 1080p مجاناً وبدون إعلانات على موقع وتطبيق انمي نوفا Anime Nova.`;
           ogImage = `https://img.anili.st/media/${animeId}`;
           const metaFacts: string[] = [];
@@ -935,6 +973,32 @@ export async function createApp(): Promise<Express> {
             ${factsHtml}
             ${synopsisHtml}
             <p>استمتع بمتابعة جميع حلقات ${escHtmlAttr(mainTitle)} بجودات متعددة وسيرفرات سريعة مع خيار التحميل المباشر عبر <a href="${SITE_BASE}/app">تطبيق انمي نوفا للأندرويد والتلفاز الذكي</a>.</p>
+            ${navFooter}
+          </main>`;
+        }
+      } else if (mangaMatch) {
+        const mangaMeta = await resolveMangaSeoMeta(mangaMatch[1]);
+        if (mangaMeta?.title) {
+          mangaName = mangaMeta.title;
+          title = `قراءة مانجا ${mangaMeta.title} مترجمة بالعربية | انمي نوفا`;
+          desc = mangaMeta.description || `اقرأ جميع فصول مانجا ومانهوا ${mangaMeta.title} مترجمة بالعربية مجاناً بجودة عالية عبر موقع وتطبيق انمي نوفا.`;
+          if (mangaMeta.cover && /^https?:\/\//i.test(mangaMeta.cover)) {
+            ogImage = mangaMeta.cover;
+          }
+          ogImageAlt = `${mangaMeta.title} — مانجا مترجمة على انمي نوفا`;
+          rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
+            <h1>قراءة مانجا ${escHtmlAttr(mangaMeta.title)} مترجمة بالعربية</h1>
+            <p>${escHtmlAttr(desc)}</p>
+            ${mangaMeta.chaptersCount > 0 ? `<p>عدد الفصول المتوفرة: ${mangaMeta.chaptersCount} فصل.</p>` : ""}
+            ${navFooter}
+          </main>`;
+        } else {
+          upstreamFallback = true;
+          title = `قراءة المانجا والمانهوا المترجمة | انمي نوفا`;
+          desc = `اقرأ أحدث فصول المانجا اليابانية والمانهوا الكورية الملونة مترجمة بالعربية مجاناً عبر موقع وتطبيق انمي نوفا.`;
+          rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
+            <h1>قراءة المانجا والمانهوا المترجمة على انمي نوفا</h1>
+            <p>${escHtmlAttr(desc)}</p>
             ${navFooter}
           </main>`;
         }
@@ -1022,6 +1086,7 @@ export async function createApp(): Promise<Express> {
           animeGenres,
           animeEpisodes,
           animeYear,
+          mangaName,
         });
         const safeJsonLd = JSON.stringify(jsonLd).replace(/</g, "\\u003c");
         const ldScript = `<script type="application/ld+json">\n${safeJsonLd}\n    </script>`;

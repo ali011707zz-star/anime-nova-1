@@ -1,7 +1,7 @@
 import { Helmet } from "react-helmet-async";
 
 const SITE_URL = "https://anime-nova.top";
-const SITE_NAME = "انمي نوفا - Anime Nova";
+const SITE_NAME = "انمي نوفا";
 const DEFAULT_IMAGE = `${SITE_URL}/opengraph.jpg`;
 
 interface SEOProps {

@@ -26,7 +26,7 @@ export function Header({ onMenuClick }: HeaderProps) {
         className="flex min-h-6 items-center justify-center gap-1.5 border-b border-cyan-500/15 bg-cyan-500/[0.07] px-3 py-0.5 text-center text-[10px] font-bold font-['Cairo'] text-cyan-300/90 transition-colors hover:bg-cyan-500/[0.14]"
       >
         <span aria-hidden="true">✈</span>
-        <span>قناة انمي نوفا - Anime Nova على تلجرام — انضم الآن</span>
+        <span>قناة انمي نوفا على تلجرام — انضم الآن</span>
       </a>
 
       {/* Unified Mobile Header Layout: Left Menu button | Right Search Pill + | ANIME NOVA */}
@@ -80,7 +80,7 @@ export function Header({ onMenuClick }: HeaderProps) {
 
           <Link
             href="/"
-            aria-label="انمي نوفا - Anime Nova — الصفحة الرئيسية"
+            aria-label="انمي نوفا — الصفحة الرئيسية"
             className="flex items-center gap-1.5 shrink-0 active:opacity-80 transition-opacity"
           >
             <div className="flex flex-col items-end leading-none">

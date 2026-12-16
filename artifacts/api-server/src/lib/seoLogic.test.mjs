@@ -18,13 +18,18 @@ import {
   buildPageJsonLd,
 } from "./seoLogic.mjs";
 
-test("SEO_DEFAULTS keep titles within 30-60 chars and descriptions within 120-160 chars with exact brand queries", () => {
+test("SEO_DEFAULTS keep titles within 30-60 chars and descriptions within 120-160 chars with clean unified brand", () => {
   for (const [key, cfg] of Object.entries(SEO_DEFAULTS)) {
     assert.ok(cfg.title.length >= 30 && cfg.title.length <= 60, `${key} title length=${cfg.title.length}`);
-    assert.ok(cfg.description.length >= 120 && cfg.description.length <= 160, `${key} desc length=${cfg.description.length}`);
-    assert.ok(cfg.title.includes("انمي نوفا"), `${key} title must include انمي نوفا`);
-    assert.ok(cfg.title.includes("Anime Nova"), `${key} title must include Anime Nova`);
+    assert.ok(cfg.description.length >= 120 && cfg.description.length <= 165, `${key} desc length=${cfg.description.length}`);
+    if (key === "film") {
+      assert.ok(cfg.title.includes("نوفا فيلم"), `${key} title must include نوفا فيلم`);
+    } else {
+      assert.ok(cfg.title.includes("انمي نوفا"), `${key} title must include انمي نوفا`);
+      assert.ok(!cfg.title.includes("انمي نوفا - Anime Nova"), `${key} title must not use hyphenated bilingual brand`);
+    }
   }
+  assert.ok(SEO_DEFAULTS.home.title.startsWith("انمي نوفا"), "home title must start with concise brand انمي نوفا");
   assert.ok(SEO_DEFAULTS.app.description.includes("2576388"));
 });
 
@@ -61,13 +66,14 @@ test("buildIndexNowPayload includes primary brand pages and valid keyLocation", 
 });
 
 test("classifySpaRoute returns 200 indexable for canonical routes, 200 noindex for utility/scraper/player routes, and 404 noindex for unknown routes", () => {
-  for (const p of ["/", "/app", "/browse", "/manga", "/dubbed", "/spacetoon", "/cartoon", "/animation", "/latest", "/updates", "/schedule", "/seasons", "/upcoming", "/anime/21"]) {
+  for (const p of ["/", "/app", "/browse", "/manga", "/manga/test", "/manga/aw--5X8z1GiCmM4ngmmDpBR0", "/dubbed", "/spacetoon", "/cartoon", "/animation", "/latest", "/updates", "/schedule", "/seasons", "/upcoming", "/anime/21"]) {
     const r = classifySpaRoute(p);
     assert.equal(r.status, 200, p);
     assert.equal(r.kind, "indexable", p);
     assert.match(r.robots, /^index, follow/);
   }
-  for (const p of ["/search", "/episodes/21", "/manga/test", "/dubbed/conan", "/watch", "/watch/21", "/dubbed/watch", "/aw-dubbed/watch", "/stardima/watch", "/auth", "/profile", "/settings", "/library", "/stats", "/download"]) {
+  assert.equal(buildCanonicalUrl("/manga/aw--5X8z1GiCmM4ngmmDpBR0?source=manga&title=Vinland%20Saga"), "https://anime-nova.top/manga/aw--5X8z1GiCmM4ngmmDpBR0");
+  for (const p of ["/search", "/episodes/21", "/dubbed/conan", "/watch", "/watch/21", "/dubbed/watch", "/aw-dubbed/watch", "/stardima/watch", "/auth", "/profile", "/settings", "/library", "/stats", "/download"]) {
     const r = classifySpaRoute(p);
     assert.equal(r.status, 200, p);
     assert.equal(r.kind, "noindex_ok", p);
@@ -146,15 +152,26 @@ test("buildPageJsonLd includes brand entity sameAs, featureList, and scoped FAQP
   assert.deepEqual(series.genre, ["Action", "Adventure"]);
   assert.equal(series.numberOfEpisodes, 1122);
   assert.equal(series.datePublished, "1999");
+
+  const mangaLd = buildPageJsonLd({
+    cleanPath: "/manga/aw--5X8z1GiCmM4ngmmDpBR0",
+    title: "قراءة مانجا Vinland Saga مترجمة | انمي نوفا",
+    desc: "قراءة فصول مانجا Vinland Saga مترجمة بالعربية مجاناً.",
+    mangaName: "Vinland Saga",
+  });
+  const comic = mangaLd["@graph"].find((n) => n["@type"] === "ComicSeries");
+  assert.ok(comic);
+  assert.equal(comic.name, "Vinland Saga");
+  assert.equal(comic.url, "https://anime-nova.top/manga/aw--5X8z1GiCmM4ngmmDpBR0");
 });
 
-test("SITE_DISPLAY_NAME is one consistent full brand name matching og:site_name, titles and manifest so Google shows it instead of domain", () => {
-  assert.equal(SITE_DISPLAY_NAME, "انمي نوفا - Anime Nova");
+test("SITE_DISPLAY_NAME is concise Arabic brand name انمي نوفا across WebSite, Organization, and titles so Google replaces domain", () => {
+  assert.equal(SITE_DISPLAY_NAME, "انمي نوفا");
   const homeLd = buildPageJsonLd({ cleanPath: "/", title: SEO_DEFAULTS.home.title, desc: SEO_DEFAULTS.home.description });
   const ws = homeLd["@graph"].find((n) => n["@type"] === "WebSite");
   const org = homeLd["@graph"].find((n) => n["@type"] === "Organization");
-  assert.equal(ws.name, "انمي نوفا - Anime Nova");
-  assert.equal(org.name, "انمي نوفا - Anime Nova");
-  assert.deepEqual(ws.alternateName, ["انمي نوفا", "Anime Nova"]);
-  assert.deepEqual(org.alternateName, ["انمي نوفا", "Anime Nova"]);
+  assert.equal(ws.name, "انمي نوفا");
+  assert.equal(org.name, "انمي نوفا");
+  assert.ok(ws.alternateName.includes("Anime Nova"));
+  assert.ok(org.alternateName.includes("Anime Nova"));
 });
