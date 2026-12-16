@@ -72,6 +72,8 @@ import {
 import {
   SAF_MEMORY_MAX_BYTES,
   classifyGalleryError,
+  nativeErrorDetail,
+  nativeExportRoute,
   needsRenamedTempCopy,
   planGallerySave,
   sanitizeExportBaseName,
@@ -443,13 +445,13 @@ const GALLERY_LEGACY_STORAGE_BLOCKED = true;
 const GALLERY_ALBUM_NAME = "Nova Anime";
 const GALLERY_APP_TAG = "anime-nova";
 
-function logGallerySaveFailure(stage: string, code: string, ext: string, sizeBytes: number): void {
+function logGallerySaveFailure(stage: string, code: string, ext: string, sizeBytes: number, detail = ""): void {
   // Privacy-safe context only: app, Android API, extension, size bucket,
-  // stage and classified code. Never title, path or exact size.
+  // stage, classified code and a native error token. Never title/path/size.
   try {
     logCrash({
       type: "js",
-      message: `gallery-save-failed app=${GALLERY_APP_TAG} androidApi=${Platform.OS === "android" ? Platform.Version : Platform.OS} ext=${ext || "unknown"} sizeBucket=${sizeBucket(sizeBytes)} stage=${stage} code=${code}`,
+      message: `gallery-save-failed app=${GALLERY_APP_TAG} androidApi=${Platform.OS === "android" ? Platform.Version : Platform.OS} ext=${ext || "unknown"} sizeBucket=${sizeBucket(sizeBytes)} stage=${stage} code=${code}${detail ? ` detail=${detail}` : ""}`,
       context: "gallery-save",
       isFatal: false,
     }).catch(() => {});
@@ -562,57 +564,96 @@ async function saveViaNativeExporter(
 ): Promise<DownloadItem> {
   const unique = `${Date.now().toString(36)}${item.id.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}`;
   const exportName = `${sanitizeExportBaseName(item.title, item.ep, unique)}${plan.ext}`;
-  const toFolder =
-    plan.code === "legacy_android" ||
-    plan.code === "legacy_android_large" ||
-    plan.code === "container_folder" ||
-    plan.ext === ".ts" ||
-    plan.ext === ".mkv";
-  try {
-    if (toFolder) {
-      const confirmed = await confirmSafExport(plan.code);
-      if (!confirmed) {
-        throw new GallerySaveError("cancelled", "أُلغي الحفظ. لم يُنسخ أي ملف، وبقي الفيديو داخل التطبيق كما هو.");
-      }
-      const perm = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
-      if (!perm.granted || !perm.directoryUri) {
-        throw new GallerySaveError("cancelled", "أُلغي اختيار المجلد، فلم يُحفظ أي ملف. بقي الفيديو داخل التطبيق كما هو.");
-      }
-      const result = await exportMediaToSafTreeNative({
-        sourcePath: fileUri, treeUri: perm.directoryUri,
-        displayName: exportName, mimeType: plan.mime,
-      });
-      const updated: DownloadItem = {
-        ...item, galleryAssetId: undefined, gallerySavedAt: Date.now(),
-        gallerySavedVia: "saf", galleryExportUri: result.uri,
-        galleryAlbumPlaced: false, galleryExportName: exportName,
-      };
-      const items = await getDownloads();
-      await saveDownloads(items.map((e) => (e.id === item.id ? updated : e)));
-      return updated;
+  const route = (nativeExportRoute as any)({
+    androidApiLevel: Platform.OS === "android" ? Number(Platform.Version) : null,
+  });
+
+  const persist = async (updated: DownloadItem): Promise<DownloadItem> => {
+    const items = await getDownloads();
+    await saveDownloads(items.map((e) => (e.id === item.id ? updated : e)));
+    return updated;
+  };
+  const verifyWritten = (written: number) => {
+    if (Number.isFinite(written) && written > 0 && written !== sizeBytes) {
+      throw new Error("copy_incomplete");
     }
+  };
+
+  const tryGallery = async (): Promise<DownloadItem> => {
     const result = await exportMediaToGalleryNative({
       sourcePath: fileUri, displayName: exportName,
       mimeType: plan.mime, albumName: GALLERY_ALBUM_NAME,
     });
-    const assetId = result.uri.split("/").pop() || undefined;
-    const updated: DownloadItem = {
-      ...item, galleryAssetId: assetId, gallerySavedAt: Date.now(),
-      gallerySavedVia: "gallery", galleryExportUri: undefined,
-      galleryAlbumPlaced: true, galleryExportName: exportName,
-    };
-    const items = await getDownloads();
-    await saveDownloads(items.map((e) => (e.id === item.id ? updated : e)));
-    return updated;
-  } catch (error) {
-    if (error instanceof GallerySaveError) throw error;
-    const classified = classifyGalleryError(
-      error instanceof Error ? error.message : String(error),
-      { sizeBytes, ext: plan.ext },
-    );
-    logGallerySaveFailure("native_export", classified.code, plan.ext, sizeBytes);
-    throw new GallerySaveError(classified.code, classified.messageAr);
+    verifyWritten(result.bytesWritten);
+    return persist({
+      ...item,
+      galleryAssetId: result.uri.split("/").pop() || undefined,
+      gallerySavedAt: Date.now(),
+      gallerySavedVia: "gallery",
+      galleryExportUri: undefined,
+      galleryAlbumPlaced: true,
+      galleryExportName: result.displayName || exportName,
+    });
+  };
+
+  const trySafFolder = async (): Promise<DownloadItem> => {
+    const confirmed = await confirmSafExport(plan.code);
+    if (!confirmed) {
+      throw new GallerySaveError("cancelled", "أُلغي الحفظ. لم يُنسخ أي ملف، وبقي الفيديو داخل التطبيق كما هو.");
+    }
+    const perm = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
+    if (!perm.granted || !perm.directoryUri) {
+      throw new GallerySaveError("cancelled", "أُلغي اختيار المجلد، فلم يُحفظ أي ملف. بقي الفيديو داخل التطبيق كما هو.");
+    }
+    const result = await exportMediaToSafTreeNative({
+      sourcePath: fileUri, treeUri: perm.directoryUri,
+      displayName: exportName, mimeType: plan.mime,
+    });
+    verifyWritten(result.bytesWritten);
+    return persist({
+      ...item, galleryAssetId: undefined, gallerySavedAt: Date.now(),
+      gallerySavedVia: "saf", galleryExportUri: result.uri,
+      galleryAlbumPlaced: false,
+      galleryExportName: result.displayName || exportName,
+    });
+  };
+
+  // MediaStore first on Android 10+ for every container/size: insert into
+  // Movies/Nova Anime needs no storage permission there and streams.
+  // Routing .ts/.mkv to the SAF picker first failed on a real Android 14
+  // device (1.04 GiB .ts) with the raw native error swallowed as
+  // code=unknown; SAF remains the automatic fallback, and vice versa
+  // below Android 10 where MediaStore RELATIVE_PATH does not exist.
+  const attempts: Array<{ stage: string; run: () => Promise<DownloadItem> }> =
+    route === "gallery_first"
+      ? [
+          { stage: "native_gallery", run: tryGallery },
+          { stage: "native_saf", run: trySafFolder },
+        ]
+      : [
+          { stage: "native_saf", run: trySafFolder },
+          { stage: "native_gallery", run: tryGallery },
+        ];
+
+  let lastError: unknown = null;
+  for (const attempt of attempts) {
+    try {
+      return await attempt.run();
+    } catch (error) {
+      if (error instanceof GallerySaveError && error.code === "cancelled") throw error;
+      const raw = error instanceof Error ? error.message : String(error);
+      const classified = classifyGalleryError(raw, { sizeBytes, ext: plan.ext });
+      logGallerySaveFailure(attempt.stage, classified.code, plan.ext, sizeBytes, (nativeErrorDetail as any)(raw));
+      // A missing source or a full disk fails identically on both routes.
+      if (classified.code === "missing" || classified.code === "space") {
+        throw new GallerySaveError(classified.code, classified.messageAr);
+      }
+      lastError = error;
+    }
   }
+  const raw = lastError instanceof Error ? lastError.message : String(lastError || "");
+  const classified = classifyGalleryError(raw, { sizeBytes, ext: plan.ext });
+  throw new GallerySaveError(classified.code, classified.messageAr);
 }
 
 export async function saveDownloadToGallery(item: DownloadItem): Promise<DownloadItem> {

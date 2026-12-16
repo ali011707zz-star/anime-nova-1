@@ -73,13 +73,13 @@ type NovaDownloadModule = {
     displayName: string,
     mimeType: string,
     albumName: string,
-  ) => Promise<{ uri: string; bytesWritten: number }>;
+  ) => Promise<{ uri: string; bytesWritten: number; displayName?: string }>;
   exportMediaToSafTree?: (
     sourcePath: string,
     treeUri: string,
     displayName: string,
     mimeType: string,
-  ) => Promise<{ uri: string; bytesWritten: number }>;
+  ) => Promise<{ uri: string; bytesWritten: number; displayName?: string }>;
   requestIgnoreBatteryOptimizations?: () => Promise<boolean>;
 };
 
@@ -299,7 +299,7 @@ export async function exportMediaToGalleryNative(input: {
   displayName: string;
   mimeType: string;
   albumName: string;
-}): Promise<{ uri: string; bytesWritten: number }> {
+}): Promise<{ uri: string; bytesWritten: number; displayName?: string }> {
   if (typeof nativeModule?.exportMediaToGallery !== "function") {
     throw new Error("native media exporter unavailable");
   }
@@ -313,7 +313,7 @@ export async function exportMediaToSafTreeNative(input: {
   treeUri: string;
   displayName: string;
   mimeType: string;
-}): Promise<{ uri: string; bytesWritten: number }> {
+}): Promise<{ uri: string; bytesWritten: number; displayName?: string }> {
   if (typeof nativeModule?.exportMediaToSafTree !== "function") {
     throw new Error("native media exporter unavailable");
   }

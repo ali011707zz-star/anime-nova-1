@@ -6,6 +6,8 @@ import {
   classifyGalleryError,
   containerExtensionFromHead,
   isPlaylistPath,
+  nativeErrorDetail,
+  nativeExportRoute,
   needsRenamedTempCopy,
   planGallerySave,
   sanitizeExportBaseName,
@@ -179,4 +181,23 @@ test("error classification is Arabic and categorized", () => {
 test("size buckets are coarse", () => {
   assert.equal(sizeBucket(10 * MB), "lt100mb");
   assert.equal(sizeBucket(2.1 * GIB), "gte1.9gb");
+});
+
+test("native exporter tries MediaStore first on Android 10+, SAF only below", () => {
+  assert.equal(nativeExportRoute({ androidApiLevel: 34 }), "gallery_first");
+  assert.equal(nativeExportRoute({ androidApiLevel: 31 }), "gallery_first");
+  assert.equal(nativeExportRoute({ androidApiLevel: 29 }), "gallery_first");
+  assert.equal(nativeExportRoute({ androidApiLevel: 28 }), "saf_first");
+  assert.equal(nativeExportRoute({ androidApiLevel: null }), "saf_first");
+});
+
+test("native exporter error codes classify and log safely", () => {
+  const wrap = (code) => `Calling the 'exportMediaToSafTree' function has failed\nCaused by: java.io.IOException: ${code}`;
+  assert.equal(classifyGalleryError(wrap("saf_create_failed:IllegalArgumentException")).code, "folder");
+  assert.equal(classifyGalleryError(wrap("mediastore_insert_failed")).code, "gallery");
+  assert.equal(classifyGalleryError(wrap("source_missing")).code, "missing");
+  assert.equal(classifyGalleryError(wrap("copy_incomplete"), { sizeBytes: 900 * MB }).code, "incomplete");
+  assert.equal(nativeErrorDetail(wrap("saf_create_failed:IllegalArgumentException")), "saf_create_failed:IllegalArgumentException");
+  assert.equal(nativeErrorDetail("java.lang.SecurityException: Permission Denial: writing x"), "SecurityException");
+  assert.equal(nativeErrorDetail("something odd"), "unclassified");
 });

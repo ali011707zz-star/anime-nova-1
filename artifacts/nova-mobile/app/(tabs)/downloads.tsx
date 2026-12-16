@@ -809,7 +809,9 @@ export default function DownloadsScreen() {
         saved.gallerySavedVia === "saf"
           ? `حُفظت نسخة في المجلد الذي اخترته باسم: ${saved.galleryExportName || item.title}`
           : saved.galleryAlbumPlaced
-            ? "أصبحت الحلقة متاحة الآن في معرض الصور والفيديوهات داخل ألبوم Nova Anime."
+            ? /\.(ts|mkv)$/i.test(saved.galleryExportName || "")
+              ? `حُفظت نسخة في مجلد Movies/Nova Anime باسم: ${saved.galleryExportName || item.title}\nملاحظة: صيغة هذا الملف قد لا تظهر في بعض تطبيقات المعرض، افتحه من تطبيق الملفات داخل Movies ثم Nova Anime.`
+              : "أصبحت الحلقة متاحة الآن في معرض الصور والفيديوهات داخل ألبوم Nova Anime."
             : `حُفظت نسخة في مجلد DCIM على الجهاز باسم: ${saved.galleryExportName || item.title}${/\.(ts|mkv)$/i.test(saved.galleryExportName || "") ? "\nملاحظة: صيغة هذا الملف قد لا تظهر في بعض تطبيقات المعرض، افتحه من تطبيق الملفات في مجلد DCIM." : "\nستجده في المعرض أو في تطبيق الملفات داخل مجلد DCIM."}`,
       );
     } catch (error) {

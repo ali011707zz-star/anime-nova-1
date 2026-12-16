@@ -5,8 +5,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import android.provider.DocumentsContract
 import android.provider.MediaStore
+import androidx.documentfile.provider.DocumentFile
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -28,11 +28,19 @@ import java.io.OutputStream
  * free space. Gallery exports go to Movies/Nova Anime via MediaStore
  * RELATIVE_PATH (a real album, no read permission needed to insert on
  * Android 10+). SAF exports create the document inside the user-picked
- * tree and stream into it, which also works on Android <= 12 where this
+ * tree and stream into it, which also works below Android 10 where this
  * APK holds no storage write permission.
+ *
+ * Every failure carries a stable stage token (saf_create_failed,
+ * mediastore_insert_failed, ...) plus the cause class, so JS logging can
+ * name the exact stage instead of swallowing it as "unknown" — which is
+ * what happened on a real Android 14 .ts save on 2026-12-16.
  */
 object NovaMediaExporter {
   private const val BUFFER_BYTES = 256 * 1024
+
+  private fun stageError(token: String, cause: Throwable): IOException =
+    IOException("$token:${cause.javaClass.simpleName}", cause)
 
   private fun streamCopy(source: File, out: OutputStream): Long {
     var total = 0L
@@ -52,7 +60,13 @@ object NovaMediaExporter {
   }
 
   private fun requireSource(sourcePath: String): File {
-    val clean = sourcePath.removePrefix("file://")
+    // JS hands over a file:// URI whose Arabic/space segments may be
+    // percent-encoded; Uri.path decodes them back to a real fs path.
+    val clean = if (sourcePath.startsWith("file://")) {
+      Uri.parse(sourcePath).path ?: sourcePath.removePrefix("file://")
+    } else {
+      sourcePath
+    }
     val file = File(clean)
     if (!file.isFile || file.length() <= 0L) {
       throw IOException("source_missing")
@@ -60,7 +74,16 @@ object NovaMediaExporter {
     return file
   }
 
-  /** Returns mapOf(uri, bytesWritten). Android 10+ only. */
+  private fun queryDisplayName(context: Context, uri: Uri): String? =
+    runCatching {
+      context.contentResolver.query(
+        uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null,
+      )?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+      }
+    }.getOrNull()
+
+  /** Returns mapOf(uri, bytesWritten, displayName). Android 10+ only. */
   fun exportToGallery(
     context: Context,
     sourcePath: String,
@@ -83,12 +106,23 @@ object NovaMediaExporter {
       )
       put(MediaStore.MediaColumns.IS_PENDING, 1)
     }
-    val uri = resolver.insert(collection, values)
-      ?: throw IOException("mediastore_insert_failed")
+    val uri = try {
+      resolver.insert(collection, values)
+    } catch (e: Exception) {
+      throw stageError("mediastore_insert_failed", e)
+    } ?: throw IOException("mediastore_insert_failed")
     try {
-      val written = resolver.openOutputStream(uri)?.use { out ->
-        streamCopy(source, out)
+      val out = try {
+        resolver.openOutputStream(uri, "wt")
+      } catch (e: Exception) {
+        throw stageError("mediastore_open_failed", e)
       } ?: throw IOException("mediastore_open_failed")
+      val written = try {
+        out.use { streamCopy(source, it) }
+      } catch (e: IOException) {
+        if (e.message == "source_missing") throw e
+        throw stageError("mediastore_copy_failed", e)
+      }
       if (written != source.length()) {
         throw IOException("copy_incomplete")
       }
@@ -96,7 +130,11 @@ object NovaMediaExporter {
         put(MediaStore.MediaColumns.IS_PENDING, 0)
       }
       resolver.update(uri, done, null, null)
-      return mapOf("uri" to uri.toString(), "bytesWritten" to written.toDouble())
+      return mapOf(
+        "uri" to uri.toString(),
+        "bytesWritten" to written.toDouble(),
+        "displayName" to (queryDisplayName(context, uri) ?: displayName),
+      )
     } catch (e: Exception) {
       runCatching { resolver.delete(uri, null, null) }
       throw e
@@ -113,21 +151,48 @@ object NovaMediaExporter {
   ): Map<String, Any> {
     val source = requireSource(sourcePath)
     val resolver = context.contentResolver
-    val treeUri = Uri.parse(treeUriString)
-    val parentDocumentId = DocumentsContract.getTreeDocumentId(treeUri)
-    val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocumentId)
-    val docUri = DocumentsContract.createDocument(resolver, parentUri, mimeType, displayName)
-      ?: throw IOException("saf_create_failed")
+    val tree = DocumentFile.fromTreeUri(context, Uri.parse(treeUriString))
+      ?: throw IOException("saf_create_failed:NoTree")
+    // Some providers reject a display name that already carries an
+    // extension for the given MIME type; retry once with the bare name
+    // and let the provider append the extension itself.
+    val bareName = displayName.substringBeforeLast('.', displayName)
+    var created: DocumentFile? = null
+    var lastCreateError: Exception? = null
+    for (candidate in listOf(displayName, bareName).distinct()) {
+      try {
+        created = tree.createFile(mimeType, candidate)
+        if (created != null) break
+      } catch (e: Exception) {
+        lastCreateError = e
+      }
+    }
+    val doc = created ?: throw (
+      lastCreateError?.let { stageError("saf_create_failed", it) }
+        ?: IOException("saf_create_failed")
+      )
     try {
-      val written = resolver.openOutputStream(docUri)?.use { out ->
-        streamCopy(source, out)
+      val out = try {
+        resolver.openOutputStream(doc.uri, "wt")
+      } catch (e: Exception) {
+        throw stageError("saf_open_failed", e)
       } ?: throw IOException("saf_open_failed")
+      val written = try {
+        out.use { streamCopy(source, it) }
+      } catch (e: IOException) {
+        if (e.message == "source_missing") throw e
+        throw stageError("saf_copy_failed", e)
+      }
       if (written != source.length()) {
         throw IOException("copy_incomplete")
       }
-      return mapOf("uri" to docUri.toString(), "bytesWritten" to written.toDouble())
+      return mapOf(
+        "uri" to doc.uri.toString(),
+        "bytesWritten" to written.toDouble(),
+        "displayName" to (doc.name ?: displayName),
+      )
     } catch (e: Exception) {
-      runCatching { DocumentsContract.deleteDocument(resolver, docUri) }
+      runCatching { doc.delete() }
       throw e
     }
   }

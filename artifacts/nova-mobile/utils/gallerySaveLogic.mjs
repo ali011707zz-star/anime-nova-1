@@ -221,6 +221,45 @@ export function planGallerySave({
   return { ...base, action: "gallery", code: "ok", messageAr: null };
 }
 
+/**
+ * Native exporter route. MediaStore insert into Movies/<album> needs no
+ * storage permission on Android 10+ (API 29+), including Android 11/12
+ * where the legacy media-library path is blocked, and it streams any
+ * size/container. The SAF folder picker is only the fallback there:
+ * routing .ts/.mkv to SAF first failed on a real Android 14 device
+ * (1.04 GiB .ts, stage=native_export code=unknown, 2026-12-16) while
+ * the MediaStore path was never tried.
+ */
+export function nativeExportRoute({ androidApiLevel = null } = {}) {
+  const api = Number(androidApiLevel);
+  return Number.isFinite(api) && api >= 29 ? "gallery_first" : "saf_first";
+}
+
+const NATIVE_ERROR_TOKENS = [
+  "source_missing",
+  "saf_create_failed",
+  "saf_open_failed",
+  "saf_copy_failed",
+  "mediastore_insert_failed",
+  "mediastore_open_failed",
+  "mediastore_copy_failed",
+  "gallery_export_needs_android10",
+  "copy_incomplete",
+];
+
+/** Privacy-safe native error token for logging (never a path or title). */
+export function nativeErrorDetail(rawMessage) {
+  const msg = String(rawMessage || "");
+  for (const token of NATIVE_ERROR_TOKENS) {
+    if (msg.includes(token)) {
+      const cls = msg.match(new RegExp(token + ":([A-Za-z0-9_]+)"));
+      return cls ? `${token}:${cls[1]}` : token;
+    }
+  }
+  const cls = msg.match(/([A-Za-z]+(?:Exception|Error))(?::|\b)/);
+  return cls ? cls[1] : "unclassified";
+}
+
 /** Whether a gallery save needs a renamed temp copy first. */
 export function needsRenamedTempCopy(plan) {
   return Boolean(plan && plan.sourceExt && plan.ext && plan.sourceExt !== plan.ext);
@@ -233,6 +272,28 @@ export function needsRenamedTempCopy(plan) {
 export function classifyGalleryError(rawMessage, { sizeBytes = 0, ext = "" } = {}) {
   const msg = String(rawMessage || "");
   const lower = msg.toLowerCase();
+
+  if (lower.includes("source_missing")) {
+    return { code: "missing", messageAr: "ملف الفيديو غير مكتمل أو لم يعد موجودًا على الجهاز. أعد تنزيله ثم حاول الحفظ." };
+  }
+  if (lower.includes("copy_incomplete") || lower.includes("_copy_failed")) {
+    return {
+      code: "incomplete",
+      messageAr: `لم يكتمل نسخ الفيديو (${formatBytesAr(sizeBytes)})، فحذفنا النسخة الناقصة. تحقق من المساحة الحرة ثم حاول مرة أخرى، وإن تكرر الخطأ جرّب مجلدًا آخر.`,
+    };
+  }
+  if (lower.includes("saf_create_failed") || lower.includes("saf_open_failed")) {
+    return {
+      code: "folder",
+      messageAr: "تعذّر إنشاء الملف في المجلد الذي اخترته. جرّب مجلدًا آخر مثل Movies أو Download ثم حاول مرة أخرى.",
+    };
+  }
+  if (lower.includes("mediastore_") || lower.includes("gallery_export_needs_android10")) {
+    return {
+      code: "gallery",
+      messageAr: "رفض معرض الجهاز إنشاء نسخة الفيديو. حاول مرة أخرى واختر مجلدًا بنفسك إن ظهر خيار اختيار المجلد.",
+    };
+  }
 
   if (/cancel|user.*(dismiss|abort)|aborted/.test(lower)) {
     return { code: "cancelled", messageAr: "أُلغي الحفظ. لم يُنسخ أي ملف، وبقي الفيديو داخل التطبيق كما هو." };
