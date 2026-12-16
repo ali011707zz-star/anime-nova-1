@@ -805,7 +805,9 @@ export default function DubbedWatchScreen() {
       if (signal.aborted) return null;
       const d = await res.json().catch(() => null);
       if (!res.ok) {
-        if (d?.code === "animezid_premiere" && d?.releaseAt) {
+        if (d?.code === "animezid_app_exclusive") {
+          lastAzErrorRef.current = "هذه الحلقة متاحة حالياً على تطبيق المصدر فقط، ولا توجد لها سيرفرات مشاهدة على الويب بعد.";
+        } else if (d?.code === "animezid_premiere" && d?.releaseAt) {
           const when = new Date(d.releaseAt).toLocaleString("ar-EG", {
             timeZone: "Asia/Riyadh", day: "numeric", month: "long", hour: "numeric", minute: "2-digit",
           });
@@ -919,6 +921,15 @@ export default function DubbedWatchScreen() {
           const srvRes = await fetch(`${BASE}/api/dubbed/animezid/servers?vid=${encodeURIComponent(resolvedVid)}`, { signal: ctrl.signal });
           if (srvRes.status === 423 && !ctrl.signal.aborted && mountedRef.current) {
             const srvErr = await srvRes.json().catch(() => null);
+            if (srvErr?.code === "animezid_app_exclusive") {
+              // App-only at the source: no web servers exist, so the honest
+              // auto slot must disappear instead of failing when tapped.
+              lastAzErrorRef.current = "هذه الحلقة متاحة حالياً على تطبيق المصدر فقط، ولا توجد لها سيرفرات مشاهدة على الويب بعد.";
+              setSlots([]);
+              setError(lastAzErrorRef.current);
+              setCheckingAvailability(false);
+              return;
+            }
             const when = srvErr?.releaseAt
               ? new Date(srvErr.releaseAt).toLocaleString("ar-EG", {
                   timeZone: "Asia/Riyadh", day: "numeric", month: "long", hour: "numeric", minute: "2-digit",

@@ -11,6 +11,7 @@ import {
   parseMetaCounts,
   extractAnimeZidSeasonPageUrls,
   parseAnimeZidPremiereReleaseAt,
+  isAnimeZidAppExclusivePage,
 } from "./animezidSource.js";
 import { load } from "cheerio";
 
@@ -72,4 +73,18 @@ test("parseAnimeZidPremiereReleaseAt detects a future premiere countdown only", 
   assert.equal(parseAnimeZidPremiereReleaseAt('<main data-az-countdown="1797357600"></main>', now), 1_797_357_600_000);
   assert.equal(parseAnimeZidPremiereReleaseAt('<main data-az-countdown="1796000000"></main>', now), null);
   assert.equal(parseAnimeZidPremiereReleaseAt('<main></main>', now), null);
+});
+
+test("isAnimeZidAppExclusivePage detects app-only episodes, not app promos", () => {
+  assert.equal(
+    isAnimeZidAppExclusivePage("<div>حصريًا على تطبيق أنمي زد</div><p>سيرفرات المشاهدة متاحة حصريًا عبر تطبيق أنمي زد</p>"),
+    true,
+  );
+  assert.equal(isAnimeZidAppExclusivePage("<p>الحلقة متاحة دلوقتي على التطبيق بس.</p>"), true);
+  // Normal play pages carry a generic app banner plus real servers.
+  assert.equal(
+    isAnimeZidAppExclusivePage("<div>تطبيق أنمي زد معاك في كل وقت، حمّل التطبيق</div><h2>سيرفرات المشاهدة</h2><p>جارٍ التحميل</p>"),
+    false,
+  );
+  assert.equal(isAnimeZidAppExclusivePage("<main></main>"), false);
 });

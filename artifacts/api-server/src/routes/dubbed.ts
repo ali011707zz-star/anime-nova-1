@@ -31,6 +31,7 @@ import {
   getAnimeZidServers,
   resolveAnimeZidWatchSrc,
   AnimeZidPremiereError,
+  AnimeZidAppExclusiveError,
 } from "../lib/animezidSource.js";
 
 const router = Router();
@@ -43,6 +44,16 @@ function sendAnimeZidPremiere(res: import("express").Response, error: unknown): 
     error: "هذه الحلقة لم تُتح للمشاهدة بعد من المصدر",
     code: "animezid_premiere",
     releaseAt,
+  });
+  return true;
+}
+
+function sendAnimeZidAppExclusive(res: import("express").Response, error: unknown): boolean {
+  if (!(error instanceof AnimeZidAppExclusiveError)) return false;
+  res.setHeader("Cache-Control", "no-store");
+  res.status(423).json({
+    error: "هذه الحلقة متاحة حالياً على تطبيق المصدر فقط، ولا توجد لها سيرفرات مشاهدة على الويب بعد",
+    code: "animezid_app_exclusive",
   });
   return true;
 }
@@ -2915,6 +2926,7 @@ router.get("/dubbed/animezid/servers", async (req, res) => {
     res.setHeader("Cache-Control", "private, max-age=180");
     res.json(data);
   } catch (error: any) {
+    if (sendAnimeZidAppExclusive(res, error)) return;
     if (sendAnimeZidPremiere(res, error)) return;
     logger.warn({ err: error, vid }, "dubbed: AnimeZid servers unavailable");
     res.status(502).json({ error: error?.message || "تعذر جلب سيرفرات الحلقة" });
@@ -2959,6 +2971,7 @@ router.get("/dubbed/animezid/watch-src", async (req, res) => {
     }
     res.json(resolved);
   } catch (error: any) {
+    if (sendAnimeZidAppExclusive(res, error)) return;
     if (sendAnimeZidPremiere(res, error)) return;
     logger.warn({ err: error, vid, sourceId }, "dubbed: AnimeZid stream unavailable");
     res.status(502).json({ error: error?.message || "تعذر استخراج رابط التشغيل" });

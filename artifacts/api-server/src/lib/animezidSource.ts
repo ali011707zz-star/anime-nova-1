@@ -144,6 +144,31 @@ export class AnimeZidPremiereError extends Error {
   }
 }
 
+export class AnimeZidAppExclusiveError extends Error {
+  readonly code = "animezid_app_exclusive";
+  constructor() {
+    super("animezid_app_exclusive");
+    this.name = "AnimeZidAppExclusiveError";
+  }
+}
+
+// Some episodes are locked to the source's own app: the play page carries no
+// web playback token and says watch servers exist only inside that app.
+// Generic app-promo banners appear on normal pages too, so detection requires
+// the exclusivity wording itself, never the mere mention of an app.
+export function isAnimeZidAppExclusivePage(html: string): boolean {
+  const text = String(html || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/[\u064B-\u0652\u0640]/g, "")
+    .replace(/\s+/g, " ");
+  return (
+    /سيرفرات المشاهدة متاحة حصريا عبر تطبيق/.test(text) ||
+    /حصريا على تطبيق/.test(text) ||
+    /سيرفرات المشاهدة على التطبيق/.test(text) ||
+    /متاحة[^.]{0,40}على التطبيق بس/.test(text)
+  );
+}
+
 export function parseAnimeZidPremiereReleaseAt(html: string, nowMs = Date.now()): number | null {
   const countdown = Number.parseInt(String(html || "").match(/data-az-countdown="(\d{10,13})"/)?.[1] || "", 10);
   if (!Number.isFinite(countdown) || countdown <= 0) return null;
@@ -168,6 +193,7 @@ const anilistCache = new Map<string, { expiresAt: number; value: AnimeZidAnilist
 const sessionCache = new Map<string, CachedSession>();
 const sessionInFlight = new Map<string, Promise<CachedSession>>();
 const premiereCache = new Map<string, { releaseAt: number; expiresAt: number }>();
+const appExclusiveCache = new Map<string, { expiresAt: number }>();
 const execFileAsync = promisify(execFile);
 const streamCache = new Map<string, { expiresAt: number; value: AnimeZidResolvedStream }>();
 const streamInFlight = new Map<string, Promise<AnimeZidResolvedStream | null>>();
@@ -1262,6 +1288,13 @@ async function createPlaybackSessionOnce(vid: string): Promise<CachedSession> {
   const pbB = html.match(/data-pb-b="([^"]+)"/)?.[1] || "";
   const token = csrf ? "" : unsealXorToken(pbA, pbB);
   if (!csrf && !token) {
+    // A missing token on an app-exclusive page is a known, honest state,
+    // not a transient failure. Pages that still carry a token never reach
+    // here, so real servers are never hidden by this detection.
+    if (isAnimeZidAppExclusivePage(html)) {
+      appExclusiveCache.set(vid, { expiresAt: Date.now() + 10 * 60_000 });
+      throw new AnimeZidAppExclusiveError();
+    }
     throw new Error("animezid_playback_token_missing");
   }
 
@@ -1332,6 +1365,10 @@ async function createPlaybackSession(vid: string): Promise<CachedSession> {
   const premiere = premiereCache.get(vid);
   if (premiere && premiere.expiresAt > Date.now() && premiere.releaseAt > Date.now()) {
     throw new AnimeZidPremiereError(premiere.releaseAt);
+  }
+  const appExclusive = appExclusiveCache.get(vid);
+  if (appExclusive && appExclusive.expiresAt > Date.now()) {
+    throw new AnimeZidAppExclusiveError();
   }
   let pending = sessionInFlight.get(vid);
   if (!pending) {
