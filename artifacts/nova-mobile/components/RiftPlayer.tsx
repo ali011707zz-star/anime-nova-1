@@ -927,6 +927,8 @@ function ExpoRiftPlayer({
     retryAt: number;
   } | null>(null);
   const [skipFetchRetryTick, setSkipFetchRetryTick] = useState(0);
+  const skipScopeKeyRef = useRef(skipScopeKey);
+  skipScopeKeyRef.current = skipScopeKey;
   const fetchedSkipForScope = fetchedSkipTimes?.key === skipScopeKey
     ? fetchedSkipTimes
     : null;
@@ -1893,6 +1895,35 @@ function ExpoRiftPlayer({
             );
             pendingSeekRef.current = null;
             setPostSeekPct(null);
+            const activeSkip = activeSkipRef.current;
+            const skipConfirmed = Boolean(
+              activeSkip &&
+              activeSkip.key === skipScopeKeyRef.current &&
+              Math.abs(activeSkip.end - pendingSeek.target) <= 0.01 &&
+              (
+                pos >= activeSkip.end - 1.5 ||
+                (dur > 0 && pos >= dur - 0.5) ||
+                (
+                  activeSkip.end - activeSkip.startPos > 10 &&
+                  pos >= activeSkip.end - 6 &&
+                  pos >= activeSkip.startPos + (activeSkip.end - activeSkip.startPos) * 0.6
+                )
+              )
+            );
+            if (skipConfirmed && activeSkip) {
+              activeSkipRef.current = null;
+              if (skipConfirmTimerRef.current) {
+                clearTimeout(skipConfirmTimerRef.current);
+                skipConfirmTimerRef.current = null;
+              }
+              const settledSegment = activeSkip.segment;
+              const settledScope = activeSkip.key;
+              setDismissedSkipRanges(current => ({
+                key: settledScope,
+                intro: settledSegment === "intro" ? true : (current.key === settledScope ? current.intro : false),
+                outro: settledSegment === "outro" ? true : (current.key === settledScope ? current.outro : false),
+              }));
+            }
             if (seekRecoveryRef.current?.target === pendingSeek.target) {
               if (seekRecoveryTimerRef.current) clearTimeout(seekRecoveryTimerRef.current);
               seekRecoveryTimerRef.current = null;
@@ -2828,8 +2859,15 @@ function ExpoRiftPlayer({
   const skipRemoteActionRef = useRef<(() => void) | null>(null);
   const skipPressGuardRef = useRef<{ key: string; segment: string; end: number; at: number } | null>(null);
   const skipConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeSkipRef = useRef<{
+    key: string;
+    segment: "intro" | "outro";
+    end: number;
+    startPos: number;
+  } | null>(null);
   useEffect(() => () => {
     if (skipConfirmTimerRef.current) clearTimeout(skipConfirmTimerRef.current);
+    activeSkipRef.current = null;
   }, []);
 
   /* لا نركّب مستمع D-pad عام هنا: بعض إصدارات Android TV/Expo تبني
@@ -2902,6 +2940,13 @@ function ExpoRiftPlayer({
     if (postSeekTimer.current) {
       clearTimeout(postSeekTimer.current);
       postSeekTimer.current = null;
+    }
+    if (activeSkipRef.current && Math.abs(activeSkipRef.current.end - target) > 0.01) {
+      activeSkipRef.current = null;
+      if (skipConfirmTimerRef.current) {
+        clearTimeout(skipConfirmTimerRef.current);
+        skipConfirmTimerRef.current = null;
+      }
     }
     pendingSeekRef.current = { target, expiresAt: Date.now() + (animePlayback ? 15_000 : 8_000) };
     logPlaybackStage(playbackTraceStateRef.current.url, "seek_requested", `target_s=${target.toFixed(1)}`);
@@ -3552,6 +3597,11 @@ function ExpoRiftPlayer({
        صفرًا لحظة ضغط زر تبديل السيرفر. */
     pendingRestoreRef.current = null;
     pendingSeekRef.current = null;
+    activeSkipRef.current = null;
+    if (skipConfirmTimerRef.current) {
+      clearTimeout(skipConfirmTimerRef.current);
+      skipConfirmTimerRef.current = null;
+    }
     switchPosRef.current = Number.isFinite(savedPos) ? Math.max(0, savedPos) : 0;
     logPlaybackStage(newSrc.url, "source_switch", `index=${safeIdx + 1} total=${playableSources.length}`);
     console.log(`[Nova Mobile] تبديل المصدر → ${newSrc.label || "مجهول"} (${safeIdx + 1}/${playableSources.length})`);
@@ -3993,7 +4043,12 @@ function ExpoRiftPlayer({
     skipPressGuardRef.current = press;
     if (skipConfirmTimerRef.current) clearTimeout(skipConfirmTimerRef.current);
 
+    const startRaw = Number((player as any)?.currentTime);
+    const startPos = Number.isFinite(startRaw) && startRaw >= 0 ? startRaw : positionRef.current;
+    activeSkipRef.current = { key: skipScopeKey, segment, end: interval.end, startPos };
+
     const dismiss = () => {
+      activeSkipRef.current = null;
       setDismissedSkipRanges(current => ({
         key: skipScopeKey,
         intro: segment === "intro" ? true : (current.key === skipScopeKey ? current.intro : false),
@@ -4004,18 +4059,44 @@ function ExpoRiftPlayer({
       skipConfirmTimerRef.current = setTimeout(() => {
         skipConfirmTimerRef.current = null;
         if (!aliveRef.current) return;
+        const activeSkip = activeSkipRef.current;
+        if (
+          !activeSkip ||
+          activeSkip.key !== skipScopeKeyRef.current ||
+          Math.abs(activeSkip.end - interval.end) > 0.01
+        ) return;
         /* A newer seek (manual scrub, source switch) supersedes this skip. */
         const pending = pendingSeekRef.current;
-        if (pending && Math.abs(pending.target - interval.end) > 0.01) return;
+        if (pending && Math.abs(pending.target - interval.end) > 0.01) {
+          activeSkipRef.current = null;
+          return;
+        }
         const raw = Number((player as any)?.currentTime);
+        const playerStatus = String((player as any)?.status ?? "");
+        const hasPendingSeek = Boolean(
+          pending &&
+          Math.abs(pending.target - interval.end) <= 0.01 &&
+          Date.now() < pending.expiresAt,
+        );
+        const isSeekingInFlight =
+          playerStatus === "loading" ||
+          Boolean(seekRecoveryRef.current?.restorePending) ||
+          (attempt === 1 && hasPendingSeek);
         const decision = decideSkipConfirmation({
           rawPosition: raw,
           end: interval.end,
           duration: durationRef.current,
           attempt,
+          maxAttempts: 6,
+          isSeeking: isSeekingInFlight,
+          startPosition: startPos,
         });
         if (decision === "confirmed") {
           dismiss();
+          return;
+        }
+        if (decision === "wait") {
+          confirm(attempt + 1);
           return;
         }
         if (decision === "retry") {
@@ -4023,8 +4104,9 @@ function ExpoRiftPlayer({
           confirm(attempt + 1);
           return;
         }
-        /* Seek never landed: roll the optimistic position back to reality so
-           the pill reappears and can be pressed again. */
+        /* Seek never landed after full budget: roll the optimistic position back
+           to reality so the pill reappears and can be pressed again. */
+        activeSkipRef.current = null;
         if (pending && Math.abs(pending.target - interval.end) <= 0.01) {
           pendingSeekRef.current = null;
           setPostSeekPct(null);
@@ -4036,23 +4118,23 @@ function ExpoRiftPlayer({
         if (tvMode) {
           try { (skipBtnRef.current as any)?.focus?.(); } catch {}
         }
-      }, attempt === 1 ? 900 : 1400);
+      }, attempt === 1 ? 1800 : 2000);
     };
 
     seekSilent(interval.end);
     confirm(1);
-    if (tvMode) {
-      /* Return focus to the controls instead of leaving it on an unmounted
-         pill; if the seek fails and the pill reappears, its focus effect
-         below takes focus back. */
-      fadeIn();
+    if (tvMode && controlsVisibleRef.current) {
+      /* Only shift focus onto the progress bar when controls are already open
+         so focus isn't stranded on an unmounted pill. When controls are hidden,
+         tvRevealTarget seamlessly regains focus as soon as the pill leaves range. */
+      schedHide();
       const focusProgress = () => {
         try { (tvProgressRef.current as any)?.focus?.(); } catch {}
       };
       setTimeout(focusProgress, 90);
       setTimeout(focusProgress, 260);
     }
-  }, [fadeIn, player, seekSilent, skipScopeKey, tvMode]);
+  }, [player, schedHide, seekSilent, skipScopeKey, tvMode]);
 
   const doSkipIntro = useCallback(() => {
     performSkip("intro", skipIntro);
@@ -5524,7 +5606,13 @@ function ExpoRiftPlayer({
           accessibilityLabel="إظهار التحكم"
           hasTVPreferredFocus={!inIntroRange && !inOutroRange}
           focusable={!inIntroRange && !inOutroRange}
-          onPress={fadeIn}
+          onPress={() => {
+            if (skipRemoteActionRef.current) {
+              skipRemoteActionRef.current();
+              return;
+            }
+            fadeIn();
+          }}
           style={s.tvRevealTarget}
         >
           {showTvRevealHint && (

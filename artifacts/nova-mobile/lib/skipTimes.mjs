@@ -150,6 +150,8 @@ export function decideSkipConfirmation({
   duration = 0,
   attempt = 0,
   maxAttempts = 3,
+  isSeeking = false,
+  startPosition,
 } = {}) {
   const pos = readFiniteNumber(rawPosition);
   const target = readFiniteNumber(end);
@@ -161,7 +163,23 @@ export function decideSkipConfirmation({
     && duration > 0
     && pos >= duration - 0.5
   ) return "confirmed";
-  return attempt < maxAttempts ? "retry" : "restore";
+  // Keyframe-aligned HLS/MP4 seeks often settle on an I-frame a few seconds
+  // before `end`. Once buffering stops and playback clearly jumped from
+  // `startPosition` into the final keyframe window before `end`, confirm and
+  // dismiss instead of re-seeking the same keyframe or rolling back.
+  const origin = readFiniteNumber(startPosition);
+  if (
+    !isSeeking
+    && pos !== undefined
+    && origin !== undefined
+    && target - origin > 10
+    && pos >= target - 6
+    && pos >= origin + (target - origin) * 0.6
+  ) return "confirmed";
+  if (attempt < maxAttempts) {
+    return isSeeking ? "wait" : "retry";
+  }
+  return "restore";
 }
 
 /** A repeated OK (native key bridge + Pressable onPress) is one press. */

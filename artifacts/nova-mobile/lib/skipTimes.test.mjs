@@ -249,3 +249,58 @@ test("remote OK skips only when chrome is hidden and the pill is in range", () =
   assert.equal(isDuplicateSkipPress(press, { ...press, at: 2500 }), false);
   assert.equal(isDuplicateSkipPress(press, { ...press, segment: "outro", at: 1100 }), false);
 });
+
+test("skip confirmation waits while seek is in flight and accepts keyframe landing", () => {
+  const { decideSkipConfirmation } = requireSkipHelpers();
+  assert.equal(
+    decideSkipConfirmation({
+      rawPosition: 14,
+      startPosition: 12,
+      end: 100,
+      duration: 1400,
+      attempt: 1,
+      maxAttempts: 6,
+      isSeeking: true,
+    }),
+    "wait",
+  );
+  // Keyframe landed 4s before end after jumping +84s from startPosition=12
+  assert.equal(
+    decideSkipConfirmation({
+      rawPosition: 96,
+      startPosition: 12,
+      end: 100,
+      duration: 1400,
+      attempt: 2,
+      maxAttempts: 6,
+      isSeeking: false,
+    }),
+    "confirmed",
+  );
+  // Pressing skip near the very end does not falsely confirm before reaching target-1.5
+  assert.equal(
+    decideSkipConfirmation({
+      rawPosition: 97,
+      startPosition: 96,
+      end: 100,
+      duration: 1400,
+      attempt: 1,
+      maxAttempts: 6,
+      isSeeking: false,
+    }),
+    "retry",
+  );
+  // Exhausted budget still restores even if loading flag stayed sticky
+  assert.equal(
+    decideSkipConfirmation({
+      rawPosition: 14,
+      startPosition: 12,
+      end: 100,
+      duration: 1400,
+      attempt: 6,
+      maxAttempts: 6,
+      isSeeking: true,
+    }),
+    "restore",
+  );
+});

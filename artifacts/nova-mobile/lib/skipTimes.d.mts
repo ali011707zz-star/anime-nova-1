@@ -46,7 +46,9 @@ export function decideSkipConfirmation(input?: {
   duration?: number;
   attempt?: number;
   maxAttempts?: number;
-}): "confirmed" | "retry" | "restore";
+  isSeeking?: boolean;
+  startPosition?: number;
+}): "confirmed" | "wait" | "retry" | "restore";
 
 export function isDuplicateSkipPress(
   last: { key: string; segment: string; end: number; at: number } | null | undefined,
