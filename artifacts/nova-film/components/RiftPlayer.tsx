@@ -41,6 +41,7 @@ import {
   type ProxyFallbackDescriptor,
 } from "@/utils/hybridStreamLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
+import { downloadSubtitleFilesWithFeedback, subtitleFileCandidatesFor } from "@/utils/subtitleFileDownload";
 import { BODY_CAPS, readBoundedJson, readBoundedText } from "@/utils/boundedBody";
 import { logPlayerError } from "@/utils/crashLogger";
 import { canAdvanceToNextEpisode } from "@/utils/nextEpisodeLogic.mjs";
@@ -822,6 +823,7 @@ function ExpoRiftPlayer({
   const [subOn, setSubOn]               = useState(subEnabled);
   const [loadedCues, setLoadedCues]     = useState<SubCue[]>([]);
   const [subLoading, setSubLoading]     = useState(false);
+  const [subFileDownloading, setSubFileDownloading] = useState(false);
   const [autoSubSource, setAutoSubSource] = useState<string | null>(null);
   const [subSettings, setSubSettings]   = useState<SubSettings>(() => ({
     ...DEFAULT_SUB_SETTINGS,
@@ -5622,6 +5624,35 @@ function ExpoRiftPlayer({
                     </Pressable>
                   ))}
                 </View>
+
+                {/* ── تحميل ملف الترجمة وحده ── */}
+                {subtitleFileCandidatesFor(currentSrc).length > 0 && (
+                  <Pressable
+                    style={[s.subChip, { marginTop: 12, alignSelf: "flex-start" }]}
+                    disabled={subFileDownloading}
+                    onPress={async () => {
+                      if (subFileDownloading) return;
+                      setSubFileDownloading(true);
+                      try {
+                        await downloadSubtitleFilesWithFeedback({ source: currentSrc, title, episode });
+                      } finally {
+                        setSubFileDownloading(false);
+                      }
+                    }}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="تحميل ملف الترجمة"
+                  >
+                    {subFileDownloading ? (
+                      <ActivityIndicator size="small" color="#c4b5fd" />
+                    ) : (
+                      <Ionicons name="download-outline" size={15} color="#c4b5fd" />
+                    )}
+                    <Text style={[s.subChipText, s.subChipTextActive]}>
+                      {subFileDownloading ? "جارٍ تجهيز ملف الترجمة…" : "تحميل ملف الترجمة (SRT)"}
+                    </Text>
+                  </Pressable>
+                )}
 
                 {/* ── حجم الخط (مع أزرار دقيقة + / -) ── */}
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 14 }}>

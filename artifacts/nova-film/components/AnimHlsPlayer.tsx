@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { StatusBar } from "expo-status-bar";
+import { downloadSubtitleFilesWithFeedback } from "@/utils/subtitleFileDownload";
 
 /* ── Types ── */
 export interface AnimHlsSource {
@@ -236,6 +237,7 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;}
       <div class="anip__top-right">
         <!-- Subtitle toggle -->
         <div class="anip__pill anip__pill-sub" id="subBtn" onclick="toggleSub()" style="display:none">CC</div>
+        <div class="anip__pill anip__pill-sub" id="subDlBtn" onclick="post({k:'download_sub',src:srcIdx})" style="display:none">SRT ⬇</div>
         <!-- Quality / Source picker -->
         <div class="anip__pill" id="qualPill" onclick="toggleSrcPanel()">
           <span id="qualLabel">HD</span>
@@ -768,12 +770,12 @@ function closeSrcPanel() { srcPanel.style.display = 'none'; }
 var subUrl = '';
 function loadSubtitles(url) {
   cues = []; activeCue = null; updateSubDisplay();
-  if (!url) { subBtn.style.display = 'none'; return; }
+  if (!url) { subBtn.style.display = 'none'; document.getElementById('subDlBtn').style.display = 'none'; return; }
   subUrl = url;
   fetch(url).then(function(r) { return r.text(); }).then(function(text) {
     var parsed = parseVTT(text);
     cues = parsed;
-    if (parsed.length) { subBtn.style.display = 'flex'; }
+    if (parsed.length) { subBtn.style.display = 'flex'; document.getElementById('subDlBtn').style.display = 'flex'; }
   }).catch(function() {});
 }
 
@@ -1061,12 +1063,19 @@ export default function AnimHlsPlayer({
           onProgress?.(msg.t, msg.d);
         } else if (msg.k === "err") {
           console.warn("[AnimHlsPlayer] err:", msg.msg);
+        } else if (msg.k === "download_sub") {
+          const src = sources[Number(msg.src) || 0];
+          void downloadSubtitleFilesWithFeedback({
+            source: src ? { subtitleUrl: src.subtitleUrl } : null,
+            title,
+            episode,
+          });
         } else if (msg.k === "ended") {
           onNextEpisode?.();
         }
       } catch {}
     },
-    [onBack, onProgress, onError, onNextEpisode, onPrevEpisode, setEpNav],
+    [onBack, onProgress, onError, onNextEpisode, onPrevEpisode, setEpNav, sources, title, episode],
   );
 
   /* ── Fallback: if webview_init missed ── */
