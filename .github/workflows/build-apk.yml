@@ -496,6 +496,7 @@ jobs:
           retention-days: 30
 
       - name: 🌐 Upload newly built APK to server
+        continue-on-error: true # endpoint requires admin secret; SCP publish below is authoritative
         if: ${{ github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && github.event.inputs.publish_to_website == 'true') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-apk]'))) }}
         run: |
           set -euo pipefail
