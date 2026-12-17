@@ -496,7 +496,7 @@ jobs:
           retention-days: 30
 
       - name: 🌐 Upload newly built APK to server
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish_to_website == 'true' && github.ref == 'refs/heads/main' }}
+        if: ${{ github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && github.event.inputs.publish_to_website == 'true') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-apk]'))) }}
         run: |
           set -euo pipefail
           APK_FILE="$(find artifacts/nova-mobile/android/app/build/outputs/apk/release -name '*.apk' | head -1)"
@@ -510,7 +510,7 @@ jobs:
       # VPS_PASSWORD in the repository's GitHub Actions secrets. The APK
       # remains available as an Actions artifact when these are not configured.
       - name: 🌐 Publish APK to website
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish_to_website == 'true' && env.VPS_HOST != '' && env.VPS_USER != '' && env.VPS_PASSWORD != '' }}
+        if: ${{ github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && github.event.inputs.publish_to_website == 'true') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-apk]'))) && env.VPS_HOST != '' && env.VPS_USER != '' && env.VPS_PASSWORD != '' }}
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ env.VPS_HOST }}
@@ -522,7 +522,7 @@ jobs:
           overwrite: true
 
       - name: 🔁 Activate website APK
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publish_to_website == 'true' && env.VPS_HOST != '' && env.VPS_USER != '' && env.VPS_PASSWORD != '' }}
+        if: ${{ github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && github.event.inputs.publish_to_website == 'true') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-apk]'))) && env.VPS_HOST != '' && env.VPS_USER != '' && env.VPS_PASSWORD != '' }}
         uses: appleboy/ssh-action@v1.2.2
         env:
           RUN_ID: ${{ github.run_id }}

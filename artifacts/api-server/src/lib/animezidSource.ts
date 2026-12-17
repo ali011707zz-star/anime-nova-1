@@ -1519,7 +1519,7 @@ async function extractOkRuDirect(videoId: string): Promise<{ url: string; type: 
 async function extractVoeDirect(
   embedUrl: string,
   referer: string,
-): Promise<{ url: string; type: "hls" | "mp4"; referer: string; mirrorEmbedUrl?: string } | null> {
+): Promise<{ url: string; type: "hls" | "mp4"; referer: string; mirrorEmbedUrl?: string; probed?: boolean } | null> {
   try {
     const res1 = await fetch(embedUrl, {
       headers: { "User-Agent": EMBED_PROXY_UA, Referer: referer },
@@ -1588,7 +1588,7 @@ async function extractMegaMaxStream(
   embedUrl: string,
   tier: "mm720" | "mm1080" | "mmalt" | "default" = "default",
   preferNonUqload = true,
-): Promise<{ url: string; type: "hls" | "mp4"; referer: string; mirrorEmbedUrl?: string } | null> {
+): Promise<{ url: string; type: "hls" | "mp4"; referer: string; mirrorEmbedUrl?: string; probed?: boolean } | null> {
   if (!isSafeExternalHttpUrl(embedUrl)) return null;
   const pageRes = await fetch(embedUrl, {
     headers: { "User-Agent": EMBED_PROXY_UA, Referer: `${ANIMEZID_ORIGIN}/`, Accept: "text/html" },
@@ -1659,6 +1659,15 @@ async function extractMegaMaxStream(
   };
 
   const attemptMirror = async (mirror: any) => {
+    const validated = async <T extends { url: string; type: "hls" | "mp4"; referer: string }>(found: T | null) => {
+      if (!found) return null;
+      const probe = await probeExtractedStream(found);
+      if (!probe.ok) {
+        console.warn("[animezid] MegaMax mirror failed playback probe", new URL(found.url).hostname, probe.reason);
+        return null;
+      }
+      return { ...found, probed: true };
+    };
     let link = String(mirror?.link || "").trim();
     if (link.startsWith("//")) link = "https:" + link;
     if (!isSafeExternalHttpUrl(link)) return null;
@@ -1668,12 +1677,12 @@ async function extractMegaMaxStream(
       if (!okId) return null;
       try {
         const okStream = await extractOkRuDirect(okId);
-        return okStream ? { ...okStream, referer: "https://ok.ru/", mirrorEmbedUrl: link } : null;
+        return validated(okStream ? { ...okStream, referer: "https://ok.ru/", mirrorEmbedUrl: link } : null);
       } catch { return null; }
     }
     if (drv === "voe" || link.includes("voe.sx/")) {
       const voeStream = await extractVoeDirect(link, embedUrl);
-      return voeStream ? { ...voeStream, mirrorEmbedUrl: link } : null;
+      return validated(voeStream ? { ...voeStream, mirrorEmbedUrl: link } : null);
     }
     if (
       drv === "uqload" || drv === "lulustream" || drv === "streamhg" || drv === "mixdrop" ||
@@ -1697,7 +1706,7 @@ async function extractMegaMaxStream(
           try { return new URL(r.url || link).origin + "/"; }
           catch { return new URL(link).origin + "/"; }
         })();
-        return { ...found, referer: finalOrigin, mirrorEmbedUrl: r.url || link };
+        return validated({ ...found, referer: finalOrigin, mirrorEmbedUrl: r.url || link });
       } catch { return null; }
     }
     return null;
@@ -1820,38 +1829,68 @@ async function extractDoodStream(embedUrl: string): Promise<{ url: string; type:
 export function isPlayableProbeResponse(status: number, contentType: string, bodyStart: string, type: "hls" | "mp4"): boolean {
   if (status !== 200 && status !== 206) return false;
   if (/text\/html/i.test(contentType)) return false;
-  if (type === "hls") return bodyStart.includes("#EXTM3U");
+  if (type === "hls") return bodyStart.includes("#EXTM3U") || bodyStart.includes("#EXT-X-");
   return bodyStart.length > 0;
 }
 
-async function probeExtractedStream(extracted: { url: string; type: "hls" | "mp4"; referer: string }): Promise<boolean> {
-  try {
-    const res = await fetch(extracted.url, {
-      headers: {
+async function probeExtractedStream(
+  extracted: { url: string; type: "hls" | "mp4"; referer: string },
+): Promise<{ ok: boolean; reason: string }> {
+  // Match hls-proxy exactly for manifests: no Range header (several MegaMax/
+  // VOE CDNs reject Range on .m3u8 with 403/416 even though the manifest
+  // itself plays fine through the proxy), plus Origin beside Referer.
+  // MP4 keeps a bounded Range probe, with one no-Range retry on rejection.
+  let reason = "network";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const headers: Record<string, string> = {
         "User-Agent": EMBED_PROXY_UA,
         Referer: extracted.referer,
-        Range: "bytes=0-2047",
         Accept: "*/*",
-      },
-      redirect: "follow",
-      signal: AbortSignal.timeout(5_000),
-    });
-    // Bounded read: a host ignoring Range must not make the probe download
-    // a whole MP4 just to check its first bytes.
-    let bodyStart = "";
-    if (res.body) {
-      const reader = res.body.getReader();
-      try {
-        const { value } = await reader.read();
-        bodyStart = new TextDecoder().decode(value || new Uint8Array()).slice(0, 4096);
-      } finally {
-        try { await reader.cancel(); } catch {}
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
+      };
+      try { headers.Origin = new URL(extracted.referer).origin; } catch {}
+      if (extracted.type === "mp4" && attempt === 0) headers.Range = "bytes=0-2047";
+      const res = await fetch(extracted.url, {
+        headers,
+        redirect: "follow",
+        signal: AbortSignal.timeout(5_000),
+      });
+      let bodyStart = "";
+      if (res.body) {
+        const reader = res.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        try {
+          while (total < 8192) {
+            const { value, done } = await reader.read();
+            if (done || !value?.length) break;
+            chunks.push(value);
+            total += value.length;
+            if (extracted.type === "hls" && new TextDecoder().decode(value).includes("#EXT")) break;
+          }
+        } finally {
+          try { await reader.cancel(); } catch {}
+        }
+        const merged = new Uint8Array(total);
+        let off = 0;
+        for (const c of chunks) { merged.set(c.subarray(0, Math.min(c.length, total - off)), off); off += c.length; if (off >= total) break; }
+        bodyStart = new TextDecoder().decode(merged).slice(0, 4096);
       }
+      const contentType = res.headers.get("content-type") || "";
+      if (isPlayableProbeResponse(res.status, contentType, bodyStart, extracted.type)) {
+        return { ok: true, reason: `status=${res.status}` };
+      }
+      reason = `status=${res.status} type=${contentType.split(";")[0] || "?"} body=${bodyStart.slice(0, 24).replace(/\s+/g, " ")}`;
+      const retryable = [403, 408, 416, 429, 502, 503, 504].includes(res.status);
+      if (!retryable || attempt === 1) break;
+      await new Promise((r) => setTimeout(r, 300));
+    } catch (err: any) {
+      reason = `network:${String(err?.name || err || "error")}`;
+      break; // dead-host timeout: do not double fallback latency
     }
-    return isPlayableProbeResponse(res.status, res.headers.get("content-type") || "", bodyStart, extracted.type);
-  } catch {
-    return false;
   }
+  return { ok: false, reason };
 }
 
 async function resolveSingleSourceOnce(session: CachedSession, source: AnimeZidServerSource): Promise<AnimeZidResolvedStream | null> {
@@ -1868,7 +1907,7 @@ async function resolveSingleSourceOnce(session: CachedSession, source: AnimeZidS
   const embedUrl = await resolveLaunchRedirect(session, baseId);
   if (!isSafeExternalHttpUrl(embedUrl)) return null;
   const host = new URL(embedUrl).hostname.toLowerCase();
-  let extracted: { url: string; type: "hls" | "mp4"; referer: string; mirrorEmbedUrl?: string } | null = null;
+  let extracted: { url: string; type: "hls" | "mp4"; referer: string; mirrorEmbedUrl?: string; probed?: boolean } | null = null;
 
   if (host.includes("uqload")) {
     const embedRes = await fetch(embedUrl, {
@@ -1911,9 +1950,12 @@ async function resolveSingleSourceOnce(session: CachedSession, source: AnimeZidS
   if (!extracted?.url || !isSafeExternalHttpUrl(extracted.url)) {
     return null;
   }
-  if (!(await probeExtractedStream(extracted))) {
-    console.warn("[animezid] extracted stream failed playback probe", source.provider, new URL(extracted.url).hostname);
-    return null;
+  if (!extracted.probed) {
+    const probe = await probeExtractedStream(extracted);
+    if (!probe.ok) {
+      console.warn("[animezid] extracted stream failed playback probe", source.provider, new URL(extracted.url).hostname, probe.reason);
+      return null;
+    }
   }
 
   const proxyPath = extracted.type === "hls" ? "/api/anime/hls-proxy" : "/api/anime/video-proxy";

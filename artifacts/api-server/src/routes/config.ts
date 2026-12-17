@@ -16,8 +16,8 @@ const PERMANENTLY_DISABLED_SOURCES = [
   "consumet_gogo",
 ] as const;
 
-const LATEST_APP_VERSION = "1.0.12";
-const LATEST_VERSION_CODE = 13;
+const LATEST_APP_VERSION = "1.0.14";
+const LATEST_VERSION_CODE = 15;
 
 function compareSemver(a: string, b: string): number {
   const pa = String(a || "0.0.0").replace(/[^0-9.]/g, "").split(".").map((x) => parseInt(x, 10) || 0);
@@ -37,13 +37,13 @@ const DEFAULT_CONFIG = {
   latestVersionCode: LATEST_VERSION_CODE,
   apkUrl: "https://anime-nova.top/nova.apk?v=" + LATEST_APP_VERSION,
   tvDownloaderCode: "2576388",
-  forceUpdate: true,
-  updateTitle: "تحديث إجباري جديد (v1.0.12)",
-  updateMessage: "يتوفر تحديث إجباري جديد (" + LATEST_APP_VERSION + ") يصلح تنزيلات HLS وMP4 والعمل في الخلفية وبوسترات الأقسام، ويوقف النسخ الأقدم.",
+  forceUpdate: false,
+  updateTitle: "تحديث جديد (v1.0.14)",
+  updateMessage: "يتوفر تحديث اختياري جديد (" + LATEST_APP_VERSION + ") يصلح حفظ الأفلام والحلقات في المعرض، بما فيها الملفات الكبيرة وصيغ TS وMKV.",
   updateChangelog: [
-    "إصلاح تنزيل HLS وMP4: تجديد الروابط المنتهية والاستئناف من نفس التقدم دون إعادة من البداية",
-    "تنزيل في الخلفية دون انقطاع مع طابور انتظار واضح وتقدم سلس وسرعة حقيقية",
-    "إصلاح بوسترات كل الأقسام ومتابعة المشاهدة والسجل وسلاسة ريموت التلفاز",
+    "إصلاح حفظ الأفلام والحلقات المحملة في مجلد Movies/Nova Anime باسم عربي واضح",
+    "دعم حفظ الملفات الكبيرة وصيغ TS وMKV دون حد الحجم السابق",
+    "تحسينات استقرار المشغل على الأجهزة اللوحية",
   ],
   maintenanceMode: false,
   maintenanceMessage: "",
@@ -161,10 +161,10 @@ router.get("/config", async (req, res) => {
       latestVersionCode: Math.max(Number(mergedCfg.latestVersionCode || 0), LATEST_VERSION_CODE),
       apkUrl: DEFAULT_CONFIG.apkUrl,
       tvDownloaderCode: mergedCfg.tvDownloaderCode || DEFAULT_CONFIG.tvDownloaderCode,
-      forceUpdate: DEFAULT_CONFIG.forceUpdate || Boolean(mergedCfg.forceUpdate),
-      updateTitle: mergedCfg.updateTitle || DEFAULT_CONFIG.updateTitle,
-      updateMessage: mergedCfg.updateMessage || DEFAULT_CONFIG.updateMessage,
-      updateChangelog: Array.isArray(mergedCfg.updateChangelog) && mergedCfg.updateChangelog.length > 0 ? mergedCfg.updateChangelog : DEFAULT_CONFIG.updateChangelog,
+      forceUpdate: false, // 1.0.14 is optional; min supported stays 1.0.12 (server guard)
+      updateTitle: DEFAULT_CONFIG.updateTitle,
+      updateMessage: DEFAULT_CONFIG.updateMessage,
+      updateChangelog: DEFAULT_CONFIG.updateChangelog,
       announcements,
     });
   } catch {

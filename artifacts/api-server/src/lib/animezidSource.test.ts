@@ -96,4 +96,6 @@ test("isPlayableProbeResponse rejects dead mirrors so fallback can run", () => {
   assert.equal(isPlayableProbeResponse(200, "text/html", "<html>blocked</html>", "mp4"), false);
   assert.equal(isPlayableProbeResponse(206, "video/mp4", "\x00\x00\x00 ftyp", "mp4"), true);
   assert.equal(isPlayableProbeResponse(200, "application/vnd.apple.mpegurl", "not a manifest", "hls"), false);
+  assert.equal(isPlayableProbeResponse(416, "application/vnd.apple.mpegurl", "", "hls"), false);
+  assert.equal(isPlayableProbeResponse(200, "application/octet-stream", "#EXT-X-VERSION:3", "hls"), true);
 });

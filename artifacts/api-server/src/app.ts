@@ -289,20 +289,20 @@ export async function createApp(): Promise<Express> {
       const isConfigCheck = req.method === "GET" && req.path === "/api/config";
       if (isConfigCheck && identity.code === "APP_UPDATE_REQUIRED") {
         res.status(200).json({
-          version: "1.0.12",
-          latestVersion: "1.0.12",
-          latestVersionCode: 13,
+          version: "1.0.14",
+          latestVersion: "1.0.14",
+          latestVersionCode: 15,
           minVersion: DEFAULT_MIN_MOBILE_VERSION,
-          apkUrl: "https://anime-nova.top/nova.apk?v=1.0.12",
+          apkUrl: "https://anime-nova.top/nova.apk?v=1.0.14",
           tvDownloaderCode: "2576388",
           forceUpdate: true,
           officialDownloadRequired: true,
           maintenanceMode: true,
           maintenanceMessage:
-            "⚠️ هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً.\nيرجى تحميل النسخة الرسمية (v1.0.12) من الموقع الرسمي: anime-nova.top/app\nللتلفاز Android TV (كود Downloader: 2576388): إذا حدثت فوق نسخة قديمة واستمرت الرسالة، احذف التطبيق القديم أولاً ثم أعد التثبيت.",
+            "⚠️ هذه النسخة قديمة أو غير رسمية وتم إيقافها نهائياً.\nيرجى تحميل النسخة الرسمية (v1.0.14) من الموقع الرسمي: anime-nova.top/app\nللتلفاز Android TV (كود Downloader: 2576388): إذا حدثت فوق نسخة قديمة واستمرت الرسالة، احذف التطبيق القديم أولاً ثم أعد التثبيت.",
           updateTitle: "تحديث إجباري — تم إيقاف هذه النسخة نهائياً",
           updateMessage:
-            "هذه النسخة قديمة أو غير رسمية ولا تعمل بعد الآن. حمّل النسخة الرسمية (v1.0.12) من موقع انمي نوفا الرسمي (وللتلفاز احذف النسخة القديمة أولاً ثم ثبّت بالكود 2576388).",
+            "هذه النسخة قديمة أو غير رسمية ولا تعمل بعد الآن. حمّل النسخة الرسمية (v1.0.14) من موقع انمي نوفا الرسمي (وللتلفاز احذف النسخة القديمة أولاً ثم ثبّت بالكود 2576388).",
           updateChangelog: [
             "تم إيقاف النسخ القديمة والمعدّلة نهائياً لحماية المستخدمين",
             "حمّل النسخة الرسمية الآمنة والمجانية بدون إعلانات من anime-nova.top/app",
@@ -340,7 +340,7 @@ export async function createApp(): Promise<Express> {
         officialDownloadRequired: true,
         minVersion: isFilmClient ? filmMin : DEFAULT_MIN_MOBILE_VERSION,
         ...(isFilmClient ? { latestVersion: filmLatest } : {}),
-        apkUrl: "https://anime-nova.top/nova.apk?v=1.0.12",
+        apkUrl: "https://anime-nova.top/nova.apk?v=1.0.14",
         officialUrl: "https://anime-nova.top/app",
       });
       return;
