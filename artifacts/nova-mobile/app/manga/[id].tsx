@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from "@/utils/fetchTimeout";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
@@ -625,8 +626,10 @@ export default function MangaDetailScreen() {
 
     setError(false);
     try {
-      const res = await fetch(
-        `${getBaseUrl()}/api/manga/detail?id=${encodeURIComponent(decodedId)}`
+      const res = await fetchWithTimeout(
+        `${getBaseUrl()}/api/manga/detail?id=${encodeURIComponent(decodedId)}`,
+        {},
+        12000,
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: MangaDetailData = await res.json();

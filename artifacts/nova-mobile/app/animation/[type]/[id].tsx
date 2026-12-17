@@ -12,6 +12,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl } from "@/utils/api";
+import { fetchWithTimeout } from "@/utils/fetchTimeout";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import { DubbedRichDetailsView, type RichCharacter } from "@/components/DubbedRichDetailsView";
@@ -125,7 +126,7 @@ export default function AnimationDetailScreen() {
 
       if (cancelled) return;
       try {
-        const r = await fetch(`${base}/api/animation/detail?type=${type}&id=${id}`, { signal: ctrl.signal });
+        const r = await fetchWithTimeout(`${base}/api/animation/detail?type=${type}&id=${id}`, { signal: ctrl.signal }, 10000);
         const d = await r.json();
         if (d?.id && !cancelled) {
           await processDetail(d);

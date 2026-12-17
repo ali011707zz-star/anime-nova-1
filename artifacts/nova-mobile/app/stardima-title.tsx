@@ -16,6 +16,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { TvFocusGuideView, TvPressable, isTvDevice, tvFocusStyle, useTvMetrics } from "@/utils/tv";
 import { getBaseUrl } from "@/utils/api";
+import { fetchWithTimeout } from "@/utils/fetchTimeout";
 import { useColors } from "@/hooks/useColors";
 import { RewardedAdPrompt } from "@/components/RewardedAdPrompt";
 import { catalogBadge } from "@/hooks/useDubbedCatalogFeed";
@@ -321,9 +322,10 @@ export default function StardimaTitleScreen() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(
+      const response = await fetchWithTimeout(
         `${getBaseUrl()}/api/source-catalog/titles/stardima_catalog/${encodeURIComponent(providerTitleId)}`,
         { signal: controller.signal },
+        12000,
       );
       if (!response.ok) throw new Error(response.status === 404 ? "العنوان غير موجود في الكتالوج." : "تعذر تحميل تفاصيل العنوان.");
       const data = await response.json() as { title?: CatalogTitle; episodes?: CatalogEpisode[] };

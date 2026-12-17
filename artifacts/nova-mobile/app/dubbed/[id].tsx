@@ -11,6 +11,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getBaseUrl } from "@/utils/api";
+import { fetchWithTimeout } from "@/utils/fetchTimeout";
 import {
   isTvDevice,
   tvFocusStyle,
@@ -204,7 +205,7 @@ export default function DubbedDetailScreen() {
     }
     setSelSeason(0);
     const endpoint = `${apiBase()}/api/dubbed/sd2/episodes?slug=${encodeURIComponent(sd2Slug)}&mediaType=${isMovie ? "movie" : "series"}${forceRefresh ? "&refresh=1" : ""}`;
-    fetch(endpoint, { signal: ctrl.signal })
+    fetchWithTimeout(endpoint, { signal: ctrl.signal }, 15000)
       .then(async (r) => {
         const body = await r.json().catch(() => ({}));
         if (!r.ok && !body?.upcoming) {
@@ -278,7 +279,7 @@ export default function DubbedDetailScreen() {
     const endpoint = isCarateenEntry
       ? `${apiBase()}/api/dubbed/carateen/episodes?provider=${carateenProvider}&showId=${showId}${forceRefresh ? "&refresh=1" : ""}`
       : `${apiBase()}/api/dubbed/episodes?series=${encodeURIComponent(curSeason.arabicToonsId)}${forceRefresh ? "&refresh=1" : ""}`;
-    fetch(endpoint, { signal: ctrl.signal })
+    fetchWithTimeout(endpoint, { signal: ctrl.signal }, 15000)
       .then(r => { if (!r.ok) throw new Error(`episodes_${r.status}`); return r.json(); })
       .then(d => {
         if (!ctrl.signal.aborted) {

@@ -28,6 +28,7 @@ import { useColors } from "@/hooks/useColors";
 import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import type { ThemePalette } from "@/constants/colors";
 import { getBaseUrl } from "@/utils/api";
+import { fetchWithTimeout } from "@/utils/fetchTimeout";
 import { proxyPosterUrl } from "@/utils/media";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
@@ -456,7 +457,7 @@ export default function DubbedAnimeDetailScreen() {
     try {
       const base = getBaseUrl();
       const qs = new URLSearchParams({ slug });
-      const res = await fetch(`${base}/api/dubbed/animezid/detail?${qs.toString()}`);
+      const res = await fetchWithTimeout(`${base}/api/dubbed/animezid/detail?${qs.toString()}`, {}, 12000);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json: AzDetail = await res.json();
       fetchedOnceRef.current = true;

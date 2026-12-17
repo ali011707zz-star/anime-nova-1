@@ -12,6 +12,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
+import { fetchWithTimeout } from "@/utils/fetchTimeout";
 import { proxyPosterUrl } from "@/utils/media";
 import {
   isTvDevice,
@@ -125,9 +126,10 @@ export default function AwDubbedDetailScreen() {
     setEpLoading(true);
     setEpError(null);
     setEpisodes([]);
-    fetch(
+    fetchWithTimeout(
       `${BASE}/api/aw-dubbed/episodes?series=${encodeURIComponent(curSeason.animeId)}&order=asc${epRetryTick > 0 ? "&refresh=1" : ""}`,
       { signal: ctrl.signal },
+      15000,
     )
       .then(r => { if (!r.ok) throw new Error(`aw_episodes_${r.status}`); return r.json(); })
       .then(d => {

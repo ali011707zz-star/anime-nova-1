@@ -56,28 +56,27 @@ export function buildDetailFetchPlan(params) {
       kind: "meta-by-id",
       id: params.rawId,
       source: params.source,
-      timeoutMs: 7500,
+      timeoutMs: 5000,
     });
     if (params.sourceTitle) {
-      steps.push({ kind: "proxy-search", search: params.sourceTitle, timeoutMs: 6500 });
-      steps.push({ kind: "direct-search", search: params.sourceTitle, timeoutMs: 6500 });
+      steps.push({ kind: "proxy-search", search: params.sourceTitle, timeoutMs: 4000 });
+      steps.push({ kind: "direct-search", search: params.sourceTitle, timeoutMs: 4000 });
     }
     return steps;
   }
 
   if ((params.source === "anslayer" || !params.isNumericId) && params.sourceTitle) {
-    steps.push({ kind: "proxy-search", search: params.sourceTitle, timeoutMs: 7000 });
-    steps.push({ kind: "direct-search", search: params.sourceTitle, timeoutMs: 6500 });
+    steps.push({ kind: "proxy-search", search: params.sourceTitle, timeoutMs: 4500 });
+    steps.push({ kind: "direct-search", search: params.sourceTitle, timeoutMs: 4000 });
     return steps;
   }
 
   if (params.numericId !== null) {
-    steps.push({ kind: "proxy-id", numericId: params.numericId, timeoutMs: 7000 });
-    steps.push({ kind: "direct-id", numericId: params.numericId, timeoutMs: 6500 });
-    steps.push({ kind: "proxy-id", numericId: params.numericId, timeoutMs: 6500 });
+    steps.push({ kind: "proxy-id", numericId: params.numericId, timeoutMs: 4500 });
+    steps.push({ kind: "direct-id", numericId: params.numericId, timeoutMs: 4000 });
     if (params.sourceTitle) {
-      steps.push({ kind: "proxy-search", search: params.sourceTitle, timeoutMs: 6000 });
-      steps.push({ kind: "direct-search", search: params.sourceTitle, timeoutMs: 6000 });
+      steps.push({ kind: "proxy-search", search: params.sourceTitle, timeoutMs: 4000 });
+      steps.push({ kind: "direct-search", search: params.sourceTitle, timeoutMs: 4000 });
     }
   }
 

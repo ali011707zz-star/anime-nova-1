@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
+import { fetchWithTimeout } from "@/utils/fetchTimeout";
 import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
 const Pressable = TvPressable;
@@ -502,21 +503,22 @@ export default function EpisodeListScreen() {
 
     const fetchMeta = async (useProxy: boolean): Promise<any> => {
       const request = (query: string, variables: Record<string, unknown>) =>
-        fetch(`${base}${useProxy ? "/api/anime/anilist" : "/api/anilist"}`, {
+        fetchWithTimeout(useProxy ? `${base}/api/anime/anilist` : "https://graphql.anilist.co", {
           method: "POST",
           headers: { "Content-Type": "application/json", "Accept": "application/json" },
           body: JSON.stringify({ query, variables }),
           cache: "no-store",
           signal: ctrl.signal,
-        }).then(async r => {
+        }, 6000).then(async r => {
           if (!r.ok) throw new Error(`anilist_${r.status}`);
           return r.json();
         });
 
       if ((source === "mal" || source === "kitsu") && id) {
-        return fetch(
+        return fetchWithTimeout(
           `${base}/api/anime/meta-by-id?id=${encodeURIComponent(id)}&source=${source}`,
           { cache: "no-store", signal: ctrl.signal },
+          6000,
         ).then(r => r.json());
       }
       if ((source === "anslayer" || !/^\d+$/.test(String(id || ""))) && sourceTitle) {

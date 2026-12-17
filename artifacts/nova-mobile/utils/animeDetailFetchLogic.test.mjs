@@ -20,12 +20,12 @@ test("normalizeDetailParams rejects missing, undefined, and null IDs", () => {
   assert.equal(ok.sourceTitle, "NARUTO");
 });
 
-test("buildDetailFetchPlan includes proxy -> direct -> retry -> title-search fallback for numeric IDs", () => {
+test("buildDetailFetchPlan includes proxy -> direct -> title-search fallback for numeric IDs", () => {
   const params = normalizeDetailParams({ id: "20", title: "NARUTO" });
   const plan = buildDetailFetchPlan(params);
   assert.deepEqual(
     plan.map((s) => s.kind),
-    ["proxy-id", "direct-id", "proxy-id", "proxy-search", "direct-search"],
+    ["proxy-id", "direct-id", "proxy-search", "direct-search"],
   );
 });
 
@@ -94,7 +94,7 @@ test("executeDetailFetchPlan falls back to title search when ID returns null", a
   });
 
   assert.equal(media?.id, 20);
-  assert.deepEqual(called, ["proxy-id", "direct-id", "proxy-id", "proxy-search:NARUTO"]);
+  assert.deepEqual(called, ["proxy-id", "direct-id", "proxy-search:NARUTO"]);
 });
 
 test("withHardTimeout rejects even if underlying promise ignores AbortSignal", async () => {

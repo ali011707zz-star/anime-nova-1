@@ -8606,6 +8606,7 @@ async function getMegaPlayAnimeSources(
   }
 }
 
+const _kawaiiMetaCache = new Map<string, { data: any; ts: number }>();
 router.get("/anime/kawaii-meta", async (req: Request, res: Response) => {
   let anilistId = parseInt(String(req.query.anilistId || "0"), 10);
   const ep = parseInt(String(req.query.ep || "1"), 10);
@@ -8613,13 +8614,18 @@ router.get("/anime/kawaii-meta", async (req: Request, res: Response) => {
   const english = String(req.query.english || "").trim() || null;
   const titleAr = String(req.query.titleAr || "").trim() || null;
   const empty = { arabicSubUrl: null, englishSubUrl: null, subtitleRef: null, intro: null, outro: null };
-  if (title) {
+  if (title && !(Number.isSafeInteger(anilistId) && anilistId > 0)) {
     anilistId = await Promise.race([
       resolveAniListIdForSource(title, english, [], titleAr),
       new Promise<number | undefined>(resolve => setTimeout(() => resolve(undefined), 3500)),
     ]) || anilistId;
   }
   if (!anilistId) return res.json(empty);
+  const kawaiiCacheKey = `${anilistId}:${ep}`;
+  const kawaiiHit = _kawaiiMetaCache.get(kawaiiCacheKey);
+  if (kawaiiHit && Date.now() - kawaiiHit.ts < (kawaiiHit.data?.arabicSubUrl || kawaiiHit.data?.englishSubUrl ? 6 * 3600_000 : 600_000)) {
+    return res.json(kawaiiHit.data);
+  }
   try {
     type KawaiiMeta = {
       subtitles?: Array<{ url: string; lang?: string; label?: string }>;
@@ -8676,13 +8682,16 @@ router.get("/anime/kawaii-meta", async (req: Request, res: Response) => {
         if (!outro && resolved.value.outro) outro = resolved.value.outro;
       } catch {}
     }
-    return res.json({
+    const payload = {
       arabicSubUrl: arEntry?.url || null,
       englishSubUrl: enEntry?.url || null,
       subtitleRef,
       intro,
       outro,
-    });
+    };
+    if (_kawaiiMetaCache.size > 5000) _kawaiiMetaCache.clear();
+    _kawaiiMetaCache.set(kawaiiCacheKey, { data: payload, ts: Date.now() });
+    return res.json(payload);
   } catch {
     return res.json(empty);
   }
@@ -17544,6 +17553,7 @@ router.get("/anime/subtitles", async (req, res) => {
 // ════════════════════════════════════════════════════════════════════
 const animeTracksCache = new Map<string, { tracks: any[]; ts: number }>();
 const ANIME_TRACKS_TTL = 28 * 60 * 1000; // 28 min
+const _subtitleIdMapCache = new Map<string, { imdbId: string; malId: string; ts: number }>();
 
 router.get("/anime/subtitle-tracks", async (req, res) => {
   const anilistId = String(req.query.anilistId || "").trim();
@@ -17564,8 +17574,13 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
   // ── Step 1: Resolve IMDB ID via AniList + Jikan ──────────────────
   let imdbId = "";
   let malId  = malIdQ;
+  const idMapHit = anilistId ? _subtitleIdMapCache.get(anilistId) : undefined;
+  if (idMapHit && Date.now() - idMapHit.ts < 24 * 3600_000) {
+    imdbId = idMapHit.imdbId;
+    if (!malId) malId = idMapHit.malId;
+  }
 
-  if (anilistId && !malId) {
+  if (anilistId && !malId && !idMapHit) {
     try {
       const alR = await fetch("https://graphql.anilist.co", {
         method: "POST",
@@ -17574,7 +17589,7 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
           query: `query($id:Int){Media(id:$id,type:ANIME){idMal externalLinks{site url}}}`,
           variables: { id: parseInt(anilistId) },
         }),
-        signal: AbortSignal.timeout(7_000),
+        signal: AbortSignal.timeout(3_000),
       });
       if (alR.ok) {
         const alData = await alR.json() as any;
@@ -17595,7 +17610,7 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
     try {
       const jikanR = await fetch(
         `https://api.jikan.moe/v4/anime/${malId}/external`,
-        { headers: { "User-Agent": BROWSER_UA }, signal: AbortSignal.timeout(7_000) },
+        { headers: { "User-Agent": BROWSER_UA }, signal: AbortSignal.timeout(2_500) },
       );
       if (jikanR.ok) {
         const jData = await jikanR.json() as any;
@@ -17609,6 +17624,8 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
       }
     } catch { /* ignore */ }
   }
+
+  if (anilistId) _subtitleIdMapCache.set(anilistId, { imdbId, malId, ts: Date.now() });
 
   // ── Step 2: wyzie.ru (Arabic + English) by IMDB ID ───────────────
   const wyzieItems: Track[] = [];
@@ -21290,7 +21307,11 @@ async function metaCacheGet(key: string): Promise<MetaCacheResult | null> {
   const mem = _anilistMemCache.get(key);
   if (mem) {
     const ageSec = (Date.now() - mem.createdAtMs) / 1000;
-    return { data: mem.data, stale: ageSec > META_REFRESH_AGE, source: mem.source };
+    if (mem.source === "media-miss" && ageSec > 600) {
+      _anilistMemCache.delete(key);
+    } else {
+      return { data: mem.data, stale: ageSec > META_REFRESH_AGE, source: mem.source };
+    }
   }
   try {
     const rows = await sbSelect<{ data: any; created_at: string; ttl_seconds: number; source?: string }>(
@@ -21848,18 +21869,44 @@ async function anilistFetchAndCache(body: any, cacheKey: string, ttl: number): P
   } catch { return null; }
 }
 
+
+function singleMediaSearchVariants(search: string): string[] {
+  const variants = new Set<string>();
+  const add = (v: string) => { const t = v.replace(/\s+/g, " ").trim(); if (t) variants.add(t); };
+  add(search);
+  // Source catalogs insert ordinals AniList does not use:
+  // "Youkai Watch Movie 1: ..." -> "Youkai Watch Movie: ..." (measured miss vs hit).
+  add(search.replace(/\bMovie\s+\d+\s*:/i, "Movie:"));
+  add(search.replace(/\bMovie\s+\d+\b/i, "Movie"));
+  add(search.replace(/\bYo-kai\b/gi, "Youkai"));
+  add(search.replace(/\bYoukai\b/gi, "Yo-kai"));
+  add(search.replace(/\s*\(TV\)\s*$/i, ""));
+  return [...variants].slice(0, 5);
+}
+
+async function attachArabicTitlesBounded(data: any): Promise<any> {
+  // Arabic titles are decoration; they must never hold a detail screen.
+  return Promise.race([
+    attachArabicTitles(data),
+    new Promise((resolve) => setTimeout(() => resolve(data), 2000)),
+  ]);
+}
+
 async function handleAnilistRequest(req: Request, res: Response) {
   const body        = normalizeAnilistRequest(req.body);
   const cacheKey    = metaHash(body);
   const ttl         = metaTtl(body);
   const isIdQuery   = !!body?.variables?.id;
+  const queryText = String(body?.query || "");
+  const isSingleMediaQuery = /Media\s*\(/.test(queryText) && !/Page\s*\(/.test(queryText)
+    && (!!body?.variables?.id || typeof body?.variables?.search === "string");
 
   // 1️⃣ PostgreSQL cache — أسرع مصدر
   // استثناء: استعلامات Media(id) أثناء انقطاع AniList — الكاش قد يحتوي على
   // بيانات Jikan بـ MAL IDs، فنتخطاه حتى تعود AniList للعمل
   if (true) {
     const cached = await metaCacheGet(cacheKey);
-    const isPoisonedIdNull = isIdQuery && !cached?.data?.data?.Media;
+    const isPoisonedIdNull = (isIdQuery || isSingleMediaQuery) && !cached?.data?.data?.Media;
     if (cached && !isPoisonedIdNull) {
       // ✅ Stale-While-Revalidate: إذا تجاوز الكاش 30 يوم → أرسله فوراً وحدّث خلفياً
       if (cached.stale && !_anilistDown) {
@@ -21867,16 +21914,26 @@ async function handleAnilistRequest(req: Request, res: Response) {
       }
       res.setHeader("Cache-Control", "public, max-age=300");
       res.setHeader("X-Meta-Source", cached.stale ? "cache-stale" : "cache");
-      return res.json(await attachArabicTitles(cached.data));
+      return res.json(await attachArabicTitlesBounded(cached.data));
     }
   }
 
   // 2️⃣ AniList GraphQL — المصدر الأساسي
-  const freshData = await anilistFetchAndCache(body, cacheKey, ttl);
-  if (freshData) {
+  let freshData = await anilistFetchAndCache(body, cacheKey, ttl);
+  if (!freshData?.data?.Media && isSingleMediaQuery && typeof body?.variables?.search === "string") {
+    for (const variant of singleMediaSearchVariants(body.variables.search).slice(1)) {
+      const variantBody = { ...body, variables: { ...body.variables, search: variant } };
+      const variantData = await anilistFetchAndCache(variantBody, metaHash(variantBody), ttl);
+      if (variantData?.data?.Media) { freshData = variantData; break; }
+    }
+    if (freshData?.data?.Media) {
+      metaCacheSet(cacheKey, freshData, ttl, "anilist-variant").catch(() => {});
+    }
+  }
+  if (freshData?.data?.Media || (freshData && !isSingleMediaQuery)) {
     res.setHeader("Cache-Control", "public, max-age=60");
     res.setHeader("X-Meta-Source", "anilist");
-    return res.json(await attachArabicTitles(freshData));
+    return res.json(await attachArabicTitlesBounded(freshData));
   }
 
   // AniList فشلت — سجّل ذلك
@@ -21884,7 +21941,10 @@ async function handleAnilistRequest(req: Request, res: Response) {
   _anilistDownSince = _anilistDownSince || Date.now();
 
   // 3️⃣ Jikan (MyAnimeList) fallback
-  const jikanData = await jikanFallback(body);
+  const jikanData = isSingleMediaQuery && !isIdQuery ? null : await Promise.race([
+    jikanFallback(body),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), isSingleMediaQuery ? 4000 : 12000)),
+  ]);
   if (jikanData) {
     if (jikanData.data?.Page?.media) {
       jikanData.data.Page.media = await kitsuEnrichBannerImages(jikanData.data.Page.media);
@@ -21897,21 +21957,27 @@ async function handleAnilistRequest(req: Request, res: Response) {
     }
     res.setHeader("Cache-Control", "public, max-age=60");
     res.setHeader("X-Meta-Source", "jikan");
-    return res.json(await attachArabicTitles(jikanData));
+    return res.json(await attachArabicTitlesBounded(jikanData));
   }
 
   // 4️⃣ Kitsu fallback — بديل ثالث لـ Page queries
-  const kitsuData = await kitsuFallback(body);
+  // Kitsu/Jikan search fallbacks return Page shapes; a Media detail caller
+  // cannot use them, and waiting ~10s for one caused detail spinners.
+  const kitsuData = isSingleMediaQuery ? null : await kitsuFallback(body);
   if (kitsuData) {
     if (!isIdQuery) {
       metaCacheSet(cacheKey, kitsuData, 600, "kitsu").catch(() => {});
     }
     res.setHeader("Cache-Control", "public, max-age=60");
     res.setHeader("X-Meta-Source", "kitsu");
-    return res.json(await attachArabicTitles(kitsuData));
+    return res.json(await attachArabicTitlesBounded(kitsuData));
   }
 
   // 5️⃣ كل المصادر فشلت — هيكل فارغ بدل خطأ
+  if (isSingleMediaQuery) {
+    _anilistMemCache.set(cacheKey, { data: { data: { Media: null } }, createdAtMs: Date.now(), source: "media-miss" });
+    return res.json({ data: { Media: null } });
+  }
   return res.json({ data: { Page: { media: [], pageInfo: { hasNextPage: false, total: 0 } }, Media: null } });
 }
 
