@@ -138,8 +138,10 @@ export default function LatestEpisodesScreen() {
         }
       }
       const fresh = await fetchLatestEpisodes();
-      setItems(fresh);
-      await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(fresh));
+      if (fresh.length > 0) {
+        setItems(fresh);
+        await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(fresh));
+      }
       setRatingError(false);
 
       const ids = Array.from(new Set(fresh.filter((item) => !item.dubbedKind).map((item) => item.animeId).filter((id) => id > 0)));

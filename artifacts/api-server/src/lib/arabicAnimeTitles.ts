@@ -678,14 +678,21 @@ async function loadDatabaseCache(): Promise<DbCacheState> {
     const mal = new Map<number, string>();
     const englishById = new Map<number, string>();
     try {
-      const res = await pool.query<{
-        source_id: string;
-        source_type: string;
-        title_ar: string | null;
-        overview_ar: string | null;
-      }>(
-        "SELECT source_id, source_type, title_ar, overview_ar FROM anime_meta_ar WHERE source_type IN ('anime_title_ar', 'mal_title_ar')",
-      );
+      // Bounded wait: pool.query has no default timeout, so an exhausted
+      // pool would hang every Arabic-title resolve (and the latest feed).
+      const res = await Promise.race([
+        pool.query<{
+          source_id: string;
+          source_type: string;
+          title_ar: string | null;
+          overview_ar: string | null;
+        }>(
+          "SELECT source_id, source_type, title_ar, overview_ar FROM anime_meta_ar WHERE source_type IN ('anime_title_ar', 'mal_title_ar')",
+        ),
+        new Promise<never>((_resolve, reject) =>
+          setTimeout(() => reject(new Error("arabic titles db timeout")), 5_000),
+        ),
+      ]);
       for (const row of res.rows) {
         const id = Number(row.source_id);
         if (!Number.isSafeInteger(id) || id <= 0 || !isArabicTitle(row.title_ar)) continue;

@@ -207,8 +207,11 @@ export default function HomeScreen() {
       .then((normalized) => {
         if (signal?.aborted) return;
         const uniqueLatest = dedupeLatestEpisodeItems(normalized);
-        setTodayEps(uniqueLatest);
-        AsyncStorage.setItem("nova-latest-episodes", JSON.stringify(uniqueLatest)).catch(() => {});
+        // Empty/failed refresh must not erase the cached rail or its storage.
+        if (uniqueLatest.length > 0) {
+          setTodayEps(uniqueLatest);
+          AsyncStorage.setItem("nova-latest-episodes", JSON.stringify(uniqueLatest)).catch(() => {});
+        }
       })
       .catch(() => {})
       .finally(() => {

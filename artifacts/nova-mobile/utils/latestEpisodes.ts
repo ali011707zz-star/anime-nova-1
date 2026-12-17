@@ -205,28 +205,53 @@ export function getLatestEpisodeRoute(
   };
 }
 
+const LATEST_FEED_TIMEOUT_MS = 15_000;
+
+function withFeedTimeout(signal?: AbortSignal): { signal: AbortSignal; done: () => void } {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), LATEST_FEED_TIMEOUT_MS);
+  const onAbort = () => ctrl.abort();
+  if (signal) {
+    if (signal.aborted) ctrl.abort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+  return {
+    signal: ctrl.signal,
+    done: () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
 async function fetchSubbedLatest(signal?: AbortSignal): Promise<LatestEpisodeItem[]> {
-  const response = await fetch(`${getBaseUrl()}/api/anime/anslayer-latest`, {
-    signal,
-    cache: "no-store",
-  });
-  if (!response.ok) throw new Error(`anslayer-latest_${response.status}`);
-  const payload = await response.json();
-  const rows = Array.isArray(payload) ? payload : payload?.items || [];
-  return rows
-    .map((item: unknown) => normalizeLatestEpisodeItem(item, "anslayer"))
-    .filter(
-      (item: LatestEpisodeItem) =>
-        (item.animeId > 0 || item.anslayerId > 0 || Boolean(item.awAnimeId)) &&
-        item.name &&
-        Number(item.episode) > 0,
-    );
+  const timed = withFeedTimeout(signal);
+  try {
+    const response = await fetch(`${getBaseUrl()}/api/anime/anslayer-latest`, {
+      signal: timed.signal,
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`anslayer-latest_${response.status}`);
+    const payload = await response.json();
+    const rows = Array.isArray(payload) ? payload : payload?.items || [];
+    return rows
+      .map((item: unknown) => normalizeLatestEpisodeItem(item, "anslayer"))
+      .filter(
+        (item: LatestEpisodeItem) =>
+          (item.animeId > 0 || item.anslayerId > 0 || Boolean(item.awAnimeId)) &&
+          item.name &&
+          Number(item.episode) > 0,
+      );
+  } finally {
+    timed.done();
+  }
 }
 
 export async function fetchDubbedLatestEpisodes(signal?: AbortSignal): Promise<LatestEpisodeItem[]> {
+  const timed = withFeedTimeout(signal);
   try {
     const response = await fetch(`${getBaseUrl()}/api/dubbed/latest-episodes`, {
-      signal,
+      signal: timed.signal,
       cache: "no-store",
     });
     if (!response.ok) return [];
@@ -237,6 +262,8 @@ export async function fetchDubbedLatestEpisodes(signal?: AbortSignal): Promise<L
       .filter((item: LatestEpisodeItem) => Boolean(item.dubbedKind && item.name));
   } catch {
     return [];
+  } finally {
+    timed.done();
   }
 }
 
@@ -273,9 +300,10 @@ export async function fetchLatestEpisodes(signal?: AbortSignal): Promise<LatestE
 }
 
 export async function fetchMangaLatestUpdates(signal?: AbortSignal): Promise<MangaLatestItem[]> {
+  const timed = withFeedTimeout(signal);
   try {
     const response = await fetch(`${getBaseUrl()}/api/manga/latest-updates`, {
-      signal,
+      signal: timed.signal,
       cache: "no-store",
     });
     if (!response.ok) return [];
@@ -284,6 +312,8 @@ export async function fetchMangaLatestUpdates(signal?: AbortSignal): Promise<Man
     return rows.filter((x: any): x is MangaLatestItem => Boolean(x && x.id && (x.arabicTitle || x.title)));
   } catch {
     return [];
+  } finally {
+    timed.done();
   }
 }
 

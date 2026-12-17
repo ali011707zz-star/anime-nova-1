@@ -16835,62 +16835,62 @@ async function fetchAnslayerBaseLatestItems(): Promise<any[]> {
   return await fetchLiveFallbackLatestEpisodes().catch(() => []);
 }
 
+const ANSLAYER_LATEST_REFRESH_DEADLINE_MS = 25_000;
+
+function refreshAnslayerLatest(): Promise<any[]> {
+  if (_anslayerLatestInflight) return _anslayerLatestInflight;
+  const work = (async () => {
+    const [baseRes, riftRes] = await Promise.allSettled([
+      fetchAnslayerBaseLatestItems(),
+      fetchAnimeRiftLatestEpisodes(),
+    ]);
+    const baseItems = baseRes.status === "fulfilled" && Array.isArray(baseRes.value) ? baseRes.value : [];
+    const riftItems = riftRes.status === "fulfilled" && Array.isArray(riftRes.value) ? riftRes.value : [];
+    return mergeLatestEpisodesWithAnimeRift(baseItems, riftItems);
+  })();
+  // Hard deadline: a hung upstream await must never pin the inflight promise
+  // (and every later request) forever. On deadline we keep serving stale and
+  // clear inflight so the next request can retry the refresh.
+  _anslayerLatestInflight = Promise.race([
+    work,
+    new Promise<any[]>((resolve) => setTimeout(() => resolve([]), ANSLAYER_LATEST_REFRESH_DEADLINE_MS)),
+  ]).then((items) => {
+    if (items.length > 0) {
+      _anslayerLatestCache = items;
+      _anslayerLatestTs = Date.now();
+      writeAnslayerLatestDiskCache(items);
+    }
+    return items;
+  }).catch((e: any) => {
+    console.warn("[Latest] latest feed refresh failed:", e?.message || String(e));
+    return [] as any[];
+  }).finally(() => {
+    _anslayerLatestInflight = null;
+  });
+  return _anslayerLatestInflight;
+}
+
 router.get("/anime/anslayer-latest", async (req, res) => {
   try {
     if (!_anslayerLatestCache) {
       _anslayerLatestCache = readAnslayerLatestDiskCache();
       if (_anslayerLatestCache) _anslayerLatestTs = 0;
     }
-    if (_anslayerLatestCache && Date.now() - _anslayerLatestTs < ANSLAYER_LATEST_TTL) {
-      const enrichedCache = await Promise.all(_anslayerLatestCache.map(async (row: any) => {
-        if (row.titleAr && /[\u0600-\u06FF]/.test(row.titleAr)) return { ...row, title_ar: row.title_ar || row.titleAr };
-        const resolved = await getArabicAnimeTitleById(row.animeId || row.anilistId || 0, {
-          english: row.english || row.name,
-          romaji: row.romaji || row.name,
-          native: row.native || "",
-          synonyms: Array.isArray(row.titleVariants) ? row.titleVariants : [],
-        });
-        return { ...row, titleAr: resolved, title_ar: resolved };
-      }));
-      _anslayerLatestCache = enrichedCache;
-      res.setHeader("Cache-Control", "no-store");
-      res.json({ items: enrichedCache });
+    res.setHeader("Cache-Control", "no-store");
+    // Stale-while-revalidate: any cached feed (memory or disk, up to 24h)
+    // is served immediately; refresh runs in background. The homepage must
+    // never sit on skeletons waiting for upstream sources.
+    if (_anslayerLatestCache?.length) {
+      const stale = Date.now() - _anslayerLatestTs >= ANSLAYER_LATEST_TTL;
+      if (stale) void refreshAnslayerLatest();
+      res.json({ items: _anslayerLatestCache, stale });
       return;
     }
-
-    if (!_anslayerLatestInflight) {
-      _anslayerLatestInflight = (async () => {
-        const [baseRes, riftRes] = await Promise.allSettled([
-          fetchAnslayerBaseLatestItems(),
-          fetchAnimeRiftLatestEpisodes(),
-        ]);
-        const baseItems = baseRes.status === "fulfilled" && Array.isArray(baseRes.value) ? baseRes.value : [];
-        const riftItems = riftRes.status === "fulfilled" && Array.isArray(riftRes.value) ? riftRes.value : [];
-        return mergeLatestEpisodesWithAnimeRift(baseItems, riftItems);
-      })().finally(() => {
-        _anslayerLatestInflight = null;
-      });
-    }
-
-    const items = await _anslayerLatestInflight;
+    const items = await refreshAnslayerLatest();
     if (items.length === 0) {
-      if (_anslayerLatestCache?.length) {
-        res.setHeader("Cache-Control", "no-store");
-        res.json({ items: _anslayerLatestCache, stale: true });
-        return;
-      }
-      res.setHeader("Cache-Control", "no-store");
       res.status(503).json({ items: [], error: "Latest episodes feed unavailable" });
       return;
     }
-
-    // Telegram notifications are owned by the scheduler. Keeping them out of
-    // this public endpoint prevents app refreshes/cache misses from becoming
-    // duplicate notification attempts. The scheduler polls this same feed.
-    _anslayerLatestCache = items;
-    _anslayerLatestTs = Date.now();
-    writeAnslayerLatestDiskCache(items);
-    res.setHeader("Cache-Control", "no-store");
     res.json({ items });
   } catch (e: any) {
     console.warn("[Latest] latest feed request failed:", e?.message || String(e));
