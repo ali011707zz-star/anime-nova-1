@@ -5,9 +5,12 @@ import {
   capSubtitleCues,
   isOpenSubtitlesDirectUrl,
   resolveForwardBufferSeconds,
+  resolvePlayerSurfaceType,
   resolveSubtitleFetchUrl,
   shouldFetchSubtitleTracks,
   shouldLogPlayerErrorOnce,
+  shouldApplyBufferOptionsBeforeReplace,
+  shouldDeferPlayerSurfaceMount,
   shouldReplaceNativeSource,
   unwrapSubtitleProxyUrl,
 } from "./playerCrashGuardLogic.mjs";
@@ -106,4 +109,41 @@ test("player error logging is once per source", () => {
   assert.equal(shouldLogPlayerErrorOnce(seen, "https://a/1.m3u8"), false);
   assert.equal(shouldLogPlayerErrorOnce(seen, "https://a/2.m3u8"), true);
   assert.equal(shouldLogPlayerErrorOnce(seen, ""), false);
+});
+
+test("surfaceType selects surfaceView for Android non-TV tablets and textureView for phones/TV", () => {
+  assert.equal(resolvePlayerSurfaceType({ platformOS: "android", isTablet: true, tvMode: false }), "surfaceView");
+  assert.equal(resolvePlayerSurfaceType({ platformOS: "android", isTablet: true, tvMode: true }), "textureView");
+  assert.equal(resolvePlayerSurfaceType({ platformOS: "android", isTablet: false, tvMode: false }), "textureView");
+  assert.equal(resolvePlayerSurfaceType({ platformOS: "ios", isTablet: true, tvMode: false }), undefined);
+  assert.equal(resolvePlayerSurfaceType({ platformOS: "web", isTablet: false, tvMode: false }), undefined);
+});
+
+test("defers VideoView mount only while Android non-TV is still portrait before settle", () => {
+  assert.equal(
+    shouldDeferPlayerSurfaceMount({ platformOS: "android", tvMode: false, winWidth: 1800, winHeight: 2880, settled: false }),
+    true,
+  );
+  assert.equal(
+    shouldDeferPlayerSurfaceMount({ platformOS: "android", tvMode: false, winWidth: 2880, winHeight: 1800, settled: false }),
+    false,
+  );
+  assert.equal(
+    shouldDeferPlayerSurfaceMount({ platformOS: "android", tvMode: false, winWidth: 1800, winHeight: 2880, settled: true }),
+    false,
+  );
+  assert.equal(
+    shouldDeferPlayerSurfaceMount({ platformOS: "android", tvMode: true, winWidth: 1800, winHeight: 2880, settled: false }),
+    false,
+  );
+  assert.equal(
+    shouldDeferPlayerSurfaceMount({ platformOS: "ios", tvMode: false, winWidth: 768, winHeight: 1024, settled: false }),
+    false,
+  );
+});
+
+test("bufferOptions applies before initial replace only on Android", () => {
+  assert.equal(shouldApplyBufferOptionsBeforeReplace({ platformOS: "android", hasLoadedOnce: false }), true);
+  assert.equal(shouldApplyBufferOptionsBeforeReplace({ platformOS: "android", hasLoadedOnce: true }), false);
+  assert.equal(shouldApplyBufferOptionsBeforeReplace({ platformOS: "ios", hasLoadedOnce: true }), true);
 });

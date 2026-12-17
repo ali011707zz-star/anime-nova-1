@@ -157,3 +157,50 @@ export function shouldLogPlayerErrorOnce(seenKeys, key) {
   seenKeys.add(cleanKey);
   return true;
 }
+
+/**
+ * Choose VideoView surfaceType on Android.
+ * Non-TV Android tablets (e.g. Xiaomi Pad 6 2880x1800) allocate large
+ * SurfaceTexture/RenderThread GPU layers when forced onto TextureView, whereas
+ * SurfaceView renders directly via Hardware Composer (same path as modals).
+ * Phones keep TextureView (capture-friendly), and TV keeps TextureView to
+ * prevent stale pre-rotation bounds.
+ */
+export function resolvePlayerSurfaceType({ platformOS, isTablet, tvMode } = {}) {
+  if (platformOS !== "android") return undefined;
+  return isTablet && !tvMode ? "surfaceView" : "textureView";
+}
+
+/**
+ * Defer VideoView mount + first player.replace() while an Android non-TV device
+ * is actively rotating from portrait into landscape on launch. Binding a native
+ * MediaCodec Surface mid-configuration-change triggers instant native aborts on
+ * Qualcomm/HyperOS tablets. Once settled, never reset back to false so manual
+ * portrait toggles inside the player keep the surface mounted.
+ */
+export function shouldDeferPlayerSurfaceMount({
+  platformOS,
+  tvMode,
+  winWidth,
+  winHeight,
+  settled,
+} = {}) {
+  if (settled) return false;
+  if (platformOS !== "android" || tvMode) return false;
+  const w = Number(winWidth) || 0;
+  const h = Number(winHeight) || 0;
+  return w > 0 && h > 0 && h > w;
+}
+
+/**
+ * VideoModule.kt mutates DefaultLoadControl bufferOptions synchronously on the
+ * Expo module thread without synchronizing against ExoPlayer's mainQueue/Loader
+ * thread. Applying bufferOptions is only safe before the very first replace()
+ * while the idle player has zero active loadingStates.
+ */
+export function shouldApplyBufferOptionsBeforeReplace({
+  platformOS,
+  hasLoadedOnce,
+} = {}) {
+  return !(platformOS === "android" && Boolean(hasLoadedOnce));
+}

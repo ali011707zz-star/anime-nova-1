@@ -52,3 +52,19 @@ export declare function shouldLogPlayerErrorOnce(
   seenKeys: Set<string>,
   key: string,
 ): boolean;
+export declare function resolvePlayerSurfaceType(input: {
+  platformOS?: string;
+  isTablet?: boolean;
+  tvMode?: boolean;
+}): "surfaceView" | "textureView" | undefined;
+export declare function shouldDeferPlayerSurfaceMount(input: {
+  platformOS?: string;
+  tvMode?: boolean;
+  winWidth?: number;
+  winHeight?: number;
+  settled?: boolean;
+}): boolean;
+export declare function shouldApplyBufferOptionsBeforeReplace(input: {
+  platformOS?: string;
+  hasLoadedOnce?: boolean;
+}): boolean;
