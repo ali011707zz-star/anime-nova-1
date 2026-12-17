@@ -44,6 +44,18 @@ import { getBaseUrl } from "@/utils/api";
 import { BODY_CAPS, readBoundedJson, readBoundedText } from "@/utils/boundedBody";
 import { logPlayerError } from "@/utils/crashLogger";
 import { canAdvanceToNextEpisode } from "@/utils/nextEpisodeLogic.mjs";
+import {
+  capSubtitleCues,
+  isOpenSubtitlesDirectUrl,
+  resolveForwardBufferSeconds,
+  resolvePlayerSurfaceType,
+  resolveSubtitleFetchUrl,
+  shouldApplyBufferOptionsBeforeReplace,
+  shouldDeferPlayerSurfaceMount,
+  shouldFetchSubtitleTracks,
+  shouldLogPlayerErrorOnce,
+  shouldReplaceNativeSource,
+} from "@/utils/playerCrashGuardLogic.mjs";
 import { secureFetch, getAuthToken, peekCachedAuthToken, refreshAuthToken } from "@/utils/secureApi";
 import { withMediaToken, shouldRetryWithFreshToken } from "@/utils/mediaTokenLogic.mjs";
 import { getLastNativeTvFocusTag, hasNativeTvKeyBridge, isNativeTvRingActive, TvPressable, useTvMetrics } from "@/utils/tv";
@@ -166,17 +178,15 @@ function logPlaybackStage(url: string | undefined, stage: string, detail = ""): 
   console.info(`[playback-trace] id=${trace} component=player stage=${stage}${safeDetail}`);
 }
 
-function getPlaybackBufferOptions(_animePlayback: boolean): BufferOptions {
-  const profile = getHybridBufferProfile();
-  // Tablet (Pad6 class): a 32s forward buffer at FHD is a large native
-  // allocation on top of the server scan still running behind the player.
-  // Halve the forward cushion on large non-TV screens; phones/TV unchanged.
-  const { width, height } = Dimensions.get("window");
-  const isTablet = Math.min(width, height) >= 600 && Math.max(width, height) < 1600;
-  if (isTablet) {
-    return { ...profile, preferredForwardBufferDuration: 16 };
-  }
-  return profile;
+function getPlaybackBufferOptions(
+  _animePlayback: boolean,
+  isTablet = false,
+  tvMode = false,
+): BufferOptions {
+  return {
+    ...getHybridBufferProfile(),
+    preferredForwardBufferDuration: resolveForwardBufferSeconds({ isTablet, tvMode }),
+  };
 }
 
 /** Never pass malformed URLs into the native player.
@@ -359,7 +369,7 @@ function parseVTTTime(s: string): number {
 
 /* ─── Merge + sort subtitle cue arrays by start time ─── */
 function _mergeCues(existing: SubCue[], incoming: SubCue[]): SubCue[] {
-  return normalizeAndSortSubtitleCues([...existing, ...incoming]);
+  return capSubtitleCues(normalizeAndSortSubtitleCues([...existing, ...incoming]));
 }
 
 /**
@@ -478,7 +488,7 @@ function parseVTT(rawText: string): SubCue[] {
       .filter(l => !/^kaa\.m\s*$/i.test(l)); // حذف علامة ترجمة kaa.m من مصدر Kawaii
     if (textLines.length > 0) cues.push({ start, end, text: textLines.join("\n") });
   }
-  return normalizeAndSortSubtitleCues(cues);
+  return capSubtitleCues(normalizeAndSortSubtitleCues(cues));
 }
 
 /* ─── SpinRing ─── */
@@ -551,10 +561,42 @@ function ExpoRiftPlayer({
   const timelineStartEdge: "left" | "right" = timelineNativeRTL ? "right" : "left";
   const timelineEndEdge: "left" | "right" = timelineNativeRTL ? "left" : "right";
   const insets = useSafeAreaInsets();
-  const { tv: tvMode, hasNativeKeyBridge, width: winWidth, height: winHeight } = useTvMetrics();
+  const { tv: tvMode, isTablet, hasNativeKeyBridge, width: winWidth, height: winHeight } = useTvMetrics();
   const useNativeKeyBridge = tvMode && (hasNativeKeyBridge || hasNativeTvKeyBridge());
   const winSizeRef = useRef({ width: winWidth || W, height: winHeight || H });
   winSizeRef.current = { width: winWidth || W, height: winHeight || H };
+  const [nativeSurfaceReady, setNativeSurfaceReady] = useState(() =>
+    !shouldDeferPlayerSurfaceMount({
+      platformOS: Platform.OS,
+      tvMode,
+      winWidth,
+      winHeight,
+      settled: false,
+    }),
+  );
+  useEffect(() => {
+    if (nativeSurfaceReady) return;
+    const stillPortrait = shouldDeferPlayerSurfaceMount({
+      platformOS: Platform.OS,
+      tvMode,
+      winWidth,
+      winHeight,
+      settled: false,
+    });
+    if (!stillPortrait) {
+      const settleTimer = setTimeout(() => {
+        if (aliveRef.current) setNativeSurfaceReady(true);
+      }, 120);
+      return () => clearTimeout(settleTimer);
+    }
+  }, [nativeSurfaceReady, tvMode, winWidth, winHeight]);
+  useEffect(() => {
+    if (nativeSurfaceReady) return;
+    const maxWaitTimer = setTimeout(() => {
+      if (aliveRef.current) setNativeSurfaceReady(true);
+    }, 520);
+    return () => clearTimeout(maxWaitTimer);
+  }, [nativeSurfaceReady]);
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [showFitMenu, setShowFitMenu]     = useState(false);
   const [showSubPanel, setShowSubPanel]   = useState(false);
@@ -921,6 +963,7 @@ function ExpoRiftPlayer({
 
   /* ─── Animated values ─── */
   const entryFadeAnim     = useRef(new Animated.Value(0)).current;
+  const [entryFadeDone, setEntryFadeDone] = useState(false);
   const controlsOpacity   = useRef(new Animated.Value(1)).current;
   const dblTapLeft        = useRef(new Animated.Value(0)).current;
   const dblTapRight       = useRef(new Animated.Value(0)).current;
@@ -930,16 +973,19 @@ function ExpoRiftPlayer({
     // container holding the native VideoView/TextureView during its
     // first frames; on tablets that forces surface re-composition at
     // exactly the moment ExoPlayer allocates its first buffers.
+    if (!nativeSurfaceReady) return;
     const raf = requestAnimationFrame(() => {
       Animated.timing(entryFadeAnim, {
         toValue: 1,
         duration: 220,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
-      }).start();
+      }).start(({ finished }) => {
+        if (finished && aliveRef.current) setEntryFadeDone(true);
+      });
     });
     return () => cancelAnimationFrame(raf);
-  }, [entryFadeAnim]);
+  }, [entryFadeAnim, nativeSurfaceReady]);
 
   /* ─── Refs ─── */
   const hideTimer         = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1029,8 +1075,16 @@ function ExpoRiftPlayer({
   const subtitleTimeoutRef       = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playerSubscriptionsRef  = useRef<Array<{ remove: () => void }>>([]);
   /* يؤجل replace إلى effect بعد إعادة تسجيل listeners الخاصة بالمصدر الجديد. */
-  const nativeSrcIdxRef          = useRef(safeInitialIndex);
+  const nativeSrcIdxRef          = useRef(-1);
+  const nativeSrcUrlRef          = useRef("");
+  const nativeBufferAppliedRef   = useRef(false);
   const replaceCallTimerRef      = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loggedPlayerErrorKeysRef = useRef<Set<string>>(new Set());
+  const logPlayerErrorOnce = useCallback((message: string, src?: PlayerSource | null) => {
+    const key = src?.url || message;
+    if (!shouldLogPlayerErrorOnce(loggedPlayerErrorKeysRef.current, key)) return;
+    logPlayerError({ message, url: src?.url, site: src?.site });
+  }, []);
 
   const measureSeekBar = useCallback(() => {
     const generation = seekBarMeasureGenerationRef.current;
@@ -1153,25 +1207,17 @@ function ExpoRiftPlayer({
      تهيئة المشغّل عند تغيير srcIdx (التبديل يتم عبر player.replace فقط).
      روابط HLS تمرّر contentType صراحةً، وروابط التشغيل المباشر تحتفظ بـ headers
      التي يحتاجها الـ CDN. */
-  const _initSrc = playableSources[safeInitialIndex];
-  const _initVideoSrcRef = useRef<NovaVideoSource | null>(toExpoVideoSource(_initSrc, peekCachedAuthToken()));
-  const player = useVideoPlayer(_initVideoSrcRef.current || null, (p) => {
+  const player = useVideoPlayer(null, (p) => {
     // expo-video 3.0.16's Android native player defaults this to false.
     p.preservesPitch = true;
     p.playbackRate = preferredPlaybackSpeed;
     p.loop = false;
     p.volume = 1;
-    /* ⚠️ لا نستدعي p.play() هنا مباشرةً — بعض إصدارات ExoPlayer/AVPlayer تُطلق
-       native crash عند استدعاء play() قبل أن يكون المصدر جاهزاً للتشغيل.
-       التشغيل الآن يتم فقط عبر حدث statusChange → readyToPlay أدناه. */
-    if (initialPosition && initialPosition > 3) {
-      try { p.currentTime = initialPosition; } catch {}
-    }
-     /* Use expo-video's public buffer contract; do not pass Media3-only millisecond
-        options that this Expo version silently ignores. */
-    try {
-       p.bufferOptions = getPlaybackBufferOptions(animePlayback);
-    } catch {}
+    /* Do not pass an initial source or set p.bufferOptions inside setup:
+       VideoPlayer(...) schedules prepare() asynchronously on mainQueue while
+       Property("bufferOptions").set mutates DefaultLoadControl synchronously on
+       the Expo module thread. Defer both until nativeSurfaceReady settles and
+       loadingStates is empty right before the first replace(). */
   });
 
   /* ─── Master cleanup on unmount — تحرير جميع الموارد النشطة ─── */
@@ -1627,6 +1673,10 @@ function ExpoRiftPlayer({
           setBuffering(false);
           /* تفاصيل الخطأ — ضرورية لتشخيص مشاكل ExoPlayer/AVPlayer مع المصادر */
           logPlaybackStage(playbackTraceStateRef.current.url, "player_error");
+          logPlayerErrorOnce(
+            String((e as any)?.error?.message || "player status error"),
+            curSrc,
+          );
           console.error("[RiftPlayer] ❌ خطأ في التشغيل");
           // Rate-limited inside crashLogger; app is tagged nova-film there.
           logPlayerError({
@@ -2032,32 +2082,14 @@ function ExpoRiftPlayer({
 
     /* ── حساب الـ URL الإنجليزي الخام (قبل أي ترجمة) ── */
     const base = getBaseUrl();
-    // proxy-text only fixes CORS/referer; it does not translate. Treating it
-    // as translated caused KW/MP English tracks to bypass Arabic translation.
-    const alreadyTranslated = rawUrl.includes("translate-vtt");
+    const { url, innerUrl, isDirectArabic } = resolveSubtitleFetchUrl({
+      rawUrl,
+      isArabic: currentSrc?.isArabic,
+      subLang,
+      baseUrl: base,
+    });
 
-    // استخراج الـ URL الداخلي إذا كان translate-vtt
-    const innerUrl = alreadyTranslated ? (() => {
-      try {
-        const params = new URLSearchParams(rawUrl.split("?")[1] || "");
-        const inner = params.get("url");
-        return inner ? decodeURIComponent(inner) : rawUrl;
-      } catch { return rawUrl; }
-    })() : rawUrl;
-
-    rawSubUrlRef.current = innerUrl; // حفظ الـ URL الإنجليزي الخام
-
-    /* ── اختيار الـ URL بناءً على اللغة المختارة ── */
-    let url: string;
-    if (subLang === "en") {
-      url = innerUrl; // إنجليزي خام مباشر
-    } else if (currentSrc?.isArabic || alreadyTranslated) {
-      url = rawUrl; // عربي مباشر أو translate-vtt جاهز
-    } else {
-      url = base
-        ? `${base}/api/anime/translate-vtt?url=${encodeURIComponent(rawUrl)}&from=en&to=ar`
-        : rawUrl;
-    }
+    rawSubUrlRef.current = innerUrl; // حفظ الـ URL الخام
 
     /* ── 0. In-memory URL cache — instant when same URL (server switch) ── */
     const urlHit = urlCueCacheRef.current.get(url);
@@ -2080,7 +2112,8 @@ function ExpoRiftPlayer({
 
     /* مفتاح الكاش خاص بكل لغة لتجنب إرجاع cues الإنجليزية حين يطلب المستخدم العربية */
     const cacheKey = (anilistId && episode && subLang === "ar") ? `sub-ar-${anilistId}-${episode}` : null;
-    const isTranslated = url.includes("translate-vtt") || url.includes("proxy-text");
+    const isTranslated = !isDirectArabic
+      && (url.includes("translate-vtt") || url.includes("proxy-text"));
 
     (async () => {
       /* ── 1. Check AsyncStorage cache first (translated subs only) ── */
@@ -2088,7 +2121,7 @@ function ExpoRiftPlayer({
         try {
           const cached = await AsyncStorage.getItem(cacheKey);
           if (cached && !cancelled) {
-            const cues: SubCue[] = JSON.parse(cached);
+            const cues: SubCue[] = capSubtitleCues(JSON.parse(cached));
             if (cues.length > 0) {
               setCueCacheEntry(url, cues); // populate URL cache (size-limited)
               setLoadedCues(cues);
@@ -2454,7 +2487,7 @@ function ExpoRiftPlayer({
 
   /* ─── Auto-fetch subtitles via subtitle-tracks API (wyzie.ru + SubDL + HiAnime) ─── */
   useEffect(() => {
-    if (subtitlesDisabled) {
+    if (subtitlesDisabled || currentSrc?.hardsubbed) {
       setLoadedCues([]);
       setAutoSubSource(null);
       setSubOn(false);
@@ -2462,8 +2495,14 @@ function ExpoRiftPlayer({
     }
     if (currentSrc?.url?.startsWith("file://")) return;
     if (!playbackStarted) return; // subtitle gate: wait for readyToPlay
-    if (!anilistId || !episode) return;
-    if (subCues?.length) return; // already provided as prop
+    if (!shouldFetchSubtitleTracks({
+      subtitleUrl: currentSrc?.subtitleUrl,
+      wantsSmartSub: currentSrc?.wantsSmartSub,
+      subtitlesDisabled,
+      hasPropCues: !!subCues?.length,
+      anilistId,
+      episode,
+    })) return;
     const ctrl = new AbortController(); // يُلغى عند unmount أو تغيير الحلقة
     setAutoSubSource(null);
     (async () => {
@@ -2502,8 +2541,9 @@ function ExpoRiftPlayer({
 
         const rawTrackUrl = track.url.startsWith("/") ? `${base}${track.url}` : track.url;
 
+        const trackIsDirectArabic = isOpenSubtitlesDirectUrl(rawTrackUrl);
         /* إذا طلب المستخدم عربي لكن المسار إنجليزي → ترجمة تلقائية */
-        const trackUrl = (subLang === "ar" && track.lang !== "ar")
+        const trackUrl = (subLang === "ar" && track.lang !== "ar" && !trackIsDirectArabic)
           ? `${base}/api/anime/translate-vtt?url=${encodeURIComponent(rawTrackUrl)}&from=en&to=ar`
           : rawTrackUrl;
 
@@ -2531,16 +2571,17 @@ function ExpoRiftPlayer({
           cues = parseVTT(text);
         }
 
+        cues = capSubtitleCues(cues);
         if (cues.length > 0 && !ctrl.signal.aborted) {
           setLoadedCues(cues);
           setSubOn(true);
-          setAutoSubSource(track.lang === "ar" ? "wyzie-ar" : "wyzie-en-translated");
+          setAutoSubSource(track.lang === "ar" || trackIsDirectArabic ? "wyzie-ar" : "wyzie-en-translated");
         }
       } catch {}
       finally { if (!ctrl.signal.aborted) setSubLoading(false); }
     })();
     return () => { ctrl.abort(); setSubLoading(false); };
-  }, [anilistId, episode, subLang, srcIdx, subtitlesDisabled, playbackStarted]); // eslint-disable-line
+  }, [anilistId, episode, subLang, srcIdx, subtitlesDisabled, playbackStarted, currentSrc?.subtitleUrl, currentSrc?.hardsubbed, currentSrc?.wantsSmartSub]); // eslint-disable-line
 
   /* ─── Subtitle panel slide animation ─── */
   useEffect(() => {
@@ -3458,13 +3499,23 @@ function ExpoRiftPlayer({
   /* ─── Serialized native source replacement ───
      يُنفّذ بعد effect الـlisteners أعلاه، وبعملية replace واحدة فقط. */
   useEffect(() => {
-    if (
-      nativeSrcIdxRef.current === srcIdx
-      && nativeLoadNonceRef.current === sourceReloadNonce
-    ) return;
+    if (!nativeSurfaceReady) return;
+    const nextSrc = playableSources[srcIdx];
+    if (!shouldReplaceNativeSource({
+      nativeIndex: nativeSrcIdxRef.current,
+      sourceIndex: srcIdx,
+      nativeNonce: nativeLoadNonceRef.current,
+      sourceNonce: sourceReloadNonce,
+      nativeUrl: nativeSrcUrlRef.current,
+      sourceUrl: nextSrc?.url,
+    })) return;
+    if (replaceInFlightRef.current) {
+      pendingSwitchIdxRef.current = srcIdx;
+      return;
+    }
     nativeSrcIdxRef.current = srcIdx;
     nativeLoadNonceRef.current = sourceReloadNonce;
-    const nextSrc = playableSources[srcIdx];
+    nativeSrcUrlRef.current = nextSrc?.url || "";
     if (!nextSrc || !isValidPlayerSourceUrl(nextSrc.url)) return;
 
     if (replaceCallTimerRef.current) clearTimeout(replaceCallTimerRef.current);
@@ -3491,11 +3542,23 @@ function ExpoRiftPlayer({
       try {
         /* replace() يدير إيقاف الـpipeline السابق داخلياً؛ لا نضيف pause()
            قبله لأن استدعاءين native متتاليين كانا سبباً لسباق الكراش. */
-        try {
-          player.bufferOptions = getPlaybackBufferOptions(animePlayback);
-        } catch {}
+        if (
+          shouldApplyBufferOptionsBeforeReplace({
+            platformOS: Platform.OS,
+            hasLoadedOnce: nativeBufferAppliedRef.current,
+          })
+        ) {
+          try {
+            player.bufferOptions = getPlaybackBufferOptions(animePlayback, isTablet, tvMode);
+          } catch {}
+        }
+        nativeBufferAppliedRef.current = true;
         player.replace(toExpoVideoSource(nextSrc, mediaTokenRef.current) as any);
       } catch (e) {
+        logPlayerErrorOnce(
+          `player.replace failed: ${String((e as any)?.message || e)}`,
+          nextSrc,
+        );
         console.warn("[RiftPlayer] player.replace() رمى استثناء:", e);
         setError(true);
         setBuffering(false);
@@ -3516,7 +3579,7 @@ function ExpoRiftPlayer({
         replaceCallTimerRef.current = null;
       }
     };
-  }, [player, playableSources, sourceReloadNonce, srcIdx, animePlayback]);
+  }, [player, playableSources, sourceReloadNonce, srcIdx, animePlayback, isTablet, tvMode, nativeSurfaceReady, logPlayerErrorOnce]);
 
   /* ─── Whisper audio transcription ─── */
   const triggerWhisper = useCallback(async () => {
@@ -4226,22 +4289,38 @@ function ExpoRiftPlayer({
       style={[s.root, isFlipped && { transform: [{ rotate: "180deg" }] }]}
     >
       <StatusBar hidden />
-      <Animated.View
-        style={[
-          StyleSheet.absoluteFill,
-          { opacity: entryFadeAnim },
-        ]}
-      >
+      <View style={StyleSheet.absoluteFill}>
       {/* ── Video ── */}
-      <VideoView
-        player={player}
-        style={s.video}
-        nativeControls={false}
-        contentFit={contentFit}
-        /* TextureView keeps the shared surface capture-friendly and avoids
-           maintaining a second TV-only native player implementation. */
-        surfaceType={Platform.OS === "android" ? "textureView" : undefined}
-      />
+      {nativeSurfaceReady && (
+        <VideoView
+          player={player}
+          style={tvMode ? s.tvVideo : s.video}
+          nativeControls={false}
+          contentFit={contentFit}
+          /* Android tablets use SurfaceView (HWC direct plane, same as working
+             modals) instead of allocating huge HWUI TextureView layers. */
+          surfaceType={resolvePlayerSurfaceType({
+            platformOS: Platform.OS,
+            isTablet,
+            tvMode,
+          })}
+        />
+      )}
+      {!entryFadeDone && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: "#000",
+              opacity: entryFadeAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [1, 0],
+              }),
+            },
+          ]}
+        />
+      )}
 
       {/* Smooth first-frame handoff instead of a sudden black jump. */}
       {buffering && position <= 0.25 && !error && !isAutoCycling && showControls && (
@@ -5878,7 +5957,7 @@ function ExpoRiftPlayer({
           )}
         </View>
       )}
-      </Animated.View>
+      </View>
     </View>
   );
 }
