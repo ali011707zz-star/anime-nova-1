@@ -17553,7 +17553,108 @@ router.get("/anime/subtitles", async (req, res) => {
 // ════════════════════════════════════════════════════════════════════
 const animeTracksCache = new Map<string, { tracks: any[]; ts: number }>();
 const ANIME_TRACKS_TTL = 28 * 60 * 1000; // 28 min
-const _subtitleIdMapCache = new Map<string, { imdbId: string; malId: string; ts: number }>();
+const _subtitleIdMapCache = new Map<string, { imdbId: string; malId: string; romaji: string; englishTitle: string; ts: number }>();
+
+
+// ── Kitsunekko mirror (GitHub contents API) ─────────────────────────────
+// Code search now requires auth (401); the contents API works unauthenticated
+// but is capped at 60 req/h per IP, so directory listings are cached 7 days
+// (negative results 1 day) and the lookup only runs when no other subtitle
+// source produced anything. Kill switch: KITSUNEKKO_DISABLED=1.
+const _kitsuListCache = new Map<string, { files: string[] | null; ts: number }>();
+const KITSU_OK_TTL = 7 * 24 * 3600_000;
+const KITSU_MISS_TTL = 24 * 3600_000;
+
+function kitsuTitleVariants(...titles: string[]): string[] {
+  const out: string[] = [];
+  const push = (v: string) => { const t = v.trim(); if (t && !out.includes(t)) out.push(t); };
+  for (const raw of titles) {
+    if (!raw) continue;
+    push(raw);
+    push(raw.replace(/Yo-kai/gi, "Youkai"));
+    push(raw.replace(/Youkai/gi, "Yo-kai"));
+    push(raw.split(":")[0]);
+    push(raw.replace(/[!?.,'"]/g, ""));
+    push(raw.replace(/-/g, " "));
+    push(raw.replace(/\s+/g, " ").trim());
+  }
+  return out.slice(0, 8);
+}
+
+async function kitsuListDir(category: string, dir: string): Promise<string[] | null> {
+  const key = `${category}/${dir}`;
+  const hit = _kitsuListCache.get(key);
+  if (hit && Date.now() - hit.ts < (hit.files ? KITSU_OK_TTL : KITSU_MISS_TTL)) return hit.files;
+  let files: string[] | null = null;
+  try {
+    const url = `https://api.github.com/repos/Ajatt-Tools/kitsunekko-mirror/contents/subtitles/${category}/${encodeURIComponent(dir)}`;
+    const r = await fetch(url, {
+      headers: { "User-Agent": BROWSER_UA, "Accept": "application/vnd.github+json" },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (r.ok) {
+      const data = await r.json() as any[];
+      files = (Array.isArray(data) ? data : [])
+        .filter((f: any) => f?.type === "file" && /\.(srt|ass|vtt|ssa)$/i.test(f.name || ""))
+        .map((f: any) => String(f.name));
+      if (!files.length) files = null;
+    }
+  } catch { /* network / rate limit: treat as miss, cached briefly */ }
+  _kitsuListCache.set(key, { files, ts: Date.now() });
+  return files;
+}
+
+/** Pick the subtitle file for an episode; returns name + combined-range part info. */
+function kitsuPickEpisode(files: string[], ep: number, season: number):
+  { name: string; part: number; parts: number } | null {
+  const clean = files.filter(n => !/\[ch[st]\]|[一-鿿]/.test(n));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  // Exact SxxExx first
+  const sxe = new RegExp(`S0*${season}E0*${ep}(?![0-9])`, "i");
+  let hit = clean.find(n => sxe.test(n));
+  if (hit) return { name: hit, part: 1, parts: 1 };
+  // E### / EP### (not part of a range)
+  const ePat = new RegExp(`(?<![0-9])E(?:P)?0*${ep}(?![0-9])`, "i");
+  hit = clean.find(n => ePat.test(n) && !/\d+\s*-\s*\d+/.test(n));
+  if (hit) return { name: hit, part: 1, parts: 1 };
+  // Bare number token, e.g. "Youkai Watch 192.srt" / "Title - 12 [TV].srt"
+  const bare = new RegExp(`(?<![0-9])0*${ep}(?![0-9])`);
+  hit = clean.find(n => bare.test(n.replace(/\.(srt|ass|vtt|ssa)$/i, "")) && !/\d+\s*-\s*\d+/.test(n)
+    && !/S\d+E\d+/i.test(n));
+  if (hit) return { name: hit, part: 1, parts: 1 };
+  // Combined range file, e.g. "Youkai Watch 099-101.srt"
+  for (const n of clean) {
+    const m = n.match(/(?<![0-9])0*(\d{1,4})\s*-\s*0*(\d{1,4})(?![0-9])/);
+    if (m) {
+      const a = parseInt(m[1], 10), b = parseInt(m[2], 10);
+      if (b > a && b - a <= 12 && ep >= a && ep <= b) {
+        return { name: n, part: ep - a + 1, parts: b - a + 1 };
+      }
+    }
+  }
+  return null;
+}
+
+async function kitsuFindEpisode(titles: string[], ep: number, season: number):
+  Promise<{ rawUrl: string; part: number; parts: number } | null> {
+  for (const category of ["anime_tv", "anime_movie"]) {
+    for (const dir of kitsuTitleVariants(...titles)) {
+      const files = await kitsuListDir(category, dir);
+      if (!files) continue;
+      const picked = kitsuPickEpisode(files, ep, season);
+      if (picked) {
+        const path = `subtitles/${category}/${dir}/${picked.name}`;
+        return {
+          rawUrl: `https://raw.githubusercontent.com/Ajatt-Tools/kitsunekko-mirror/main/${path.split("/").map(encodeURIComponent).join("/")}`,
+          part: picked.part, parts: picked.parts,
+        };
+      }
+      // Directory exists but episode absent: other variants of the same
+      // title rarely help, yet a sibling dir (e.g. "Youkai Watch!") might.
+    }
+  }
+  return null;
+}
 
 router.get("/anime/subtitle-tracks", async (req, res) => {
   const anilistId = String(req.query.anilistId || "").trim();
@@ -17574,19 +17675,23 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
   // ── Step 1: Resolve IMDB ID via AniList + Jikan ──────────────────
   let imdbId = "";
   let malId  = malIdQ;
+  let romajiTitle = "";
+  let englishTitle = "";
   const idMapHit = anilistId ? _subtitleIdMapCache.get(anilistId) : undefined;
   if (idMapHit && Date.now() - idMapHit.ts < 24 * 3600_000) {
     imdbId = idMapHit.imdbId;
     if (!malId) malId = idMapHit.malId;
+    romajiTitle = idMapHit.romaji || "";
+    englishTitle = idMapHit.englishTitle || "";
   }
 
-  if (anilistId && !malId && !idMapHit) {
+  if (anilistId && !idMapHit) {
     try {
       const alR = await fetch("https://graphql.anilist.co", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({
-          query: `query($id:Int){Media(id:$id,type:ANIME){idMal externalLinks{site url}}}`,
+          query: `query($id:Int){Media(id:$id,type:ANIME){idMal title{romaji english} externalLinks{site url}}}`,
           variables: { id: parseInt(anilistId) },
         }),
         signal: AbortSignal.timeout(3_000),
@@ -17594,7 +17699,9 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
       if (alR.ok) {
         const alData = await alR.json() as any;
         const media  = alData?.data?.Media;
-        malId = String(media?.idMal || "");
+        if (!malId) malId = String(media?.idMal || "");
+        romajiTitle = String(media?.title?.romaji || "");
+        englishTitle = String(media?.title?.english || "");
         const imdbLink = (media?.externalLinks || []).find(
           (l: any) => l.site === "Internet Movie Database" || (l.url || "").includes("imdb.com"),
         );
@@ -17625,7 +17732,7 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
     } catch { /* ignore */ }
   }
 
-  if (anilistId) _subtitleIdMapCache.set(anilistId, { imdbId, malId, ts: Date.now() });
+  if (anilistId) _subtitleIdMapCache.set(anilistId, { imdbId, malId, romaji: romajiTitle, englishTitle, ts: Date.now() });
 
   // ── Step 2: wyzie.ru (Arabic + English) by IMDB ID ───────────────
   const wyzieItems: Track[] = [];
@@ -17708,15 +17815,30 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
         if (sourcesData?.tracks) {
           for (const t of sourcesData.tracks) {
             if (!t.file || t.kind === "thumbnails") continue;
-            const isAr = /(arabic|arab|\bar\b)/i.test(t.label || "");
-            const isEn = /(english|eng)/i.test(t.label || "");
-            const lang = isAr ? "ar" : isEn ? "en" : null;
-            if (!lang) continue;
+            const label = t.label || "";
+            const langMap: Array<[RegExp, string, string]> = [
+              [/(arabic|arab|\bar\b)/i, "ar", "عربي"],
+              [/(english|eng)/i, "en", "إنجليزي"],
+              [/(japanese|\bjpn?\b)/i, "ja", "ياباني"],
+              [/(spanish|español)/i, "es", "إسباني"],
+              [/(french|français)/i, "fr", "فرنسي"],
+              [/(portuguese|português)/i, "pt", "برتغالي"],
+              [/(german|deutsch)/i, "de", "ألماني"],
+              [/(italian|italiano)/i, "it", "إيطالي"],
+              [/(korean)/i, "ko", "كوري"],
+              [/(indonesian)/i, "id", "إندونيسي"],
+              [/(vietnamese)/i, "vi", "فيتنامي"],
+              [/(thai)/i, "th", "تايلاندي"],
+            ];
+            const found = langMap.find(([re]) => re.test(label));
+            if (!found) continue;
+            const lang = found[1];
+            const isAr = lang === "ar";
             const proxyUrl = `/api/anime/proxy-text?url=${encodeURIComponent(t.file)}&ref=${encodeURIComponent(origin + "/")}`;
             anikotoItems.push({
-              id: `${lang}-anikoto`,
+              id: `${lang}-anikoto-${anikotoItems.length}`,
               lang,
-              label: isAr ? "عربي · AniKoto" : "إنجليزي · AniKoto",
+              label: `${found[2]} · AniKoto`,
               url: proxyUrl,
             });
           }
@@ -17761,12 +17883,13 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
               const sfx = i > 0 ? ` ${i + 1}` : "";
               // Detect Arabic subs by filename hint
               const isAr = /(arabic|ar[_.\-]|عربي)/i.test(f.name || "");
-              const langCode = isAr ? "ar" : "en";
+              const isEn = /(english|eng[_\.\-])/i.test(f.name || "");
+              const langCode = isAr ? "ar" : isEn ? "en" : "ja";
               const proxyUrl = `/api/anime/proxy-text?url=${encodeURIComponent(f.url)}`;
               jimakuItems.push({
                 id: `${langCode}-jimaku-${i}`,
                 lang: langCode,
-                label: isAr ? `عربي · Jimaku${sfx}` : `إنجليزي · Jimaku${sfx}`,
+                label: `${isAr ? "عربي" : isEn ? "إنجليزي" : "ياباني"} · Jimaku${sfx}`,
                 url: proxyUrl,
               });
             });
@@ -17776,41 +17899,24 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
     } catch { /* silent — API key may be invalid or network error */ }
   }
 
-  // ── Step 3.8: Kitsunekko Mirror (GitHub) — ترجمة يابانية → عربي تلقائي ──
-  // يبحث في أرشيف kitsunekko-mirror عن ملف SRT مطابق للأنمي والحلقة
+  // ── Step 3.8: Kitsunekko Mirror (GitHub contents API) — ياباني → عربي ──
+  // Last resort only: runs when no earlier source gave any track, so it can
+  // never displace Arabic/English and rarely spends the 60 req/h GitHub cap.
   const kitsunekkoItems: Track[] = [];
-  const kQuery = (english || title).replace(/[^\w\s]/g, " ").trim();
-  if (kQuery) {
+  const earlierCount = wyzieItems.length + subdlItems.length + anikotoItems.length + jimakuItems.length;
+  if (!earlierCount && process.env.KITSUNEKKO_DISABLED !== "1") {
     try {
-      const ghUrl = `https://api.github.com/search/code?q=${encodeURIComponent(kQuery)}+repo:Ajatt-Tools/kitsunekko-mirror+in:path&per_page=15`;
-      const ghR = await fetch(ghUrl, {
-        headers: { "User-Agent": BROWSER_UA, "Accept": "application/vnd.github+json" },
-        signal: AbortSignal.timeout(8_000),
-      });
-      if (ghR.ok) {
-        const ghData = await ghR.json() as any;
-        const items: any[] = ghData.items || [];
-        const epPad = String(ep).padStart(2, "0");
-        const epPatterns = [
-          new RegExp(`[-_\\s]0*${ep}[\\s._\\[\\(]`),
-          new RegExp(`E${epPad}`),
-          new RegExp(`episode[_\\s-]?0*${ep}\\b`, "i"),
-        ];
-        const picked = items.find((item: any) => {
-          const name: string = item.name || "";
-          if (!/\.(srt|ass|vtt)$/i.test(name)) return false;
-          if (/\[ch[st]\]|[\u4e00-\u9fff]/.test(name)) return false;
-          return epPatterns.some(p => p.test(name));
+      const found = await kitsuFindEpisode(
+        [romajiTitle, englishTitle, english, title], ep, season,
+      );
+      if (found) {
+        const partQ = found.parts > 1 ? `&part=${found.part}&parts=${found.parts}` : "";
+        kitsunekkoItems.push({
+          id: "ar-kitsunekko",
+          lang: "ar-auto",
+          label: "عربي مُترجم · Kitsunekko",
+          url: `/api/anime/translate-vtt?url=${encodeURIComponent(found.rawUrl)}&from=ja&to=ar&align=tv${partQ}`,
         });
-        if (picked) {
-          const rawUrl = `https://raw.githubusercontent.com/Ajatt-Tools/kitsunekko-mirror/main/${picked.path}`;
-          kitsunekkoItems.push({
-            id: "ar-kitsunekko",
-            lang: "ar-auto",
-            label: "عربي مُترجم · Kitsunekko",
-            url: `/api/anime/translate-vtt?url=${encodeURIComponent(rawUrl)}&from=ja&to=ar`,
-          });
-        }
       }
     } catch { /* silent — GitHub rate limit or network */ }
   }
@@ -17818,15 +17924,17 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
   // ── Step 4: Merge + auto-translate fallback ──────────────────────
   const all: Track[] = [...wyzieItems, ...subdlItems, ...anikotoItems, ...jimakuItems, ...kitsunekkoItems];
   const hasAr  = all.some(t => t.lang === "ar");
-  const firstEn = all.find(t => t.lang === "en");
+  const hasAuto = all.some(t => t.lang === "ar-auto");
+  const firstSrc = all.find(t => t.lang === "en")
+    || all.find(t => t.lang !== "ar" && t.lang !== "ar-auto");
 
-  // Add auto-translate track when no Arabic but English is available
-  if (!hasAr && firstEn) {
+  // Add auto-translate track when no Arabic but a translatable track exists
+  if (!hasAr && !hasAuto && firstSrc) {
     all.unshift({
       id: "ar-auto",
       lang: "ar-auto",
       label: "عربي مُترجم",
-      url: `/api/anime/translate-vtt?url=${encodeURIComponent(firstEn.url)}&from=en&to=ar`,
+      url: `/api/anime/translate-vtt?url=${encodeURIComponent(firstSrc.url)}&from=${encodeURIComponent(firstSrc.lang)}&to=ar`,
     });
   }
 
@@ -18111,6 +18219,104 @@ function parseVttCues(text: string): Array<{ timing: string; rawText: string }> 
   return cues;
 }
 
+
+function vttTimeToSec(t: string): number {
+  const m = t.trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})/);
+  if (!m) return 0;
+  return parseInt(m[1] || "0") * 3600 + parseInt(m[2]) * 60 + parseInt(m[3])
+    + parseInt(m[4].padEnd(3, "0")) / 1000;
+}
+function secToVttTime(sec: number): string {
+  const clamped = Math.max(0, sec);
+  const h = Math.floor(clamped / 3600);
+  const m = Math.floor((clamped % 3600) / 60);
+  const s = clamped % 60;
+  const ss = Math.floor(s);
+  const ms = Math.round((s - ss) * 1000);
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(ss).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+}
+
+/**
+ * Align TV-broadcast subtitle timing (Kitsunekko) to the web episode.
+ * Broadcast files run ~29-31 min: pre-roll before the first cue, an OP gap,
+ * then CM (commercial) gaps the web version does not have. Validated on
+ * Youkai Watch ep64 against the AniKoto English reference: segment starts
+ * land within ~1s (seg2 494 vs 493, seg3 959 vs 958, seg3 end 1267 vs 1265).
+ * Only applies when the file is clearly broadcast-length (>26 min); shorter
+ * files pass through untouched. Combined multi-episode files are sliced by
+ * equal time share first (part/parts).
+ */
+function alignTvBroadcastCues(
+  cues: Array<{ timing: string; rawText: string }>,
+  part = 1, parts = 1,
+): Array<{ timing: string; rawText: string }> {
+  if (!cues.length) return cues;
+  let rows = cues.map(c => {
+    const [a, b] = c.timing.split("-->").map(x => x.trim());
+    return { start: vttTimeToSec(a || ""), end: vttTimeToSec(b || ""), rawText: c.rawText };
+  }).filter(r => r.end > r.start);
+  if (!rows.length) return cues;
+
+  if (parts > 1 && part >= 1 && part <= parts) {
+    const total = rows[rows.length - 1].end;
+    const lo = total * (part - 1) / parts;
+    const hi = total * part / parts;
+    const sliced = rows.filter(r => r.start >= lo - 5 && r.start < hi);
+    if (sliced.length >= 20) {
+      const base = sliced[0].start;
+      rows = sliced.map(r => ({ ...r, start: r.start - base + 30, end: r.end - base + 30 }));
+    }
+  }
+
+  if (rows[rows.length - 1].end < 1560) {
+    return rows.map(r => ({ timing: `${secToVttTime(r.start)} --> ${secToVttTime(r.end)}`, rawText: r.rawText }));
+  }
+
+  const shift = Math.min(45, Math.max(0, rows[0].start - 6));
+  const gapAt = new Map<number, number>();
+  for (let i = 0; i < rows.length - 1; i++) {
+    const gap = rows[i + 1].start - rows[i].end;
+    if (gap > 45) gapAt.set(i, gap);
+  }
+  const offsets: number[] = [];
+  let off = -shift;
+  let gapIdx = 0;
+  for (let i = 0; i < rows.length; i++) {
+    offsets.push(off);
+    const gap = gapAt.get(i);
+    if (gap !== undefined) {
+      // First big gap is the OP (kept); later ones are CM breaks the web
+      // version replaces with a short eyecatch (~15s).
+      if (gapIdx > 0) off -= gap - 15;
+      gapIdx++;
+    }
+  }
+  const out = rows.map((r, i) => ({ start: r.start + offsets[i], end: r.end + offsets[i], rawText: r.rawText }));
+
+  // Pre-OP segment in broadcast includes sponsor/recap padding; compress it
+  // linearly so it ends ~120s (OP length) before the next segment starts.
+  const firstGap = [...gapAt.keys()][0];
+  if (firstGap !== undefined && firstGap > 0) {
+    const seg2Start = out[firstGap + 1].start;
+    const start = out[0].start;
+    const end = out[firstGap].end;
+    const targetEnd = seg2Start - 120;
+    if (end > targetEnd && end > start) {
+      const f = (targetEnd - start) / (end - start);
+      if (f > 0.8 && f < 1) {
+        for (let j = 0; j <= firstGap; j++) {
+          out[j] = {
+            start: start + (out[j].start - start) * f,
+            end: start + (out[j].end - start) * f,
+            rawText: out[j].rawText,
+          };
+        }
+      }
+    }
+  }
+  return out.map(r => ({ timing: `${secToVttTime(r.start)} --> ${secToVttTime(r.end)}`, rawText: r.rawText }));
+}
+
 /** Stable single-text fallback used for descriptions and episode titles.
  * LibreTranslate now requires a key on the public endpoint and MyMemory has
  * a very small daily quota, so Google\'s public translation endpoint is the
@@ -18372,13 +18578,16 @@ router.get("/anime/translate-vtt", async (req, res) => {
   const rawUrl = ((req.query.url  as string) || "").trim();
   const from   = ((req.query.from as string) || "en").trim();
   const to     = ((req.query.to   as string) || "ar").trim();
+  const align  = ((req.query.align as string) || "").trim();
+  const part   = Math.max(1, parseInt(String(req.query.part || "1"), 10) || 1);
+  const parts  = Math.max(1, parseInt(String(req.query.parts || "1"), 10) || 1);
   if (!rawUrl) { res.status(400).json({ error: "url required" }); return; }
 
   // دعم URLs نسبية مثل /api/anime/proxy-text?... (تُحوَّل لـ localhost)
   const PORT = process.env.PORT || 5000;
   const url = rawUrl.startsWith("/") ? `http://localhost:${PORT}${rawUrl}` : rawUrl;
 
-  const cacheKey = `v2:${from}→${to}:${rawUrl}`;
+  const cacheKey = `v2:${from}→${to}:${align}:${part}/${parts}:${rawUrl}`;
 
   // L1 + L2 (Supabase): إذا وُجدت ترجمة مُخزَّنة → أرجعها فوراً
   const cached = await getSubtitleCache(cacheKey);
@@ -18390,7 +18599,8 @@ router.get("/anime/translate-vtt", async (req, res) => {
     const r = await fetchSubtitleBody(url);
     if (!r.ok) { res.status(502).json({ error: `Subtitle fetch failed: ${r.status}` }); return; }
     const vttText = r.text;
-    const cues = parseVttCues(vttText);
+    const parsed = parseVttCues(vttText);
+    const cues = align === "tv" ? alignTvBroadcastCues(parsed, part, parts) : parsed;
     if (!cues.length) { res.json({ cues: [] }); return; }
 
     // إذا كانت اللغة المصدر = الهدف → لا داعي للترجمة
@@ -18427,11 +18637,14 @@ router.get("/anime/translate-vtt-stream", async (req, res) => {
   const rawUrl = ((req.query.url  as string) || "").trim();
   const from   = ((req.query.from as string) || "en").trim();
   const to     = ((req.query.to   as string) || "ar").trim();
+  const align  = ((req.query.align as string) || "").trim();
+  const part   = Math.max(1, parseInt(String(req.query.part || "1"), 10) || 1);
+  const parts  = Math.max(1, parseInt(String(req.query.parts || "1"), 10) || 1);
   if (!rawUrl) { res.status(400).end(); return; }
 
   const PORT = process.env.PORT || 5000;
   const url  = rawUrl.startsWith("/") ? `http://localhost:${PORT}${rawUrl}` : rawUrl;
-  const cacheKey = `v2:${from}→${to}:${rawUrl}`;
+  const cacheKey = `v2:${from}→${to}:${align}:${part}/${parts}:${rawUrl}`;
 
   res.setHeader("Content-Type",  "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
@@ -18462,7 +18675,8 @@ router.get("/anime/translate-vtt-stream", async (req, res) => {
     const r = await fetchSubtitleBody(url);
     if (!r.ok) { send({ type: "error", message: `Fetch failed: ${r.status}` }); finish(0); return; }
     const vttText = r.text;
-    const cues    = parseVttCues(vttText);
+    const parsedCues = parseVttCues(vttText);
+    const cues    = align === "tv" ? alignTvBroadcastCues(parsedCues, part, parts) : parsedCues;
     if (!cues.length) { finish(0); return; }
 
     // ── No translation needed ──
