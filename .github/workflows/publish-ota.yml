@@ -100,6 +100,28 @@ jobs:
             else
               echo "⏭️ Skipping OTA export (skip_ota=true)"
             fi
+            # Mirror the same JS bundle to the runtime 1.0.11 test line so
+            # every supported runtime gets the same edits; only the
+            # manifest runtimeVersion differs. Dependencies are identical
+            # across 1.0.11/1.0.12/1.0.13/1.0.14 (runtime 1.0.10 line).
+            if [ -f artifacts/nova-mobile/ota-dist/ota-manifest.json ] && [ -d /opt/anime-nova-test-ota ]; then
+              rm -rf /opt/anime-nova-test-ota/ota-dist.next
+              cp -r artifacts/nova-mobile/ota-dist /opt/anime-nova-test-ota/ota-dist.next
+              python3 - <<'PYEOF'
+            import json
+            p = "/opt/anime-nova-test-ota/ota-dist.next/ota-manifest.json"
+            m = json.load(open(p))
+            m["runtimeVersion"] = "1.0.11"
+            if isinstance(m.get("extra", {}).get("expoClient"), dict):
+                m["extra"]["expoClient"]["runtimeVersion"] = "1.0.11"
+            json.dump(m, open(p, "w"), indent=2)
+            print("[ota-1011] mirrored id=" + str(m.get("id")))
+            PYEOF
+              rm -rf /opt/anime-nova-test-ota/ota-dist.prev
+              mv /opt/anime-nova-test-ota/ota-dist /opt/anime-nova-test-ota/ota-dist.prev 2>/dev/null || true
+              mv /opt/anime-nova-test-ota/ota-dist.next /opt/anime-nova-test-ota/ota-dist
+              rm -rf /opt/anime-nova-test-ota/ota-dist.prev
+            fi
             echo "=== OTA STATUS ==="
             curl -fsSL http://127.0.0.1:8080/api/ota/status || curl -fsSL https://animenovaa.duckdns.org/api/ota/status
             echo ""
