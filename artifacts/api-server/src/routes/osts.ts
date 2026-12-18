@@ -105,46 +105,75 @@ async function fetchAniList(animeId: number): Promise<any | null> {
   return proxied?.data?.Media || null;
 }
 
-const INCLUDE = [
-  "animethemes.animethemeentries.videos.audio",
-  "animethemes.song.artists",
-  "animesynonyms",
-].join(",");
+// AnimeThemes' old REST host (api.animethemes.moe) is retired and answers
+// 503; the live catalog is the GraphQL API on rs.animethemes.moe.
+const THEME_FIELDS = `
+  id slug title { romaji english }
+  themes {
+    id type sequence slug
+    song { title { romaji native } staff { role relevance artist { name { main } } } }
+    entries { episodes version nsfw videos { nodes {
+      id basename link resolution source tags lyrics nc audio { link }
+    } } }
+  }`;
 
-async function fetchByMal(idMal: number): Promise<any | null> {
-  const params = new URLSearchParams({
-    include: INCLUDE,
-    "filter[has]": "resources",
-    "filter[site]": "myanimelist",
-    "filter[external_id]": String(idMal),
-    "page[size]": "1",
-  });
-  const json = await fetchJson(`https://api.animethemes.moe/anime?${params.toString()}`);
-  const rows = Array.isArray(json?.anime) ? json.anime : [];
+async function fetchGraphQL(query: string, variables: Record<string, unknown>): Promise<any | null> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch("https://rs.animethemes.moe/graphql", {
+        method: "POST",
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "User-Agent": "AnimeNova/1.0 (+https://anime-nova.top; non-commercial, no ads/subscriptions)",
+        },
+        body: JSON.stringify({ query, variables }),
+      });
+      if (res.ok) {
+        const json: any = await res.json().catch(() => null);
+        return json?.data || null;
+      }
+      if (![429, 500, 502, 503, 504].includes(res.status) || attempt === 2) return null;
+      const retryAfter = Number(res.headers.get("retry-after") || 0);
+      const waitMs = retryAfter > 0 ? Math.min(retryAfter * 1000, 15000) : 1200 * (attempt + 1);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    } catch {
+      if (attempt === 2) return null;
+      await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
+    }
+  }
+  return null;
+}
+
+async function fetchByExternal(site: "ANILIST" | "MAL", id: number): Promise<any | null> {
+  const data = await fetchGraphQL(
+    `query ($site: ResourceSite!, $id: [Int!]) {
+       filterAnimeByExternalSite(site: $site, id: $id) { ${THEME_FIELDS} }
+     }`,
+    { site, id: [id] },
+  );
+  const rows = Array.isArray(data?.filterAnimeByExternalSite) ? data.filterAnimeByExternalSite : [];
   return rows[0] || null;
 }
 
-function normalizeTitle(value: unknown): string {
+function slugify(value: unknown): string {
   return String(value || "")
     .toLowerCase()
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9\u3040-\u30ff\u3400-\u9fff]+/g, " ")
-    .trim();
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
 }
 
-async function fetchByTitle(titles: string[]): Promise<any | null> {
-  const wanted = new Set(titles.map(normalizeTitle).filter(Boolean));
-  if (!wanted.size) return null;
-  for (const title of titles.filter(Boolean).slice(0, 2)) {
-    const params = new URLSearchParams({ q: title, include: INCLUDE, "page[size]": "10" });
-    const json = await fetchJson(`https://api.animethemes.moe/anime?${params.toString()}`);
-    const rows = Array.isArray(json?.anime) ? json.anime : [];
-    const exact = rows.find((row: any) => {
-      const names = [row?.name, ...(Array.isArray(row?.animesynonyms) ? row.animesynonyms.map((s: any) => s?.text || s?.name) : [])];
-      return names.some((name) => wanted.has(normalizeTitle(name)));
-    });
-    if (exact) return exact;
+async function fetchBySlug(titles: string[]): Promise<any | null> {
+  const slugs = [...new Set(titles.map(slugify).filter(Boolean))].slice(0, 2);
+  for (const slug of slugs) {
+    const data = await fetchGraphQL(
+      `query ($slug: String!) { anime(slug: $slug) { ${THEME_FIELDS} } }`,
+      { slug },
+    );
+    if (data?.anime) return data.anime;
   }
   return null;
 }
@@ -162,15 +191,15 @@ function videoScore(video: any, entry: any): number {
 }
 
 function toItems(anime: any): AnimeOstItem[] {
-  const themes = Array.isArray(anime?.animethemes) ? anime.animethemes : [];
+  const themes = Array.isArray(anime?.themes) ? anime.themes : [];
   const items: AnimeOstItem[] = [];
   for (const theme of themes) {
     const type = String(theme?.type || "").toUpperCase();
     if (type !== "OP" && type !== "ED") continue;
-    const entries = Array.isArray(theme?.animethemeentries) ? theme.animethemeentries : [];
+    const entries = Array.isArray(theme?.entries) ? theme.entries : [];
     let best: { entry: any; video: any; score: number } | null = null;
     for (const entry of entries) {
-      for (const video of Array.isArray(entry?.videos) ? entry.videos : []) {
+      for (const video of Array.isArray(entry?.videos?.nodes) ? entry.videos.nodes : []) {
         const score = videoScore(video, entry);
         if (!best || score > best.score) best = { entry, video, score };
       }
@@ -179,14 +208,16 @@ function toItems(anime: any): AnimeOstItem[] {
     const audioUrl = cleanUrl(best.video?.audio?.link) || null;
     const videoUrl = cleanUrl(best.video?.link) || null;
     if (!audioUrl && !videoUrl) continue;
-    const artists = (Array.isArray(theme?.song?.artists) ? theme.song.artists : [])
-      .map((artist: any) => String(artist?.name || "").trim())
-      .filter(Boolean);
+    const staff = Array.isArray(theme?.song?.staff) ? theme.song.staff : [];
+    const performers = staff.filter((row: any) => /performance/i.test(String(row?.role || "")));
+    const artists = [...new Set((performers.length ? performers : staff)
+      .map((row: any) => String(row?.artist?.name?.main || "").trim())
+      .filter(Boolean))];
     items.push({
       id: `${type}${Number(theme?.sequence || items.length + 1)}-${best.video?.id || best.video?.basename || items.length}`,
       type,
       sequence: Number(theme?.sequence || 0),
-      title: String(theme?.song?.title || `${type}${theme?.sequence || ""}`).trim(),
+      title: String(theme?.song?.title?.romaji || theme?.song?.title?.native || `${type}${theme?.sequence || ""}`).trim(),
       artists,
       episodes: String(best.entry?.episodes || "").trim(),
       version: Number(best.entry?.version || 0) || null,
@@ -208,7 +239,9 @@ async function buildPayload(animeId: number): Promise<OstPayload | null> {
   const idMal = Number(media.idMal || 0) || null;
   const titles = [media.title?.romaji, media.title?.english, media.title?.native,
     ...(Array.isArray(media.synonyms) ? media.synonyms : [])].filter(Boolean);
-  const anime = (idMal ? await fetchByMal(idMal) : null) || await fetchByTitle(titles);
+  const anime = await fetchByExternal("ANILIST", animeId)
+    || (idMal ? await fetchByExternal("MAL", idMal) : null)
+    || await fetchBySlug(titles);
   if (!anime) return null;
   const items = toItems(anime);
   const slug = String(anime.slug || "").trim();
