@@ -1,5 +1,14 @@
 import { resolveVixSrcClient } from "./vixsrcClient";
 import { resolveEgyWatchOnPhone } from "./egyWatchClient";
+import {
+  fetchLarozaDetailAndEpisodes,
+  fetchLarozaRamadanArchive,
+  fetchLarozaSectionCatalog,
+  isLarozaSyntheticId,
+  resolveLarozaOnPhoneForTarget,
+  searchLarozaCatalog,
+} from "./larozaClient";
+import { normalizeArabicTitle } from "./larozaLogic.mjs";
 import { extractDirectStreamOnPhone, type ClientExtractDescriptor } from "./directClientExtractor";
 import { ServerHealthGate } from "./serverHealth";
 import { Image, Platform } from "react-native";
@@ -164,6 +173,49 @@ export async function fetchFilmHome(): Promise<FilmHomeFeed> {
   return normalized;
 }
 
+const LAROZA_BROWSE_CATEGORY_MAP: Record<string, string> = {
+  arabic_series: "arabic-series46",
+  turkish_series: "turkish-3isk-seriess48",
+  dubbed_series: "english-series10",
+  indian_series: "11indian-series",
+  asian_series: "6-asya",
+  ramadan_2026: "ramadan-2026",
+  arabic_movies: "arabic-movies35",
+  dubbed_movies: "7-aflammdblgh",
+  turkish_movies: "8-aflam3isk",
+  indian_movies: "indian-movies9",
+  asian_movies: "6-asian-movies",
+  tv_programs: "tv-programs12",
+  plays: "masrh-5",
+};
+
+const LAROZA_ONLY_CATEGORIES = new Set([
+  "ramadan_2026",
+  "ramadan_archive",
+  "dubbed_movies",
+  "turkish_movies",
+  "indian_series",
+  "tv_programs",
+  "plays",
+]);
+
+function mergeDedupFilmLists(primary: FilmSummary[], secondary: FilmSummary[]): FilmSummary[] {
+  const out: FilmSummary[] = [];
+  const seenKeys = new Set<string>();
+  const addItem = (item: FilmSummary) => {
+    const idKey = `${item.tmdbType}:${item.id}`;
+    const normTitle = normalizeArabicTitle(item.titleAr || item.titleEn || "");
+    const titleKey = normTitle ? `${item.tmdbType}:${normTitle}:${item.year || ""}` : idKey;
+    if (seenKeys.has(idKey) || (normTitle && seenKeys.has(titleKey))) return;
+    seenKeys.add(idKey);
+    if (normTitle) seenKeys.add(titleKey);
+    out.push(item);
+  };
+  primary.forEach(addItem);
+  secondary.forEach(addItem);
+  return out;
+}
+
 export async function fetchFilmBrowse(params: {
   category?: string;
   genre?: string;
@@ -173,6 +225,35 @@ export async function fetchFilmBrowse(params: {
   q?: string;
   query?: string;
 }): Promise<FilmBrowseResponse> {
+  const page = Number(params.page || 1);
+  const category = String(params.category || "all");
+  const searchVal = (params.q || params.query || "").trim();
+
+  if (LAROZA_ONLY_CATEGORIES.has(category)) {
+    const larozaRes =
+      category === "ramadan_archive"
+        ? await fetchLarozaRamadanArchive(page)
+        : await fetchLarozaSectionCatalog(LAROZA_BROWSE_CATEGORY_MAP[category], page, {
+            excludeAnime: true,
+          });
+    let items = larozaRes.items || [];
+    if (searchVal) {
+      const nq = normalizeArabicTitle(searchVal);
+      items = items.filter((it) =>
+        normalizeArabicTitle(`${it.titleAr} ${it.titleEn}`).includes(nq),
+      );
+    }
+    const hasNext = Boolean(larozaRes.hasNextPage);
+    return {
+      results: items,
+      items,
+      page,
+      totalPages: hasNext ? page + 1 : page,
+      totalResults: items.length,
+      hasNextPage: hasNext,
+    };
+  }
+
   const base = getBaseUrl();
   const qs = new URLSearchParams();
   if (params.category) qs.set("category", params.category);
@@ -180,28 +261,76 @@ export async function fetchFilmBrowse(params: {
   if (params.sort) qs.set("sort", params.sort);
   if (params.year) qs.set("year", String(params.year));
   if (params.page) qs.set("page", String(params.page));
-  const searchVal = params.q || params.query;
   if (searchVal) qs.set("q", searchVal);
-  const res = await secureFetch(`${base}/api/film/browse?${qs.toString()}`, {
+
+  const larozaSlug = LAROZA_BROWSE_CATEGORY_MAP[category];
+  const shouldFetchLarozaSearch = Boolean(searchVal && searchVal.length >= 2 && category === "all");
+  const shouldSupplementSection =
+    Boolean(larozaSlug) &&
+    !searchVal &&
+    (!params.genre || params.genre === "الكل") &&
+    !params.year;
+
+  const backendPromise = secureFetch(`${base}/api/film/browse?${qs.toString()}`, {
     headers: { Accept: "application/json" },
+  }).then(async (res) => {
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as any;
+    const mappedResults = Array.isArray(data.results)
+      ? data.results.map(normalizeFilmSummary)
+      : Array.isArray(data.items)
+        ? data.items.map(normalizeFilmSummary)
+        : [];
+    const filtered = searchVal ? mappedResults : filterDisplayableFilms(mappedResults);
+    return {
+      results: filtered,
+      page: Number(data.page || page),
+      totalPages: Number(data.totalPages || 1),
+      totalResults: Number(data.totalResults || filtered.length),
+      hasNextPage: Boolean(data.hasNextPage ?? page < Number(data.totalPages || 1)),
+    };
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = (await res.json()) as any;
-  const mappedResults = Array.isArray(data.results)
-    ? data.results.map(normalizeFilmSummary)
-    : Array.isArray(data.items)
-      ? data.items.map(normalizeFilmSummary)
-      : [];
-  const results = searchVal ? mappedResults : filterDisplayableFilms(mappedResults);
-  const page = Number(data.page || params.page || 1);
-  const totalPages = Number(data.totalPages || 1);
+
+  const larozaPromise: Promise<FilmSummary[]> = shouldFetchLarozaSearch
+    ? searchLarozaCatalog(searchVal, { page, excludeAnime: true })
+        .then((r) => r.items)
+        .catch(() => [])
+    : shouldSupplementSection
+      ? fetchLarozaSectionCatalog(larozaSlug, page, { excludeAnime: true })
+          .then((r) => r.items)
+          .catch(() => [])
+      : Promise.resolve([]);
+
+  const [backendSettled, larozaItems] = await Promise.all([
+    backendPromise.catch((err) => err as Error),
+    larozaPromise,
+  ]);
+
+  if (backendSettled instanceof Error) {
+    if (larozaItems.length > 0) {
+      return {
+        results: larozaItems,
+        items: larozaItems,
+        page,
+        totalPages: page + 1,
+        totalResults: larozaItems.length,
+        hasNextPage: true,
+      };
+    }
+    throw backendSettled;
+  }
+
+  const merged = larozaItems.length > 0
+    ? mergeDedupFilmLists(backendSettled.results, larozaItems)
+    : backendSettled.results;
+
   return {
-    results,
-    items: results,
-    page,
-    totalPages,
-    totalResults: Number(data.totalResults || results.length),
-    hasNextPage: Boolean(data.hasNextPage ?? page < totalPages),
+    results: merged,
+    items: merged,
+    page: backendSettled.page,
+    totalPages: backendSettled.totalPages,
+    totalResults: Math.max(backendSettled.totalResults, merged.length),
+    hasNextPage: backendSettled.hasNextPage || larozaItems.length >= 15,
   };
 }
 
@@ -220,6 +349,10 @@ export async function fetchFilmDetail(
     if (maybeId === "movie" || maybeId === "tv") {
       tmdbType = maybeId;
     }
+  }
+  if (isLarozaSyntheticId(id)) {
+    const resLaroza = await fetchLarozaDetailAndEpisodes(Number(id));
+    return resLaroza.detail;
   }
   const res = await secureFetch(
     `${base}/api/film/detail?type=${encodeURIComponent(tmdbType)}&id=${encodeURIComponent(String(id))}`,
@@ -246,6 +379,11 @@ export async function fetchFilmSeason(
   tmdbId: number | string,
   season: number,
 ): Promise<FilmSeasonResult> {
+  if (isLarozaSyntheticId(tmdbId)) {
+    const resLaroza = await fetchLarozaDetailAndEpisodes(Number(tmdbId));
+    const eps = resLaroza.detail.episodes || [];
+    return Object.assign(eps, { episodes: eps });
+  }
   const base = getBaseUrl();
   const res = await secureFetch(
     `${base}/api/film/season?id=${encodeURIComponent(String(tmdbId))}&season=${season}`,
@@ -276,6 +414,7 @@ export async function fetchFilmSubtitleTracks(params: {
   title: string;
   signal?: AbortSignal;
 }): Promise<FilmSubtitleTrack[]> {
+  if (isLarozaSyntheticId(params.tmdbId)) return [];
   const base = getBaseUrl();
   try {
     const mediaType = params.tmdbType || params.type || "movie";
@@ -438,6 +577,7 @@ export async function streamFilmSources(params: {
   realTmdbId?: number | null;
   egyWatchId?: number | null;
   egyWatchType?: "movie" | "serie" | "anime" | null;
+  larozaVid?: string | null;
   preferDubbed?: boolean;
   origLang?: string;
   forceRefresh?: boolean;
@@ -555,7 +695,54 @@ export async function streamFilmSources(params: {
       }).catch(() => 0),
     );
   };
-  triggerEgyWatch(params.realTmdbId);
+  const isLarozaNative = isLarozaSyntheticId(params.tmdbId) || Boolean(params.larozaVid);
+  if (isLarozaNative) {
+    params.onStatus?.("جاري فحص سيرفرات لاروزا المتعددة...");
+    await resolveLarozaOnPhoneForTarget({
+      tmdbId: params.tmdbId,
+      larozaVid: params.larozaVid,
+      tmdbType: mediaType,
+      titleAr: params.titleAr || params.title,
+      titleEn: params.titleEn || params.title,
+      title: params.title,
+      year: params.year,
+      season: params.season,
+      episode: params.episode,
+      excludeAnime: true,
+      forceRefresh: params.forceRefresh,
+      signal: params.signal,
+      onSource: (srv) => {
+        if (!params.signal?.aborted) emitUnique(srv);
+      },
+    }).catch(() => 0);
+    await healthGate.waitIdle(2800);
+    params.onDone?.();
+    return collected;
+  }
+
+  const larozaExtraPromises: Promise<number>[] = [];
+  if (params.egyWatchType !== "anime" && (params.titleAr || params.titleEn || params.title)) {
+    larozaExtraPromises.push(
+      resolveLarozaOnPhoneForTarget({
+        tmdbId: params.tmdbId,
+        tmdbType: mediaType,
+        titleAr: params.titleAr || params.title,
+        titleEn: params.titleEn || params.title,
+        title: params.title,
+        year: params.year,
+        season: params.season,
+        episode: params.episode,
+        excludeAnime: true,
+        forceRefresh: params.forceRefresh,
+        signal: params.signal,
+        onSource: (srv) => {
+          if (!params.signal?.aborted) emitUnique(srv);
+        },
+      }).catch(() => 0),
+    );
+  }
+
+    triggerEgyWatch(params.realTmdbId);
 
   if (!params.forceRefresh) {
     try {
@@ -723,6 +910,7 @@ export async function streamFilmSources(params: {
   const allPending = [
     ...pendingExtracts,
     ...egyWatchPromises,
+    ...larozaExtraPromises,
     ...(vixPromise ? [vixPromise] : []),
   ];
   // Progressive display: once at least one server is on screen, stop the

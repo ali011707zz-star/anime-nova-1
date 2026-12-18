@@ -345,6 +345,7 @@ export default function FilmDetailScreen() {
           ...(detail.egyWatchType ? { ewType: detail.egyWatchType } : {}),
           ...(detail.audioLabel ? { audioLabel: detail.audioLabel } : {}),
           ...(detail.originalLanguage ? { origLang: detail.originalLanguage } : {}),
+          ...(detail.larozaVid ? { larozaVid: detail.larozaVid } : {}),
         },
       });
     } else {
@@ -362,6 +363,7 @@ export default function FilmDetailScreen() {
           ...(detail.egyWatchType ? { ewType: detail.egyWatchType } : {}),
           ...(detail.audioLabel ? { audioLabel: detail.audioLabel } : {}),
           ...(detail.originalLanguage ? { origLang: detail.originalLanguage } : {}),
+          ...(detail.larozaVid ? { larozaVid: detail.larozaVid } : {}),
         },
       });
     }
