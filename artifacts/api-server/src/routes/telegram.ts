@@ -231,19 +231,19 @@ interface TelegramPosterHint {
   type?: "ANIME" | "MANGA";
 }
 
-const anilistSearchPosterCache = new Map<string, { url: string | null; at: number }>();
+const anilistSearchPosterCache = new Map<string, { url: string | null; idMal: number | null; at: number }>();
 const ANILIST_POSTER_SEARCH_TTL = 6 * 60 * 60 * 1000;
 
-async function searchAniListPosterHD(title: string, type: "ANIME" | "MANGA"): Promise<string | null> {
+async function searchAniListPosterHD(title: string, type: "ANIME" | "MANGA"): Promise<{ url: string | null; idMal: number | null }> {
   const cleaned = String(title || "")
     .replace(/\((?:dub|sub|ar|arabic|مدبلج|مترجم)\)/gi, "")
     .replace(/\s+(?:season|part|cour|الموسم|الجزء)\s*\d+.*$/i, "")
     .replace(/\s+/g, " ")
     .trim();
-  if (!cleaned || cleaned.length < 2) return null;
+  if (!cleaned || cleaned.length < 2) return { url: null, idMal: null };
   const cacheKey = `${type}:${cleaned.toLowerCase()}`;
   const cached = anilistSearchPosterCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < ANILIST_POSTER_SEARCH_TTL) return cached.url;
+  if (cached && Date.now() - cached.at < ANILIST_POSTER_SEARCH_TTL) return { url: cached.url, idMal: cached.idMal };
   try {
     const res = await fetch("https://graphql.anilist.co", {
       method: "POST",
@@ -255,7 +255,7 @@ async function searchAniListPosterHD(title: string, type: "ANIME" | "MANGA"): Pr
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
       },
       body: JSON.stringify({
-        query: `query ($search: String, $type: MediaType) { Media(search: $search, type: $type) { coverImage { extraLarge large } } }`,
+        query: `query ($search: String, $type: MediaType) { Media(search: $search, type: $type) { idMal coverImage { extraLarge large } } }`,
         variables: { search: cleaned, type },
       }),
       signal: AbortSignal.timeout(8_000),
@@ -263,10 +263,11 @@ async function searchAniListPosterHD(title: string, type: "ANIME" | "MANGA"): Pr
     const data = (await res.json().catch(() => ({}))) as any;
     const img = data?.data?.Media?.coverImage;
     const url = (img?.extraLarge || img?.large || null) as string | null;
-    anilistSearchPosterCache.set(cacheKey, { url, at: Date.now() });
-    return url;
+    const idMal = Number(data?.data?.Media?.idMal || 0) || null;
+    anilistSearchPosterCache.set(cacheKey, { url, idMal, at: Date.now() });
+    return { url, idMal };
   } catch {
-    return null;
+    return { url: null, idMal: null };
   }
 }
 
@@ -297,6 +298,12 @@ function expandHighResPosterCandidates(rawUrl: string): string[] {
   if (tmdbDirect) {
     push(`https://image.tmdb.org/t/p/original/${tmdbDirect[2]}`);
     push(`https://image.tmdb.org/t/p/w780/${tmdbDirect[2]}`);
+  }
+
+  // Upgrade MyAnimeList CDN posters to the large variant (…l.jpg, ~424x600)
+  const malDirect = unwrapped.match(/^https?:\/\/cdn\.myanimelist\.net\/images\/(anime|manga)\/(\d+)\/(\d+)(?:[lt])?\.(jpe?g|png|webp)$/i);
+  if (malDirect) {
+    push(`https://cdn.myanimelist.net/images/${malDirect[1]}/${malDirect[2]}/${malDirect[3]}l.${malDirect[4]}`);
   }
 
   // Strip WordPress / Madara thumbnail resize suffixes like -193x278.jpg or -300x430.webp
@@ -336,6 +343,95 @@ interface DownloadedPoster {
   contentType: string;
   url: string;
   isWebp: boolean;
+  width: number;
+  height: number;
+}
+
+/** Read pixel dimensions from JPEG/PNG/WebP headers without decoding. */
+function parseImageDimensions(buf: Buffer): { width: number; height: number } {
+  try {
+    if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50) {
+      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    }
+    if (buf.length >= 30 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") {
+      const kind = buf.subarray(12, 16).toString("ascii");
+      if (kind === "VP8X") {
+        return { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
+      }
+      if (kind === "VP8 ") {
+        return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+      }
+      if (kind === "VP8L" && buf.length >= 25) {
+        const b0 = buf[21], b1 = buf[22], b2 = buf[23], b3 = buf[24];
+        return { width: 1 + (((b1 & 0x3f) << 8) | b0), height: 1 + (((b3 & 0x0f) << 10) | (b2 << 2) | ((b1 & 0xc0) >> 6)) };
+      }
+    }
+    if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+      let i = 2;
+      while (i + 9 < buf.length) {
+        if (buf[i] !== 0xff) { i += 1; continue; }
+        const marker = buf[i + 1];
+        if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+        const len = buf.readUInt16BE(i + 2);
+        if (len < 2) break;
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
+        }
+        i += 2 + len;
+      }
+    }
+  } catch {}
+  return { width: 0, height: 0 };
+}
+
+/**
+ * Rank posters by real pixels and poster-like shape, not file bytes:
+ * a heavy landscape thumbnail must not beat a crisp portrait cover,
+ * and AniList "extraLarge" is sometimes only a 230x325 medium file.
+ */
+function posterScore(c: DownloadedPoster): number {
+  const pixels = c.width > 0 && c.height > 0 ? c.width * c.height : 0;
+  if (!pixels) return Math.min(c.buffer.length, 60_000);
+  const aspect = c.width / c.height;
+  const shape = aspect >= 0.5 && aspect <= 0.9 ? 1 : aspect <= 1.1 ? 0.7 : aspect <= 1.8 ? 0.4 : 0.25;
+  return pixels * shape * (c.isWebp ? 0.92 : 1) + Math.min(c.buffer.length, 200_000) / 100;
+}
+
+function posterIsCrisp(c: DownloadedPoster | null): boolean {
+  return Boolean(c && !c.isWebp && c.width >= 400 && c.height >= 540);
+}
+
+const malPosterCache = new Map<string, { url: string | null; at: number }>();
+const MAL_POSTER_TTL = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * MyAnimeList large cover (~424x600) as a fallback when AniList only has a
+ * small cover. The MAL page og:image is the work's own poster; upgrade it
+ * to the CDN large variant. Cached; any failure just keeps the old poster.
+ */
+async function fetchMalPosterHD(idMal: number, type: "ANIME" | "MANGA"): Promise<string | null> {
+  if (!idMal || idMal <= 0) return null;
+  const key = `${type}:${idMal}`;
+  const cached = malPosterCache.get(key);
+  if (cached && Date.now() - cached.at < MAL_POSTER_TTL) return cached.url;
+  let url: string | null = null;
+  try {
+    const r = await fetch(`https://myanimelist.net/${type === "MANGA" ? "manga" : "anime"}/${idMal}`, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        Accept: "text/html",
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (r.ok) {
+      const html = (await r.text()).slice(0, 400_000);
+      const og = html.match(/property="og:image"\s+content="(https:\/\/cdn\.myanimelist\.net\/images\/(?:anime|manga)\/[^"]+)"/i)
+        || html.match(/content="(https:\/\/cdn\.myanimelist\.net\/images\/(?:anime|manga)\/[^"]+)"\s+property="og:image"/i);
+      if (og) url = expandHighResPosterCandidates(og[1])[0] || og[1];
+    }
+  } catch {}
+  malPosterCache.set(key, { url, at: Date.now() });
+  return url;
 }
 
 async function fetchImageCandidate(url: string): Promise<DownloadedPoster | null> {
@@ -358,7 +454,8 @@ async function fetchImageCandidate(url: string): Promise<DownloadedPoster | null
     const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
     const isWebp = buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP";
     const contentType = isJpeg ? "image/jpeg" : isPng ? "image/png" : isWebp ? "image/webp" : (ctRaw.startsWith("image/") ? ctRaw : "image/jpeg");
-    return { buffer: buf, contentType, url, isWebp };
+    const { width, height } = parseImageDimensions(buf);
+    return { buffer: buf, contentType, url, isWebp, width, height };
   } catch {
     return null;
   }
@@ -374,10 +471,14 @@ async function resolveHighResPosterForTelegram(
     if (s && /^https?:\/\//i.test(s) && !candidates.includes(s)) candidates.push(s);
   };
 
-  // For Anime with known AniList ID, prefer AniList extraLarge first
+  // For Anime with known AniList ID, prefer AniList extraLarge first.
+  // Expand it too: extraLarge sometimes points at the medium file while a
+  // real large file exists beside it.
+  let hintIdMal: number | null = null;
   if (hint?.anilistId && hint.anilistId > 0) {
-    const aniPoster = await fetchAnimePoster(hint.anilistId);
-    add(aniPoster);
+    const meta = await fetchAnimeNotifyMeta(hint.anilistId);
+    hintIdMal = meta.idMal;
+    for (const c of expandHighResPosterCandidates(meta.poster || "")) add(c);
   }
 
   for (const c of expandHighResPosterCandidates(photoUrl)) add(c);
@@ -385,37 +486,39 @@ async function resolveHighResPosterForTelegram(
   let best: DownloadedPoster | null = null;
   const pickBetter = (cand: DownloadedPoster | null) => {
     if (!cand) return;
-    if (!best) { best = cand; return; }
-    // Strongly prefer crisp JPEG/PNG over WebP for Telegram sendPhoto
-    if (best.isWebp && !cand.isWebp && cand.buffer.length >= 25_000) {
-      best = cand;
-      return;
-    }
-    if (!best.isWebp && cand.isWebp && best.buffer.length >= 25_000) return;
-    if (cand.buffer.length > best.buffer.length) best = cand;
+    if (!best || posterScore(cand) > posterScore(best)) best = cand;
+  };
+  const tryCandidate = async (url: string | null | undefined) => {
+    if (!url || candidates.includes(url)) return;
+    candidates.push(url);
+    pickBetter(await fetchImageCandidate(url));
   };
 
-  for (const url of candidates) {
-    const dl = await fetchImageCandidate(url);
-    pickBetter(dl);
-    // Fast-path: already have a crisp non-WebP HD poster (>= 90 KB)
-    if (best && !best.isWebp && best.buffer.length >= 90_000) break;
+  for (const url of [...candidates]) {
+    pickBetter(await fetchImageCandidate(url));
+    if (posterIsCrisp(best)) break;
   }
 
-  // If image is still small (< 65 KB), missing, or WebP, try AniList extraLarge by title!
-  if ((!best || best.isWebp || best.buffer.length < 65_000) && hint?.type && (hint.title || hint.englishTitle)) {
+  // AniList cover too small (e.g. 230x325): MyAnimeList large cover instead.
+  if (!posterIsCrisp(best) && hintIdMal) {
+    await tryCandidate(await fetchMalPosterHD(hintIdMal, hint?.type || "ANIME"));
+  }
+
+  // Still small/missing/WebP: AniList by title, then its MAL large cover.
+  if (!posterIsCrisp(best) && hint?.type && (hint.title || hint.englishTitle)) {
     const queries = Array.from(new Set([hint.title, hint.englishTitle].filter(Boolean) as string[]));
     for (const q of queries) {
-      const aniUrl = await searchAniListPosterHD(q, hint.type);
-      if (aniUrl && !candidates.includes(aniUrl)) {
-        const dl = await fetchImageCandidate(aniUrl);
-        pickBetter(dl);
-        if (best && !best.isWebp && best.buffer.length >= 65_000) break;
+      const found = await searchAniListPosterHD(q, hint.type);
+      for (const c of expandHighResPosterCandidates(found.url || "")) await tryCandidate(c);
+      if (!posterIsCrisp(best) && found.idMal && found.idMal !== hintIdMal) {
+        await tryCandidate(await fetchMalPosterHD(found.idMal, hint.type));
       }
+      if (posterIsCrisp(best)) break;
     }
   }
 
-  return { downloaded: best, fallbackUrl: best?.url || candidates[0] || photoUrl };
+  const chosen = best as DownloadedPoster | null;
+  return { downloaded: chosen, fallbackUrl: chosen?.url || candidates[0] || photoUrl };
 }
 
 async function sendChannelPhoto(photoUrl: string, caption: string, hint?: TelegramPosterHint, replyMarkup?: TelegramInlineMarkup) {
@@ -443,7 +546,7 @@ async function sendChannelPhoto(photoUrl: string, caption: string, hint?: Telegr
       });
       const body = (await r.json().catch(() => ({}))) as any;
       if (r.ok && body?.ok === true) {
-        console.log(`[telegram] 🖼️ HD photo uploaded (${Math.round(downloaded.buffer.length / 1024)} KB) from ${downloaded.url.slice(0, 80)}`);
+        console.log(`[telegram] 🖼️ HD photo uploaded (${downloaded.width}x${downloaded.height}, ${Math.round(downloaded.buffer.length / 1024)} KB) from ${downloaded.url.slice(0, 80)}`);
         return true;
       }
       console.warn("[telegram] sendChannelPhoto multipart error:", body?.description || r.status);
@@ -483,12 +586,12 @@ async function fetchAnimePoster(anilistId: number): Promise<string | null> {
   } catch { return null; }
 }
 
-const _animeNotifyMetaCache = new Map<number, { poster: string | null; isDonghua: boolean; ts: number }>();
-async function fetchAnimeNotifyMeta(anilistId: number): Promise<{ poster: string | null; isDonghua: boolean }> {
-  if (!anilistId || anilistId <= 0) return { poster: null, isDonghua: false };
+const _animeNotifyMetaCache = new Map<number, { poster: string | null; isDonghua: boolean; idMal: number | null; ts: number }>();
+async function fetchAnimeNotifyMeta(anilistId: number): Promise<{ poster: string | null; isDonghua: boolean; idMal: number | null }> {
+  if (!anilistId || anilistId <= 0) return { poster: null, isDonghua: false, idMal: null };
   const cached = _animeNotifyMetaCache.get(anilistId);
   if (cached && Date.now() - cached.ts < 6 * 3600_000) {
-    return { poster: cached.poster, isDonghua: cached.isDonghua };
+    return { poster: cached.poster, isDonghua: cached.isDonghua, idMal: cached.idMal };
   }
   try {
     const res = await fetch("https://graphql.anilist.co", {
@@ -501,7 +604,7 @@ async function fetchAnimeNotifyMeta(anilistId: number): Promise<{ poster: string
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
       },
       body: JSON.stringify({
-        query: `query ($id: Int) { Media(id: $id) { countryOfOrigin coverImage { extraLarge large } } }`,
+        query: `query ($id: Int) { Media(id: $id) { idMal countryOfOrigin coverImage { extraLarge large } } }`,
         variables: { id: anilistId },
       }),
       signal: AbortSignal.timeout(8_000),
@@ -510,10 +613,11 @@ async function fetchAnimeNotifyMeta(anilistId: number): Promise<{ poster: string
     const media = data?.data?.Media;
     const poster = media?.coverImage?.extraLarge ?? media?.coverImage?.large ?? null;
     const isDonghua = String(media?.countryOfOrigin || "").toUpperCase() === "CN";
-    _animeNotifyMetaCache.set(anilistId, { poster, isDonghua, ts: Date.now() });
-    return { poster, isDonghua };
+    const idMal = Number(media?.idMal || 0) || null;
+    _animeNotifyMetaCache.set(anilistId, { poster, isDonghua, idMal, ts: Date.now() });
+    return { poster, isDonghua, idMal };
   } catch {
-    return { poster: null, isDonghua: false };
+    return { poster: null, isDonghua: false, idMal: null };
   }
 }
 
@@ -568,7 +672,7 @@ async function deliverNewEpisodeNotification(
   // Resolve the poster once and reuse it for the in-app record, remote push,
   // and Telegram. The remote push must receive the same image; otherwise the
   // OS can only display the small app icon while the app is closed.
-  const aniMeta = realAniListId > 0 ? await fetchAnimeNotifyMeta(realAniListId) : { poster: null, isDonghua: false };
+  const aniMeta = realAniListId > 0 ? await fetchAnimeNotifyMeta(realAniListId) : { poster: null, isDonghua: false, idMal: null };
   const poster = posterUrl || aniMeta.poster || null;
   const isDonghua = meta?.isDonghua === true || aniMeta.isDonghua;
   const watchPath = buildEpisodeWatchUrl(anilistId, ep, {
