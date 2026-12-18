@@ -34,7 +34,66 @@ import {
   AnimeZidAppExclusiveError,
 } from "../lib/animezidSource.js";
 
+import {
+  LAROZA_BASES,
+  LAROZA_MOBILE_UA,
+  buildPlayerUrlCandidates,
+  cleanLarozaCardTitle,
+  classifyLarozaHost,
+  extractMediaStreamsFromHostHtml,
+  groupLarozaEpisodesToShows,
+  parseLarozaCategoryItems,
+  parseLarozaMetaRefreshVid,
+  parseLarozaPlayServers,
+  parseLarozaVideoDetail,
+} from "../lib/larozaLogic.mjs";
+
 const router = Router();
+
+let _larozaActiveBase = LAROZA_BASES[0];
+
+async function serverFetchLarozaPath(pathSuffix: string): Promise<{ base: string; html: string } | null> {
+  const bases = [_larozaActiveBase, ...LAROZA_BASES.filter((b) => b !== _larozaActiveBase)];
+  for (const base of bases) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 7000);
+      const r = await fetch(`${base}${pathSuffix}`, {
+        headers: {
+          "User-Agent": LAROZA_MOBILE_UA,
+          Referer: `${base}/`,
+          "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
+        },
+        redirect: "follow",
+        signal: ctrl.signal,
+      }).finally(() => clearTimeout(t));
+      if (r.ok) {
+        const html = await r.text();
+        if (html.length > 120) {
+          try { _larozaActiveBase = new URL(r.url || `${base}${pathSuffix}`).origin; } catch {}
+          return { base: _larozaActiveBase, html };
+        }
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function serverFetchLarozaRefresh(pageType: "video" | "play", vid: string): Promise<{ base: string; html: string; vid: string } | null> {
+  let cur = String(vid || "").trim();
+  for (let hop = 0; hop < 3; hop += 1) {
+    if (!cur) return null;
+    const res = await serverFetchLarozaPath(`/${pageType}.php?vid=${encodeURIComponent(cur)}`);
+    if (!res) return null;
+    const rv = parseLarozaMetaRefreshVid(res.html);
+    if (rv && rv !== cur && res.html.length < 3500) {
+      cur = rv;
+      continue;
+    }
+    return { base: res.base, html: res.html, vid: cur };
+  }
+  return null;
+}
 
 function sendAnimeZidPremiere(res: import("express").Response, error: unknown): boolean {
   if (!(error instanceof AnimeZidPremiereError)) return false;
@@ -3370,6 +3429,182 @@ router.get("/dubbed/latest-episodes", async (req, res) => {
     logger.warn({ err: err?.message || String(err) }, "dubbed: latest-episodes route failed");
     res.setHeader("Cache-Control", "no-store");
     res.json({ items: allMode ? (_dubbedLatestCache?.items || []) : (_dubbedRecentCache?.items || []) });
+  }
+});
+
+
+// ── Laroza Web CORS Relay Routes (Mobile executes Zero-VPS directly!) ──────────
+router.get("/dubbed/laroza/catalog", async (req, res) => {
+  try {
+    const tab = String(req.query.tab || "riyo_animation");
+    const filter = String(req.query.filter || "all");
+    const page = Math.max(1, Number(req.query.page || 1) || 1);
+    const q = String(req.query.q || "").trim();
+
+    if (tab === "cartoon3") {
+      const collected: any[] = [];
+      if (q.length >= 2) {
+        const sr = await serverFetchLarozaPath(`/search.php?keywords=${encodeURIComponent(q)}&page=${page}`);
+        if (sr) collected.push(...parseLarozaCategoryItems(sr.html, sr.base, "cartoon3"));
+      } else if (page === 1) {
+        const hits = await Promise.all([
+          serverFetchLarozaPath(`/search.php?keywords=${encodeURIComponent("كرتون")}&page=1`),
+          serverFetchLarozaPath(`/search.php?keywords=${encodeURIComponent("كرتون")}&page=2`),
+          serverFetchLarozaPath(`/search.php?keywords=${encodeURIComponent("يحيى وكنوز")}&page=1`),
+          serverFetchLarozaPath(`/search.php?keywords=${encodeURIComponent("توم وجيري")}&page=1`),
+        ]);
+        for (const h of hits) if (h) collected.push(...parseLarozaCategoryItems(h.html, h.base, "cartoon3"));
+      } else {
+        const hits = await Promise.all([
+          serverFetchLarozaPath(`/search.php?keywords=${encodeURIComponent("كرتون")}&page=${page * 2 - 1}`),
+          serverFetchLarozaPath(`/search.php?keywords=${encodeURIComponent("كرتون")}&page=${page * 2}`),
+        ]);
+        for (const h of hits) if (h) collected.push(...parseLarozaCategoryItems(h.html, h.base, "cartoon3"));
+      }
+      let items = groupLarozaEpisodesToShows(collected, "");
+      if (filter === "series") items = items.filter((it: any) => !it.isMovie || (it.episodeCount || 0) > 1);
+      else if (filter === "movie") items = items.filter((it: any) => it.isMovie && (it.episodeCount || 1) <= 1);
+      res.json({ items, hasNextPage: q.length < 2 ? page < 5 : collected.length >= 20 });
+      return;
+    }
+
+    // tab === "riyo_animation"
+    let items: any[] = [];
+    if (q.length >= 2) {
+      const sr = await serverFetchLarozaPath(`/search.php?keywords=${encodeURIComponent(q)}&page=${page}`);
+      if (sr) items = parseLarozaCategoryItems(sr.html, sr.base, "7-aflammdblgh");
+    } else if (filter === "dubbed") {
+      const r = await serverFetchLarozaPath(`/category.php?cat=7-aflammdblgh&page=${page}`);
+      if (r) items = parseLarozaCategoryItems(r.html, r.base, "7-aflammdblgh").map((it: any) => ({ ...it, isDubbed: true, isMovie: true }));
+    } else if (filter === "subbed") {
+      const r = await serverFetchLarozaPath(`/category.php?cat=anime-movies-7&page=${page}`);
+      if (r) items = parseLarozaCategoryItems(r.html, r.base, "anime-movies-7").map((it: any) => ({ ...it, isSubbed: !it.isDubbed, isMovie: true }));
+    } else {
+      const [dubRes, subRes] = await Promise.all([
+        serverFetchLarozaPath(`/category.php?cat=7-aflammdblgh&page=${page}`),
+        serverFetchLarozaPath(`/category.php?cat=anime-movies-7&page=${page}`),
+      ]);
+      const dItems = dubRes ? parseLarozaCategoryItems(dubRes.html, dubRes.base, "7-aflammdblgh").map((it: any) => ({ ...it, isDubbed: true, isMovie: true })) : [];
+      const sItems = subRes ? parseLarozaCategoryItems(subRes.html, subRes.base, "anime-movies-7").map((it: any) => ({ ...it, isSubbed: !it.isDubbed, isMovie: true })) : [];
+      const seen = new Set<string>();
+      for (let i = 0; i < Math.max(dItems.length, sItems.length); i += 1) {
+        for (const it of [dItems[i], sItems[i]]) {
+          if (it && !seen.has(it.vid)) { seen.add(it.vid); items.push(it); }
+        }
+      }
+    }
+    res.json({ items, hasNextPage: items.length >= 20 });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "laroza_catalog_error" });
+  }
+});
+
+router.get("/dubbed/laroza/detail", async (req, res) => {
+  try {
+    const vid = String(req.query.vid || "").trim();
+    if (!vid) { res.status(400).json({ error: "missing vid" }); return; }
+    const fetched = await serverFetchLarozaRefresh("video", vid);
+    if (!fetched) { res.status(502).json({ error: "upstream_failed" }); return; }
+    const parsed = parseLarozaVideoDetail(fetched.html, fetched.vid, fetched.base);
+    if (!parsed) { res.status(404).json({ error: "parse_failed" }); return; }
+    const looksSeries = parsed.episodeNumber !== null || /الحلقة|حلقة|مسلسل|كرتون/i.test(parsed.title);
+    const episodes: any[] = [];
+    if (looksSeries) {
+      const collected: Array<{ vid: string; ep: number }> = [];
+      const curEp = parsed.episodeNumber && parsed.episodeNumber > 0 && parsed.episodeNumber < 9999 ? parsed.episodeNumber : 1;
+      collected.push({ vid: fetched.vid, ep: curEp });
+      for (const rel of parsed.related) {
+        if (rel.seriesKey === parsed.seriesKey && rel.episodeNumber && rel.episodeNumber > 0) {
+          collected.push({ vid: rel.vid, ep: rel.episodeNumber });
+        }
+      }
+      if (collected.length < 4 && parsed.seriesKey.length >= 2) {
+        const sr = await serverFetchLarozaPath(`/search.php?keywords=${encodeURIComponent(parsed.seriesKey)}&page=1`);
+        if (sr) {
+          for (const it of parseLarozaCategoryItems(sr.html, sr.base, "")) {
+            if (it.seriesKey === parsed.seriesKey || it.seriesKey.includes(parsed.seriesKey)) {
+              const epn = it.episodeNumber && it.episodeNumber > 0 && it.episodeNumber < 9999 ? it.episodeNumber : null;
+              if (epn !== null) collected.push({ vid: it.vid, ep: epn });
+            }
+          }
+        }
+      }
+      collected.sort((a, b) => a.ep - b.ep);
+      const seenEp = new Set<number>();
+      for (const e of collected) {
+        if (seenEp.has(e.ep)) continue;
+        seenEp.add(e.ep);
+        episodes.push({ number: e.ep, epId: e.vid, url: `laroza://${fetched.vid}/${e.vid}`, thumbnail: parsed.poster || undefined, pref: `الحلقة ${e.ep}` });
+      }
+    } else {
+      episodes.push({ number: 1, epId: fetched.vid, url: `laroza://${fetched.vid}/${fetched.vid}`, thumbnail: parsed.poster || undefined, pref: "الفيلم الكامل" });
+    }
+    res.json({
+      vid: fetched.vid,
+      title: cleanLarozaCardTitle(parsed.title, looksSeries),
+      poster: parsed.poster || "",
+      description: parsed.description || "",
+      isMovie: !looksSeries,
+      episodes,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "laroza_detail_error" });
+  }
+});
+
+router.get("/dubbed/laroza/servers", async (req, res) => {
+  try {
+    const vid = String(req.query.vid || "").trim();
+    if (!vid) { res.status(400).json({ error: "missing vid" }); return; }
+    const playRes = await serverFetchLarozaRefresh("play", vid);
+    if (!playRes) { res.json({ base: _larozaActiveBase, servers: [] }); return; }
+    let servers = parseLarozaPlayServers(playRes.html, playRes.base);
+    if (servers.length === 0) {
+      const videoRes = await serverFetchLarozaRefresh("video", playRes.vid);
+      const det = videoRes ? parseLarozaVideoDetail(videoRes.html, videoRes.vid, videoRes.base) : null;
+      if (det?.embedUrl) servers = parseLarozaPlayServers(`<iframe src="${det.embedUrl}"></iframe>`, videoRes!.base);
+    }
+    res.json({ base: playRes.base, servers: servers.slice(0, 14) });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "laroza_servers_error" });
+  }
+});
+
+router.get("/dubbed/laroza/resolve", async (req, res) => {
+  try {
+    const embedUrl = String(req.query.embedUrl || "").trim();
+    const classified = classifyLarozaHost(embedUrl);
+    if (!classified) { res.status(400).json({ error: "unsupported host" }); return; }
+    const hostname = classified.host;
+    if (!hostname || hostname === "localhost" || /^(?:127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0)/.test(hostname)) {
+      res.status(400).json({ error: "invalid host" });
+      return;
+    }
+    for (const candidateUrl of buildPlayerUrlCandidates(classified.embedUrl)) {
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 6000);
+        const r = await fetch(candidateUrl, {
+          headers: { "User-Agent": LAROZA_MOBILE_UA, Referer: `${_larozaActiveBase}/` },
+          redirect: "follow",
+          signal: ctrl.signal,
+        }).finally(() => clearTimeout(t));
+        if (!r.ok) continue;
+        const html = await r.text();
+        const streams = extractMediaStreamsFromHostHtml(html, r.url || candidateUrl);
+        if (streams.length > 0) {
+          const best = streams.find((x) => x.type === "hls") || streams[0];
+          const proxiedUrl = best.type === "hls"
+            ? `/api/anime/hls-proxy?url=${encodeURIComponent(best.url)}&ref=${encodeURIComponent(best.headers.Referer || "")}`
+            : `/api/anime/video-proxy?url=${encodeURIComponent(best.url)}&ref=${encodeURIComponent(best.headers.Referer || "")}`;
+          res.json({ url: proxiedUrl, contentType: best.type === "hls" ? "hls" : "progressive", headers: best.headers });
+          return;
+        }
+      } catch {}
+    }
+    res.status(404).json({ error: "no_stream" });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "laroza_resolve_error" });
   }
 });
 

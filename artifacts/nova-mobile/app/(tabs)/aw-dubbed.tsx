@@ -22,6 +22,13 @@ import { getBaseUrl } from "@/utils/api";
 import { proxyPosterUrl } from "@/utils/media";
 import { getPosterResizeMethod, resolveTmdbPosterSize, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { DUBBED_SORT_OPTIONS, sortDubbedRows, type DubbedSortOrder } from "@/utils/dubbedSortLogic.mjs";
+import {
+  fetchLarozaAnimationPage,
+  fetchLarozaCartoon3Page,
+  type LarozaAnimationFilter,
+  type LarozaCartoon3Filter,
+} from "@/utils/larozaClient";
+import type { LarozaCatalogItem } from "@/utils/larozaLogic.mjs";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import {
@@ -111,7 +118,7 @@ interface AnimeZidCacheEntry {
   savedAt: number;
 }
 
-type TabKey = "anime" | "animation" | "spacetoon" | "cartoon" | "cartoon2";
+type TabKey = "anime" | "animation" | "spacetoon" | "cartoon" | "cartoon2" | "riyo_animation" | "cartoon3";
 type AnimeZidSortFilter = "newest" | "oldest" | "name";
 const ANIMEZID_CATALOG_CACHE_KEY = "nova:animezid-catalog:v2";
 const animeZidCatalogCache = new Map<string, AnimeZidCacheEntry>();
@@ -1885,6 +1892,395 @@ function DubbedAnimeList({ searchQ }: { searchQ: string }) {
 }
 
 // ─────────────────────────────────────────────────────────
+// أنميشن (مكتبة أفلام الأنميشن المدبلجة والمترجمة)
+// ─────────────────────────────────────────────────────────
+const LAROZA_ANIM_CACHE_KEY = "nova:laroza-anim:v1";
+const LAROZA_CARTOON3_CACHE_KEY = "nova:laroza-cartoon3:v1";
+
+function RiyoAnimationList({ searchQ }: { searchQ: string }) {
+  const colors = useColors();
+  const router = useRouter();
+  const { width } = useWindowDimensions();
+  const { tv: tvMode } = useTvMetrics();
+  const { columns, gridWidth, gap, cardWidth, cardHeight } = getGridMetrics(width, tvMode);
+  const listRef = useRef<FlatList<LarozaCatalogItem>>(null);
+  const scrollRow = useCallback((idx: number) => {
+    if (!tvMode) return;
+    const row = Math.floor(idx / columns);
+    try { listRef.current?.scrollToIndex({ index: row, animated: true, viewPosition: 0.35 }); }
+    catch { listRef.current?.scrollToOffset({ offset: Math.max(0, row * (cardHeight + gap)), animated: true }); }
+  }, [tvMode, columns, cardHeight, gap]);
+
+  const [audioFilter, setAudioFilter] = useState<LarozaAnimationFilter>("all");
+  const [items, setItems] = useState<LarozaCatalogItem[]>([]);
+  const [page, setPage] = useState(1);
+  const [hasNextPage, setHasNextPage] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const reqIdRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const itemsCountRef = useRef(0);
+  itemsCountRef.current = items.length;
+
+  const loadPage = useCallback(async (nextPage: number, reset = false) => {
+    if (!reset && loadingMoreRef.current) return;
+    const myId = ++reqIdRef.current;
+    if (reset) {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+      setLoadError(false);
+      if (nextPage === 1) setLoading((prev) => itemsCountRef.current === 0 || prev);
+    } else {
+      loadingMoreRef.current = true;
+      setLoadingMore(true);
+    }
+    try {
+      const res = await fetchLarozaAnimationPage(nextPage, audioFilter, searchQ);
+      if (myId !== reqIdRef.current) return;
+      if (reset) {
+        setItems(res.items);
+        if (nextPage === 1 && audioFilter === "all" && !searchQ.trim() && res.items.length > 0) {
+          void AsyncStorage.setItem(LAROZA_ANIM_CACHE_KEY, JSON.stringify(res.items.slice(0, 48))).catch(() => {});
+        }
+      } else {
+        setItems((prev) => {
+          const seen = new Set(prev.map((x) => x.vid));
+          return [...prev, ...res.items.filter((x) => !seen.has(x.vid))];
+        });
+      }
+      setPage(nextPage);
+      setHasNextPage(res.hasNextPage);
+      setLoadError(false);
+    } catch {
+      if (myId === reqIdRef.current && reset && itemsCountRef.current === 0) setLoadError(true);
+    } finally {
+      if (myId === reqIdRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+        loadingMoreRef.current = false;
+      }
+    }
+  }, [audioFilter, searchQ]);
+
+  useEffect(() => {
+    let active = true;
+    if (audioFilter === "all" && !searchQ.trim()) {
+      AsyncStorage.getItem(LAROZA_ANIM_CACHE_KEY)
+        .then((raw) => {
+          if (!active || !raw) return;
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setItems(parsed);
+            setLoading(false);
+          }
+        })
+        .catch(() => {});
+    } else {
+      setItems([]);
+      setLoading(true);
+    }
+    const timer = setTimeout(() => { void loadPage(1, true); }, searchQ.trim() ? 320 : 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [audioFilter, searchQ]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openDetail = useCallback((item: LarozaCatalogItem) => {
+    router.push({
+      pathname: "/dubbed/[id]",
+      params: {
+        id: item.vid,
+        provider: "laroza",
+        showId: item.vid,
+        isMovie: item.isMovie ? "1" : "0",
+        title: item.displayTitle || item.seriesTitle || item.title,
+        img: item.poster || "",
+        languageLabel: item.isDubbed ? "مدبلج عربي" : item.isSubbed ? "مترجم" : "أنميشن",
+      },
+    });
+  }, [router]);
+
+  const filters: { key: LarozaAnimationFilter; label: string }[] = [
+    { key: "all", label: "الكل" },
+    { key: "dubbed", label: "مدبلج عربي" },
+    { key: "subbed", label: "مترجم" },
+  ];
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={[s.filterBar, { borderBottomColor: colors.border }]}>
+        <View style={s.filterGroup}>
+          {filters.map((f) => {
+            const active = audioFilter === f.key;
+            return (
+              <Pressable
+                key={f.key}
+                onPress={() => setAudioFilter(f.key)}
+                focusable={tvMode}
+                style={({ focused }) => [
+                  s.filterChip,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  active && { backgroundColor: "rgba(16,185,129,0.16)", borderColor: "rgba(16,185,129,0.55)" },
+                  tvMode && tvFocusStyle(focused),
+                ]}
+              >
+                <Text style={[s.filterChipText, { color: active ? "#34D399" : colors.textSecondary }]}>{f.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={[s.filterChipText, { color: colors.textMuted }]}>
+          {items.length > 0 ? `${items.length} عمل` : "أنميشن"}
+        </Text>
+      </View>
+      <FlatList
+        ref={listRef}
+        data={items}
+        style={{ width: gridWidth, alignSelf: "center" }}
+        key={`riyo-anim-grid-${columns}`}
+        onScrollToIndexFailed={({ index: r }) => listRef.current?.scrollToOffset({ offset: Math.max(0, r * (cardHeight + gap)), animated: true })}
+        keyExtractor={(item) => `ra:${item.vid}`}
+        numColumns={columns}
+        contentContainerStyle={shared.grid}
+        columnWrapperStyle={{ gap }}
+        initialNumToRender={12}
+        maxToRenderPerBatch={8}
+        windowSize={tvMode ? 9 : 7}
+        removeClippedSubviews={false}
+        renderItem={({ item, index }) => (
+          <View style={{ width: cardWidth }}>
+            <PosterCard
+              onFocus={() => scrollRow(index)}
+              uri={item.poster || null}
+              title={item.displayTitle || item.seriesTitle || item.title}
+              seasons={item.episodeCount && item.episodeCount > 1 ? item.episodeCount : 0}
+              tint="#10B981"
+              badge={item.isDubbed ? "مدبلج" : item.isSubbed ? "مترجم" : "أنميشن"}
+              badgeTint={item.isDubbed ? "#10B981" : "#D94141"}
+              meta={item.year ? String(item.year) : "أنميشن"}
+              cardWidth={cardWidth}
+              cardHeight={cardHeight}
+              tvMode={tvMode}
+              itemPayload={item}
+              onSelectItem={openDetail}
+            />
+          </View>
+        )}
+        onEndReached={() => {
+          if (!loading && !loadingMore && hasNextPage) void loadPage(page + 1);
+        }}
+        onEndReachedThreshold={0.35}
+        ListFooterComponent={loadingMore ? <ActivityIndicator color="#10B981" style={{ marginVertical: 16 }} /> : null}
+        ListEmptyComponent={
+          <View style={shared.center}>
+            {loading ? <ActivityIndicator color="#10B981" /> : loadError ? (
+              <Pressable onPress={() => void loadPage(1, true)} focusable={tvMode} style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}>
+                <Ionicons name="refresh" size={15} color="#34D399" />
+                <Text style={[shared.retryText, { color: colors.buttonText }]}>إعادة المحاولة</Text>
+              </Pressable>
+            ) : (
+              <Text style={[shared.emptyText, { color: colors.textMuted }]}>لا توجد نتائج</Text>
+            )}
+          </View>
+        }
+      />
+    </View>
+  );
+}
+
+// ─────────────────────────────────────────────────────────
+// كرتون 3 (مسلسلات وأفلام الكرتون المجمّعة)
+// ─────────────────────────────────────────────────────────
+function Cartoon3List({ searchQ }: { searchQ: string }) {
+  const colors = useColors();
+  const router = useRouter();
+  const { width } = useWindowDimensions();
+  const { tv: tvMode } = useTvMetrics();
+  const { columns, gridWidth, gap, cardWidth, cardHeight } = getGridMetrics(width, tvMode);
+  const listRef = useRef<FlatList<LarozaCatalogItem>>(null);
+  const scrollRow = useCallback((idx: number) => {
+    if (!tvMode) return;
+    const row = Math.floor(idx / columns);
+    try { listRef.current?.scrollToIndex({ index: row, animated: true, viewPosition: 0.35 }); }
+    catch { listRef.current?.scrollToOffset({ offset: Math.max(0, row * (cardHeight + gap)), animated: true }); }
+  }, [tvMode, columns, cardHeight, gap]);
+
+  const [typeFilter, setTypeFilter] = useState<LarozaCartoon3Filter>("all");
+  const [items, setItems] = useState<LarozaCatalogItem[]>([]);
+  const [page, setPage] = useState(1);
+  const [hasNextPage, setHasNextPage] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const reqIdRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const itemsCountRef = useRef(0);
+  itemsCountRef.current = items.length;
+
+  const loadPage = useCallback(async (nextPage: number, reset = false) => {
+    if (!reset && loadingMoreRef.current) return;
+    const myId = ++reqIdRef.current;
+    if (reset) {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+      setLoadError(false);
+      if (nextPage === 1) setLoading((prev) => itemsCountRef.current === 0 || prev);
+    } else {
+      loadingMoreRef.current = true;
+      setLoadingMore(true);
+    }
+    try {
+      const res = await fetchLarozaCartoon3Page(nextPage, typeFilter, searchQ);
+      if (myId !== reqIdRef.current) return;
+      if (reset) {
+        setItems(res.items);
+        if (nextPage === 1 && typeFilter === "all" && !searchQ.trim() && res.items.length > 0) {
+          void AsyncStorage.setItem(LAROZA_CARTOON3_CACHE_KEY, JSON.stringify(res.items.slice(0, 48))).catch(() => {});
+        }
+      } else {
+        setItems((prev) => {
+          const seen = new Set(prev.map((x) => x.seriesKey || x.vid));
+          return [...prev, ...res.items.filter((x) => !seen.has(x.seriesKey || x.vid))];
+        });
+      }
+      setPage(nextPage);
+      setHasNextPage(res.hasNextPage);
+      setLoadError(false);
+    } catch {
+      if (myId === reqIdRef.current && reset && itemsCountRef.current === 0) setLoadError(true);
+    } finally {
+      if (myId === reqIdRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+        loadingMoreRef.current = false;
+      }
+    }
+  }, [typeFilter, searchQ]);
+
+  useEffect(() => {
+    let active = true;
+    if (typeFilter === "all" && !searchQ.trim()) {
+      AsyncStorage.getItem(LAROZA_CARTOON3_CACHE_KEY)
+        .then((raw) => {
+          if (!active || !raw) return;
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setItems(parsed);
+            setLoading(false);
+          }
+        })
+        .catch(() => {});
+    } else {
+      setItems([]);
+      setLoading(true);
+    }
+    const timer = setTimeout(() => { void loadPage(1, true); }, searchQ.trim() ? 320 : 0);
+    return () => { active = false; clearTimeout(timer); };
+  }, [typeFilter, searchQ]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openDetail = useCallback((item: LarozaCatalogItem) => {
+    router.push({
+      pathname: "/dubbed/[id]",
+      params: {
+        id: item.vid,
+        provider: "laroza",
+        showId: item.vid,
+        isMovie: item.isMovie && (item.episodeCount || 1) <= 1 ? "1" : "0",
+        title: item.seriesTitle || item.displayTitle || item.title,
+        img: item.poster || "",
+        languageLabel: item.isDubbed ? "مدبلج عربي" : "كرتون",
+      },
+    });
+  }, [router]);
+
+  const filters: { key: LarozaCartoon3Filter; label: string }[] = [
+    { key: "all", label: "الكل" },
+    { key: "series", label: "مسلسلات كرتون" },
+    { key: "movie", label: "أفلام كرتون" },
+  ];
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={[s.filterBar, { borderBottomColor: colors.border }]}>
+        <View style={s.filterGroup}>
+          {filters.map((f) => {
+            const active = typeFilter === f.key;
+            return (
+              <Pressable
+                key={f.key}
+                onPress={() => setTypeFilter(f.key)}
+                focusable={tvMode}
+                style={({ focused }) => [
+                  s.filterChip,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  active && { backgroundColor: "rgba(236,72,153,0.16)", borderColor: "rgba(236,72,153,0.55)" },
+                  tvMode && tvFocusStyle(focused),
+                ]}
+              >
+                <Text style={[s.filterChipText, { color: active ? "#F472B6" : colors.textSecondary }]}>{f.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={[s.filterChipText, { color: colors.textMuted }]}>
+          {items.length > 0 ? `${items.length} عمل كرتون` : "كرتون 3"}
+        </Text>
+      </View>
+      <FlatList
+        ref={listRef}
+        data={items}
+        style={{ width: gridWidth, alignSelf: "center" }}
+        key={`cartoon3-grid-${columns}`}
+        onScrollToIndexFailed={({ index: r }) => listRef.current?.scrollToOffset({ offset: Math.max(0, r * (cardHeight + gap)), animated: true })}
+        keyExtractor={(item) => `c3:${item.vid}`}
+        numColumns={columns}
+        contentContainerStyle={shared.grid}
+        columnWrapperStyle={{ gap }}
+        initialNumToRender={12}
+        maxToRenderPerBatch={8}
+        windowSize={tvMode ? 9 : 7}
+        removeClippedSubviews={false}
+        renderItem={({ item, index }) => (
+          <View style={{ width: cardWidth }}>
+            <PosterCard
+              onFocus={() => scrollRow(index)}
+              uri={item.poster || null}
+              title={item.seriesTitle || item.displayTitle || item.title}
+              seasons={item.episodeCount && item.episodeCount > 1 ? item.episodeCount : 0}
+              tint="#EC4899"
+              badge={item.episodeCount && item.episodeCount > 1 ? `${item.episodeCount} ح` : item.isDubbed ? "مدبلج" : "كرتون 3"}
+              badgeTint="#EC4899"
+              meta={item.isMovie && (item.episodeCount || 1) <= 1 ? "فيلم كرتون" : "مسلسل كرتون"}
+              cardWidth={cardWidth}
+              cardHeight={cardHeight}
+              tvMode={tvMode}
+              itemPayload={item}
+              onSelectItem={openDetail}
+            />
+          </View>
+        )}
+        onEndReached={() => {
+          if (!loading && !loadingMore && hasNextPage) void loadPage(page + 1);
+        }}
+        onEndReachedThreshold={0.35}
+        ListFooterComponent={loadingMore ? <ActivityIndicator color="#EC4899" style={{ marginVertical: 16 }} /> : null}
+        ListEmptyComponent={
+          <View style={shared.center}>
+            {loading ? <ActivityIndicator color="#EC4899" /> : loadError ? (
+              <Pressable onPress={() => void loadPage(1, true)} focusable={tvMode} style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}>
+                <Ionicons name="refresh" size={15} color="#F472B6" />
+                <Text style={[shared.retryText, { color: colors.buttonText }]}>إعادة المحاولة</Text>
+              </Pressable>
+            ) : (
+              <Text style={[shared.emptyText, { color: colors.textMuted }]}>لا توجد نتائج</Text>
+            )}
+          </View>
+        }
+      />
+    </View>
+  );
+}
+
+// ─────────────────────────────────────────────────────────
 // Main Screen
 // ─────────────────────────────────────────────────────────
 
@@ -1896,7 +2292,11 @@ export default function DubbedTabScreen() {
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   const routeParams = useLocalSearchParams<{ tab?: string | string[] }>();
   const routeTab = Array.isArray(routeParams.tab) ? routeParams.tab[0] : routeParams.tab;
-  const requestedTab: TabKey = routeTab === "cartoon2"
+  const requestedTab: TabKey = routeTab === "cartoon3"
+    ? "cartoon3"
+    : routeTab === "riyo_animation"
+      ? "riyo_animation"
+      : routeTab === "cartoon2"
     ? "cartoon2"
     : routeTab === "cartoon"
       ? "cartoon"
@@ -1914,7 +2314,7 @@ export default function DubbedTabScreen() {
 
   // Tab underline slide animation
   const tabPosition = (tab: TabKey) =>
-    tab === "anime" ? 0 : tab === "animation" ? 1 : tab === "spacetoon" ? 2 : tab === "cartoon" ? 3 : 4;
+    tab === "anime" ? 0 : tab === "animation" ? 1 : tab === "riyo_animation" ? 2 : tab === "spacetoon" ? 3 : tab === "cartoon" ? 4 : tab === "cartoon2" ? 5 : 6;
   const slideAnim = useRef(new Animated.Value(tabPosition(requestedTab))).current;
   useEffect(() => {
     void hydrateAndPrewarmCartoon2Catalog();
@@ -1964,7 +2364,11 @@ export default function DubbedTabScreen() {
                   ? "سبيستون"
                   : activeTab === "cartoon2"
                     ? "كرتون مدبلج 2"
-                    : "كرتون مدبلج"}
+                    : activeTab === "riyo_animation"
+                      ? "أنميشن"
+                      : activeTab === "cartoon3"
+                        ? "كرتون 3"
+                        : "كرتون مدبلج"}
           </Text>
         </View>
         <Pressable
@@ -1991,7 +2395,7 @@ export default function DubbedTabScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={s.tabsRowContent}
         >
-          {(["anime", "animation", "spacetoon", "cartoon", "cartoon2"] as TabKey[]).map(tab => {
+          {(["anime", "animation", "riyo_animation", "spacetoon", "cartoon", "cartoon2", "cartoon3"] as TabKey[]).map(tab => {
             const active = activeTab === tab;
             const color =
               tab === "anime"
@@ -2002,7 +2406,11 @@ export default function DubbedTabScreen() {
                     ? "#38BDF8"
                     : tab === "cartoon2"
                       ? "#F59E0B"
-                      : "#7C3AED";
+                      : tab === "riyo_animation"
+                        ? "#10B981"
+                        : tab === "cartoon3"
+                          ? "#EC4899"
+                          : "#7C3AED";
             const label =
               tab === "anime"
                 ? "أنمي مدبلج"
@@ -2012,7 +2420,11 @@ export default function DubbedTabScreen() {
                     ? "سبيستون"
                     : tab === "cartoon2"
                       ? "كرتون مدبلج 2"
-                      : "كرتون مدبلج";
+                      : tab === "riyo_animation"
+                        ? "أنميشن"
+                        : tab === "cartoon3"
+                          ? "كرتون 3"
+                          : "كرتون مدبلج";
             return (
               <Pressable
                 key={tab}
@@ -2052,7 +2464,11 @@ export default function DubbedTabScreen() {
                     ? "ابحث في مسلسلات سبيستون..."
                     : activeTab === "cartoon2"
                       ? "ابحث في كرتون مدبلج 2..."
-                      : "ابحث في الكرتون المدبلج..."
+                      : activeTab === "riyo_animation"
+                        ? "ابحث في قسم الأنميشن..."
+                        : activeTab === "cartoon3"
+                          ? "ابحث في كرتون 3..."
+                          : "ابحث في الكرتون المدبلج..."
             }
             placeholderTextColor={colors.textMuted}
             style={[s.searchInput, { color: colors.textPrimary }]}
@@ -2076,6 +2492,10 @@ export default function DubbedTabScreen() {
         <SpacetoonList key="spacetoon" searchQ={searchQ} />
       ) : activeTab === "cartoon2" ? (
         <Cartoon2List key="cartoon2" searchQ={searchQ} />
+      ) : activeTab === "riyo_animation" ? (
+        <RiyoAnimationList key="riyo_animation" searchQ={searchQ} />
+      ) : activeTab === "cartoon3" ? (
+        <Cartoon3List key="cartoon3" searchQ={searchQ} />
       ) : (
         <CartoonList key="cartoon" searchQ={searchQ} />
       )}

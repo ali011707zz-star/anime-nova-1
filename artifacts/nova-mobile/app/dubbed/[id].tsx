@@ -12,6 +12,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getBaseUrl } from "@/utils/api";
 import { fetchWithTimeout } from "@/utils/fetchTimeout";
+import { fetchLarozaDetailForDubbed } from "@/utils/larozaClient";
 import {
   isTvDevice,
   tvFocusStyle,
@@ -31,7 +32,7 @@ const Pressable = TvPressable;
 
 interface Season { label: string; arabicToonsId: string; episodes?: Episode[]; }
 interface Episode { number: number; epId: string; url: string; thumbnail?: string; videoId?: string; pref?: string; watchUrl?: string; }
-type CarateenProvider = "sp" | "carateen" | "sd2";
+type CarateenProvider = "sp" | "carateen" | "sd2" | "laroza";
 
 function apiBase(): string {
   return getBaseUrl().replace(/\/$/, "");
@@ -134,14 +135,16 @@ export default function DubbedDetailScreen() {
   const title = titleParam || decodeURIComponent(id || "");
   const providerValue = Array.isArray(providerParam) ? providerParam[0] : providerParam;
   const carateenProvider: CarateenProvider | null =
-    providerValue === "sp" || providerValue === "carateen" || providerValue === "sd2" ? providerValue : null;
+    providerValue === "sp" || providerValue === "carateen" || providerValue === "sd2" || providerValue === "laroza" ? providerValue : null;
   const showIdValue = Array.isArray(showIdParam) ? showIdParam[0] : showIdParam;
   const slugValue = Array.isArray(slugParam) ? slugParam[0] : slugParam;
   const sd2Slug = (slugValue || showIdValue || "").trim();
   const showId = Number(showIdValue);
   const isSd2Entry = carateenProvider === "sd2" && Boolean(sd2Slug);
+  const isLarozaEntry = carateenProvider === "laroza" && Boolean(sd2Slug || id);
+  const larozaVid = (sd2Slug || String(id || "")).trim();
   const isCarateenEntry = (carateenProvider === "sp" || carateenProvider === "carateen") && Number.isSafeInteger(showId) && showId > 0;
-  const isExternalProvider = isCarateenEntry || isSd2Entry;
+  const isExternalProvider = isCarateenEntry || isSd2Entry || isLarozaEntry;
   const isMovie = (Array.isArray(isMovieParam) ? isMovieParam[0] : isMovieParam) === "1";
   const langLabelStr = (Array.isArray(languageLabelParam) ? languageLabelParam[0] : languageLabelParam) || "";
   const legacySeasons: Season[] = (() => {
@@ -156,18 +159,21 @@ export default function DubbedDetailScreen() {
   const [epDescOrder, setEpDescOrder] = useState(false);
   const seasons: Season[] = isSd2Entry
     ? (sd2Seasons.length > 0 ? sd2Seasons : [{ label: isMovie ? "الفيلم" : "قائمة الحلقات", arabicToonsId: `sd2:${sd2Slug}` }])
-    : isCarateenEntry
-      ? [{ label: "قائمة الحلقات", arabicToonsId: `${carateenProvider}:${showId}` }]
+    : isLarozaEntry
+      ? [{ label: isMovie ? "الفيلم" : "الحلقات", arabicToonsId: `laroza:${larozaVid}` }]
+      : isCarateenEntry
+        ? [{ label: "قائمة الحلقات", arabicToonsId: `${carateenProvider}:${showId}` }]
       : legacySeasons;
   const imgSrc = img ? (() => { try { return decodeURIComponent(img); } catch { return img; } })() : null;
   const rawPosterSrc = imgSrc?.startsWith("http") ? imgSrc : (imgSrc ? `${apiBase()}${imgSrc}` : null);
   const posterSrc = rawPosterSrc ? upgradePosterUrl(rawPosterSrc, { tvMode, surface: "hero" }) : null;
   const { isFavorite, setFavoriteStatus, removeFavorite, getFavoriteStatus } = useApp();
   const favKey = useMemo(() => {
+    if (isLarozaEntry) return `laroza:${larozaVid}`;
     if (isSd2Entry) return `sd2:${sd2Slug}`;
     if (isCarateenEntry && carateenProvider) return `${carateenProvider}:${showId}`;
     return `legacy:${String(id || title)}`;
-  }, [isSd2Entry, sd2Slug, isCarateenEntry, carateenProvider, showId, id, title]);
+  }, [isLarozaEntry, larozaVid, isSd2Entry, sd2Slug, isCarateenEntry, carateenProvider, showId, id, title]);
   const numericFavId = useMemo(() => getWatchContentId("dubbed", favKey), [favKey]);
   const isFav = isFavorite(numericFavId);
   const currentWatchStatus = getFavoriteStatus(numericFavId);
@@ -187,6 +193,46 @@ export default function DubbedDetailScreen() {
   const curSeason = seasons[selSeason];
 
   useEffect(() => {
+    if (!isLarozaEntry || !larozaVid) return;
+    const ctrl = new AbortController();
+    const forceRefresh = epRetryTick > 0;
+    const cacheKey = `laroza:${larozaVid}`;
+    const cached = !forceRefresh ? _dubbedEpMemCache.get(cacheKey) : undefined;
+    setEpError(null);
+    setEpUpcoming(false);
+    if (cached?.episodes?.length) {
+      setEpisodes(cached.episodes);
+      setEpLoading(false);
+      return () => ctrl.abort();
+    }
+    setEpLoading(true);
+    setEpisodes([]);
+    fetchLarozaDetailForDubbed(larozaVid, ctrl.signal)
+      .then((det) => {
+        if (ctrl.signal.aborted) return;
+        const mappedEps: Episode[] = (det.episodes || []).map((e) => ({
+          number: e.number,
+          epId: e.epId,
+          url: e.url,
+          thumbnail: e.thumbnail || imgSrc || "",
+          pref: e.pref || `الحلقة ${e.number}`,
+        }));
+        if (mappedEps.length > 0) {
+          _dubbedEpMemCache.set(cacheKey, { episodes: mappedEps });
+        }
+        setEpisodes(mappedEps);
+        setEpLoading(false);
+      })
+      .catch((e) => {
+        if (e?.name !== "AbortError" && !ctrl.signal.aborted) {
+          setEpError("تعذّر تحميل الحلقات حالياً، تحقق من الاتصال وحاول مجدداً");
+          setEpLoading(false);
+        }
+      });
+    return () => ctrl.abort();
+  }, [isLarozaEntry, larozaVid, epRetryTick, imgSrc]);
+
+    useEffect(() => {
     if (!isSd2Entry || !sd2Slug) return;
     const ctrl = new AbortController();
     const forceRefresh = epRetryTick > 0;
@@ -256,6 +302,7 @@ export default function DubbedDetailScreen() {
   }, [isSd2Entry, sd2Slug, isMovie, epRetryTick]);
 
   useEffect(() => {
+    if (isLarozaEntry) return;
     if (isSd2Entry) {
       if (sd2Seasons[selSeason]?.episodes) {
         setEpisodes(sd2Seasons[selSeason].episodes || []);
@@ -313,7 +360,7 @@ export default function DubbedDetailScreen() {
 
   const displayedEpisodes = epDescOrder ? [...episodes].reverse() : episodes;
 
-  const watchedStorageKey = `watched-dubbed:${isSd2Entry ? `sd2:${sd2Slug}` : isCarateenEntry ? `${carateenProvider}:${showId}` : String(id || title)}:s${selSeason}`;
+  const watchedStorageKey = `watched-dubbed:${isLarozaEntry ? `laroza:${larozaVid}` : isSd2Entry ? `sd2:${sd2Slug}` : isCarateenEntry ? `${carateenProvider}:${showId}` : String(id || title)}:s${selSeason}`;
   const [watchedSet, setWatchedSet] = useState<Set<number>>(new Set());
 
   useEffect(() => {
@@ -353,19 +400,21 @@ export default function DubbedDetailScreen() {
       pathname: "/dubbed/watch",
       params: {
         epUrl: ep.url,
-        series: isSd2Entry
-          ? `sd2:${sd2Slug}`
-          : isCarateenEntry
-            ? `${carateenProvider}:${showId}`
-            : curSeason?.arabicToonsId || "",
+        series: isLarozaEntry
+          ? `laroza:${larozaVid}`
+          : isSd2Entry
+            ? `sd2:${sd2Slug}`
+            : isCarateenEntry
+              ? `${carateenProvider}:${showId}`
+              : curSeason?.arabicToonsId || "",
         title,
         ep: String(ep.number),
         totalEps: String(episodes.length || ep.number),
         season: curSeason?.label || "الموسم 1",
         poster: imgSrc || "",
-        at: isSd2Entry ? `sd2:${sd2Slug}` : isCarateenEntry ? `${carateenProvider}:${showId}` : at,
+        at: isLarozaEntry ? `laroza:${larozaVid}` : isSd2Entry ? `sd2:${sd2Slug}` : isCarateenEntry ? `${carateenProvider}:${showId}` : at,
         provider: isExternalProvider ? carateenProvider || "" : "",
-        showId: isSd2Entry ? sd2Slug : isCarateenEntry ? String(showId) : "",
+        showId: isLarozaEntry ? larozaVid : isSd2Entry ? sd2Slug : isCarateenEntry ? String(showId) : "",
         slug: isSd2Entry ? sd2Slug : "",
         episodeId: isExternalProvider ? ep.epId : "",
         videoId: isCarateenEntry ? (ep.videoId || "") : "",

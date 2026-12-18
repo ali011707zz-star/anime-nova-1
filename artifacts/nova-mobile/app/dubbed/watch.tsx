@@ -135,14 +135,17 @@ export default function DubbedWatchScreen() {
   const requestedAutoLabel = (Array.isArray(autoLabelParam) ? autoLabelParam[0] : autoLabelParam) || "";
   const isMovieEntry = (Array.isArray(isMovieParam) ? isMovieParam[0] : isMovieParam) === "1" || season === "الفيلم" || /\/movie-/i.test(epUrl || "");
   const provider =
-    requestedProvider === "sp" || requestedProvider === "carateen" || requestedProvider === "sd2" || requestedProvider === "az"
+    requestedProvider === "sp" || requestedProvider === "carateen" || requestedProvider === "sd2" || requestedProvider === "az" || requestedProvider === "laroza"
       ? requestedProvider
-      : parsedEpisodeRef?.provider || inferredSeriesRef?.provider;
+      : (epUrl?.startsWith("laroza://") || series?.startsWith("laroza:"))
+        ? "laroza"
+        : parsedEpisodeRef?.provider || inferredSeriesRef?.provider;
   const showId = requestedShowId || requestedSlug || parsedEpisodeRef?.showId || inferredSeriesRef?.showId || "";
   const episodeId = requestedEpisodeId || parsedEpisodeRef?.episodeId || inferredSeriesRef?.episodeId || "";
   const isAzSource = provider === "az";
   const isSd2Source = provider === "sd2";
   const isCarateenSource = provider === "sp" || provider === "carateen";
+  const isLarozaSource = provider === "laroza";
   const playbackTraceId = useMemo(() => createPlaybackTraceId(), [epUrl, episodeId]);
 
   const { addToHistory, watchHistory } = useApp();
@@ -154,6 +157,8 @@ export default function DubbedWatchScreen() {
   selectedSlotKeyRef.current = selectedSlotKey;
   const failedSlotKeysRef = useRef<Set<string>>(new Set());
   const lastAzErrorRef = useRef<string>("");
+  const larozaBaseRef = useRef<string>("https://laroza.now");
+  const larozaSrvMapRef = useRef<Map<string, LarozaClassifiedServer>>(new Map());
   const [slots, setSlots] = useState<DubbedServerSlot[]>([]);
   slotsRef.current = slots;
   const [checkingAvailability, setCheckingAvailability] = useState(true);
@@ -202,7 +207,7 @@ export default function DubbedWatchScreen() {
 
   const episodeNumber = Math.max(1, parseInt(ep || "1", 10) || 1);
   const totalEpsCount = Math.max(episodeList.length, parseInt(totalEpsParam || "0", 10) || 0);
-  const contentKey = (isAzSource && showId) ? `az:${showId}` : (isSd2Source && showId) ? `sd2:${showId}` : (isCarateenSource && provider && showId) ? `carateen:${provider}:${showId}` : (series || epUrl || "");
+  const contentKey = (isLarozaSource && showId) ? `laroza:${showId}` : (isAzSource && showId) ? `az:${showId}` : (isSd2Source && showId) ? `sd2:${showId}` : (isCarateenSource && provider && showId) ? `carateen:${provider}:${showId}` : (series || epUrl || "");
   const numericAnimeId = useMemo(() => getWatchContentId("dubbed", contentKey), [contentKey]);
   const posterUrl = (() => {
     if (!poster) return "";
@@ -215,6 +220,21 @@ export default function DubbedWatchScreen() {
     const BASE = getBaseUrl();
     (async () => {
       try {
+        if (isLarozaSource && showId) {
+          const det = await fetchLarozaDetailForDubbed(showId);
+          if (!cancelled && det.episodes.length > 0) {
+            setEpisodeList(
+              det.episodes.map((e) => ({
+                number: e.number,
+                title: e.pref || `الحلقة ${e.number}`,
+                url: e.url,
+                seasonLabel: det.isMovie ? "الفيلم" : "الحلقات",
+                epId: e.epId,
+              })),
+            );
+          }
+          return;
+        }
         if (isSd2Source && showId) {
           const r = await fetch(
             `${BASE}/api/dubbed/sd2/episodes?slug=${encodeURIComponent(showId)}&mediaType=${isMovieEntry ? "movie" : "series"}`,
@@ -407,7 +427,7 @@ export default function DubbedWatchScreen() {
       } catch {}
     })();
     return () => { cancelled = true; };
-  }, [isAzSource, isSd2Source, isCarateenSource, isMovieEntry, provider, showId, series, season]);
+  }, [isLarozaSource, isAzSource, isSd2Source, isCarateenSource, isMovieEntry, provider, showId, series, season]);
 
   const {
     currentEpIndex,
@@ -901,6 +921,48 @@ export default function DubbedWatchScreen() {
     setCheckingAvailability(true);
 
     const BASE = getBaseUrl();
+    if (isLarozaSource) {
+      const targetVid = (effectiveEpisodeId || showId || "").trim();
+      if (!targetVid) {
+        setError("تعذر تحديد معرف الحلقة");
+        setCheckingAvailability(false);
+        return;
+      }
+      try {
+        const res = await fetchLarozaServersForDubbed(targetVid, ctrl.signal);
+        if (ctrl.signal.aborted || !mountedRef.current) return;
+        larozaBaseRef.current = res.base || "https://laroza.now";
+        larozaSrvMapRef.current.clear();
+        const mapped: DubbedServerSlot[] = res.servers.map((srv, idx) => {
+          larozaSrvMapRef.current.set(srv.embedUrl, srv);
+          const badge = srv.mode === "packer_hls" ? "HLS" : srv.mode === "direct_mp4" || srv.mode === "mixdrop_mp4" ? "MP4" : srv.code;
+          return {
+            key: `LZ_${srv.code}_${idx}`,
+            site: srv.site,
+            shortName: srv.code,
+            badge,
+            label: srv.label,
+            quality: srv.mode === "vk" ? "720p" : "1080p",
+            mode: "direct",
+            state: "available",
+            serverId: srv.embedUrl,
+          };
+        });
+        setSlots(mapped);
+        if (mapped.length === 0) {
+          setError("لا توجد سيرفرات متاحة لهذا العمل حالياً");
+        }
+      } catch {
+        if (!ctrl.signal.aborted && mountedRef.current) {
+          setError("تعذر الاتصال بالسيرفرات — أعد المحاولة");
+        }
+      } finally {
+        if (mountedRef.current && !ctrl.signal.aborted) {
+          setCheckingAvailability(false);
+        }
+      }
+      return;
+    }
     if (isAzSource) {
       const defaultAzSlots: DubbedServerSlot[] = [
         {
@@ -1225,7 +1287,7 @@ export default function DubbedWatchScreen() {
       })),
     );
     setCheckingAvailability(false);
-  }, [effectiveEpUrl, ensureAzEpisodeId, ensureSd2WatchUrl, isAzSource, isCarateenSource, isSd2Source, playbackTraceId, provider, resolveAzMedia, resolveCarateenMedia, resolveSd2Media]);
+  }, [effectiveEpUrl, effectiveEpisodeId, ensureAzEpisodeId, ensureSd2WatchUrl, isAzSource, isCarateenSource, isLarozaSource, isSd2Source, playbackTraceId, provider, resolveAzMedia, resolveCarateenMedia, resolveSd2Media, showId]);
 
   const screenRef = useRef<"picker" | "player">("picker");
   screenRef.current = screen;
@@ -1269,6 +1331,13 @@ export default function DubbedWatchScreen() {
     serverId?: string,
     preferMp4 = false,
   ): Promise<{ url: string; proxyUrl?: string; contentType: "hls" | "progressive"; rawUrl: string; headers?: Record<string, string>; deliveryMode?: string; pendingClientExtract?: ClientExtractDescriptor } | null> => {
+    if (isLarozaSource) {
+      const targetSrv =
+        (serverId ? larozaSrvMapRef.current.get(serverId) : undefined) ||
+        Array.from(larozaSrvMapRef.current.values())[0];
+      if (!targetSrv) return null;
+      return await resolveOneLarozaServerOnPhone(targetSrv, larozaBaseRef.current, signal);
+    }
     if (isAzSource) {
       if (
         !bypassCache &&
@@ -1494,7 +1563,7 @@ export default function DubbedWatchScreen() {
       }
     }
     return null;
-  }, [effectiveEpUrl, episodeNumber, isAzSource, isCarateenSource, isSd2Source, playbackTraceId, resolveAzMedia, resolveCarateenMedia, resolveSd2Media, series, title]);
+  }, [effectiveEpUrl, episodeNumber, isAzSource, isCarateenSource, isLarozaSource, isSd2Source, playbackTraceId, resolveAzMedia, resolveCarateenMedia, resolveSd2Media, series, title]);
 
   const pickerOpenedAtRef = useRef(Date.now());
   useEffect(() => {
@@ -1544,6 +1613,8 @@ export default function DubbedWatchScreen() {
           url: slot.directUrl,
           contentType: (/\.m3u8(?:[?#]|$)/i.test(slot.directUrl) ? "hls" : "progressive") as "hls" | "progressive",
           rawUrl: slot.rawDirectUrl || slot.directUrl,
+          headers: slot.headers,
+          deliveryMode: slot.headers ? "client-extract" : undefined,
         }
       : await extractPlayableSource(slot.mode, ctrl.signal, false, slot.serverId, false);
     if (ctrl.signal.aborted || !mountedRef.current) return;
@@ -1579,7 +1650,7 @@ export default function DubbedWatchScreen() {
       prev.map((s) => (s.key === slot.key ? { ...s, state: "available" } : s)),
     );
     const base = getBaseUrl();
-    const effectiveProvider = isAzSource ? "az" : isSd2Source ? "sd2" : isCarateenSource ? provider : "arabic-toons";
+    const effectiveProvider = isLarozaSource ? "laroza" : isAzSource ? "az" : isSd2Source ? "sd2" : isCarateenSource ? provider : "arabic-toons";
     const builtPrimary = buildDeterministicPlayerSource({
       url: extracted.url,
       contentType: extracted.contentType,
@@ -1725,7 +1796,9 @@ export default function DubbedWatchScreen() {
       const base = getBaseUrl();
 
       if (downloadMode === "adm") {
-        const effectiveProvider = isAzSource
+        const effectiveProvider = isLarozaSource
+          ? "laroza"
+          : isAzSource
           ? "az"
           : isSd2Source
             ? "sd2"
@@ -1758,7 +1831,9 @@ export default function DubbedWatchScreen() {
         });
         return;
       }
-      const effectiveProvider = isAzSource
+      const effectiveProvider = isLarozaSource
+        ? "laroza"
+        : isAzSource
         ? "az"
         : isSd2Source
           ? "sd2"
