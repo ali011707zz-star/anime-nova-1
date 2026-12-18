@@ -20,6 +20,10 @@ on:
       - 'artifacts/nova-mobile/scripts/publish-ota.mjs'
       - 'artifacts/api-server/src/**'
 
+concurrency:
+  group: publish-ota-main
+  cancel-in-progress: false
+
 jobs:
   publish-ota:
     name: Publish API + OTA Update to VPS
@@ -59,8 +63,25 @@ jobs:
               echo "WARNING: backed up uncommitted tracked changes to $BK before reset:"
               echo "$DIRTY"
             fi
+            # ── Nova Film OTA guard ──────────────────────────────
+            # Live Film OTA is /opt/nova-film-ota-dist (outside this
+            # checkout). Record its id; the reset below must not change it.
+            FILM_OTA_ID_BEFORE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' /opt/nova-film-ota-dist/ota-manifest.json 2>/dev/null || echo none)"
+            echo "🎬 Nova Film OTA before publish: $FILM_OTA_ID_BEFORE"
             git fetch origin main
             git reset --hard origin/main
+            # Restore the in-repo Film fallback copy from the protected dir
+            if [ -f /opt/nova-film-ota-dist/ota-manifest.json ]; then
+              rm -rf artifacts/nova-film/ota-dist.next
+              cp -r /opt/nova-film-ota-dist artifacts/nova-film/ota-dist.next
+              rm -rf artifacts/nova-film/ota-dist
+              mv artifacts/nova-film/ota-dist.next artifacts/nova-film/ota-dist
+            fi
+            FILM_OTA_ID_AFTER_RESET="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' /opt/nova-film-ota-dist/ota-manifest.json 2>/dev/null || echo none)"
+            if [ "$FILM_OTA_ID_BEFORE" != "$FILM_OTA_ID_AFTER_RESET" ]; then
+              echo "::error::Nova Film OTA changed during Anime Nova publish reset: $FILM_OTA_ID_BEFORE -> $FILM_OTA_ID_AFTER_RESET"
+              exit 1
+            fi
             NODE_ENV="" pnpm install --prefer-offline --ignore-scripts 2>/dev/null || NODE_ENV="" pnpm install --ignore-scripts
             echo "🔧 Building @workspace/api-server..."
             pnpm --filter @workspace/api-server run build
@@ -82,3 +103,10 @@ jobs:
             echo "=== OTA STATUS ==="
             curl -fsSL http://127.0.0.1:8080/api/ota/status || curl -fsSL https://animenovaa.duckdns.org/api/ota/status
             echo ""
+            echo "=== NOVA FILM OTA GUARD ==="
+            FILM_OTA_ID_FINAL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' /opt/nova-film-ota-dist/ota-manifest.json 2>/dev/null || echo none)"
+            echo "🎬 Nova Film OTA after publish: $FILM_OTA_ID_FINAL"
+            if [ "$FILM_OTA_ID_BEFORE" != "none" ] && [ "$FILM_OTA_ID_BEFORE" != "$FILM_OTA_ID_FINAL" ]; then
+              echo "::error::Nova Film OTA changed during Anime Nova publish: $FILM_OTA_ID_BEFORE -> $FILM_OTA_ID_FINAL"
+              exit 1
+            fi

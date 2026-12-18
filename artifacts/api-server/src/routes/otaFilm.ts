@@ -26,13 +26,19 @@ const MIME_BY_EXT: Record<string, string> = {
 };
 
 function resolveOtaFilmDistDir(): string {
+  // The live Nova Film OTA lives OUTSIDE the git checkout
+  // (/opt/nova-film-ota-dist): Anime Nova publishes run
+  // `git reset --hard` in /opt/anime-nova and must never overwrite it.
+  // The in-repo path is only a fallback copy.
   const candidates = [
+    process.env.NOVA_FILM_OTA_DIR || "",
+    "/opt/nova-film-ota-dist",
     path.resolve(__dirname, "../../../nova-film/ota-dist"),
     path.resolve(process.cwd(), "artifacts/nova-film/ota-dist"),
     "/opt/anime-nova/artifacts/nova-film/ota-dist",
-  ];
+  ].filter(Boolean);
   for (const dir of candidates) {
-    if (fs.existsSync(dir)) return dir;
+    if (fs.existsSync(path.join(dir, "ota-manifest.json"))) return dir;
   }
   return candidates[0];
 }
