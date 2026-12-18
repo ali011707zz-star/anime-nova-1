@@ -15,7 +15,7 @@ import { secureFetch } from "@/utils/secureApi";
 import { fetchWithTimeout } from "@/utils/fetchTimeout";
 import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
-import { extractExplicitMangaChapters, formatMangaChapterLabel } from "@/utils/episodeMangaChaptersLogic.mjs";
+import { extractExplicitMangaChapters, formatMangaChapterLabel, formatMangaArcChapterLabel } from "@/utils/episodeMangaChaptersLogic.mjs";
 const Pressable = TvPressable;
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { useColors } from "@/hooks/useColors";
@@ -300,7 +300,8 @@ const EpisodeRow = React.memo(function EpisodeRow({
   const mangaChapters = Array.isArray(ep?.mangaChapters) && ep.mangaChapters.length
     ? ep.mangaChapters
     : extractExplicitMangaChapters(ep?.title_en, ep?.title_romanji, ep?.title_ar, episodeTitlesAr[n], originalTitle);
-  const mangaChapterLabel = formatMangaChapterLabel(mangaChapters);
+  const mangaChapterLabel = formatMangaChapterLabel(mangaChapters)
+    || formatMangaArcChapterLabel(ep?.mangaArcChapters);
 
   return (
     <View style={[

@@ -46,7 +46,7 @@ import { rewriteHlsManifest } from "../lib/hlsManifestRewrite.mjs";
 import { streamMultiRangeMediaVPS } from "../lib/multiRangeStreamer.js";
 import { getAnimeFillerData } from "../services/fillerService.js";
 import { getPersistentArabicTitles, savePersistentArabicTitles, getSavedTranslation } from "../services/episodeTitlesStore.js";
-import { extractExplicitMangaChapters } from "../lib/episodeMangaChaptersLogic.mjs";
+import { extractExplicitMangaChapters, arcChapterRangeForEpisode } from "../lib/episodeMangaChaptersLogic.mjs";
 import { createHash, createHmac, createDecipheriv, createCipheriv, randomBytes } from "crypto";
 import { execSync, execFile, spawn } from "child_process";
 import { createReadStream, existsSync, writeFileSync, readFileSync, readdirSync, mkdirSync, rmSync, statSync, renameSync, openSync, writeSync, closeSync } from "fs";
@@ -22730,6 +22730,114 @@ async function fetchAniListExplicitMangaChapters(anilistId: number): Promise<Map
   return chapters;
 }
 
+// ── Arc-level manga chapter ranges (general layer) ─────────────────────────
+// Dataset: episodeMangaArcs.json — 643 series, episodes cumulative across
+// seasons, chapters are the ARC range (not exact per-episode chapters).
+// Source: kasane arc mappings (MIT), snapshot 2026-12-18, One Piece arcs
+// corrected against the published arc table. Exact explicit-title chapters
+// above always win; this only fills episodes that have none.
+let _mangaArcsByAniListId: Map<number, number[][]> | null = null;
+function loadMangaArcs(): Map<number, number[][]> {
+  if (_mangaArcsByAniListId) return _mangaArcsByAniListId;
+  const map = new Map<number, number[][]>();
+  const candidates = [
+    pathJoin(__dirname, "../data/episodeMangaArcs.json"),
+    pathJoin(__dirname, "./data/episodeMangaArcs.json"),
+    pathJoin(process.cwd(), "artifacts/api-server/src/data/episodeMangaArcs.json"),
+    pathJoin(process.cwd(), "artifacts/api-server/dist/data/episodeMangaArcs.json"),
+    pathJoin(process.cwd(), "src/data/episodeMangaArcs.json"),
+    pathJoin(process.cwd(), "dist/data/episodeMangaArcs.json"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (!existsSync(candidate)) continue;
+      const parsed = JSON.parse(readFileSync(candidate, "utf8"));
+      for (const [id, arcs] of Object.entries(parsed?.series || {})) {
+        const numId = Number.parseInt(id, 10);
+        if (numId > 0 && Array.isArray(arcs)) map.set(numId, arcs as number[][]);
+      }
+      if (map.size) break;
+    } catch {}
+  }
+  _mangaArcsByAniListId = map;
+  return map;
+}
+
+const _mangaArcOffsetCache = new Map<number, { ts: number; rootId: number; offset: number }>();
+const MANGA_ARC_OFFSET_TTL = 24 * 60 * 60_000;
+
+/**
+ * Resolve a season entry to its dataset root + cumulative episode offset by
+ * walking AniList PREQUEL relations (e.g. AoT Final Season -> ... -> S1,
+ * offset 59). Returns offset -1 when no dataset series is reachable.
+ */
+async function resolveMangaArcRoot(anilistId: number): Promise<{ rootId: number; offset: number }> {
+  const arcs = loadMangaArcs();
+  if (!Number.isFinite(anilistId) || anilistId <= 0 || !arcs.size) return { rootId: 0, offset: -1 };
+  if (arcs.has(anilistId)) return { rootId: anilistId, offset: 0 };
+  const cached = _mangaArcOffsetCache.get(anilistId);
+  if (cached && Date.now() - cached.ts < MANGA_ARC_OFFSET_TTL) return cached;
+
+  let result = { rootId: 0, offset: -1 };
+  let currentId = anilistId;
+  let offset = 0;
+  const seen = new Set<number>([anilistId]);
+  for (let step = 0; step < 12; step += 1) {
+    const query = `
+      query ($id: Int) {
+        Media(id: $id, type: ANIME) {
+          relations { edges { relationType node { id type format episodes } } }
+        }
+      }
+    `;
+    const data = await Promise.race([
+      anilistFetchAndCache({ query, variables: { id: currentId } }, `episode-manga-arc-prequel:${currentId}`, MANGA_ARC_OFFSET_TTL),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000)),
+    ]).catch(() => null);
+    const edges = Array.isArray(data?.data?.Media?.relations?.edges) ? data.data.Media.relations.edges : [];
+    const prequels = edges
+      .filter((e: any) => e?.relationType === "PREQUEL" && e?.node?.type === "ANIME" && Number(e?.node?.id) > 0 && !seen.has(Number(e.node.id)))
+      .sort((a: any, b: any) => {
+        const rank = (f: string) => (f === "TV" ? 0 : f === "TV_SHORT" || f === "ONA" ? 1 : 2);
+        return rank(String(a.node.format || "")) - rank(String(b.node.format || ""))
+          || Number(b.node.episodes || 0) - Number(a.node.episodes || 0);
+      });
+    const prequel = prequels[0]?.node;
+    if (!prequel) break;
+    const prequelId = Number(prequel.id);
+    const prequelEpisodes = Number(prequel.episodes || 0);
+    if (!Number.isFinite(prequelEpisodes) || prequelEpisodes <= 0) break;
+    offset += prequelEpisodes;
+    seen.add(prequelId);
+    if (arcs.has(prequelId)) {
+      result = { rootId: prequelId, offset };
+      break;
+    }
+    currentId = prequelId;
+  }
+  _mangaArcOffsetCache.set(anilistId, {
+    ts: result.offset >= 0 ? Date.now() : Date.now() - MANGA_ARC_OFFSET_TTL + 2 * 60_000,
+    ...result,
+  });
+  return result;
+}
+
+async function applyMangaArcChapters(episodes: any[], anilistId: number): Promise<void> {
+  try {
+    const { rootId, offset } = await resolveMangaArcRoot(anilistId);
+    if (offset < 0 || !rootId) return;
+    const arcs = loadMangaArcs().get(rootId);
+    if (!arcs?.length) return;
+    for (const ep of episodes) {
+      if (Array.isArray(ep.mangaChapters) && ep.mangaChapters.length) continue;
+      const epNum = Number(ep.episode || ep.mal_id || 0);
+      if (!Number.isFinite(epNum) || epNum <= 0) continue;
+      const range = arcChapterRangeForEpisode(arcs, offset + epNum);
+      if (range) ep.mangaArcChapters = range;
+    }
+  } catch {}
+}
+
 async function populateArabicEpisodeTitles(
   episodes: any[],
   malId = 0,
@@ -22842,7 +22950,7 @@ router.get("/anime/episode-titles", async (req, res) => {
     return;
   }
 
-  const key = `v7:${malId || 0}:${anilistId || 0}:${page}`;
+  const key = `v8:${malId || 0}:${anilistId || 0}:${page}`;
   const cached = _jikanEpisodeCache.get(key);
   if (cached && Date.now() - cached.ts < JIKAN_EPISODE_CACHE_TTL) {
     res.json(cached.payload);
@@ -22920,6 +23028,8 @@ router.get("/anime/episode-titles", async (req, res) => {
           }
         }
 
+        await applyMangaArcChapters(episodes, anilistId);
+
         const now = Date.now();
         const airedEpisode = allNumericEps.reduce((max, { epNum, raw }) => {
           const airedStr = raw?.airDateUtc || raw?.airDate;
@@ -22978,6 +23088,8 @@ router.get("/anime/episode-titles", async (req, res) => {
               || extractExplicitMangaChapters(ep.title_ar, ep.title_en, ep.title_romanji, ep.title);
           }
         }
+
+        await applyMangaArcChapters(episodes, anilistId);
 
         const paginationTotal = Number(body?.pagination?.items?.total || 0);
         const pageFloor = (page - 1) * 100 + episodes.length;

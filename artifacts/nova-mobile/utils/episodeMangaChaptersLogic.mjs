@@ -80,3 +80,32 @@ export function formatMangaChapterLabel(chapters) {
 
   return values.length === 1 ? `الفصل ${parts[0]}` : `الفصول ${parts.join("، ")}`;
 }
+
+/**
+ * Arc-level chapter range for a cumulative episode number.
+ *
+ * `arcs` rows are [episodeStart, episodeEnd, chapterStart, chapterEnd] with
+ * episodes cumulative across seasons (see episodeMangaArcs.json). This is an
+ * arc range, NOT the exact chapters one episode adapts, so callers must
+ * label it as an arc range and prefer explicit per-episode chapters above.
+ */
+export function arcChapterRangeForEpisode(arcs, cumulativeEpisode) {
+  const ep = Number.parseInt(String(cumulativeEpisode), 10);
+  if (!Array.isArray(arcs) || !Number.isFinite(ep) || ep <= 0) return null;
+  for (const arc of arcs) {
+    if (!Array.isArray(arc) || arc.length < 4) continue;
+    const [epStart, epEnd, chStart, chEnd] = arc.map((n) => Number(n));
+    if (ep >= epStart && ep <= epEnd && Number.isFinite(chStart) && Number.isFinite(chEnd) && chEnd >= chStart) {
+      return [chStart, chEnd];
+    }
+  }
+  return null;
+}
+
+export function formatMangaArcChapterLabel(range) {
+  if (!Array.isArray(range) || range.length < 2) return "";
+  const start = Number.parseInt(String(range[0]), 10);
+  const end = Number.parseInt(String(range[1]), 10);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return "";
+  return start === end ? `أرك الفصل ${start}` : `أرك الفصول ${start}–${end}`;
+}

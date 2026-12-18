@@ -27,3 +27,15 @@ test("formats single and non-contiguous chapters", () => {
   assert.equal(formatMangaChapterLabel([39, 40, 42]), "الفصول 39–40، 42");
   assert.equal(formatMangaChapterLabel([]), "");
 });
+
+import { arcChapterRangeForEpisode, formatMangaArcChapterLabel } from "./episodeMangaChaptersLogic.mjs";
+
+test("arc chapter range is cumulative and labelled as an arc, not exact chapters", () => {
+  const arcs = [[1, 3, 1, 7], [4, 8, 8, 21], [62, 63, 101, 105]];
+  assert.deepEqual(arcChapterRangeForEpisode(arcs, 1), [1, 7]);
+  assert.deepEqual(arcChapterRangeForEpisode(arcs, 8), [8, 21]);
+  assert.equal(arcChapterRangeForEpisode(arcs, 54), null); // filler gap stays hidden
+  assert.equal(formatMangaArcChapterLabel([8, 21]), "أرك الفصول 8–21");
+  assert.equal(formatMangaArcChapterLabel([45, 45]), "أرك الفصل 45");
+  assert.equal(formatMangaArcChapterLabel(null), "");
+});
