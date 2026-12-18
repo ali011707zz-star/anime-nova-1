@@ -1,4 +1,6 @@
 import { Router, type Request, type Response } from "express";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 const router = Router();
 
@@ -16,12 +18,36 @@ type WallpaperPayload = {
   idMal: number | null;
   title: string;
   count: number;
+  cardImageUrl: string | null;
   items: WallpaperItem[];
   sources: string[];
 };
 
+// Server-only cache (metadata/links on disk) so phones never refetch slowly
+// after an API restart and never store a large image cache themselves.
+const CACHE_DIR = process.env.WALLPAPER_CACHE_DIR || "/opt/nova-cache/wallpapers";
+const FRESH_MS = 24 * 60 * 60 * 1000;
+const STALE_MS = 7 * 24 * 60 * 60 * 1000;
 const cache = new Map<number, { at: number; payload: WallpaperPayload }>();
-const TTL = 12 * 60 * 60 * 1000;
+const inflight = new Map<number, Promise<WallpaperPayload | null>>();
+
+async function readDisk(animeId: number) {
+  try {
+    const parsed = JSON.parse(await readFile(join(CACHE_DIR, `${animeId}.json`), "utf8"));
+    if (parsed?.payload && Number.isFinite(parsed.at)) return parsed as { at: number; payload: WallpaperPayload };
+  } catch { /* cache miss */ }
+  return null;
+}
+
+async function writeDisk(animeId: number, entry: { at: number; payload: WallpaperPayload }) {
+  try {
+    await mkdir(CACHE_DIR, { recursive: true });
+    const target = join(CACHE_DIR, `${animeId}.json`);
+    const temp = `${target}.${process.pid}.tmp`;
+    await writeFile(temp, JSON.stringify(entry), "utf8");
+    await rename(temp, target);
+  } catch { /* accelerator only; never break the API */ }
+}
 
 function cleanUrl(raw: unknown): string {
   const url = String(raw || "").trim();
@@ -34,10 +60,11 @@ function upgradeUrl(url: string): string {
   return url
     .replace("/cover/medium/", "/cover/large/")
     .replace("/cover/small/", "/cover/large/")
-    .replace("hqdefault.jpg", "maxresdefault.jpg");
+    .replace("hqdefault.jpg", "maxresdefault.jpg")
+    .replace("sddefault.jpg", "maxresdefault.jpg");
 }
 
-async function fetchJson(url: string, init: RequestInit = {}, timeoutMs = 7000): Promise<any | null> {
+async function fetchJson(url: string, init: RequestInit = {}, timeoutMs = 5000): Promise<any | null> {
   try {
     const res = await fetch(url, {
       ...init,
@@ -63,10 +90,6 @@ async function fetchAniList(animeId: number): Promise<any | null> {
       coverImage { extraLarge large }
       bannerImage
       trailer { thumbnail }
-      streamingEpisodes { title thumbnail site }
-      characters(sort: [ROLE, RELEVANCE], page: 1, perPage: 25) {
-        edges { role node { id name { full } image { large } } }
-      }
     }
   }`;
   const body = JSON.stringify({ query, variables: { id: animeId } });
@@ -78,20 +101,20 @@ async function fetchAniList(animeId: number): Promise<any | null> {
       Referer: "https://anilist.co/",
     },
     body,
-  }, 9000);
+  }, 6000);
   if (direct?.data?.Media) return direct.data.Media;
   // AniList sometimes rate-limits the VPS IP; our own cached proxy is the fallback.
   const proxied = await fetchJson("https://anime-nova.top/api/anilist", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body,
-  }, 9000);
+  }, 6000);
   return proxied?.data?.Media || null;
 }
 
 async function fetchMalPictures(idMal: number | null): Promise<WallpaperItem[]> {
   if (!idMal) return [];
-  const json = await fetchJson(`https://api.jikan.moe/v4/anime/${idMal}/pictures`, {}, 8000);
+  const json = await fetchJson(`https://api.jikan.moe/v4/anime/${idMal}/pictures`, {}, 5000);
   const rows = Array.isArray(json?.data) ? json.data : [];
   return rows.flatMap((row: any, index: number) => {
     const url = cleanUrl(row?.jpg?.large_image_url || row?.jpg?.image_url || row?.webp?.large_image_url);
@@ -99,7 +122,7 @@ async function fetchMalPictures(idMal: number | null): Promise<WallpaperItem[]> 
     return [{
       id: `mal-${index}-${url}`,
       url,
-      thumbUrl: cleanUrl(row?.jpg?.small_image_url || row?.jpg?.image_url) || url,
+      thumbUrl: cleanUrl(row?.jpg?.image_url) || url,
       title: "بوستر MyAnimeList",
       kind: "poster" as const,
       source: "MyAnimeList" as const,
@@ -110,7 +133,7 @@ async function fetchMalPictures(idMal: number | null): Promise<WallpaperItem[]> 
 async function fetchKitsu(title: string, englishTitle = ""): Promise<WallpaperItem[]> {
   if (!title) return [];
   const url = `https://kitsu.io/api/edge/anime?filter[text]=${encodeURIComponent(title)}&page[limit]=5&fields[anime]=canonicalTitle,titles,posterImage,coverImage`;
-  const json = await fetchJson(url, { headers: { Accept: "application/vnd.api+json" } }, 8000);
+  const json = await fetchJson(url, { headers: { Accept: "application/vnd.api+json" } }, 5000);
   const rows = Array.isArray(json?.data) ? json.data : [];
   const normalize = (value: unknown) => String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const wantedSets = [title, englishTitle].map(normalize).filter(Boolean).map((v) => new Set(v.split(" ")));
@@ -133,17 +156,17 @@ async function fetchKitsu(title: string, englishTitle = ""): Promise<WallpaperIt
   const out: WallpaperItem[] = [];
   const poster = cleanUrl(attrs.posterImage?.original || attrs.posterImage?.large);
   const cover = cleanUrl(attrs.coverImage?.original || attrs.coverImage?.large);
-  if (poster) out.push({ id: `kitsu-poster-${picked.id}`, url: poster, thumbUrl: cleanUrl(attrs.posterImage?.small) || poster, title: "بوستر Kitsu", kind: "poster", source: "Kitsu" });
-  if (cover) out.push({ id: `kitsu-cover-${picked.id}`, url: cover, thumbUrl: cleanUrl(attrs.coverImage?.small) || cover, title: "خلفية Kitsu", kind: "banner", source: "Kitsu" });
+  if (poster) out.push({ id: `kitsu-poster-${picked.id}`, url: poster, thumbUrl: cleanUrl(attrs.posterImage?.medium || attrs.posterImage?.small) || poster, title: "بوستر Kitsu", kind: "poster", source: "Kitsu" });
+  if (cover) out.push({ id: `kitsu-cover-${picked.id}`, url: cover, thumbUrl: cleanUrl(attrs.coverImage?.medium || attrs.coverImage?.small) || cover, title: "خلفية Kitsu", kind: "banner", source: "Kitsu" });
   return out;
 }
 
 async function fetchAniZip(animeId: number): Promise<WallpaperItem[]> {
-  const json = await fetchJson(`https://api.ani.zip/mappings?anilist_id=${animeId}`, {}, 8000);
+  const json = await fetchJson(`https://api.ani.zip/mappings?anilist_id=${animeId}`, {}, 5000);
   const rows = Array.isArray(json?.images) ? json.images : [];
   return rows.flatMap((row: any, index: number) => {
     const type = String(row?.coverType || "");
-    if (!/poster|fanart|banner|background/i.test(type)) return [];
+    if (!/poster|fanart|background/i.test(type)) return []; // skip clearlogo / thin graphical banners
     const url = cleanUrl(row?.url);
     if (!url) return [];
     return [{
@@ -157,36 +180,33 @@ async function fetchAniZip(animeId: number): Promise<WallpaperItem[]> {
   });
 }
 
-router.get("/anime/:id/wallpapers", async (req: Request, res: Response) => {
-  const animeId = Number(req.params.id || 0);
-  if (!Number.isSafeInteger(animeId) || animeId <= 0) {
-    return res.status(400).json({ error: "invalid_anime_id" });
-  }
-  const cached = cache.get(animeId);
-  if (cached && Date.now() - cached.at < TTL) {
-    res.setHeader("Cache-Control", "public, max-age=3600");
-    return res.json(cached.payload);
-  }
-
-  const media = await fetchAniList(animeId);
-  if (!media || media.isAdult) {
-    if (cached) return res.json(cached.payload);
-    return res.status(media ? 404 : 502).json({ error: media ? "wallpapers_unavailable" : "wallpaper_source_unavailable", count: 0, items: [] });
-  }
+async function buildPayload(animeId: number): Promise<WallpaperPayload | null> {
+  // AniZip does not depend on AniList, so fetch both at once.
+  const [media, aniZipItems] = await Promise.all([fetchAniList(animeId), fetchAniZip(animeId)]);
+  if (!media || media.isAdult) return null;
 
   const title = String(media.title?.romaji || media.title?.english || media.title?.native || "").trim();
   const idMal = Number(media.idMal || 0) || null;
-  const [malItems, kitsuItems, aniZipItems] = await Promise.all([
+  const [malItems, kitsuItems] = await Promise.all([
     fetchMalPictures(idMal),
     fetchKitsu(title, String(media.title?.english || "")),
-    fetchAniZip(animeId),
   ]);
 
   const items: WallpaperItem[] = [];
+  const seen = new Set<string>();
   const add = (item: WallpaperItem | null) => {
     if (!item?.url) return;
-    const key = item.url.replace(/[?#].*$/, "").toLowerCase();
-    if (items.some((existing) => existing.url.replace(/[?#].*$/, "").toLowerCase() === key)) return;
+    // Canonical key: same image at another size/host path counts once.
+    let key = item.url.replace(/[?#].*$/, "").toLowerCase();
+    try {
+      const u = new URL(item.url);
+      key = u.hostname + u.pathname
+        .replace(/\/(?:original|w\d+|large|medium|small)\//gi, "/")
+        .replace(/\/cover\/(?:extraLarge|large|medium|small)\//gi, "/cover/")
+        .toLowerCase();
+    } catch { /* keep string key */ }
+    if (seen.has(key)) return;
+    seen.add(key);
     items.push(item);
   };
 
@@ -198,30 +218,64 @@ router.get("/anime/:id/wallpapers", async (req: Request, res: Response) => {
   malItems.forEach(add);
   kitsuItems.forEach(add);
 
+  // Weak filler (episode stills / small character art) is intentionally not
+  // included; the trailer still is only a last resort for sparse works.
   const trailer = upgradeUrl(cleanUrl(media.trailer?.thumbnail));
-  if (trailer) add({ id: `anilist-trailer-${animeId}`, url: trailer, thumbUrl: cleanUrl(media.trailer?.thumbnail) || trailer, title: "صورة العرض التشويقي", kind: "trailer", source: "AniList" });
+  if (trailer && items.length < 6) add({ id: `anilist-trailer-${animeId}`, url: trailer, thumbUrl: cleanUrl(media.trailer?.thumbnail) || trailer, title: "صورة العرض التشويقي", kind: "trailer", source: "AniList" });
 
-  for (const [index, episode] of (Array.isArray(media.streamingEpisodes) ? media.streamingEpisodes : []).entries()) {
-    const url = cleanUrl(episode?.thumbnail);
-    if (url) add({ id: `anilist-episode-${index}-${url}`, url, thumbUrl: url, title: String(episode?.title || `لقطة حلقة ${index + 1}`), kind: "episode", source: "AniList" });
-  }
-  for (const edge of media.characters?.edges || []) {
-    const node = edge?.node;
-    const url = cleanUrl(node?.image?.large);
-    if (url) add({ id: `anilist-character-${node?.id || url}`, url, thumbUrl: url, title: String(node?.name?.full || "شخصية"), kind: "character", source: "AniList" });
-  }
-
-  const finalItems = items.slice(0, 60);
-  const payload: WallpaperPayload = {
+  const finalItems = items.slice(0, 48);
+  return {
     animeId,
     idMal,
     title,
     count: finalItems.length,
+    cardImageUrl: finalItems.find((item) => item.kind === "banner" || item.kind === "fanart")?.thumbUrl || finalItems[0]?.thumbUrl || banner || cover || null,
     items: finalItems,
     sources: Array.from(new Set(finalItems.map((item) => item.source))),
   };
-  cache.set(animeId, { at: Date.now(), payload });
-  res.setHeader("Cache-Control", "public, max-age=3600");
+}
+
+function refresh(animeId: number): Promise<WallpaperPayload | null> {
+  const existing = inflight.get(animeId);
+  if (existing) return existing;
+  const job = buildPayload(animeId)
+    .then(async (payload) => {
+      if (payload && payload.count > 0) {
+        const entry = { at: Date.now(), payload };
+        cache.set(animeId, entry);
+        await writeDisk(animeId, entry);
+      }
+      return payload;
+    })
+    .catch(() => null)
+    .finally(() => inflight.delete(animeId));
+  inflight.set(animeId, job);
+  return job;
+}
+
+router.get("/anime/:id/wallpapers", async (req: Request, res: Response) => {
+  const animeId = Number(req.params.id || 0);
+  if (!Number.isSafeInteger(animeId) || animeId <= 0) {
+    return res.status(400).json({ error: "invalid_anime_id" });
+  }
+  let entry = cache.get(animeId) || await readDisk(animeId);
+  if (entry) cache.set(animeId, entry);
+  const age = entry ? Date.now() - entry.at : Number.POSITIVE_INFINITY;
+
+  if (entry && age < STALE_MS) {
+    if (age >= FRESH_MS) void refresh(animeId); // stale-while-revalidate
+    res.setHeader("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400");
+    res.setHeader("X-Wallpaper-Cache", age < FRESH_MS ? "fresh" : "stale");
+    return res.json(entry.payload);
+  }
+
+  const payload = await refresh(animeId);
+  if (!payload) {
+    if (entry) return res.json(entry.payload);
+    return res.status(502).json({ error: "wallpaper_source_unavailable", count: 0, items: [] });
+  }
+  res.setHeader("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400");
+  res.setHeader("X-Wallpaper-Cache", "miss");
   return res.json(payload);
 });
 

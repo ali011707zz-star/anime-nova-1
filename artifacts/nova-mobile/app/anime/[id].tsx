@@ -358,10 +358,12 @@ export default function AnimeDetailScreen() {
   }, [anime?.id, anime?.isAdult, wallpapersRetryTick]);
 
   const isFav = anime ? isFavorite(anime.id) : false;
+  const wallpaperCardItem =
+    wallpaperItems.find((item) => item.kind === "banner" || item.kind === "fanart") ||
+    wallpaperItems.find((item) => item.kind === "trailer") ||
+    wallpaperItems.find((item) => item.kind === "poster");
   const wallpaperCardImage =
-    wallpaperItems.find((item) => item.kind === "banner" || item.kind === "fanart")?.url ||
-    wallpaperItems.find((item) => item.kind === "episode" || item.kind === "trailer")?.url ||
-    wallpaperItems.find((item) => item.kind === "poster")?.url ||
+    wallpaperCardItem?.thumbUrl || wallpaperCardItem?.url ||
     anime?.bannerImage ||
     anime?.coverImage?.extraLarge ||
     anime?.coverImage?.large ||
@@ -1063,7 +1065,7 @@ export default function AnimeDetailScreen() {
               accessibilityLabel={`خلفيات الأنمي${wallpaperItems.length ? `، ${wallpaperItems.length} خلفية` : ""}`}
               style={({ focused }) => [
                 {
-                  height: tvMode ? 132 : 96,
+                  height: tvMode ? 132 : 118,
                   borderRadius: 18,
                   overflow: "hidden",
                   backgroundColor: colors.card,
@@ -1081,19 +1083,19 @@ export default function AnimeDetailScreen() {
                 />
               ) : null}
               <LinearGradient
-                colors={["rgba(3,7,18,0.08)", "rgba(3,7,18,0.58)", "rgba(3,7,18,0.92)"]}
-                locations={[0, 0.52, 1]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
+                colors={["rgba(3,7,18,0.94)", "rgba(3,7,18,0.62)", "rgba(3,7,18,0.16)"]}
+                locations={[0, 0.55, 1]}
+                start={{ x: 1, y: 0 }}
+                end={{ x: 0, y: 0 }}
                 style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
               />
-              <View style={{ flex: 1, paddingHorizontal: 16, paddingVertical: 13, flexDirection: ROW_RTL, alignItems: "flex-end", justifyContent: "space-between", gap: 12 }}>
+              <View style={{ flex: 1, paddingHorizontal: 16, paddingVertical: 14, flexDirection: ROW_RTL, alignItems: "flex-end", justifyContent: "space-between", gap: 12 }}>
                 <View style={{ flex: 1, alignItems: "flex-end" }}>
                   <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 8 }}>
                     <Ionicons name="images-outline" size={tvMode ? 24 : 20} color="#FBBF24" />
-                    <Text style={{ color: "#FFFFFF", fontFamily: "Cairo_800ExtraBold", fontSize: tvMode ? 20 : 16, textShadowColor: "rgba(0,0,0,0.65)", textShadowRadius: 6 }}>خلفيات الأنمي</Text>
+                    <Text style={{ color: "#FFFFFF", fontFamily: "Cairo_800ExtraBold", fontSize: tvMode ? 20 : 17, lineHeight: tvMode ? 28 : 25, textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 8 }}>خلفيات الأنمي</Text>
                   </View>
-                  <Text style={{ color: "rgba(255,255,255,0.82)", fontFamily: "Cairo_600SemiBold", fontSize: tvMode ? 13 : 11.5, marginTop: 3, textAlign: "right" }}>
+                  <Text style={{ color: "rgba(255,255,255,0.92)", fontFamily: "Cairo_600SemiBold", fontSize: tvMode ? 13 : 12, lineHeight: tvMode ? 20 : 18, marginTop: 3, textAlign: "right", textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 6 }}>
                     بوسترات وخلفيات هذا العمل بجودة عالية
                   </Text>
                 </View>

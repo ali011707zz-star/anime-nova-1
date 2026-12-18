@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -52,9 +52,13 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
   const cardHeight = Math.floor(cardWidth * 1.42);
   const selected = selectedIndex == null ? null : items[selectedIndex] || null;
 
+  useEffect(() => {
+    if (!visible) setSelectedIndex(null);
+  }, [visible]);
+
   const styles = useMemo(() => StyleSheet.create({
     root: { flex: 1, backgroundColor: colors.background },
-    header: { paddingHorizontal: 16, paddingBottom: 12, flexDirection: "row-reverse", alignItems: "center", gap: 12 },
+    header: { paddingHorizontal: 16, paddingBottom: 12, flexDirection: "row", alignItems: "center", gap: 12 },
     headerText: { flex: 1, alignItems: "flex-end" },
     title: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: tvMode ? 24 : 19, textAlign: "right" },
     subtitle: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "right", marginTop: 2 },
@@ -72,7 +76,7 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
     retryText: { color: "#111827", fontFamily: "Cairo_800ExtraBold", fontSize: 13 },
     viewer: { flex: 1, backgroundColor: "rgba(0,0,0,0.97)", justifyContent: "center" },
     viewerImage: { width: "100%", height: Math.min(height * 0.76, width * 1.65) },
-    viewerTop: { position: "absolute", top: 0, left: 0, right: 0, paddingHorizontal: 16, flexDirection: "row-reverse", alignItems: "center", gap: 10, zIndex: 2 },
+    viewerTop: { position: "absolute", top: 0, left: 0, right: 0, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 10, zIndex: 2 },
     viewerTitle: { flex: 1, color: "#fff", fontFamily: "Cairo_700Bold", fontSize: 14, textAlign: "right" },
     viewerBtn: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(15,23,42,0.88)", borderWidth: 1, borderColor: "rgba(255,255,255,0.22)" },
     viewerActions: { position: "absolute", left: 0, right: 0, flexDirection: "row-reverse", justifyContent: "center", gap: 12, paddingHorizontal: 16 },
@@ -168,16 +172,17 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
             columnWrapperStyle={styles.row}
             contentContainerStyle={styles.grid}
             showsVerticalScrollIndicator={false}
-            initialNumToRender={15}
+            initialNumToRender={12}
+            maxToRenderPerBatch={9}
             windowSize={7}
             renderItem={({ item, index }) => (
               <Pressable
                 onPress={() => setSelectedIndex(index)}
                 focusable={tvMode}
                 accessibilityLabel={item.title || "فتح الخلفية"}
-                style={({ focused }) => [styles.card, { width: cardWidth, height: cardHeight }, tvMode && tvFocusStyle(focused)]}
+                style={({ focused, pressed }) => [styles.card, { width: cardWidth, height: cardHeight }, pressed && { opacity: 0.85, transform: [{ scale: 0.985 }] }, tvMode && tvFocusStyle(focused)]}
               >
-                <Image source={{ uri: item.thumbUrl || item.url }} style={styles.cardImage} resizeMode="cover" />
+                <Image source={{ uri: item.thumbUrl || item.url }} style={styles.cardImage} resizeMode="cover" fadeDuration={220} />
                 <View style={styles.expand}><Ionicons name="expand-outline" size={14} color="#fff" /></View>
               </Pressable>
             )}
@@ -194,14 +199,14 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
               </Pressable>
               <Text style={styles.viewerTitle} numberOfLines={2}>{selected.title || title}{selected.source ? ` · ${selected.source}` : ""}</Text>
             </View>
-            <Image source={{ uri: selected.url }} style={styles.viewerImage} resizeMode="contain" />
+            <Image key={selected.id} source={{ uri: selected.url }} style={styles.viewerImage} resizeMode="contain" fadeDuration={260} />
             {items.length > 1 ? (
               <>
-                <Pressable onPress={() => move(1)} focusable={tvMode} accessibilityLabel="الصورة التالية" style={({ focused }) => [styles.navBtn, { right: 12 }, tvMode && tvFocusStyle(focused)]}>
-                  <Ionicons name="chevron-forward" size={24} color="#fff" />
-                </Pressable>
-                <Pressable onPress={() => move(-1)} focusable={tvMode} accessibilityLabel="الصورة السابقة" style={({ focused }) => [styles.navBtn, { left: 12 }, tvMode && tvFocusStyle(focused)]}>
+                <Pressable onPress={() => move(1)} focusable={tvMode} accessibilityLabel="الصورة التالية" style={({ focused }) => [styles.navBtn, { left: 12 }, tvMode && tvFocusStyle(focused)]}>
                   <Ionicons name="chevron-back" size={24} color="#fff" />
+                </Pressable>
+                <Pressable onPress={() => move(-1)} focusable={tvMode} accessibilityLabel="الصورة السابقة" style={({ focused }) => [styles.navBtn, { right: 12 }, tvMode && tvFocusStyle(focused)]}>
+                  <Ionicons name="chevron-forward" size={24} color="#fff" />
                 </Pressable>
               </>
             ) : null}
