@@ -41,6 +41,9 @@ export function proxyPosterUrl(
   if (/^https?:\/\/(?:[a-z0-9-]+\.)*animezid\.org\//i.test(trimmed)) {
     return `${base}/api/dubbed/animezid/poster?url=${encodeURIComponent(trimmed)}&v=2`;
   }
+  if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:laroza(?:1|-tv)?|larooza)\.(?:cyou|now|asia|live|net)\//i.test(trimmed)) {
+    return `${base}/api/dubbed/laroza/poster?url=${encodeURIComponent(trimmed)}&v=2`;
+  }
   return upgradePosterUrl(trimmed, { tvMode, surface });
 }
 

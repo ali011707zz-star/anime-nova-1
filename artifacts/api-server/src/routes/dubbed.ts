@@ -3434,12 +3434,71 @@ router.get("/dubbed/latest-episodes", async (req, res) => {
 
 
 // ── Laroza Web CORS Relay Routes (Mobile executes Zero-VPS directly!) ──────────
+const _larozaCatalogCache = new Map<string, { ts: number; payload: { items: any[]; hasNextPage: boolean } }>();
+const LAROZA_POSTER_CACHE_DIR = "/opt/nova-cache/laroza-posters";
+try { fs.mkdirSync(LAROZA_POSTER_CACHE_DIR, { recursive: true }); } catch {}
+
+router.get("/dubbed/laroza/poster", async (req, res) => {
+  const rawUrl = String(req.query.url || "").trim();
+  if (
+    !rawUrl ||
+    !/^https?:\/\/(?:[a-z0-9-]+\.)*(?:laroza(?:1|-tv)?|larooza)\.(?:cyou|now|asia|live|net)\//i.test(rawUrl)
+  ) {
+    res.status(400).end();
+    return;
+  }
+  const hash = crypto.createHash("sha1").update(rawUrl).digest("hex");
+  const extMatch = rawUrl.match(/\.(webp|jpe?g|png)(?:[?#]|$)/i);
+  const ext = (extMatch ? extMatch[1] : "jpg").toLowerCase();
+  const contentType = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+  const cacheFile = path.join(LAROZA_POSTER_CACHE_DIR, hash + "." + ext);
+  try {
+    if (fs.existsSync(cacheFile)) {
+      const buf = fs.readFileSync(cacheFile);
+      if (buf.length > 100) {
+        res.setHeader("Content-Type", detectDubbedImageMime(buf) || contentType);
+        res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
+        res.send(buf);
+        return;
+      }
+    }
+    const r = await fetch(rawUrl, {
+      headers: {
+        "User-Agent": LAROZA_MOBILE_UA,
+        Referer: `${_larozaActiveBase}/`,
+        Accept: "image/jpeg,image/png,image/webp,image/*,*/*;q=0.8",
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) {
+      res.status(502).end();
+      return;
+    }
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > 100) {
+      try { fs.writeFileSync(cacheFile, buf); } catch {}
+    }
+    res.setHeader("Content-Type", detectDubbedImageMime(buf) || r.headers.get("content-type") || contentType);
+    res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
+    res.send(buf);
+  } catch {
+    res.status(502).end();
+  }
+});
+
 router.get("/dubbed/laroza/catalog", async (req, res) => {
   try {
     const tab = String(req.query.tab || "riyo_animation");
     const filter = String(req.query.filter || "all");
     const page = Math.max(1, Number(req.query.page || 1) || 1);
     const q = String(req.query.q || "").trim();
+    const cKey = `${tab}|${filter}|p${page}|q=${q.toLowerCase()}`;
+    const cHit = _larozaCatalogCache.get(cKey);
+    if (cHit && Date.now() - cHit.ts < 3 * 60_000) {
+      res.json(cHit.payload);
+      return;
+    }
 
     if (tab === "cartoon3") {
       const collected: any[] = [];
@@ -3464,7 +3523,9 @@ router.get("/dubbed/laroza/catalog", async (req, res) => {
       let items = groupLarozaEpisodesToShows(collected, "");
       if (filter === "series") items = items.filter((it: any) => !it.isMovie || (it.episodeCount || 0) > 1);
       else if (filter === "movie") items = items.filter((it: any) => it.isMovie && (it.episodeCount || 1) <= 1);
-      res.json({ items, hasNextPage: q.length < 2 ? page < 5 : collected.length >= 20 });
+      const payload = { items, hasNextPage: q.length < 2 ? page < 5 : collected.length >= 20 };
+      if (items.length > 0) _larozaCatalogCache.set(cKey, { ts: Date.now(), payload });
+      res.json(payload);
       return;
     }
 
@@ -3493,7 +3554,9 @@ router.get("/dubbed/laroza/catalog", async (req, res) => {
         }
       }
     }
-    res.json({ items, hasNextPage: items.length >= 20 });
+    const payload = { items, hasNextPage: items.length >= 20 };
+    if (items.length > 0) _larozaCatalogCache.set(cKey, { ts: Date.now(), payload });
+    res.json(payload);
   } catch (err: any) {
     res.status(500).json({ error: err?.message || "laroza_catalog_error" });
   }

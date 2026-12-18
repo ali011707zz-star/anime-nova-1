@@ -219,6 +219,9 @@ function posterRequestUri(uri: string | null, tvMode = false): string | null {
   if (/^https?:\/\/(?:www\.)?animezid\.org\/uploads\//i.test(uri)) {
     return `${base}/api/dubbed/animezid/poster?url=${encodeURIComponent(uri)}&v=2`;
   }
+  if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:laroza(?:1|-tv)?|larooza)\.(?:cyou|now|asia|live|net)\//i.test(uri)) {
+    return `${base}/api/dubbed/laroza/poster?url=${encodeURIComponent(uri)}&v=2`;
+  }
   return upgradePosterUrl(uri, { tvMode });
 }
 

@@ -1,7 +1,7 @@
 export const LAROZA_BASES = [
-  "https://laroza.now",
+  "https://laroza-tv.cyou",
   "https://laroza1.asia",
-  "https://laroza.live",
+  "https://laroza.now",
 ];
 
 export const LAROZA_MOBILE_UA =
