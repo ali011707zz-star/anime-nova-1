@@ -54,7 +54,6 @@ const RAMADAN_ARCHIVE_SLUGS = [
 ];
 
 let _activeBase = LAROZA_BASES[0];
-let _cachedExpoFetch: typeof fetch | null = null;
 let _registryLoaded = false;
 
 const _vidToItem = new Map<string, LarozaCatalogItem>();
@@ -65,49 +64,46 @@ const _searchCache = new Map<string, { ts: number; items: FilmSummary[]; rawItem
 const _tmdbMatchCache = new Map<string, { ts: number; vid: string | null }>();
 const _vidSourcesCache = new Map<string, { ts: number; items: FilmServerLink[] }>();
 
-async function getNativeFetch(): Promise<typeof fetch> {
-  if (_cachedExpoFetch) return _cachedExpoFetch;
-  try {
-    const mod = await import("expo/fetch");
-    if (typeof mod?.fetch === "function") {
-      _cachedExpoFetch = mod.fetch as unknown as typeof fetch;
-      return _cachedExpoFetch;
-    }
-  } catch {}
-  return fetch;
-}
-
-void getNativeFetch();
-
 async function fetchTextWithTimeout(
   url: string,
   headers: Record<string, string>,
   timeoutMs: number,
   outerSignal?: AbortSignal,
 ): Promise<{ ok: boolean; status: number; finalUrl: string; text: string }> {
+  if (outerSignal?.aborted) {
+    return { ok: false, status: 0, finalUrl: url, text: "" };
+  }
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const onAbort = () => ctrl.abort();
   outerSignal?.addEventListener("abort", onAbort, { once: true });
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
-    const fn = await getNativeFetch();
-    const res = await (fn(url, {
-      method: "GET",
-      headers,
-      redirect: "follow",
-      signal: ctrl.signal,
-    } as any) as unknown as Promise<Response>);
-    const text = res.ok ? await res.text() : "";
-    return {
-      ok: res.ok && text.length > 0,
-      status: res.status,
-      finalUrl: res.url || url,
-      text,
-    };
+    const reqPromise = (async () => {
+      const res = await fetch(url, {
+        method: "GET",
+        headers,
+        redirect: "follow",
+        signal: ctrl.signal,
+      });
+      const text = res.ok ? await res.text() : "";
+      return {
+        ok: res.ok && text.length > 0,
+        status: res.status,
+        finalUrl: res.url || url,
+        text,
+      };
+    })();
+    const timeoutPromise = new Promise<{ ok: boolean; status: number; finalUrl: string; text: string }>((resolve) => {
+      timer = setTimeout(() => {
+        try { ctrl.abort(); } catch {}
+        resolve({ ok: false, status: 0, finalUrl: url, text: "" });
+      }, timeoutMs);
+    });
+    return await Promise.race([reqPromise, timeoutPromise]);
   } catch {
     return { ok: false, status: 0, finalUrl: url, text: "" };
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
     outerSignal?.removeEventListener("abort", onAbort);
   }
 }
@@ -115,11 +111,11 @@ async function fetchTextWithTimeout(
 async function fetchLarozaPath(
   pathWithLeadingSlash: string,
   signal?: AbortSignal,
-  timeoutMs = 7000,
+  timeoutMs = 4500,
 ): Promise<{ base: string; html: string; finalUrl: string } | null> {
   if (Platform.OS === "web") return null;
   if (signal?.aborted) return null;
-  const bases = [_activeBase, ...LAROZA_BASES.filter((b) => b !== _activeBase)];
+  const bases = [_activeBase, ...LAROZA_BASES.filter((b) => b !== _activeBase)].slice(0, 2);
   for (const base of bases) {
     if (signal?.aborted) return null;
     const url = `${base}${pathWithLeadingSlash}`;
