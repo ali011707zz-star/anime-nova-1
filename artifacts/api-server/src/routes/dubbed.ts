@@ -2637,6 +2637,10 @@ router.get("/aw-dubbed/watch-src", async (req, res) => {
       // KrakenFiles — كل الروابط 404 (محذوفة) → تخطي
       if (srv === "KF") return null;
       if (srv === "MG") return null;
+      // ST (Streamtape): 12/12 sampled embeds across 1080p/720p/480p returned
+      // 404 "Video not found" on 2026-12-18 while streamtape.com itself is up,
+      // so the AW uploads are deleted. Hide the dead slot; PD/MF/XS remain.
+      if (srv === "ST" || /streamtape\.|strtape\./i.test(link)) return null;
       if (srv === "XS" && !(directMode.directOnly && directMode.clientExtract)) return null;
       // Pixeldrain: رابط مباشر — RiftPlayer يتعامل معه عبر CORS_DIRECT_CDN (لا حاجة لـ proxy)
       if (srv === "PD" || link.includes("pixeldrain.com/u/")) {
