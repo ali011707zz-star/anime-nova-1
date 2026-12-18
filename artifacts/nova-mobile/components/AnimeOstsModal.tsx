@@ -5,6 +5,7 @@ import {
   I18nManager,
   Linking,
   Modal,
+  AppState,
   StyleSheet,
   Text,
   View,
@@ -26,7 +27,9 @@ export type AnimeOstItem = {
   version?: number | null;
   audioUrl?: string | null;
   videoUrl?: string | null;
+  videoUrlHd?: string | null;
   resolution?: number | null;
+  resolutionHd?: number | null;
   source?: string;
 };
 
@@ -66,11 +69,28 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
     () => items.find((item) => item.id === selectedId) || null,
     [items, selectedId],
   );
+  // Phone video uses the lighter <=720p encode when the catalog has one;
+  // TV keeps the HD encode. Audio is always the default, lightest path.
+  const videoUrl = selected ? (tvMode ? selected.videoUrlHd || selected.videoUrl : selected.videoUrl || selected.videoUrlHd) : null;
   const mediaUrl = selected
     ? mode === "video"
-      ? selected.videoUrl || selected.audioUrl
-      : selected.audioUrl || selected.videoUrl
+      ? videoUrl || selected.audioUrl
+      : selected.audioUrl || videoUrl
     : null;
+  const [buffering, setBuffering] = useState(false);
+  const resumeAtRef = useRef(0);
+  // White/light accent readable in both themes: white surface + dark ink
+  // on dark themes, dark surface + white ink on the white theme.
+  const bgLum = (() => { const h = colors.background.replace("#", ""); const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16); return Number.isFinite(n) ? (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 : 0; })();
+  const accentBg = bgLum > 0.5 ? "#202127" : "#FFFFFF";
+  const accentFg = bgLum > 0.5 ? "#FFFFFF" : "#111827";
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state !== "active") setPlaying(false);
+    });
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     if (!visible) {
@@ -83,6 +103,7 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
   }, [visible]);
 
   const choose = (item: AnimeOstItem, nextMode: "audio" | "video") => {
+    resumeAtRef.current = 0;
     setSelectedId(item.id);
     setMode(nextMode);
     setPlaying(true);
@@ -97,33 +118,33 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
     headerText: { flex: 1, alignItems: "flex-end" },
     title: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: tvMode ? 24 : 19, textAlign: "right" },
     subtitle: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "right", marginTop: 2 },
-    countBadge: { backgroundColor: "#F59E0B", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
-    countText: { color: "#111827", fontFamily: "Cairo_800ExtraBold", fontSize: 12 },
+    countBadge: { backgroundColor: accentBg, borderWidth: 1, borderColor: colors.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+    countText: { color: accentFg, fontFamily: "Cairo_800ExtraBold", fontSize: 12 },
     iconBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
-    player: { marginHorizontal: 16, marginBottom: 14, borderRadius: 18, overflow: "hidden", backgroundColor: colors.card, borderWidth: 1, borderColor: "rgba(245,158,11,0.45)" },
+    player: { marginHorizontal: 16, marginBottom: 14, borderRadius: 18, overflow: "hidden", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
     video: { width: "100%", height: Math.min(width * 0.5625, tvMode ? 420 : 240), backgroundColor: "#000" },
-    audioStage: { height: 92, alignItems: "center", justifyContent: "center", backgroundColor: "#111827" },
+    audioStage: { height: 92, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated },
     playerBody: { padding: 14, gap: 10 },
     songTitle: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: 16, textAlign: "right" },
     meta: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "right" },
     progressTrack: { height: 6, borderRadius: 999, backgroundColor: colors.border, overflow: "hidden", flexDirection: ROW_RTL },
-    progressFill: { height: "100%", backgroundColor: "#F59E0B", borderRadius: 999 },
+    progressFill: { height: "100%", backgroundColor: accentBg, borderRadius: 999 },
     controls: { flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 10 },
-    playBtn: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: "#F59E0B" },
+    playBtn: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: accentBg, borderWidth: 1, borderColor: colors.border },
     smallBtn: { minHeight: 40, paddingHorizontal: 12, borderRadius: 999, alignItems: "center", justifyContent: "center", backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, flexDirection: ROW_RTL, gap: 6 },
     smallBtnText: { color: colors.textPrimary, fontFamily: "Cairo_700Bold", fontSize: 12 },
     listRoot: { flex: 1, minHeight: 0 },
     list: { paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 18), gap: 10 },
     section: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: 16, textAlign: "right", marginTop: 8, marginBottom: 2 },
     row: { borderRadius: 16, padding: 13, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, flexDirection: ROW_RTL, alignItems: "center", gap: 12 },
-    rowActive: { borderColor: "rgba(245,158,11,0.8)" },
-    badge: { minWidth: 54, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 999, backgroundColor: "#111827", alignItems: "center" },
-    badgeText: { color: "#FBBF24", fontFamily: "Cairo_800ExtraBold", fontSize: 12 },
+    rowActive: { borderColor: colors.textPrimary, borderWidth: 1.5 },
+    badge: { minWidth: 54, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 999, backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border, alignItems: "center" },
+    badgeText: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: 12 },
     rowText: { flex: 1, alignItems: "flex-end", gap: 2 },
     footer: { paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 14), alignItems: "center" },
     attribution: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "center" },
     center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 14 },
-  }), [colors, insets.bottom, insets.top, tvMode, width]);
+  }), [colors, insets.bottom, insets.top, tvMode, width, accentBg, accentFg]);
 
   const sections = [
     { key: "OP", label: "شارات البداية", data: items.filter((i) => i.type === "OP") },
@@ -147,15 +168,19 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
 
         {selected && mediaUrl ? (
           <View style={styles.player}>
-            {mode === "video" && selected.videoUrl ? (
+            {mode === "video" && videoUrl ? (
               <Video
                 ref={videoRef}
                 source={{ uri: mediaUrl }}
                 style={styles.video}
-                paused={!playing}
+                paused={!playing || !visible}
                 resizeMode="contain"
                 controls={false}
-                onLoad={(event) => setDuration(event.duration || 0)}
+                progressUpdateInterval={500}
+                preferredForwardBufferDuration={30}
+                bufferConfig={{ minBufferMs: 15000, maxBufferMs: 45000, bufferForPlaybackMs: 2500, bufferForPlaybackAfterRebufferMs: 6000 }}
+                onBuffer={(event) => setBuffering(Boolean(event.isBuffering))}
+                onLoad={(event) => { setDuration(event.duration || 0); if (resumeAtRef.current > 1) videoRef.current?.seek(resumeAtRef.current); }}
                 onProgress={(event) => setPosition(event.currentTime || 0)}
                 onEnd={() => setPlaying(false)}
                 onError={() => { setPlayError(true); setPlaying(false); }}
@@ -163,15 +188,19 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
             ) : (
               <>
                 <View style={styles.audioStage}>
-                  <Ionicons name="musical-notes" size={42} color="#FBBF24" />
+                  <Ionicons name="musical-notes" size={42} color={colors.textPrimary} />
                 </View>
                 <Video
                   ref={videoRef}
                   source={{ uri: mediaUrl }}
                   style={{ width: 1, height: 1, opacity: 0 }}
-                  paused={!playing}
+                  paused={!playing || !visible}
                   controls={false}
-                  onLoad={(event) => setDuration(event.duration || 0)}
+                  progressUpdateInterval={500}
+                  preferredForwardBufferDuration={15}
+                  bufferConfig={{ minBufferMs: 8000, maxBufferMs: 30000, bufferForPlaybackMs: 1500, bufferForPlaybackAfterRebufferMs: 3000 }}
+                  onBuffer={(event) => setBuffering(Boolean(event.isBuffering))}
+                  onLoad={(event) => { setDuration(event.duration || 0); if (resumeAtRef.current > 1) videoRef.current?.seek(resumeAtRef.current); }}
                   onProgress={(event) => setPosition(event.currentTime || 0)}
                   onEnd={() => setPlaying(false)}
                   onError={() => { setPlayError(true); setPlaying(false); }}
@@ -181,7 +210,7 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
             <View style={styles.playerBody}>
               <Text style={styles.songTitle} numberOfLines={2}>{selected.title}</Text>
               <Text style={styles.meta}>
-                {[selected.artists?.join("، "), selected.episodes ? `الحلقات ${selected.episodes}` : "", mode === "video" && selected.resolution ? `${selected.resolution}p` : ""].filter(Boolean).join(" · ")}
+                {[selected.artists?.join("، "), selected.episodes ? `الحلقات ${selected.episodes}` : "", mode === "video" && (tvMode ? selected.resolutionHd || selected.resolution : selected.resolution) ? `${tvMode ? selected.resolutionHd || selected.resolution : selected.resolution}p` : ""].filter(Boolean).join(" · ")}
               </Text>
               <View style={styles.progressTrack}>
                 <View style={[styles.progressFill, { width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%` }]} />
@@ -195,14 +224,14 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
                 <Pressable onPress={() => setPlaying((value) => !value)} focusable={tvMode} nativeFocusOnly
                   accessibilityLabel={playing ? "إيقاف" : "تشغيل"}
                   style={({ focused }) => [styles.playBtn, tvMode && tvFocusStyle(focused)]}>
-                  <Ionicons name={playing ? "pause" : "play"} size={25} color="#111827" />
+                  <Ionicons name={playing ? "pause" : "play"} size={25} color={accentFg} />
                 </Pressable>
                 <Pressable onPress={() => videoRef.current?.seek(Math.min(duration || position + 10, position + 10))} focusable={tvMode} nativeFocusOnly
                   style={({ focused }) => [styles.smallBtn, tvMode && tvFocusStyle(focused)]}>
                   <Text style={styles.smallBtnText}>+10</Text>
                 </Pressable>
-                {selected.videoUrl && selected.audioUrl ? (
-                  <Pressable onPress={() => { setMode(mode === "audio" ? "video" : "audio"); setPlaying(true); setPlayError(false); }}
+                {videoUrl && selected.audioUrl ? (
+                  <Pressable onPress={() => { resumeAtRef.current = position; setMode(mode === "audio" ? "video" : "audio"); setPlaying(true); setPlayError(false); }}
                     focusable={tvMode} nativeFocusOnly
                     style={({ focused }) => [styles.smallBtn, tvMode && tvFocusStyle(focused)]}>
                     <Ionicons name={mode === "audio" ? "videocam-outline" : "musical-note-outline"} size={16} color={colors.textPrimary} />
@@ -210,13 +239,14 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
                   </Pressable>
                 ) : null}
               </View>
+              {buffering && playing ? <Text style={styles.meta}>جارٍ التخزين المؤقت… إن استمر التقطيع فالصوت أخف بكثير على شبكتك.</Text> : null}
               {playError ? <Text style={styles.meta}>تعذر تشغيل هذا المقطع الآن، جرّب الصوت أو الفيديو أو مقطعاً آخر.</Text> : null}
             </View>
           </View>
         ) : null}
 
         {loading && items.length === 0 ? (
-          <View style={styles.center}><ActivityIndicator size="large" color="#F59E0B" /></View>
+          <View style={styles.center}><ActivityIndicator size="large" color={colors.textPrimary} /></View>
         ) : error && items.length === 0 ? (
           <View style={styles.center}>
             <Text style={styles.songTitle}>تعذر جلب الأوستات الآن</Text>
@@ -262,7 +292,7 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
                         <Ionicons name="videocam-outline" size={17} color={colors.textPrimary} />
                       </Pressable>
                     ) : null}
-                    <Ionicons name={selected?.id === item.id && playing ? "pause-circle" : "play-circle"} size={30} color="#F59E0B" />
+                    <Ionicons name={selected?.id === item.id && playing ? "pause-circle" : "play-circle"} size={30} color={accentBg} />
                   </Pressable>
                 ))}
               </View>

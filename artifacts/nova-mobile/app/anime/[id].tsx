@@ -1131,7 +1131,7 @@ export default function AnimeDetailScreen() {
                     overflow: "hidden",
                     backgroundColor: colors.card,
                     borderWidth: 1,
-                    borderColor: "rgba(245,158,11,0.45)",
+                    borderColor: "rgba(255,255,255,0.35)",
                   },
                   tvMode && tvFocusStyle(focused),
                 ]}
@@ -1153,7 +1153,7 @@ export default function AnimeDetailScreen() {
                 <View style={{ flex: 1, paddingHorizontal: 13, paddingVertical: 13, alignItems: "flex-end", justifyContent: "space-between" }}>
                   <View style={{ alignItems: "flex-end", gap: 3 }}>
                     <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 7 }}>
-                      <Ionicons name={card.icon as any} size={tvMode ? 23 : 19} color="#FBBF24" />
+                      <Ionicons name={card.icon as any} size={tvMode ? 23 : 19} color="#FFFFFF" />
                       <Text style={{ color: "#FFFFFF", fontFamily: "Cairo_800ExtraBold", fontSize: tvMode ? 19 : 15.5, lineHeight: tvMode ? 27 : 23, textShadowColor: "rgba(0,0,0,0.85)", textShadowRadius: 8 }}>{card.label}</Text>
                     </View>
                     <Text style={{ color: "rgba(255,255,255,0.94)", fontFamily: "Cairo_600SemiBold", fontSize: tvMode ? 12.5 : 11.5, lineHeight: tvMode ? 19 : 17, textAlign: "right", textShadowColor: "rgba(0,0,0,0.85)", textShadowRadius: 6 }}>
@@ -1161,9 +1161,9 @@ export default function AnimeDetailScreen() {
                     </Text>
                   </View>
                   {card.loading ? (
-                    <ActivityIndicator size="small" color="#FBBF24" />
+                    <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : card.count > 0 ? (
-                    <View style={{ backgroundColor: "#F59E0B", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 }}>
+                    <View style={{ backgroundColor: "#FFFFFF", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 }}>
                       <Text style={{ color: "#111827", fontFamily: "Cairo_800ExtraBold", fontSize: 12 }}>{card.count}</Text>
                     </View>
                   ) : (

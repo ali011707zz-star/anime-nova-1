@@ -52,6 +52,9 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
   const cardWidth = Math.floor((width - 32 - gap * (columns - 1)) / columns);
   const cardHeight = Math.floor(cardWidth * 1.42);
   const selected = selectedIndex == null ? null : items[selectedIndex] || null;
+  const bgLum = (() => { const h = colors.background.replace("#", ""); const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16); return Number.isFinite(n) ? (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 : 0; })();
+  const accentBg = bgLum > 0.5 ? "#202127" : "#FFFFFF";
+  const accentFg = bgLum > 0.5 ? "#FFFFFF" : "#111827";
 
   useEffect(() => {
     if (!visible) setSelectedIndex(null);
@@ -63,8 +66,8 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
     headerText: { flex: 1, alignItems: "flex-end" },
     title: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: tvMode ? 24 : 19, textAlign: "right" },
     subtitle: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "right", marginTop: 2 },
-    countBadge: { backgroundColor: "#F59E0B", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
-    countText: { color: "#111827", fontFamily: "Cairo_800ExtraBold", fontSize: 12 },
+    countBadge: { backgroundColor: accentBg, borderWidth: 1, borderColor: colors.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+    countText: { color: accentFg, fontFamily: "Cairo_800ExtraBold", fontSize: 12 },
     iconBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
     list: { flex: 1, minHeight: 0 },
     grid: { paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 18), gap },
@@ -74,22 +77,22 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
     expand: { position: "absolute", bottom: 7, left: 7, width: 26, height: 26, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.55)" },
     state: { flex: 1, alignItems: "center", justifyContent: "center", padding: 28, gap: 12 },
     stateText: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 14, textAlign: "center", lineHeight: 23 },
-    retryBtn: { backgroundColor: "#F59E0B", borderRadius: 12, paddingHorizontal: 18, paddingVertical: 10 },
-    retryText: { color: "#111827", fontFamily: "Cairo_800ExtraBold", fontSize: 13 },
+    retryBtn: { backgroundColor: accentBg, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 18, paddingVertical: 10 },
+    retryText: { color: accentFg, fontFamily: "Cairo_800ExtraBold", fontSize: 13 },
     viewer: { flex: 1, backgroundColor: "rgba(0,0,0,0.97)", justifyContent: "center" },
     viewerImage: { width: "100%", height: Math.min(height * 0.76, width * 1.65) },
     viewerTop: { position: "absolute", top: 0, left: 0, right: 0, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 10, zIndex: 2 },
     viewerTitle: { flex: 1, color: "#fff", fontFamily: "Cairo_700Bold", fontSize: 14, textAlign: "right" },
     viewerBtn: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(15,23,42,0.88)", borderWidth: 1, borderColor: "rgba(255,255,255,0.22)" },
     viewerActions: { position: "absolute", left: 0, right: 0, flexDirection: "row-reverse", justifyContent: "center", gap: 12, paddingHorizontal: 16 },
-    actionBtn: { minWidth: 128, minHeight: 48, borderRadius: 14, paddingHorizontal: 16, flexDirection: "row-reverse", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: "#F59E0B" },
+    actionBtn: { minWidth: 128, minHeight: 48, borderRadius: 14, paddingHorizontal: 16, flexDirection: "row-reverse", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "rgba(255,255,255,0.35)" },
     actionBtnSecondary: { backgroundColor: "rgba(15,23,42,0.92)", borderWidth: 1, borderColor: "rgba(255,255,255,0.25)" },
     actionText: { color: "#111827", fontFamily: "Cairo_800ExtraBold", fontSize: 13 },
     actionTextSecondary: { color: "#fff" },
     notice: { position: "absolute", alignSelf: "center", backgroundColor: "rgba(15,23,42,0.94)", borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9 },
     noticeText: { color: "#fff", fontFamily: "Cairo_700Bold", fontSize: 12.5 },
     navBtn: { position: "absolute", top: "48%", width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(15,23,42,0.75)", zIndex: 2 },
-  }), [colors, gap, height, insets.bottom, tvMode, width]);
+  }), [colors, gap, height, insets.bottom, tvMode, width, accentBg, accentFg]);
 
   const showNotice = (text: string) => {
     setNotice(text);
@@ -155,7 +158,7 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
 
         {loading ? (
           <View style={styles.state}>
-            <ActivityIndicator size="large" color="#F59E0B" />
+            <ActivityIndicator size="large" color={colors.textPrimary} />
             <Text style={styles.stateText}>جارٍ جلب خلفيات هذا العمل...</Text>
           </View>
         ) : error || items.length === 0 ? (

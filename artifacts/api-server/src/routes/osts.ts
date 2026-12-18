@@ -14,7 +14,9 @@ export type AnimeOstItem = {
   version: number | null;
   audioUrl: string | null;
   videoUrl: string | null;
+  videoUrlHd: string | null;
   resolution: number | null;
+  resolutionHd: number | null;
   source: "AnimeThemes";
 };
 
@@ -198,15 +200,21 @@ function toItems(anime: any): AnimeOstItem[] {
     if (type !== "OP" && type !== "ED") continue;
     const entries = Array.isArray(theme?.entries) ? theme.entries : [];
     let best: { entry: any; video: any; score: number } | null = null;
+    let bestLight: { entry: any; video: any; score: number } | null = null;
     for (const entry of entries) {
       for (const video of Array.isArray(entry?.videos?.nodes) ? entry.videos.nodes : []) {
         const score = videoScore(video, entry);
         if (!best || score > best.score) best = { entry, video, score };
+        if (Number(video?.resolution || 0) <= 720 && (!bestLight || score > bestLight.score)) {
+          bestLight = { entry, video, score };
+        }
       }
     }
     if (!best) continue;
-    const audioUrl = cleanUrl(best.video?.audio?.link) || null;
-    const videoUrl = cleanUrl(best.video?.link) || null;
+    const light = bestLight || best;
+    const audioUrl = cleanUrl(best.video?.audio?.link) || cleanUrl(light.video?.audio?.link) || null;
+    const videoUrl = cleanUrl(light.video?.link) || null;
+    const videoUrlHd = cleanUrl(best.video?.link) || null;
     if (!audioUrl && !videoUrl) continue;
     const staff = Array.isArray(theme?.song?.staff) ? theme.song.staff : [];
     const performers = staff.filter((row: any) => /performance/i.test(String(row?.role || "")));
@@ -223,7 +231,9 @@ function toItems(anime: any): AnimeOstItem[] {
       version: Number(best.entry?.version || 0) || null,
       audioUrl,
       videoUrl,
-      resolution: Number(best.video?.resolution || 0) || null,
+      videoUrlHd,
+      resolution: Number(light.video?.resolution || 0) || null,
+      resolutionHd: Number(best.video?.resolution || 0) || null,
       source: "AnimeThemes",
     });
   }
