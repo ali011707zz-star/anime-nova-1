@@ -3552,18 +3552,25 @@ router.get("/dubbed/laroza/catalog", async (req, res) => {
         // page (11 pages / 417 episodes) + Tom & Jerry movies. Previously
         // only search pages 1-10 were reachable (page<5 cap), the movie
         // filter was always empty, and shows repeated across app pages.
-        const [seriesCat, cartoonSearch, tomJerry] = await Promise.all([
+        // Arabic cartoon series also hide outside the anime/cartoon section
+        // under "الرسوم المتحركة" in their descriptions (بكار، فنانيس،
+        // عيال الحالة، كوكب فجعان S1...). That search also matches live
+        // subbed titles, so keep only non-subbed items from it.
+        const [seriesCat, cartoonSearch, rusumSearch, rusumSearch2, tomJerry] = await Promise.all([
           serverFetchLarozaAllPages((pg) => `/category.php?cat=6-anime-series&page=${pg}`, "6-anime-series"),
           serverFetchLarozaAllPages((pg) => `/search.php?keywords=${encodeURIComponent("كرتون")}&page=${pg}`, "cartoon3"),
+          serverFetchLarozaAllPages((pg) => `/search.php?keywords=${encodeURIComponent("الرسوم المتحركة")}&page=${pg}`, "cartoon3"),
+          serverFetchLarozaAllPages((pg) => `/search.php?keywords=${encodeURIComponent("رسوم متحركة")}&page=${pg}`, "cartoon3"),
           serverFetchLarozaPath(`/search.php?keywords=${encodeURIComponent("توم وجيري")}&page=1`),
         ]);
-        if (!seriesCat || !cartoonSearch) {
+        if (!seriesCat || !cartoonSearch || !rusumSearch || !rusumSearch2) {
           if (cHit) { res.json(cHit.payload); return; }
           res.status(502).json({ error: "laroza_catalog_incomplete" });
           return;
         }
         const seenVid = new Set<string>();
-        for (const it of [...cartoonSearch, ...seriesCat, ...(tomJerry ? parseLarozaCategoryItems(tomJerry.html, tomJerry.base, "cartoon3") : [])]) {
+        const rusumItems = [...rusumSearch, ...rusumSearch2].filter((it: any) => !it.isSubbed && !/مترجم/.test(String(it.title || "")));
+        for (const it of [...cartoonSearch, ...seriesCat, ...rusumItems, ...(tomJerry ? parseLarozaCategoryItems(tomJerry.html, tomJerry.base, "cartoon3") : [])]) {
           if (seenVid.has(it.vid)) continue;
           seenVid.add(it.vid);
           collected.push(it);

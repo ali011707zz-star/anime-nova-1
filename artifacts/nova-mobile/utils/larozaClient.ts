@@ -426,16 +426,25 @@ export async function fetchLarozaCartoon3Page(
           hasNextPage = sr.html.includes(`page=${page + 1}`);
         }
       } else {
-        const [seriesCat, cartoonSearch, tomJerry] = await Promise.all([
+        // Arabic cartoon series also hide under "الرسوم المتحركة" outside
+        // the anime/cartoon section; keep only non-subbed items from it
+        // (the search also matches live subbed titles).
+        const [seriesCat, cartoonSearch, rusumSearch, rusumSearch2, tomJerry] = await Promise.all([
           fetchLarozaAllPages((pg) => `/category.php?cat=6-anime-series&page=${pg}`, "6-anime-series", s),
           fetchLarozaAllPages((pg) => `/search.php?keywords=${encodeURIComponent("كرتون")}&page=${pg}`, "cartoon3", s),
+          fetchLarozaAllPages((pg) => `/search.php?keywords=${encodeURIComponent("الرسوم المتحركة")}&page=${pg}`, "cartoon3", s),
+          fetchLarozaAllPages((pg) => `/search.php?keywords=${encodeURIComponent("رسوم متحركة")}&page=${pg}`, "cartoon3", s),
           fetchLarozaPath(`/search.php?keywords=${encodeURIComponent("توم وجيري")}&page=1`, s, 4000),
         ]);
-        if (!seriesCat || !cartoonSearch) return { items: [], hasNextPage: false };
+        if (!seriesCat || !cartoonSearch || !rusumSearch || !rusumSearch2) return { items: [], hasNextPage: false };
         const seenVid = new Set<string>();
+        const rusumItems = [...rusumSearch, ...rusumSearch2].filter(
+          (it) => !it.isSubbed && !/مترجم/.test(String(it.title || "")),
+        );
         for (const it of [
           ...cartoonSearch,
           ...seriesCat,
+          ...rusumItems,
           ...(tomJerry ? parseLarozaCategoryItems(tomJerry.html, tomJerry.base, "cartoon3") : []),
         ]) {
           if (seenVid.has(it.vid)) continue;
