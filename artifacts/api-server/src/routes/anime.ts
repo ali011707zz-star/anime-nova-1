@@ -46,6 +46,7 @@ import { rewriteHlsManifest } from "../lib/hlsManifestRewrite.mjs";
 import { streamMultiRangeMediaVPS } from "../lib/multiRangeStreamer.js";
 import { getAnimeFillerData } from "../services/fillerService.js";
 import { getPersistentArabicTitles, savePersistentArabicTitles, getSavedTranslation } from "../services/episodeTitlesStore.js";
+import { extractExplicitMangaChapters } from "../lib/episodeMangaChaptersLogic.mjs";
 import { createHash, createHmac, createDecipheriv, createCipheriv, randomBytes } from "crypto";
 import { execSync, execFile, spawn } from "child_process";
 import { createReadStream, existsSync, writeFileSync, readFileSync, readdirSync, mkdirSync, rmSync, statSync, renameSync, openSync, writeSync, closeSync } from "fs";
@@ -22797,7 +22798,7 @@ router.get("/anime/episode-titles", async (req, res) => {
     return;
   }
 
-  const key = `v3:${malId || 0}:${anilistId || 0}:${page}`;
+  const key = `v4:${malId || 0}:${anilistId || 0}:${page}`;
   const cached = _jikanEpisodeCache.get(key);
   if (cached && Date.now() - cached.ts < JIKAN_EPISODE_CACHE_TTL) {
     res.json(cached.payload);
@@ -22856,6 +22857,7 @@ router.get("/anime/episode-titles", async (req, res) => {
             title_ar: rawAr || "",
             title_en: cleanEn || cleanRomaji || "",
             title_romanji: cleanRomaji || cleanEn || "",
+            mangaChapters: extractExplicitMangaChapters(cleanEn, cleanRomaji, rawAr),
             aired: raw?.airDateUtc || raw?.airDate || null,
             filler: isFiller,
             recap: Boolean(raw?.recap),
@@ -22864,6 +22866,11 @@ router.get("/anime/episode-titles", async (req, res) => {
         });
 
         await populateArabicEpisodeTitles(episodes, malId, anilistId, page);
+        for (const ep of episodes) {
+          if (!Array.isArray(ep.mangaChapters) || !ep.mangaChapters.length) {
+            ep.mangaChapters = extractExplicitMangaChapters(ep.title_ar, ep.title_en, ep.title_romanji);
+          }
+        }
 
         const now = Date.now();
         const airedEpisode = allNumericEps.reduce((max, { epNum, raw }) => {
@@ -22907,6 +22914,7 @@ router.get("/anime/episode-titles", async (req, res) => {
           const isFiller = Boolean(fillerData?.fillerEpisodes?.has(epNum) || item?.filler === true);
           return {
             ...item,
+            mangaChapters: extractExplicitMangaChapters(item?.title, item?.title_romanji, item?.title_japanese),
             filler: isFiller,
           };
         });
@@ -22915,6 +22923,11 @@ router.get("/anime/episode-titles", async (req, res) => {
           continue;
         }
         await populateArabicEpisodeTitles(episodes, malId, anilistId, page);
+        for (const ep of episodes) {
+          if (!Array.isArray(ep.mangaChapters) || !ep.mangaChapters.length) {
+            ep.mangaChapters = extractExplicitMangaChapters(ep.title_ar, ep.title_en, ep.title_romanji, ep.title);
+          }
+        }
 
         const paginationTotal = Number(body?.pagination?.items?.total || 0);
         const pageFloor = (page - 1) * 100 + episodes.length;

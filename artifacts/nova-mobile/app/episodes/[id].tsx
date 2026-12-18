@@ -15,6 +15,7 @@ import { secureFetch } from "@/utils/secureApi";
 import { fetchWithTimeout } from "@/utils/fetchTimeout";
 import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
+import { extractExplicitMangaChapters, formatMangaChapterLabel } from "@/utils/episodeMangaChaptersLogic.mjs";
 const Pressable = TvPressable;
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { useColors } from "@/hooks/useColors";
@@ -296,6 +297,10 @@ const EpisodeRow = React.memo(function EpisodeRow({
   const thumb = ep?.images?.jpg?.image_url || anime?.bannerImage || anime?.coverImage?.large;
   const originalTitle = ep?.title || ep?.title_romanji || `Episode ${n}`;
   const arabicTitle = ep?.title_ar || episodeTitlesAr[n] || (originalTitle && !originalTitle.startsWith("Episode ") ? originalTitle : `الحلقة ${n}`);
+  const mangaChapters = Array.isArray(ep?.mangaChapters) && ep.mangaChapters.length
+    ? ep.mangaChapters
+    : extractExplicitMangaChapters(ep?.title_en, ep?.title_romanji, ep?.title_ar, episodeTitlesAr[n], originalTitle);
+  const mangaChapterLabel = formatMangaChapterLabel(mangaChapters);
 
   return (
     <View style={[
@@ -351,6 +356,11 @@ const EpisodeRow = React.memo(function EpisodeRow({
               </View>
             ) : null}
             {isFiller ? <Text style={[ep_s.fillerBadge, tvMode && ep_s.tvFillerBadge]}>فلر</Text> : null}
+            {mangaChapterLabel ? (
+              <View style={[ep_s.mangaChapterBadge, tvMode && ep_s.tvMangaChapterBadge]}>
+                <Text style={[ep_s.mangaChapterBadgeText, tvMode && ep_s.tvMangaChapterBadgeText]}>{mangaChapterLabel}</Text>
+              </View>
+            ) : null}
           </View>
           <Text style={[ep_s.epTitleAr, tvMode && ep_s.tvEpTitle, { color: colors.textPrimary }]} numberOfLines={1}>
             {arabicTitle}
@@ -1380,11 +1390,15 @@ return StyleSheet.create({
   epNumBadgeText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
   info: { flex: 1, alignItems: "flex-end", gap: 2 },
   episodeActions: { flexDirection: "row", alignItems: "center", gap: 8 },
-  epNumRow: { flexDirection: ROW_RTL, alignItems: "center", gap: 8 },
+  epNumRow: { flexDirection: ROW_RTL, alignItems: "center", gap: 8, flexWrap: "wrap", rowGap: 4 },
   epNum: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
   watchedBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(16,185,129,0.16)", borderWidth: 1, borderColor: "rgba(16,185,129,0.35)" },
   watchedBadgeText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: "#10B981" },
   fillerBadge: { backgroundColor: "#df2f39", color: "#fff", fontSize: 9, lineHeight: 16, paddingHorizontal: 7, borderRadius: 5, fontFamily: "Cairo_700Bold", overflow: "hidden" },
+  mangaChapterBadge: { backgroundColor: "rgba(245,158,11,0.16)", borderWidth: 1, borderColor: "rgba(245,158,11,0.42)", borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 },
+  mangaChapterBadgeText: { fontSize: 10, lineHeight: 15, color: "#FBBF24", fontFamily: "Cairo_800ExtraBold" },
+  tvMangaChapterBadge: { paddingHorizontal: 9, paddingVertical: 3 },
+  tvMangaChapterBadgeText: { fontSize: 11, lineHeight: 17 },
   epTitleAr: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textPrimary, textAlign: "right" },
   epTitleOriginal: { fontSize: 11, fontFamily: "Cairo_400Regular", color: colors.textSecondary, textAlign: "right" },
   commentBtn: {
