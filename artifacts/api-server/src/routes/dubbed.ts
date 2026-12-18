@@ -2636,6 +2636,8 @@ router.get("/aw-dubbed/watch-src", async (req, res) => {
     async function toPlayUrl(link: string, srv: string): Promise<string | null> {
       // KrakenFiles — كل الروابط 404 (محذوفة) → تخطي
       if (srv === "KF") return null;
+      if (srv === "MG") return null;
+      if (srv === "XS" && !(directMode.directOnly && directMode.clientExtract)) return null;
       // Pixeldrain: رابط مباشر — RiftPlayer يتعامل معه عبر CORS_DIRECT_CDN (لا حاجة لـ proxy)
       if (srv === "PD" || link.includes("pixeldrain.com/u/")) {
         const id = link.split("/u/").pop()?.split("?")[0];
@@ -2658,7 +2660,8 @@ router.get("/aw-dubbed/watch-src", async (req, res) => {
         if (directMode.directOnly) {
           const lowerLink = String(row.link || "").toLowerCase();
           const isStreamtape = row.server === "ST" || lowerLink.includes("streamtape.") || lowerLink.includes("strtape.");
-          if (isStreamtape && directMode.clientExtract) {
+          const isXsEmbed = row.server === "XS";
+          if ((isStreamtape || isXsEmbed) && directMode.clientExtract) {
             const embedUrl = row.link.replace(/\/v\//i, "/e/");
             return {
               quality: row.quality || "720p",
@@ -2668,7 +2671,7 @@ router.get("/aw-dubbed/watch-src", async (req, res) => {
               deliveryMode: "client-extract",
               clientExtract: {
                 embedUrl,
-                referer: "https://streamtape.com/",
+                referer: isXsEmbed ? embedUrl : "https://streamtape.com/",
                 hostKind: "standard" as const,
               },
             };
