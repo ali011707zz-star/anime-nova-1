@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -45,6 +45,7 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [busy, setBusy] = useState<"save" | "share" | null>(null);
   const [notice, setNotice] = useState("");
+  const listRef = useRef<FlatList<AnimeWallpaperItem>>(null);
 
   const columns = tvMode ? 5 : 3;
   const gap = 10;
@@ -65,6 +66,7 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
     countBadge: { backgroundColor: "#F59E0B", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
     countText: { color: "#111827", fontFamily: "Cairo_800ExtraBold", fontSize: 12 },
     iconBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
+    list: { flex: 1, minHeight: 0 },
     grid: { paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 18), gap },
     row: { gap, flexDirection: "row-reverse" },
     card: { borderRadius: 14, overflow: "hidden", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
@@ -166,24 +168,43 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
           </View>
         ) : (
           <FlatList
+            ref={listRef}
+            key={`wallpapers-${columns}`}
+            style={styles.list}
             data={items}
             keyExtractor={(item) => item.id}
             numColumns={columns}
             columnWrapperStyle={styles.row}
             contentContainerStyle={styles.grid}
             showsVerticalScrollIndicator={false}
+            scrollEnabled
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+            getItemLayout={(_, index) => {
+              const row = Math.floor(index / columns);
+              const rowHeight = cardHeight + gap;
+              return { length: rowHeight, offset: rowHeight * row, index };
+            }}
+            onScrollToIndexFailed={({ index }) => {
+              const row = Math.floor(index / columns);
+              listRef.current?.scrollToOffset({ offset: Math.max(0, row * (cardHeight + gap)), animated: true });
+            }}
             initialNumToRender={12}
             maxToRenderPerBatch={9}
             windowSize={7}
             renderItem={({ item, index }) => (
               <Pressable
                 onPress={() => setSelectedIndex(index)}
+                onFocus={() => {
+                  if (!tvMode) return;
+                  listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
+                }}
                 focusable={tvMode}
                 accessibilityLabel={item.title || "فتح الخلفية"}
                 style={({ focused, pressed }) => [styles.card, { width: cardWidth, height: cardHeight }, pressed && { opacity: 0.85, transform: [{ scale: 0.985 }] }, tvMode && tvFocusStyle(focused)]}
               >
                 <Image source={{ uri: item.thumbUrl || item.url }} style={styles.cardImage} resizeMode="cover" fadeDuration={220} />
-                <View style={styles.expand}><Ionicons name="expand-outline" size={14} color="#fff" /></View>
+                <View pointerEvents="none" style={styles.expand}><Ionicons name="expand-outline" size={14} color="#fff" /></View>
               </Pressable>
             )}
           />

@@ -112,6 +112,7 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
     playBtn: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: "#F59E0B" },
     smallBtn: { minHeight: 40, paddingHorizontal: 12, borderRadius: 999, alignItems: "center", justifyContent: "center", backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, flexDirection: ROW_RTL, gap: 6 },
     smallBtnText: { color: colors.textPrimary, fontFamily: "Cairo_700Bold", fontSize: 12 },
+    listRoot: { flex: 1, minHeight: 0 },
     list: { paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 18), gap: 10 },
     section: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: 16, textAlign: "right", marginTop: 8, marginBottom: 2 },
     row: { borderRadius: 16, padding: 13, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, flexDirection: ROW_RTL, alignItems: "center", gap: 12 },
@@ -228,6 +229,10 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
           <View style={styles.center}><Text style={styles.songTitle}>لا شارات متاحة لهذا العمل بعد</Text></View>
         ) : (
           <FlatList
+            style={styles.listRoot}
+            scrollEnabled
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
             data={sections}
             keyExtractor={(section) => section.key}
             contentContainerStyle={styles.list}
