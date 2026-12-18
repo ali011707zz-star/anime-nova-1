@@ -1,4 +1,11 @@
 import { Router } from "express";
+import {
+  resolveSearchAlias,
+  stripGenericSearchWords,
+  normalizeSearchText,
+  isRelevantSearchResult,
+  type SearchAliasEntry,
+} from "../lib/searchAliases.mjs";
 
 /**
  * Unified search aggregation for Anime Nova.
@@ -78,7 +85,7 @@ async function translateToEnglish(q: string): Promise<string> {
 const ANILIST_FIELDS =
   "id countryOfOrigin title { romaji english native } coverImage { large extraLarge } averageScore format startDate { year } genres";
 
-async function anilistMedia(body: object, timeoutMs = 6000): Promise<any[]> {
+async function anilistMedia(body: object, timeoutMs = 9000): Promise<any[]> {
   const data = await fetchJson("/anilist", timeoutMs, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -113,8 +120,8 @@ function animeItem(m: any, section: Section, badge: Badge): UnifiedItem | null {
   };
 }
 
-async function searchAnime(q: string, limit: number): Promise<UnifiedItem[]> {
-  const ids = await arabicTitleIds(q);
+async function searchAnime(q: string, limit: number, entry: SearchAliasEntry | null): Promise<UnifiedItem[]> {
+  const ids = entry ? [] : await arabicTitleIds(q);
   let media: any[];
   if (ids.length) {
     media = await anilistMedia({
@@ -122,7 +129,7 @@ async function searchAnime(q: string, limit: number): Promise<UnifiedItem[]> {
       variables: { page: 1, perPage: limit },
     });
   } else {
-    const term = await translateToEnglish(q);
+    const term = entry ? String(entry.terms.anime || entry.canonical) : await translateToEnglish(q);
     media = await anilistMedia({
       query: `query ($search: String, $page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(search: $search, type: ANIME, isAdult: false, genre_not_in: ["Hentai"], sort: [SEARCH_MATCH, POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
       variables: { search: term, page: 1, perPage: limit },
@@ -131,12 +138,13 @@ async function searchAnime(q: string, limit: number): Promise<UnifiedItem[]> {
   // Donghua has its own tab; keep the anime tab for non-CN works.
   return media
     .filter((m) => m.countryOfOrigin !== "CN")
+    .filter((m) => !entry || isRelevantSearchResult(q, entry, m.title?.romaji, m.title?.english, m.title?.native, m.title_ar))
     .map((m) => animeItem(m, "anime", "subbed"))
     .filter(Boolean) as UnifiedItem[];
 }
 
-async function searchDonghua(q: string, limit: number): Promise<UnifiedItem[]> {
-  const ids = await arabicTitleIds(q);
+async function searchDonghua(q: string, limit: number, entry: SearchAliasEntry | null): Promise<UnifiedItem[]> {
+  const ids = entry ? [] : await arabicTitleIds(q);
   let media: any[];
   if (ids.length) {
     media = await anilistMedia({
@@ -144,13 +152,14 @@ async function searchDonghua(q: string, limit: number): Promise<UnifiedItem[]> {
       variables: { page: 1, perPage: limit },
     });
   } else {
-    const term = await translateToEnglish(q);
+    const term = entry ? String(entry.terms.donghua || entry.canonical) : await translateToEnglish(q);
     media = await anilistMedia({
       query: `query ($search: String, $page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(search: $search, type: ANIME, countryOfOrigin: "CN", isAdult: false, genre_not_in: ["Hentai"], sort: [SEARCH_MATCH, POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
       variables: { search: term, page: 1, perPage: limit },
     });
   }
   return media
+    .filter((m) => !entry || isRelevantSearchResult(q, entry, m.title?.romaji, m.title?.english, m.title?.native, m.title_ar))
     .map((m) => animeItem(m, "donghua", "donghua"))
     .filter(Boolean) as UnifiedItem[];
 }
@@ -289,12 +298,19 @@ async function searchMangaSource(
   q: string,
   source: "manga" | "manhwa",
   limit: number,
+  entry: SearchAliasEntry | null,
 ): Promise<UnifiedItem[]> {
+  const term = entry ? String(entry.terms.manga || entry.canonical) : q;
   const data = await fetchJson(
-    `/manga/catalog?source=${source}&page=1&search=${enc(q)}`,
+    `/manga/catalog?source=${source}&page=1&search=${enc(term)}`,
     9000,
   );
-  const rows = Array.isArray(data?.items) ? data.items : [];
+  const allRows = Array.isArray(data?.items) ? data.items : [];
+  // Some catalogs answer an unmatched Arabic search with their popular
+  // list. Never surface rows with no title-token overlap with the query.
+  const rows = allRows.filter((r: any) =>
+    isRelevantSearchResult(q, entry, r.id, r.slug, r.arabicTitle, r.englishTitle, r.title?.romaji, r.title?.english, r.title?.native, typeof r.title === "string" ? r.title : ""),
+  );
   return rows.slice(0, limit).map((r: any): UnifiedItem => {
     const arTitle = r.arabicTitle || r.title?.native || "";
     const enTitle = r.englishTitle || r.title?.english || r.title?.romaji || "";
@@ -323,6 +339,27 @@ async function searchMangaSource(
   }).filter((i: UnifiedItem) => i.title && i.route.params.id);
 }
 
+function rankDubbed(items: UnifiedItem[], q: string, entry: SearchAliasEntry | null): UnifiedItem[] {
+  if (!entry) return items;
+  const wantsMovie = /فيلم|افلام|movie|film|awakening|بیداری|بيداري/i.test(q);
+  const score = (i: UnifiedItem): number => {
+    const t = normalizeSearchText(i.title);
+    let sc = 0;
+    if (t === normalizeSearchText(entry.canonical)) sc += 40;
+    for (const alias of entry.aliases) {
+      const a = normalizeSearchText(alias);
+      if (t === a) sc += 35;
+      else if (a.length >= 3 && t.includes(a)) sc += 12;
+    }
+    if (wantsMovie && /فيلم|movie|film/.test(t)) sc += 25;
+    return sc;
+  };
+  return items
+    .map((i, idx) => ({ i, idx, sc: score(i) }))
+    .sort((a, b) => b.sc - a.sc || a.idx - b.idx)
+    .map((x) => x.i);
+}
+
 function dedupe(items: UnifiedItem[]): UnifiedItem[] {
   const seen = new Set<string>();
   return items.filter((i) => {
@@ -341,7 +378,9 @@ router.get("/search/unified", async (req, res) => {
     return;
   }
 
-  const cacheKey = `${tab}:${q.toLowerCase()}`;
+  const entry = resolveSearchAlias(q);
+  const cleanedQ = stripGenericSearchWords(q) || q;
+  const cacheKey = `v2:${tab}:${q.toLowerCase()}`;
   const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.ts < CACHE_TTL_MS) {
     res.setHeader("Cache-Control", "public, max-age=120");
@@ -352,28 +391,37 @@ router.get("/search/unified", async (req, res) => {
   const perGroup = tab === "all" ? 12 : 30;
   const perDubbedSource = tab === "all" ? 6 : 15;
 
+  const allowed = (section: Section) => !entry || entry.sections.includes(section);
+  const dubbedTerms: string[] = entry
+    ? (Array.isArray(entry.terms.dubbed) ? entry.terms.dubbed : [String(entry.terms.dubbed || cleanedQ)])
+    : [cleanedQ];
   const tasks: Record<Section, Promise<UnifiedItem[]> | null> = {
-    anime: tab === "all" || tab === "anime" ? searchAnime(q, perGroup) : null,
-    donghua: tab === "all" || tab === "donghua" ? searchDonghua(q, perGroup) : null,
+    anime: (tab === "all" || tab === "anime") && allowed("anime") ? searchAnime(cleanedQ, perGroup, entry) : null,
+    donghua: (tab === "all" || tab === "donghua") && allowed("donghua") ? searchDonghua(cleanedQ, perGroup, entry) : null,
     dubbed:
-      tab === "all" || tab === "dubbed"
-        ? Promise.allSettled([
-            searchDubbedAnime(q, perDubbedSource),
-            searchAnimationDubbed(q, perDubbedSource),
-            searchSpacetoon(q, perDubbedSource),
-            searchCartoon2(q, perDubbedSource),
-            searchCartoonLegacy(q, perDubbedSource),
-          ]).then((settled) =>
-            dedupe(
-              settled.flatMap((s) => (s.status === "fulfilled" ? s.value : [])),
+      (tab === "all" || tab === "dubbed") && allowed("dubbed")
+        ? Promise.allSettled(
+            dubbedTerms.flatMap((term) => [
+              searchDubbedAnime(term, perDubbedSource),
+              searchAnimationDubbed(term, perDubbedSource),
+              searchSpacetoon(term, perDubbedSource),
+              searchCartoon2(term, perDubbedSource),
+              searchCartoonLegacy(term, perDubbedSource),
+            ]),
+          ).then((settled) =>
+            rankDubbed(
+              dedupe(settled.flatMap((s) => (s.status === "fulfilled" ? s.value : [])))
+                .filter((i) => !entry || isRelevantSearchResult(q, entry, i.title, i.titleAr)),
+              q,
+              entry,
             ).slice(0, tab === "all" ? 18 : 40),
           )
         : null,
     manga:
-      tab === "all" || tab === "manga"
+      (tab === "all" || tab === "manga") && allowed("manga")
         ? Promise.allSettled([
-            searchMangaSource(q, "manga", perGroup),
-            searchMangaSource(q, "manhwa", perGroup),
+            searchMangaSource(cleanedQ, "manga", perGroup, entry),
+            searchMangaSource(cleanedQ, "manhwa", perGroup, entry),
           ]).then((settled) =>
             dedupe(settled.flatMap((s) => (s.status === "fulfilled" ? s.value : []))),
           )
@@ -398,6 +446,7 @@ router.get("/search/unified", async (req, res) => {
   const payload = {
     q,
     tab,
+    resolvedAlias: entry ? entry.canonical : undefined,
     groups,
     total:
       groups.anime.length + groups.dubbed.length +
@@ -405,11 +454,14 @@ router.get("/search/unified", async (req, res) => {
     timings,
   };
 
-  if (cache.size >= CACHE_MAX) {
+  const suspiciousEmpty = Boolean(entry) && (Object.keys(groups) as Section[]).some(
+    (section) => entry!.sections.includes(section) && (tab === "all" || tab === section) && groups[section].length === 0,
+  );
+  if (!suspiciousEmpty && cache.size >= CACHE_MAX) {
     const oldest = cache.keys().next().value;
     if (oldest) cache.delete(oldest);
   }
-  cache.set(cacheKey, { ts: Date.now(), payload });
+  if (!suspiciousEmpty) cache.set(cacheKey, { ts: Date.now(), payload });
 
   res.setHeader("Cache-Control", "public, max-age=120");
   res.json(payload);
