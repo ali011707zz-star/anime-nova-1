@@ -183,6 +183,7 @@ export default function FilmEpisodesScreen() {
     ewType?: string;
     audioLabel?: string;
     origLang?: string;
+    larozaVid?: string;
   }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();

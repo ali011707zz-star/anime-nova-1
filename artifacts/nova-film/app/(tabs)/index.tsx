@@ -26,7 +26,7 @@ import { FilmPosterCard, getFilmRailCardWidth } from "@/components/FilmPosterCar
 import { SafePosterImage } from "@/components/SafePosterImage";
 import { FilmSectionHeader } from "@/components/FilmSectionHeader";
 import { useColors } from "@/hooks/useColors";
-import { fetchFilmHome, getMemoryFilmHome, loadCachedFilmHome, type FilmHomeFeed } from "@/utils/filmApi";
+import { fetchFilmBrowse, fetchFilmHome, getMemoryFilmHome, loadCachedFilmHome, type FilmHomeFeed } from "@/utils/filmApi";
 import {
   getImageSource,
   resolveFilmImageUrl,
@@ -256,6 +256,54 @@ export default function NovaFilmHomeScreen() {
   });
 
   const effectiveHome = homeData ?? diskCachedHome;
+  const [larozaExtras, setLarozaExtras] = useState<{
+    ramadan2026: FilmSummary[];
+    dubbedMovies: FilmSummary[];
+    turkishMovies: FilmSummary[];
+    indianSeries: FilmSummary[];
+    plays: FilmSummary[];
+    tvPrograms: FilmSummary[];
+    ramadanArchive: FilmSummary[];
+  }>({
+    ramadan2026: [],
+    dubbedMovies: [],
+    turkishMovies: [],
+    indianSeries: [],
+    plays: [],
+    tvPrograms: [],
+    ramadanArchive: [],
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const [r26, dubM, trM, indS, pl, tvP, rArch] = await Promise.all([
+          fetchFilmBrowse({ category: "ramadan_2026", page: 1 }).catch(() => null),
+          fetchFilmBrowse({ category: "dubbed_movies", page: 1 }).catch(() => null),
+          fetchFilmBrowse({ category: "turkish_movies", page: 1 }).catch(() => null),
+          fetchFilmBrowse({ category: "indian_series", page: 1 }).catch(() => null),
+          fetchFilmBrowse({ category: "plays", page: 1 }).catch(() => null),
+          fetchFilmBrowse({ category: "tv_programs", page: 1 }).catch(() => null),
+          fetchFilmBrowse({ category: "ramadan_archive", page: 1 }).catch(() => null),
+        ]);
+        if (cancelled) return;
+        setLarozaExtras({
+          ramadan2026: r26?.results?.slice(0, 18) || [],
+          dubbedMovies: dubM?.results?.slice(0, 18) || [],
+          turkishMovies: trM?.results?.slice(0, 18) || [],
+          indianSeries: indS?.results?.slice(0, 18) || [],
+          plays: pl?.results?.slice(0, 18) || [],
+          tvPrograms: tvP?.results?.slice(0, 18) || [],
+          ramadanArchive: rArch?.results?.slice(0, 18) || [],
+        });
+      } catch {}
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, []);
 
   const reloadProgress = useCallback(async () => {
     try {
@@ -314,6 +362,13 @@ export default function NovaFilmHomeScreen() {
       animationList,
       animationMovies,
       animationSeries,
+      larozaExtras.ramadan2026,
+      larozaExtras.dubbedMovies,
+      larozaExtras.turkishMovies,
+      larozaExtras.indianSeries,
+      larozaExtras.plays,
+      larozaExtras.tvPrograms,
+      larozaExtras.ramadanArchive,
     ]) {
       for (const item of arr) {
         map.set(`${item.tmdbType}:${item.id}`, item);
@@ -336,6 +391,7 @@ export default function NovaFilmHomeScreen() {
     animationList,
     animationMovies,
     animationSeries,
+    larozaExtras,
   ]);
 
   const continueItems = useMemo(() => {
@@ -367,6 +423,8 @@ export default function NovaFilmHomeScreen() {
       { key: "foreign", label: "أفلام أجنبية", subtitle: "أحدث الإصدارات السينمائية المترجمة", color: "#F59E0B", items: latestMovies, browseType: "movie", browseSort: "year" },
       { key: "arabic-m", label: "أفلام عربية", subtitle: "أحدث الأفلام العربية بجودة عالية", color: "#EF4444", items: arabicMovies, browseType: "arabic_movies", browseSort: "year" },
       { key: "indian-m", label: "أفلام هندية", subtitle: "أحدث إنتاجات بوليوود والسينما الهندية", color: "#D97706", items: indianMovies, browseType: "indian_movies", browseSort: "year" },
+      { key: "dubbed-m", label: "أفلام مدبلجة", subtitle: "أفلام عائلية وعالمية مدبلجة بالعربية", color: "#14B8A6", items: larozaExtras.dubbedMovies, browseType: "dubbed_movies", browseSort: "year" },
+      { key: "turkish-m", label: "أفلام تركية", subtitle: "أحدث الأفلام التركية المترجمة والمدبلجة", color: "#F43F5E", items: larozaExtras.turkishMovies, browseType: "turkish_movies", browseSort: "year" },
       { key: "asian-m", label: "أفلام آسيوية", subtitle: "أبرز الأعمال الكورية والصينية واليابانية", color: "#EC4899", items: asianMovies, browseType: "asian", browseSort: "year" },
       { key: "top-rated", label: "الأعلى تقييماً", subtitle: "روائع خالدة بأعلى تقييمات المشاهدين", color: "#38BDF8", items: topRatedItems, browseType: "movie", browseSort: "rating" },
     ].filter((t) => t.items.length > 0);
@@ -376,6 +434,8 @@ export default function NovaFilmHomeScreen() {
       { key: "arabic-s", label: "مسلسلات عربية", subtitle: "أحدث المسلسلات والدراما العربية", color: "#F97316", items: arabicSeries, browseType: "arabic_series", browseSort: "year" },
       { key: "turkish-s", label: "مسلسلات تركية", subtitle: "أبرز المسلسلات التركية المترجمة", color: "#E11D48", items: turkishSeries, browseType: "turkish_series", browseSort: "year" },
       { key: "dubbed-s", label: "مسلسلات مدبلجة", subtitle: "أعمال مدبلجة بالعربية جاهزة للمشاهدة", color: "#14B8A6", items: dubbedSeries, browseType: "dubbed_series", browseSort: "year" },
+      { key: "ramadan-2026", label: "رمضان 2026", subtitle: "أحدث مسلسلات وبرامج رمضان 2026", color: "#F59E0B", items: larozaExtras.ramadan2026, browseType: "ramadan_2026", browseSort: "year" },
+      { key: "indian-s", label: "مسلسلات هندية", subtitle: "أحدث المسلسلات الهندية المترجمة والمدبلجة", color: "#D97706", items: larozaExtras.indianSeries, browseType: "indian_series", browseSort: "year" },
       { key: "asian-s", label: "مسلسلات آسيوية", subtitle: "أبرز الدراما الكورية والآسيوية", color: "#8B5CF6", items: asianSeries, browseType: "asian", browseSort: "year" },
     ].filter((t) => t.items.length > 0);
 
@@ -388,6 +448,12 @@ export default function NovaFilmHomeScreen() {
     if (movieTabs.length > 0) out.push({ key: "movies-tabbed", title: "🎬 الأفلام", tabs: movieTabs });
     if (seriesTabs.length > 0) out.push({ key: "series-tabbed", title: "📺 المسلسلات", tabs: seriesTabs });
     if (animationTabs.length > 0) out.push({ key: "animation-tabbed", title: "✨ الأنميشن", tabs: animationTabs });
+    const entertainmentTabs: TabOption[] = [
+      { key: "plays", label: "مسرحيات", subtitle: "مسرحيات عربية وخليجية ومصرية كاملة", color: "#EC4899", items: larozaExtras.plays, browseType: "plays", browseSort: "year" },
+      { key: "tv-programs", label: "برامج تلفزيونية", subtitle: "أشهر البرامج الحوارية والترفيهية", color: "#0EA5E9", items: larozaExtras.tvPrograms, browseType: "tv_programs", browseSort: "year" },
+      { key: "ramadan-arch", label: "أرشيف رمضان", subtitle: "مسلسلات رمضان 2019 — 2025", color: "#EAB308", items: larozaExtras.ramadanArchive, browseType: "ramadan_archive", browseSort: "year" },
+    ].filter((t) => t.items.length > 0);
+    if (entertainmentTabs.length > 0) out.push({ key: "ent-tabbed", title: "🎭 مسرحيات وبرامج", tabs: entertainmentTabs });
     return out;
   }, [
     effectiveHome,

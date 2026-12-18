@@ -116,6 +116,7 @@ function serverShortTag(src: FilmStreamSource, idx: number): string {
   if (s === "egywatch_uq" || s === "uq") return "UQ";
   if (s === "egywatch_eb" || s === "eb") return "EB";
   if (s === "egywatch_vs" || s === "vs") return "VS";
+  if (s.startsWith("laroza_")) return s.slice(7, 9).toUpperCase();
   if (s === "cb" || s.includes("cobalt") || s.includes("vixsrc")) return "CB";
   if (s === "vidhls") return "VH";
   if (s === "vidhls-alt") return "CD";
@@ -155,6 +156,7 @@ export default function FilmWatchScreen() {
     ewType?: string;
     audioLabel?: string;
     origLang?: string;
+    larozaVid?: string;
   }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -335,6 +337,7 @@ export default function FilmWatchScreen() {
       realTmdbId: dNow?.realTmdbId,
       egyWatchId: effEwId || undefined,
       egyWatchType: effEwType || undefined,
+      larozaVid: String(params.larozaVid || dNow?.larozaVid || "").trim() || undefined,
       preferDubbed: effDubbed,
       origLang: paramOrigLang || String(dNow?.originalLanguage || "").trim().toLowerCase() || undefined,
       forceRefresh: refreshNonce > 0,

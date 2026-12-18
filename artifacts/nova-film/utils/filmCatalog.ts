@@ -111,6 +111,9 @@ export type FilmSummary = {
   releaseDate?: string;
   egyWatchId?: number;
   egyWatchType?: "movie" | "serie" | "anime";
+  larozaVid?: string;
+  larozaSection?: string;
+  sourceProvider?: string;
   durationOrSeasons?: string;
   seasonsCount?: number;
   releaseDayIndex?: number;
@@ -228,6 +231,9 @@ export function normalizeFilmSummary(raw: any): FilmSummary {
     originalLanguage: raw?.originalLanguage || raw?.original_language || undefined,
     egyWatchId: Number(raw?.egyWatchId || 0) || undefined,
     egyWatchType: raw?.egyWatchType || undefined,
+    larozaVid: raw?.larozaVid ? String(raw.larozaVid) : undefined,
+    larozaSection: raw?.larozaSection ? String(raw.larozaSection) : undefined,
+    sourceProvider: raw?.sourceProvider ? String(raw.sourceProvider) : undefined,
     watchStatus: normalizeWatchlistStatus(raw?.watchStatus),
   };
 }

@@ -7,6 +7,7 @@ import {
   I18nManager,
   Platform,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -34,9 +35,26 @@ import { tvFocusStyle, useTvFocusMemory } from "@/utils/tvFocus";
 
 const ROW_RTL = I18nManager.isRTL ? ("row" as const) : ("row-reverse" as const);
 
-export type DramaTab = "kdrama" | "turkish_series" | "arabic_series";
+export type DramaTab =
+  | "kdrama"
+  | "turkish_series"
+  | "arabic_series"
+  | "ramadan_2026"
+  | "indian_series"
+  | "asian_series"
+  | "dubbed_series"
+  | "ramadan_archive";
 
-const TAB_ORDER: DramaTab[] = ["kdrama", "turkish_series", "arabic_series"];
+const TAB_ORDER: DramaTab[] = [
+  "kdrama",
+  "turkish_series",
+  "arabic_series",
+  "ramadan_2026",
+  "indian_series",
+  "asian_series",
+  "dubbed_series",
+  "ramadan_archive",
+];
 
 const TAB_CONFIG: Record<
   DramaTab,
@@ -49,7 +67,7 @@ const TAB_CONFIG: Record<
   },
   turkish_series: {
     label: "تركية",
-    subtitle: "المسلسلات التركية المترجمة",
+    subtitle: "المسلسلات التركية المترجمة والمدبلجة",
     placeholder: "ابحث في المسلسلات التركية...",
   },
   arabic_series: {
@@ -57,15 +75,41 @@ const TAB_CONFIG: Record<
     subtitle: "المسلسلات والدراما العربية",
     placeholder: "ابحث في المسلسلات العربية...",
   },
+  ramadan_2026: {
+    label: "رمضان 2026",
+    subtitle: "أحدث مسلسلات وبرامج رمضان 2026",
+    placeholder: "ابحث في مسلسلات رمضان 2026...",
+  },
+  indian_series: {
+    label: "هندية",
+    subtitle: "المسلسلات الهندية المترجمة والمدبلجة",
+    placeholder: "ابحث في المسلسلات الهندية...",
+  },
+  asian_series: {
+    label: "آسيوية",
+    subtitle: "الدراما الصينية واليابانية والآسيوية",
+    placeholder: "ابحث في المسلسلات الآسيوية...",
+  },
+  dubbed_series: {
+    label: "مدبلجة",
+    subtitle: "مسلسلات أجنبية وعالمية مدبلجة",
+    placeholder: "ابحث في المسلسلات المدبلجة...",
+  },
+  ramadan_archive: {
+    label: "أرشيف رمضان",
+    subtitle: "مسلسلات رمضان 2019 — 2025",
+    placeholder: "ابحث في أرشيف رمضان...",
+  },
 };
 
 function normalizeDramaParam(raw?: string): DramaTab {
-  if (raw === "turkish" || raw === "turkish_series" || raw === "D-turkiye") {
-    return "turkish_series";
-  }
-  if (raw === "arabic" || raw === "arabic_series" || raw === "D-arabic") {
-    return "arabic_series";
-  }
+  if (raw === "turkish" || raw === "turkish_series" || raw === "D-turkiye") return "turkish_series";
+  if (raw === "arabic" || raw === "arabic_series" || raw === "D-arabic") return "arabic_series";
+  if (raw === "ramadan" || raw === "ramadan_2026") return "ramadan_2026";
+  if (raw === "indian" || raw === "indian_series") return "indian_series";
+  if (raw === "asian" || raw === "asian_series") return "asian_series";
+  if (raw === "dubbed" || raw === "dubbed_series") return "dubbed_series";
+  if (raw === "ramadan_archive") return "ramadan_archive";
   return "kdrama";
 }
 
@@ -220,6 +264,11 @@ export default function DramaTabScreen() {
     kdrama: "",
     turkish_series: "",
     arabic_series: "",
+    ramadan_2026: "",
+    indian_series: "",
+    asian_series: "",
+    dubbed_series: "",
+    ramadan_archive: "",
   });
   const [debouncedQ, setDebouncedQ] = useState<string>("");
 
@@ -272,6 +321,7 @@ export default function DramaTabScreen() {
       loadDiskBrowsePage("kdrama"),
       loadDiskBrowsePage("turkish_series"),
       loadDiskBrowsePage("arabic_series"),
+      loadDiskBrowsePage("ramadan_2026"),
     ]).then(([kDisk, tDisk, aDisk]) => {
       if (kDisk?.items?.length) prefetchAnimPosterBatch(kDisk.items, 12);
       if (tDisk?.items?.length) prefetchAnimPosterBatch(tDisk.items, 12);
@@ -285,7 +335,7 @@ export default function DramaTabScreen() {
       opts?: { replace?: boolean; isRefresh?: boolean; forceNetwork?: boolean },
     ) => {
       const myReqId = ++reqIdRef.current;
-      const otherTabs = TAB_ORDER.filter((t) => t !== activeTab);
+      const otherTabs = (["kdrama", "turkish_series", "arabic_series", "ramadan_2026"] as DramaTab[]).filter((t) => t !== activeTab);
 
       if (targetPage === 1 && !debouncedQ && !opts?.forceNetwork) {
         const memHit = getMemoryBrowsePage(activeTab, "الكل", "popularity", "", 1);
@@ -544,8 +594,10 @@ export default function DramaTabScreen() {
         </View>
 
         {/* ── 3-Way Segmented Switcher: K-drama | تركية | عربية ── */}
-        <View
-          style={[
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[
             styles.segmentedBar,
             {
               backgroundColor: colors.input,
@@ -573,11 +625,9 @@ export default function DramaTabScreen() {
               >
                 <Text
                   numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.8}
                   style={{
                     color: isActive ? "#FFFFFF" : colors.textSecondary,
-                    fontSize: Math.round(12.5 * phoneScale),
+                    fontSize: Math.round(12 * phoneScale),
                     fontFamily: "Cairo_700Bold",
                     includeFontPadding: false,
                     textAlign: "center",
@@ -588,8 +638,7 @@ export default function DramaTabScreen() {
               </Pressable>
             );
           })}
-        </View>
-
+        </ScrollView>
         {searchOpen && (
           <View
             style={[
@@ -760,9 +809,9 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   segmentBtn: {
-    flex: 1,
     paddingVertical: 8,
-    paddingHorizontal: 8,
+    paddingHorizontal: 13,
+    minWidth: 74,
     borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
