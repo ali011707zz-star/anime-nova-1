@@ -266,6 +266,47 @@ async function raceDirectAndVpsCatalog(
   }
 }
 
+
+// Full-catalog aggregation (mirrors the VPS route): animation is ~313
+// movies and cartoon3 ~45 shows, so fetch every source page once and show
+// the real total instead of a first-page count that looks truncated.
+// Returns null when any page fails, so the VPS fallback wins over a
+// partial direct result.
+async function fetchLarozaAllPages(
+  makePath: (page: number) => string,
+  sectionSlug: string,
+  signal: AbortSignal,
+  maxPages = 40,
+): Promise<LarozaCatalogItem[] | null> {
+  const pages: LarozaCatalogItem[][] = [];
+  for (let start = 1; start <= maxPages; start += 4) {
+    const batch = await Promise.all(
+      [0, 1, 2, 3].map(async (off) => {
+        const page = start + off;
+        if (page > maxPages) return [] as LarozaCatalogItem[];
+        const r = await fetchLarozaPath(makePath(page), signal, 4000);
+        if (!r) return null;
+        return parseLarozaCategoryItems(r.html, r.base, sectionSlug);
+      }),
+    );
+    let sawEmpty = false;
+    for (const items of batch) {
+      if (items === null) return null;
+      pages.push(items);
+      if (items.length === 0) { sawEmpty = true; break; }
+    }
+    if (sawEmpty) return pages.flat();
+  }
+  return pages.flat();
+}
+
+function classifyCartoon3Items(items: LarozaCatalogItem[]): LarozaCatalogItem[] {
+  return items.map((it) => ({
+    ...it,
+    isMovie: (it.episodeCount || 1) <= 1 && /^(?:مشاهدة\s+)?فيلم(?=\s|$)/.test(String(it.title || "")),
+  }));
+}
+
 export async function fetchLarozaAnimationPage(
   page = 1,
   filter: LarozaAnimationFilter = "all",
@@ -310,45 +351,18 @@ export async function fetchLarozaAnimationPage(
           items = parsed;
           hasNextPage = sr.html.includes(`page=${page + 1}`);
         }
-      } else if (filter === "dubbed") {
-        const r = await fetchLarozaPath(`/category.php?cat=7-aflammdblgh&page=${page}`, s, 3200);
-        if (r) {
-          items = parseLarozaCategoryItems(r.html, r.base, "7-aflammdblgh").map((it) => ({
-            ...it,
-            isDubbed: true,
-            isMovie: true,
-          }));
-          hasNextPage = r.html.includes(`page=${page + 1}`) || items.length >= 20;
-        }
-      } else if (filter === "subbed") {
-        const r = await fetchLarozaPath(`/category.php?cat=anime-movies-7&page=${page}`, s, 3200);
-        if (r) {
-          items = parseLarozaCategoryItems(r.html, r.base, "anime-movies-7").map((it) => ({
-            ...it,
-            isSubbed: !it.isDubbed,
-            isMovie: true,
-          }));
-          hasNextPage = r.html.includes(`page=${page + 1}`) || items.length >= 20;
-        }
       } else {
-        const [dubRes, subRes] = await Promise.all([
-          fetchLarozaPath(`/category.php?cat=7-aflammdblgh&page=${page}`, s, 3200),
-          fetchLarozaPath(`/category.php?cat=anime-movies-7&page=${page}`, s, 3200),
+        const [dubAll, subAll] = await Promise.all([
+          filter !== "subbed"
+            ? fetchLarozaAllPages((pg) => `/category.php?cat=7-aflammdblgh&page=${pg}`, "7-aflammdblgh", s)
+            : Promise.resolve([] as LarozaCatalogItem[]),
+          filter !== "dubbed"
+            ? fetchLarozaAllPages((pg) => `/category.php?cat=anime-movies-7&page=${pg}`, "anime-movies-7", s)
+            : Promise.resolve([] as LarozaCatalogItem[]),
         ]);
-        const dubItems = dubRes
-          ? parseLarozaCategoryItems(dubRes.html, dubRes.base, "7-aflammdblgh").map((it) => ({
-              ...it,
-              isDubbed: true,
-              isMovie: true,
-            }))
-          : [];
-        const subItems = subRes
-          ? parseLarozaCategoryItems(subRes.html, subRes.base, "anime-movies-7").map((it) => ({
-              ...it,
-              isSubbed: !it.isDubbed,
-              isMovie: true,
-            }))
-          : [];
+        if (!dubAll || !subAll) return { items: [], hasNextPage: false };
+        const dubItems = dubAll.map((it) => ({ ...it, isDubbed: true, isMovie: true }));
+        const subItems = subAll.map((it) => ({ ...it, isSubbed: !it.isDubbed, isMovie: true }));
         const merged: LarozaCatalogItem[] = [];
         const maxLen = Math.max(dubItems.length, subItems.length);
         for (let i = 0; i < maxLen; i += 1) {
@@ -356,7 +370,7 @@ export async function fetchLarozaAnimationPage(
           if (subItems[i]) merged.push(subItems[i]);
         }
         items = dedupeLarozaItems(merged);
-        hasNextPage = dubItems.length >= 20 || subItems.length >= 20;
+        hasNextPage = false;
       }
       return { items, hasNextPage };
     },
@@ -411,34 +425,30 @@ export async function fetchLarozaCartoon3Page(
           rawCollected = parseLarozaCategoryItems(sr.html, sr.base, "cartoon3");
           hasNextPage = sr.html.includes(`page=${page + 1}`);
         }
-      } else if (page === 1) {
-        const [p1, p2, yk, md] = await Promise.all([
-          fetchLarozaPath(`/search.php?keywords=${encodeURIComponent("كرتون")}&page=1`, s, 3200),
-          fetchLarozaPath(`/search.php?keywords=${encodeURIComponent("كرتون")}&page=2`, s, 3200),
-          fetchLarozaPath(`/search.php?keywords=${encodeURIComponent("يحيى وكنوز")}&page=1`, s, 3200),
-          fetchLarozaPath(`/search.php?keywords=${encodeURIComponent("توم وجيري")}&page=1`, s, 3200),
-        ]);
-        for (const res of [p1, p2, yk, md]) {
-          if (res) rawCollected.push(...parseLarozaCategoryItems(res.html, res.base, "cartoon3"));
-        }
-        hasNextPage = true;
       } else {
-        const sp1 = page * 2 - 1;
-        const sp2 = page * 2;
-        const [r1, r2] = await Promise.all([
-          fetchLarozaPath(`/search.php?keywords=${encodeURIComponent("كرتون")}&page=${sp1}`, s, 3200),
-          fetchLarozaPath(`/search.php?keywords=${encodeURIComponent("كرتون")}&page=${sp2}`, s, 3200),
+        const [seriesCat, cartoonSearch, tomJerry] = await Promise.all([
+          fetchLarozaAllPages((pg) => `/category.php?cat=6-anime-series&page=${pg}`, "6-anime-series", s),
+          fetchLarozaAllPages((pg) => `/search.php?keywords=${encodeURIComponent("كرتون")}&page=${pg}`, "cartoon3", s),
+          fetchLarozaPath(`/search.php?keywords=${encodeURIComponent("توم وجيري")}&page=1`, s, 4000),
         ]);
-        for (const res of [r1, r2]) {
-          if (res) rawCollected.push(...parseLarozaCategoryItems(res.html, res.base, "cartoon3"));
+        if (!seriesCat || !cartoonSearch) return { items: [], hasNextPage: false };
+        const seenVid = new Set<string>();
+        for (const it of [
+          ...cartoonSearch,
+          ...seriesCat,
+          ...(tomJerry ? parseLarozaCategoryItems(tomJerry.html, tomJerry.base, "cartoon3") : []),
+        ]) {
+          if (seenVid.has(it.vid)) continue;
+          seenVid.add(it.vid);
+          rawCollected.push(it);
         }
-        hasNextPage = rawCollected.length >= 15 && page < 5;
+        hasNextPage = false;
       }
-      let items = dedupeLarozaItems(groupLarozaEpisodesToShows(rawCollected, ""));
+      let items = classifyCartoon3Items(dedupeLarozaItems(groupLarozaEpisodesToShows(rawCollected, "")));
       if (filter === "series") {
-        items = items.filter((it) => !it.isMovie || (it.episodeCount || 0) > 1);
+        items = items.filter((it) => !it.isMovie);
       } else if (filter === "movie") {
-        items = items.filter((it) => it.isMovie && (it.episodeCount || 1) <= 1);
+        items = items.filter((it) => it.isMovie);
       }
       return { items, hasNextPage };
     },

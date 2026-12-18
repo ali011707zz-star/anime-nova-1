@@ -2032,7 +2032,7 @@ function RiyoAnimationList({ searchQ }: { searchQ: string }) {
           })}
         </View>
         <Text style={[s.filterChipText, { color: colors.textMuted }]}>
-          {items.length > 0 ? `${items.length} عمل` : "أنميشن"}
+          {items.length > 0 ? `${items.length}${hasNextPage ? "+" : ""} عمل` : "أنميشن"}
         </Text>
       </View>
       <FlatList
@@ -2225,7 +2225,7 @@ function Cartoon3List({ searchQ }: { searchQ: string }) {
           })}
         </View>
         <Text style={[s.filterChipText, { color: colors.textMuted }]}>
-          {items.length > 0 ? `${items.length} عمل كرتون` : "كرتون 3"}
+          {items.length > 0 ? `${items.length}${hasNextPage ? "+" : ""} عمل كرتون` : "كرتون 3"}
         </Text>
       </View>
       <FlatList
