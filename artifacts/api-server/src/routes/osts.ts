@@ -42,7 +42,9 @@ const inflight = new Map<number, Promise<OstPayload | null>>();
 async function readDisk(animeId: number) {
   try {
     const parsed = JSON.parse(await readFile(join(CACHE_DIR, `${animeId}.json`), "utf8"));
-    if (parsed?.payload && Number.isFinite(parsed.at)) return parsed as { at: number; payload: OstPayload };
+    // Payloads cached before videoUrlHd existed are treated as misses so
+    // phones get the lighter encode without waiting out the fresh window.
+    if (parsed?.payload && Number.isFinite(parsed.at) && parsed.payload.items?.every((i: any) => "videoUrlHd" in i)) return parsed as { at: number; payload: OstPayload };
   } catch { /* cache miss */ }
   return null;
 }
