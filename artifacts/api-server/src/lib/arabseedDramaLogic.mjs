@@ -91,11 +91,20 @@ export function matchArabSeedPost(rawTitle, queries, season, ep, type) {
     if (qWords.length === 0) continue;
     const hits = qWords.filter((w) => postSet.has(w)).length;
     const ratio = hits / qWords.length;
-    const extra = postWords.filter((w) => !qWords.includes(w)).length;
+    const extraWords = postWords.filter((w) => !qWords.includes(w));
     const isLatin = /[a-z]/.test(qWords.join(" "));
-    // Latin: no extra title words at all ("Squid Game The Challenge" != "Squid Game").
+    // Latin: no extra Latin title words ("Squid Game The Challenge" !=
+    // "Squid Game"), but an Arabic subtitle/descriptor after the English
+    // title is fine ("The Voice Kids احلى صوت" == "The Voice Kids").
     // Arabic: allow one extra word (spelling/article variants).
-    if (ratio >= 0.75 && hits >= Math.min(2, qWords.length) && extra <= (isLatin ? 0 : 1)) {
+    const extra = isLatin
+      ? extraWords.filter((w) => /[a-z]/.test(w)).length
+      : extraWords.length;
+    const extraOtherScript = isLatin
+      ? extraWords.filter((w) => !/[a-z]/.test(w)).length
+      : 0;
+    if (ratio >= 0.75 && hits >= Math.min(2, qWords.length)
+      && extra <= (isLatin ? 0 : 1) && extraOtherScript <= 2) {
       return true;
     }
   }

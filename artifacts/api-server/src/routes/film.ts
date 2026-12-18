@@ -2582,7 +2582,6 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
           let titleEnReal = effectiveTitleEn;
           if (
             effectiveRealTmdbId &&
-            origLangParam !== "ar" &&
             (["ko", "tr", "ja", "zh", "th"].includes(origLangParam) ||
               !/[A-Za-z]{2,}/.test(titleEnReal || ""))
           ) {
@@ -2594,16 +2593,22 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
             const cleanH = String(h || "").trim();
             if (cleanH && !hints.some((x) => x.toLowerCase() === cleanH.toLowerCase())) hints.push(cleanH);
           }
-          const arabSeedQueries = origLangParam === "ar"
-            ? [titleArParam, titleParam]
-            : origLangParam === "tr"
-              ? [titleArParam, titleEnReal, titleParam]
-              : [titleEnReal, titleArParam, titleParam];
+          // ArabSeed posts often carry the English title even for Arabic
+          // works ("The Voice Kids الموسم الثالث"), so always include the
+          // English variant, stripped of a parenthetical subtitle
+          // ("The Voice Kids (Ahla Sawt)" -> "The Voice Kids").
+          const titleEnBare = String(titleEnReal || "")
+            .replace(/\s*\([^)]*\)\s*/g, " ")
+            .replace(/\s{2,}/g, " ")
+            .trim();
+          const arabSeedQueries = origLangParam === "ar" || origLangParam === "tr"
+            ? [titleArParam, titleEnBare, titleEnReal, titleParam]
+            : [titleEnBare, titleEnReal, titleArParam, titleParam];
           const emitExtra = (sObj: any) => {
             const direct = toDirectOnlySource(sObj);
             if (direct && !res.writableEnded) emitSourceOnce(direct);
           };
-          const extraQueries = [titleArParam, titleEnReal, titleParam].filter(Boolean);
+          const extraQueries = [titleArParam, titleEnBare, titleEnReal, titleParam].filter(Boolean);
           const enableDramaExtras =
             type === "tv" &&
             (origLangParam === "tr" || origLangParam === "ar" || ["ko", "ja", "zh", "th"].includes(origLangParam));

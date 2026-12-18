@@ -16,6 +16,12 @@
 import fs from "node:fs";
 import { decodeArabSeedTitle, matchArabSeedPost } from "./arabseedDramaLogic.mjs";
 import {
+  findExactSeasonEpisode,
+  normalizeSourceSeason,
+  onlyExactSeasonEpisodes,
+  pickStrictSeasonEpisodes,
+} from "./filmSeasonLogic.mjs";
+import {
   akwamTitleMatches,
   containsExactTitlePhrase,
   extractAkwamWatchItems,
@@ -1387,8 +1393,12 @@ async function scrapeTopCinemaSeasonsAndEpisodes(
     seasons = [{ seasonNumber: 1, name: "الموسم 1", episodeCount: 0, topcinemaUrl: url }];
   }
 
-  const chosenSeason =
-    (targetSeason ? seasons.find((s) => s.seasonNumber === targetSeason) : seasons[0]) || seasons[0];
+  const chosenSeason = targetSeason
+    ? seasons.find((s) => s.seasonNumber === targetSeason)
+    : seasons[0];
+  if (!chosenSeason) {
+    return { overviewAr, posterUrl, genres, seasons, episodes: [] };
+  }
   let episodes = parseEpsFromHtml(html, chosenSeason.seasonNumber);
 
   // If the landing page is a collection page (no direct episodes yet) or requested another season, fetch season page (+ /list/)
@@ -1480,8 +1490,12 @@ async function scrapeEgyDeadSeasonsAndEpisodes(
     seasons = [{ seasonNumber: fallbackSeasonNum, name: `الموسم ${fallbackSeasonNum}`, episodeCount: 0, egydeadUrl: itemUrl }];
   }
 
-  const chosenSeason =
-    (targetSeason ? seasons.find((s) => s.seasonNumber === targetSeason) : seasons[0]) || seasons[0];
+  const chosenSeason = targetSeason
+    ? seasons.find((s) => s.seasonNumber === targetSeason)
+    : seasons[0];
+  if (!chosenSeason) {
+    return { overviewAr, posterUrl, genres: [], seasons, episodes: [] };
+  }
 
   let epPageHtml = html;
   if (targetSeason && chosenSeason.egydeadUrl && chosenSeason.egydeadUrl !== itemUrl) {
@@ -1546,7 +1560,7 @@ async function scrapeEgyDeadSeasonsAndEpisodes(
 }
 
 export async function getExternalFilmDetail(id: number): Promise<any | null> {
-  const cached = detailCache.get(`detail:${id}`);
+  const cached = detailCache.get(`detail:v2:${id}`);
   if (cached) return cached;
 
   const entry = getExternalRegistryEntry(id);
@@ -1646,7 +1660,7 @@ export async function getExternalFilmDetail(id: number): Promise<any | null> {
   // Cache season episodes for fast stream resolution
   if (isTv && episodes.length > 0) {
     const sNum = seasons[0]?.seasonNumber || episodes[0]?.seasonNumber || 1;
-    seasonEpsCache.set(`eps:${id}:s${sNum}`, episodes, DETAIL_CACHE_TTL_MS);
+    seasonEpsCache.set(`eps:v2:${id}:s${sNum}`, onlyExactSeasonEpisodes(episodes, sNum), DETAIL_CACHE_TTL_MS);
   }
 
   const formattedEpisodes = !isTv
@@ -1708,7 +1722,7 @@ export async function getExternalFilmDetail(id: number): Promise<any | null> {
     recommendations: [],
   };
 
-  detailCache.set(`detail:${id}`, detailObj, DETAIL_CACHE_TTL_MS);
+  detailCache.set(`detail:v2:${id}`, detailObj, DETAIL_CACHE_TTL_MS);
   return detailObj;
 }
 
@@ -1716,7 +1730,7 @@ export async function getExternalSeasonEpisodes(id: number, seasonNumber: number
   const entry = getExternalRegistryEntry(id);
   if (!entry) return null;
 
-  const cacheKey = `eps:${id}:s${seasonNumber}`;
+  const cacheKey = `eps:v2:${id}:s${seasonNumber}`;
   let eps = seasonEpsCache.get(cacheKey);
   if (!eps) {
     if (entry.topcinemaUrl) {
@@ -1748,7 +1762,8 @@ export async function getExternalSeasonEpisodes(id: number, seasonNumber: number
           .sort((a: ExternalEpisodeRef, b: ExternalEpisodeRef) => a.episodeNumber - b.episodeNumber);
       }
     }
-    if (eps && eps.length > 0) {
+    eps = onlyExactSeasonEpisodes(eps || [], seasonNumber);
+    if (eps.length > 0) {
       seasonEpsCache.set(cacheKey, eps, DETAIL_CACHE_TTL_MS);
     }
   }
@@ -2211,7 +2226,7 @@ async function extractEgyDeadStreams(
 // ── Laroza Series Episodes Scraper & Direct Stream Extractor ────────────────
 async function scrapeLarozaSeasonsAndEpisodes(
   entry: ExternalRegistryEntry,
-  targetSeason = 1,
+  targetSeason?: number,
 ): Promise<{ seasons: ExternalSeasonInfo[]; episodes: ExternalEpisodeRef[] }> {
   const origin = await getLarozaOrigin();
   const baseQuery = cleanRawTitle(entry.titleAr || entry.titleEn || "").trim();
@@ -2227,7 +2242,7 @@ async function scrapeLarozaSeasonsAndEpisodes(
       const rawT = decodeHtmlEntities(m[2] || "");
       if (!rawT) continue;
       if (canonicalTitleKey(rawT, "tv") !== wantKey) continue;
-      const sNum = parseSeasonNumberFromText(rawT);
+      const sNum = normalizeSourceSeason(rawT, parseSeasonNumberFromText(rawT));
       const eNum = parseEpisodeNumberFromText(rawT);
       const key = `${sNum}:${eNum}`;
       if (!allEpMap.has(key)) {
@@ -2249,7 +2264,10 @@ async function scrapeLarozaSeasonsAndEpisodes(
       if (shHtml) collectFromHtml(shHtml);
     }
     if (allEpMap.size === 0 && entry.larozaUrl) {
-      const fallbackS = parseSeasonNumberFromText(entry.titleAr || "");
+      const fallbackS = normalizeSourceSeason(
+        entry.titleAr || entry.titleEn || "",
+        parseSeasonNumberFromText(entry.titleAr || ""),
+      );
       const fallbackE = parseEpisodeNumberFromText(entry.titleAr || "");
       allEpMap.set(`${fallbackS}:${fallbackE}`, {
         seasonNumber: fallbackS,
@@ -2270,10 +2288,7 @@ async function scrapeLarozaSeasonsAndEpisodes(
   const seasons: ExternalSeasonInfo[] = Array.from(seasonSet.entries())
     .sort((a, b) => a[0] - b[0])
     .map(([num, maxEp]) => ({ seasonNumber: num, name: `الموسم ${num}`, episodeCount: maxEp }));
-  const pickedSeason = seasonSet.has(targetSeason) ? targetSeason : seasons[0]?.seasonNumber || 1;
-  const episodes = allEps
-    .filter((ep) => ep.seasonNumber === pickedSeason)
-    .sort((a, b) => a.episodeNumber - b.episodeNumber);
+  const episodes = pickStrictSeasonEpisodes(allEps, targetSeason);
   return { seasons, episodes };
 }
 
@@ -2344,7 +2359,7 @@ export async function resolveExternalFilmStreams(params: {
 }): Promise<ExternalResolvedSource[]> {
   const ce = Boolean(params.clientExtract);
   const hintKey = params.id ? String(params.id) : `h:${canonicalTitleKey(params.titleHint || "", params.type)}`;
-  const cacheKey = `strm:v3:${ce ? "ce1" : "ce0"}:${hintKey}:${params.type}:s${params.season}:e${params.ep}`;
+  const cacheKey = `strm:v4:${ce ? "ce1" : "ce0"}:${hintKey}:${params.type}:s${params.season}:e${params.ep}`;
   const cached = streamCache.get(cacheKey);
   if (cached && cached.length > 0) {
     cached.forEach((s) => params.onSource?.(s));
@@ -2393,13 +2408,13 @@ export async function resolveExternalFilmStreams(params: {
     lzPlayUrl = entry.larozaUrl;
   } else {
     // Locate episode URL for the requested season & episode
-    const epsCacheKey = `eps:${entry.id}:s${params.season}`;
+    const epsCacheKey = `eps:v2:${entry.id}:s${params.season}`;
     let eps = seasonEpsCache.get(epsCacheKey);
     if (!eps) {
       await getExternalSeasonEpisodes(entry.id, params.season);
       eps = seasonEpsCache.get(epsCacheKey);
     }
-    const foundEp = eps?.find((e) => e.episodeNumber === params.ep);
+    const foundEp = findExactSeasonEpisode(eps || [], params.season, params.ep);
     tcPlayUrl = foundEp?.topcinemaUrl;
     edPlayUrl = foundEp?.egydeadUrl;
     lzPlayUrl = foundEp?.larozaUrl;
@@ -2433,13 +2448,13 @@ export async function resolveExternalFilmStreams(params: {
     if (!edPlayUrl && entry.egydeadUrl) {
       completionTasks.push((async () => {
         const edData = await scrapeEgyDeadSeasonsAndEpisodes(entry.egydeadUrl!, params.season);
-        edPlayUrl = edData.episodes.find((e) => e.episodeNumber === params.ep)?.egydeadUrl;
+        edPlayUrl = findExactSeasonEpisode(edData.episodes, params.season, params.ep)?.egydeadUrl;
       })().catch(() => {}));
     }
     if (!lzPlayUrl && entry.larozaUrl) {
       completionTasks.push((async () => {
         const lzData = await scrapeLarozaSeasonsAndEpisodes(entry, params.season);
-        lzPlayUrl = lzData.episodes.find((e) => e.episodeNumber === params.ep)?.larozaUrl;
+        lzPlayUrl = findExactSeasonEpisode(lzData.episodes, params.season, params.ep)?.larozaUrl;
       })().catch(() => {}));
     }
   }
@@ -2461,7 +2476,7 @@ export async function resolveExternalFilmStreams(params: {
               if (!lzPlayUrl && reg.larozaUrl) lzPlayUrl = reg.larozaUrl;
             } else if (!lzPlayUrl && reg.larozaUrl) {
               const lzData = await scrapeLarozaSeasonsAndEpisodes(reg, params.season);
-              lzPlayUrl = lzData.episodes.find((e) => e.episodeNumber === params.ep)?.larozaUrl;
+              lzPlayUrl = findExactSeasonEpisode(lzData.episodes, params.season, params.ep)?.larozaUrl;
             }
           }
         }
@@ -2537,7 +2552,7 @@ export async function resolveArabSeedFilmStreams(params: {
     .slice(0, 3);
   if (queries.length === 0) return [];
 
-  const cacheKey = `as:${params.type}:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
+  const cacheKey = `as:v2:${params.type}:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
   let epUrl = arabSeedPostCache.get(cacheKey);
   if (epUrl === undefined) {
     const searches = queries.map(async (q, qi) => {
@@ -2672,7 +2687,7 @@ export async function resolveArabSeedFilmStreams(params: {
 // These providers are appended after the existing drama sources and never
 // delete or reorder them.
 const ESEEK_BASE = "https://qeseh.net";
-const ALOOY_BASES = ["https://ch.alooy-tv.xyz"];
+const ALOOY_BASES = ["https://o.alooytv19.xyz", "https://ch.alooy-tv.xyz"];
 const dramaExtraCache = new BoundedCache<string>(300);
 
 async function fetchDramaHtml(url: string, referer: string, timeoutMs = 7000): Promise<{ html: string; finalUrl: string }> {
@@ -2817,7 +2832,7 @@ export async function resolveAlooyFilmStreams(params: {
   const queries = cleanDramaQueries(params.queries);
   if (queries.length === 0) return [];
 
-  const cacheKey = `alooy:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
+  const cacheKey = `alooy:v2:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
   let epUrl = dramaExtraCache.get(cacheKey);
   if (epUrl === undefined) {
     epUrl = "";
@@ -2980,7 +2995,7 @@ export async function resolveAkwamFilmStreams(params: {
   const queries = cleanDramaQueries(params.queries);
   if (queries.length === 0) return [];
 
-  const cacheKey = `akwam:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
+  const cacheKey = `akwam:v2:s${params.season}:e${params.ep}:${queries.join("|").toLowerCase()}`;
   let epUrl = dramaExtraCache.get(cacheKey);
   if (epUrl === undefined) {
     epUrl = "";

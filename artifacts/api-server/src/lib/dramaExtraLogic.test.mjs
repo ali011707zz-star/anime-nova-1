@@ -10,6 +10,7 @@ import {
   findAlooyEpisodeLink,
   findExactEpisodeLink,
   isValidDramaMediaCandidate,
+  parseAkwamSearchResults,
   parseAlooySearchResults,
   isProvenDeadEmbed,
   parseAsia2TvCandidates,
@@ -173,4 +174,17 @@ test("unwrapThirdPartyProxyUrl unwraps workers.dev & m3u8-proxy cleanly", () => 
     unwrapThirdPartyProxyUrl("https://cdn.example.com/direct.mp4"),
     "https://cdn.example.com/direct.mp4",
   );
+});
+
+test("akwam /shows search + /show/episode page id is not episode number", () => {
+  const search = `<a href="https://akwam.ss/shows/3025/the-voice-kids-الموسم-الرابع">The Voice Kids الموسم الرابع</a>`;
+  assert.deepEqual(parseAkwamSearchResults(search, "https://akwam.ss"), [
+    { url: "https://akwam.ss/shows/3025/the-voice-kids-%D8%A7%D9%84%D9%85%D9%88%D8%B3%D9%85-%D8%A7%D9%84%D8%B1%D8%A7%D8%A8%D8%B9", title: "the voice kids الموسم الرابع" },
+  ]);
+  assert.ok(akwamTitleMatches("the voice kids الموسم الرابع", ["The Voice Kids"], 4));
+  assert.ok(!akwamTitleMatches("the voice kids الموسم الرابع", ["The Voice Kids"], 3));
+  const series = `<a href="https://akwam.ss/show/episode/9661/the-voice-kids-الموسم-الرابع/الحلقة-2">2</a>
+    <a href="https://akwam.ss/show/episode/9658/the-voice-kids-الموسم-الرابع/الحلقة-1">1</a>`;
+  assert.ok(findExactEpisodeLink(series, "https://akwam.ss", 4, 1).includes("/9658/"));
+  assert.equal(findExactEpisodeLink(series, "https://akwam.ss", 3, 1), "");
 });

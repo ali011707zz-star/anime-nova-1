@@ -26,3 +26,10 @@ test("season>1 requires an explicit season marker", () => {
   assert.ok(!matchArabSeedPost("مسلسل ابو العروسة الحلقة 1", ["أبو العروسة"], 3, 1, "tv"));
   assert.ok(matchArabSeedPost("مسلسل ابو العروسة الموسم الثالث الحلقة 1", ["أبو العروسة"], 3, 1, "tv"));
 });
+
+test("English title with Arabic subtitle matches exact season only", () => {
+  assert.ok(matchArabSeedPost("برنامج The Voice Kids الموسم الثالث الحلقة 1 الاولي", ["The Voice Kids"], 3, 1, "tv"));
+  assert.ok(matchArabSeedPost("برنامج The Voice Kids احلى صوت الموسم الرابع الحلقة 1 الاولى", ["The Voice Kids"], 4, 1, "tv"));
+  assert.ok(!matchArabSeedPost("برنامج The Voice Kids احلى صوت الموسم الرابع الحلقة 1 الاولى", ["The Voice Kids"], 3, 1, "tv"));
+  assert.ok(!matchArabSeedPost("برنامج The Voice Kids الموسم الثالث الحلقة 1 الاولي", ["ذا فويس كيدز"], 3, 1, "tv"));
+});

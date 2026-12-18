@@ -134,9 +134,13 @@ function extractEpFromUrl(url) {
   let decoded = String(url || "");
   try { decoded = decodeURIComponent(decoded); } catch {}
   const m =
-    decoded.match(/episode[-_/](\d{1,4})(?!\d)/i)?.[1] ||
+    decoded.match(/(?:الحلقة|الحلقه|حلقة|حلقه)[-_/\s]+(\d{1,4})(?!\d)/i)?.[1] ||
     decoded.match(/-ep[-_/]?(\d{1,4})(?!\d)/i)?.[1] ||
-    decoded.match(/(?:الحلقة|الحلقه|حلقة|حلقه)[-_/\s]+(\d{1,4})(?!\d)/i)?.[1];
+    // Akwam: /show/episode/<page-id>/<slug>/الحلقة-<n> — the number right
+    // after episode/ is a page id, not the episode number (handled above).
+    (!/\/show\/episode\/\d+\//i.test(decoded)
+      ? decoded.match(/episode[-_/](\d{1,4})(?!\d)/i)?.[1]
+      : undefined);
   return m ? Number.parseInt(m, 10) : null;
 }
 
@@ -401,11 +405,11 @@ export function akwamTitleMatches(candidateTitle, queries, season) {
   return dramaTitleMatches(stripped, queries) || containsExactTitlePhrase(stripped, queries);
 }
 
-/** Akwam search-result series links: /series/<id>/<slug> with title text. */
+/** Akwam search-result series links: /series/<id>/<slug> or /shows/<id>/<slug>. */
 export function parseAkwamSearchResults(html, base) {
   const out = [];
   const seen = new Set();
-  const re = /<a\b[^>]*href=["']([^"']*\/series\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const re = /<a\b[^>]*href=["']([^"']*\/(?:series|shows)\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let m;
   while ((m = re.exec(String(html || ""))) !== null) {
     const url = absUrl(m[1], base);
@@ -413,7 +417,7 @@ export function parseAkwamSearchResults(html, base) {
     let title = stripTags(m[2]);
     try {
       const slug = decodeURIComponent(new URL(url).pathname)
-        .replace(/^\/series\/\d+\//, "").replace(/\/+$/, "");
+        .replace(/^\/(?:series|shows)\/\d+\//, "").replace(/\/+$/, "");
       if (slug) title = slug.replace(/-/g, " ");
     } catch { /* keep anchor text */ }
     if (!url || !title || seen.has(url)) continue;
