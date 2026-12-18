@@ -93,6 +93,11 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
   const bgLum = (() => { const h = colors.background.replace("#", ""); const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16); return Number.isFinite(n) ? (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 : 0; })();
   const accentBg = bgLum > 0.5 ? "#202127" : "#FFFFFF";
   const accentFg = bgLum > 0.5 ? "#FFFFFF" : "#111827";
+  const pagePadding = tvMode ? 28 : width < 360 ? 10 : 14;
+  const contentWidth = Math.min(width - pagePadding * 2, tvMode ? 1040 : 680);
+  const videoHeight = Math.min((contentWidth - 2) * 9 / 16, tvMode ? 420 : width >= 700 ? 320 : 218);
+  const videoWidth = Math.min(contentWidth - 2, videoHeight * 16 / 9);
+  const compact = !tvMode && width < 380;
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
@@ -215,38 +220,42 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
   };
 
   const styles = useMemo(() => StyleSheet.create({
-    root: { flex: 1, backgroundColor: colors.background, paddingTop: insets.top + 8 },
-    header: { paddingHorizontal: 16, paddingBottom: 12, flexDirection: ROW_RTL, alignItems: "center", gap: 12 },
-    headerText: { flex: 1, alignItems: "flex-end" },
-    title: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: tvMode ? 24 : 19, textAlign: "right" },
-    subtitle: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "right", marginTop: 2 },
-    countBadge: { backgroundColor: accentBg, borderWidth: 1, borderColor: colors.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+    root: { flex: 1, backgroundColor: colors.background, paddingTop: insets.top + 8, alignItems: "center" },
+    header: { width: contentWidth, paddingBottom: 10, flexDirection: ROW_RTL, alignItems: "center", gap: compact ? 8 : 12 },
+    headerText: { flex: 1, minWidth: 0, alignItems: "flex-end" },
+    title: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: tvMode ? 24 : compact ? 17 : 19, textAlign: "right" },
+    subtitle: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "right", marginTop: 2, maxWidth: "100%" },
+    countBadge: { backgroundColor: accentBg, borderWidth: 1, borderColor: colors.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, flexShrink: 0 },
     countText: { color: accentFg, fontFamily: "Cairo_800ExtraBold", fontSize: 12 },
-    iconBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
-    player: { marginHorizontal: 16, marginBottom: 14, borderRadius: 18, overflow: "hidden", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
-    video: { width: "100%", height: Math.min(width * 0.5625, tvMode ? 420 : 240), backgroundColor: "#000" },
-    audioStage: { height: 92, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated },
-    playerBody: { padding: 14, gap: 10 },
-    songTitle: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: 16, textAlign: "right" },
-    meta: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "right" },
-    progressTrack: { height: 6, borderRadius: 999, backgroundColor: colors.border, overflow: "hidden", flexDirection: ROW_RTL },
+    iconBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, flexShrink: 0 },
+    player: { width: contentWidth, marginBottom: 12, borderRadius: 18, overflow: "hidden", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
+    videoWrap: { width: "100%", alignItems: "center", backgroundColor: "#000" },
+    video: { width: videoWidth, height: videoHeight, backgroundColor: "#000" },
+    audioStage: { height: compact ? 64 : 76, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated },
+    playerBody: { paddingHorizontal: compact ? 10 : 14, paddingVertical: 11, gap: 8 },
+    songTitle: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: compact ? 15 : 16, textAlign: "right", flexShrink: 1 },
+    meta: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "right", flexShrink: 1 },
+    progressTrack: { height: 6, borderRadius: 999, backgroundColor: colors.border, overflow: "hidden", direction: "ltr", flexDirection: "row" },
     progressFill: { height: "100%", backgroundColor: accentBg, borderRadius: 999 },
-    controls: { flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 10 },
-    playBtn: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: accentBg, borderWidth: 1, borderColor: colors.border },
-    smallBtn: { minHeight: 40, paddingHorizontal: 12, borderRadius: 999, alignItems: "center", justifyContent: "center", backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, flexDirection: ROW_RTL, gap: 6 },
-    smallBtnText: { color: colors.textPrimary, fontFamily: "Cairo_700Bold", fontSize: 12 },
-    listRoot: { flex: 1, minHeight: 0 },
-    list: { paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 18), gap: 10 },
+    timeRow: { direction: "ltr", flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    timeText: { color: colors.textSecondary, fontFamily: "Cairo_700Bold", fontSize: 12, writingDirection: "ltr", textAlign: "left", minWidth: 38 },
+    timeTextEnd: { textAlign: "right" },
+    controls: { direction: "ltr", flexDirection: "row", alignItems: "center", justifyContent: "center", flexWrap: "wrap", gap: compact ? 7 : 9, maxWidth: "100%" },
+    playBtn: { width: compact ? 48 : 52, height: compact ? 48 : 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: accentBg, borderWidth: 1, borderColor: colors.border, flexShrink: 0 },
+    smallBtn: { minHeight: 40, minWidth: compact ? 48 : 54, paddingHorizontal: compact ? 9 : 12, borderRadius: 999, alignItems: "center", justifyContent: "center", backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, flexDirection: "row", gap: 5, flexShrink: 1 },
+    smallBtnText: { color: colors.textPrimary, fontFamily: "Cairo_700Bold", fontSize: 12, writingDirection: "ltr" },
+    listRoot: { flex: 1, minHeight: 0, width: contentWidth },
+    list: { paddingBottom: Math.max(insets.bottom, 18), gap: 10 },
     section: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: 16, textAlign: "right", marginTop: 8, marginBottom: 2 },
-    row: { borderRadius: 16, padding: 13, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, flexDirection: ROW_RTL, alignItems: "center", gap: 12 },
+    row: { borderRadius: 16, padding: compact ? 10 : 13, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, flexDirection: ROW_RTL, alignItems: "center", gap: compact ? 8 : 12, maxWidth: "100%" },
     rowActive: { borderColor: colors.textPrimary, borderWidth: 1.5 },
-    badge: { minWidth: 54, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 999, backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border, alignItems: "center" },
+    badge: { minWidth: compact ? 46 : 54, paddingHorizontal: 7, paddingVertical: 6, borderRadius: 999, backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border, alignItems: "center", flexShrink: 0 },
     badgeText: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: 12 },
-    rowText: { flex: 1, alignItems: "flex-end", gap: 2 },
-    footer: { paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 14), alignItems: "center" },
-    attribution: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "center" },
-    center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 14 },
-  }), [colors, insets.bottom, insets.top, tvMode, width, accentBg, accentFg]);
+    rowText: { flex: 1, minWidth: 0, alignItems: "flex-end", gap: 2 },
+    footer: { width: contentWidth, paddingBottom: Math.max(insets.bottom, 14), alignItems: "center" },
+    attribution: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "center", flexShrink: 1 },
+    center: { flex: 1, width: contentWidth, alignItems: "center", justifyContent: "center", padding: 24, gap: 14 },
+  }), [colors, insets.bottom, insets.top, tvMode, accentBg, accentFg, contentWidth, videoWidth, videoHeight, compact]);
 
   const sections = [
     { key: "OP", label: "شارات البداية", data: items.filter((i) => i.type === "OP") },
@@ -271,12 +280,14 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
         {selected ? (
           <View style={styles.player}>
             {mode === "video" && videoUrl ? (
-              <VideoView
-                player={player}
-                style={styles.video}
-                contentFit="contain"
-                nativeControls={false}
-              />
+              <View style={styles.videoWrap}>
+                <VideoView
+                  player={player}
+                  style={styles.video}
+                  contentFit="contain"
+                  nativeControls={false}
+                />
+              </View>
             ) : (
               <>
                 <View style={styles.audioStage}>
@@ -290,18 +301,21 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
               </>
             )}
             <View style={styles.playerBody}>
-              <Text style={styles.songTitle} numberOfLines={2}>{selected.title}</Text>
-              <Text style={styles.meta}>
+              <Text style={styles.songTitle} numberOfLines={1}>{selected.title}</Text>
+              <Text style={styles.meta} numberOfLines={1}>
                 {[selected.artists?.join("، "), selected.episodes ? `الحلقات ${selected.episodes}` : "", mode === "video" && (tvMode ? selected.resolutionHd || selected.resolution : selected.resolution) ? `${tvMode ? selected.resolutionHd || selected.resolution : selected.resolution}p` : ""].filter(Boolean).join(" · ")}
               </Text>
               <View style={styles.progressTrack}>
                 <View style={[styles.progressFill, { width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%` }]} />
               </View>
+              <View style={styles.timeRow}>
+                <Text style={styles.timeText}>{"\u2066"}{formatTime(position)}{"\u2069"}</Text>
+                <Text style={[styles.timeText, styles.timeTextEnd]}>{"\u2066"}{formatTime(duration)}{"\u2069"}</Text>
+              </View>
               <View style={styles.controls}>
-                <Text style={styles.meta}>{formatTime(position)} / {formatTime(duration)}</Text>
                 <Pressable onPress={() => seekBy(-10)} focusable={tvMode} nativeFocusOnly
                   style={({ focused }) => [styles.smallBtn, tvMode && tvFocusStyle(focused)]}>
-                  <Text style={styles.smallBtnText}>-10</Text>
+                  <Text style={styles.smallBtnText}>{"\u2066-10\u2069"}</Text>
                 </Pressable>
                 <Pressable onPress={togglePlay} focusable={tvMode} nativeFocusOnly
                   accessibilityLabel={playing ? "إيقاف" : "تشغيل"}
@@ -310,7 +324,7 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
                 </Pressable>
                 <Pressable onPress={() => seekBy(10)} focusable={tvMode} nativeFocusOnly
                   style={({ focused }) => [styles.smallBtn, tvMode && tvFocusStyle(focused)]}>
-                  <Text style={styles.smallBtnText}>+10</Text>
+                  <Text style={styles.smallBtnText}>{"\u2066+10\u2069"}</Text>
                 </Pressable>
                 {videoUrl && selected.audioUrl ? (
                   <Pressable onPress={() => { const next = mode === "audio" ? "video" : "audio"; setMode(next); setPlaying(true); if (selected) loadDirect(selected, next, position); }}
@@ -362,8 +376,8 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
                   >
                     <View style={styles.badge}><Text style={styles.badgeText}>{item.type}{item.sequence || ""}</Text></View>
                     <View style={styles.rowText}>
-                      <Text style={styles.songTitle} numberOfLines={2}>{item.title}</Text>
-                      <Text style={styles.meta} numberOfLines={2}>
+                      <Text style={styles.songTitle} numberOfLines={1}>{item.title}</Text>
+                      <Text style={styles.meta} numberOfLines={1}>
                         {[item.artists?.join("، "), item.episodes ? `الحلقات ${item.episodes}` : ""].filter(Boolean).join(" · ")}
                       </Text>
                     </View>
