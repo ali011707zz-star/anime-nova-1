@@ -23,6 +23,7 @@ import { CustomListPickerModal } from "@/components/CustomListPickerModal";
 import { CreatorWorksModal } from "@/components/CreatorWorksModal";
 import { PosterZoomModal } from "@/components/PosterZoomModal";
 import { AnimeWallpapersModal, type AnimeWallpaperItem } from "@/components/AnimeWallpapersModal";
+import { AnimeOstsModal, type AnimeOstItem } from "@/components/AnimeOstsModal";
 import { copyTextToClipboard } from "@/utils/clipboard";
 import { buildSmartRecReason } from "@/utils/smartRecsLogic";
 import { AnimeQuickSmartBars, AnimeWatchOrderTab, useAnimeWatchOrder } from "@/components/AnimeSmartPanels";
@@ -276,6 +277,12 @@ export default function AnimeDetailScreen() {
   const [wallpapersLoading, setWallpapersLoading] = useState(false);
   const [wallpapersError, setWallpapersError] = useState(false);
   const [wallpapersRetryTick, setWallpapersRetryTick] = useState(0);
+  const [showOsts, setShowOsts] = useState(false);
+  const [ostItems, setOstItems] = useState<AnimeOstItem[]>([]);
+  const [ostsLoading, setOstsLoading] = useState(false);
+  const [ostsError, setOstsError] = useState(false);
+  const [ostsRetryTick, setOstsRetryTick] = useState(0);
+  const [ostSourceUrl, setOstSourceUrl] = useState("https://animethemes.moe");
   const [copyToastText, setCopyToastText] = useState<string | null>(null);
   const copyToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleCopyTitle = useCallback((rawTitle: string) => {
@@ -356,6 +363,38 @@ export default function AnimeDetailScreen() {
       });
     return () => { cancelled = true; };
   }, [anime?.id, anime?.isAdult, wallpapersRetryTick]);
+
+  useEffect(() => {
+    const animeId = Number(anime?.id || 0);
+    if (!animeId || anime?.isAdult) {
+      setOstItems([]);
+      setOstsLoading(false);
+      setOstsError(false);
+      return;
+    }
+    let cancelled = false;
+    setOstsLoading(true);
+    setOstsError(false);
+    secureFetch(`${getBaseUrl()}/api/anime/${animeId}/osts`, {
+      headers: { Accept: "application/json" },
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`osts_${response.status}`);
+        return response.json();
+      })
+      .then((json: any) => {
+        if (cancelled) return;
+        setOstItems(Array.isArray(json?.items) ? json.items : []);
+        if (json?.sourceUrl) setOstSourceUrl(String(json.sourceUrl));
+      })
+      .catch(() => {
+        if (!cancelled) setOstsError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setOstsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [anime?.id, anime?.isAdult, ostsRetryTick]);
 
   const isFav = anime ? isFavorite(anime.id) : false;
   const wallpaperCardItem =
@@ -1054,62 +1093,85 @@ export default function AnimeDetailScreen() {
           ))}
         </View>
 
-        {/* ── Wallpapers for this anime only ── */}
+        {/* ── Wallpapers / OSTs for this anime only, split row ── */}
         {!anime.isAdult ? (
-          <View style={{ paddingHorizontal: 16, marginTop: 10 }}>
-            <Pressable
-              onPress={() => setShowWallpapers(true)}
-              focusable={tvMode}
-              nativeFocusOnly
-              onFocus={() => rememberDetailFocus("wallpapers")}
-              accessibilityLabel={`خلفيات الأنمي${wallpaperItems.length ? `، ${wallpaperItems.length} خلفية` : ""}`}
-              style={({ focused }) => [
-                {
-                  height: tvMode ? 132 : 118,
-                  borderRadius: 18,
-                  overflow: "hidden",
-                  backgroundColor: colors.card,
-                  borderWidth: 1,
-                  borderColor: "rgba(245,158,11,0.45)",
-                },
-                tvMode && tvFocusStyle(focused),
-              ]}
-            >
-              {wallpaperCardImage ? (
-                <Image
-                  source={{ uri: wallpaperCardImage }}
-                  style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, width: "100%", height: "100%" }}
-                  resizeMode="cover"
+          <View style={{ paddingHorizontal: 16, marginTop: 10, flexDirection: ROW_RTL, gap: 10 }}>
+            {[
+              {
+                key: "wallpapers",
+                label: "خلفيات الأنمي",
+                sub: "بوسترات وخلفيات العمل",
+                icon: "images-outline",
+                count: wallpaperItems.length,
+                loading: wallpapersLoading,
+                onPress: () => setShowWallpapers(true),
+              },
+              {
+                key: "osts",
+                label: "أوستات الأنمي",
+                sub: "شارات البداية والنهاية",
+                icon: "musical-notes-outline",
+                count: ostItems.length,
+                loading: ostsLoading,
+                onPress: () => setShowOsts(true),
+              },
+            ].map((card) => (
+              <Pressable
+                key={card.key}
+                onPress={card.onPress}
+                focusable={tvMode}
+                nativeFocusOnly
+                onFocus={() => rememberDetailFocus(card.key)}
+                accessibilityLabel={`${card.label}${card.count ? `، ${card.count}` : ""}`}
+                style={({ focused }) => [
+                  {
+                    flex: 1,
+                    height: tvMode ? 132 : 118,
+                    borderRadius: 18,
+                    overflow: "hidden",
+                    backgroundColor: colors.card,
+                    borderWidth: 1,
+                    borderColor: "rgba(245,158,11,0.45)",
+                  },
+                  tvMode && tvFocusStyle(focused),
+                ]}
+              >
+                {wallpaperCardImage ? (
+                  <Image
+                    source={{ uri: wallpaperCardImage }}
+                    style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, width: "100%", height: "100%" }}
+                    resizeMode="cover"
+                  />
+                ) : null}
+                <LinearGradient
+                  colors={["rgba(3,7,18,0.96)", "rgba(3,7,18,0.72)", "rgba(3,7,18,0.28)"]}
+                  locations={[0, 0.6, 1]}
+                  start={{ x: 1, y: 0 }}
+                  end={{ x: 0, y: 0 }}
+                  style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
                 />
-              ) : null}
-              <LinearGradient
-                colors={["rgba(3,7,18,0.94)", "rgba(3,7,18,0.62)", "rgba(3,7,18,0.16)"]}
-                locations={[0, 0.55, 1]}
-                start={{ x: 1, y: 0 }}
-                end={{ x: 0, y: 0 }}
-                style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
-              />
-              <View style={{ flex: 1, paddingHorizontal: 16, paddingVertical: 14, flexDirection: ROW_RTL, alignItems: "flex-end", justifyContent: "space-between", gap: 12 }}>
-                <View style={{ flex: 1, alignItems: "flex-end" }}>
-                  <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 8 }}>
-                    <Ionicons name="images-outline" size={tvMode ? 24 : 20} color="#FBBF24" />
-                    <Text style={{ color: "#FFFFFF", fontFamily: "Cairo_800ExtraBold", fontSize: tvMode ? 20 : 17, lineHeight: tvMode ? 28 : 25, textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 8 }}>خلفيات الأنمي</Text>
+                <View style={{ flex: 1, paddingHorizontal: 13, paddingVertical: 13, alignItems: "flex-end", justifyContent: "space-between" }}>
+                  <View style={{ alignItems: "flex-end", gap: 3 }}>
+                    <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 7 }}>
+                      <Ionicons name={card.icon as any} size={tvMode ? 23 : 19} color="#FBBF24" />
+                      <Text style={{ color: "#FFFFFF", fontFamily: "Cairo_800ExtraBold", fontSize: tvMode ? 19 : 15.5, lineHeight: tvMode ? 27 : 23, textShadowColor: "rgba(0,0,0,0.85)", textShadowRadius: 8 }}>{card.label}</Text>
+                    </View>
+                    <Text style={{ color: "rgba(255,255,255,0.94)", fontFamily: "Cairo_600SemiBold", fontSize: tvMode ? 12.5 : 11.5, lineHeight: tvMode ? 19 : 17, textAlign: "right", textShadowColor: "rgba(0,0,0,0.85)", textShadowRadius: 6 }}>
+                      {card.sub}
+                    </Text>
                   </View>
-                  <Text style={{ color: "rgba(255,255,255,0.92)", fontFamily: "Cairo_600SemiBold", fontSize: tvMode ? 13 : 12, lineHeight: tvMode ? 20 : 18, marginTop: 3, textAlign: "right", textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 6 }}>
-                    بوسترات وخلفيات هذا العمل بجودة عالية
-                  </Text>
+                  {card.loading ? (
+                    <ActivityIndicator size="small" color="#FBBF24" />
+                  ) : card.count > 0 ? (
+                    <View style={{ backgroundColor: "#F59E0B", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 }}>
+                      <Text style={{ color: "#111827", fontFamily: "Cairo_800ExtraBold", fontSize: 12 }}>{card.count}</Text>
+                    </View>
+                  ) : (
+                    <Ionicons name="chevron-back" size={18} color="#FFFFFF" />
+                  )}
                 </View>
-                {wallpapersLoading ? (
-                  <ActivityIndicator size="small" color="#FBBF24" />
-                ) : wallpaperItems.length > 0 ? (
-                  <View style={{ backgroundColor: "#F59E0B", borderRadius: 999, paddingHorizontal: 11, paddingVertical: 4 }}>
-                    <Text style={{ color: "#111827", fontFamily: "Cairo_800ExtraBold", fontSize: 12.5 }}>{wallpaperItems.length}</Text>
-                  </View>
-                ) : (
-                  <Ionicons name="chevron-back" size={19} color="#FFFFFF" />
-                )}
-              </View>
-            </Pressable>
+              </Pressable>
+            ))}
           </View>
         ) : null}
 
@@ -1640,6 +1702,16 @@ export default function AnimeDetailScreen() {
         error={wallpapersError}
         onRetry={() => setWallpapersRetryTick((tick) => tick + 1)}
         onClose={() => setShowWallpapers(false)}
+      />
+      <AnimeOstsModal
+        visible={showOsts}
+        title={mediaTitles?.primary || anime?.title?.english || anime?.title?.romaji || ""}
+        items={ostItems}
+        loading={ostsLoading}
+        error={ostsError}
+        sourceUrl={ostSourceUrl}
+        onRetry={() => setOstsRetryTick((tick) => tick + 1)}
+        onClose={() => setShowOsts(false)}
       />
       <PosterZoomModal
         visible={posterZoomVisible}

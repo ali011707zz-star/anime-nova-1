@@ -1,0 +1,281 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  I18nManager,
+  Linking,
+  Modal,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import Video, { type VideoRef } from "react-native-video";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useColors } from "@/hooks/useColors";
+import { TvPressable as Pressable, tvFocusStyle, useTvMetrics } from "@/utils/tv";
+
+export type AnimeOstItem = {
+  id: string;
+  type: "OP" | "ED";
+  sequence: number;
+  title: string;
+  artists?: string[];
+  episodes?: string;
+  version?: number | null;
+  audioUrl?: string | null;
+  videoUrl?: string | null;
+  resolution?: number | null;
+  source?: string;
+};
+
+type Props = {
+  visible: boolean;
+  title: string;
+  items: AnimeOstItem[];
+  loading: boolean;
+  error: boolean;
+  sourceUrl?: string;
+  onRetry: () => void;
+  onClose: () => void;
+};
+
+const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
+
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const total = Math.floor(seconds);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+export function AnimeOstsModal({ visible, title, items, loading, error, sourceUrl, onRetry, onClose }: Props) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const { tv: tvMode } = useTvMetrics();
+  const videoRef = useRef<VideoRef>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mode, setMode] = useState<"audio" | "video">("audio");
+  const [playing, setPlaying] = useState(false);
+  const [position, setPosition] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [playError, setPlayError] = useState(false);
+
+  const selected = useMemo(
+    () => items.find((item) => item.id === selectedId) || null,
+    [items, selectedId],
+  );
+  const mediaUrl = selected
+    ? mode === "video"
+      ? selected.videoUrl || selected.audioUrl
+      : selected.audioUrl || selected.videoUrl
+    : null;
+
+  useEffect(() => {
+    if (!visible) {
+      setSelectedId(null);
+      setPlaying(false);
+      setPosition(0);
+      setDuration(0);
+      setMode("audio");
+    }
+  }, [visible]);
+
+  const choose = (item: AnimeOstItem, nextMode: "audio" | "video") => {
+    setSelectedId(item.id);
+    setMode(nextMode);
+    setPlaying(true);
+    setPosition(0);
+    setDuration(0);
+    setPlayError(false);
+  };
+
+  const styles = useMemo(() => StyleSheet.create({
+    root: { flex: 1, backgroundColor: colors.background, paddingTop: insets.top + 8 },
+    header: { paddingHorizontal: 16, paddingBottom: 12, flexDirection: ROW_RTL, alignItems: "center", gap: 12 },
+    headerText: { flex: 1, alignItems: "flex-end" },
+    title: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: tvMode ? 24 : 19, textAlign: "right" },
+    subtitle: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "right", marginTop: 2 },
+    countBadge: { backgroundColor: "#F59E0B", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+    countText: { color: "#111827", fontFamily: "Cairo_800ExtraBold", fontSize: 12 },
+    iconBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
+    player: { marginHorizontal: 16, marginBottom: 14, borderRadius: 18, overflow: "hidden", backgroundColor: colors.card, borderWidth: 1, borderColor: "rgba(245,158,11,0.45)" },
+    video: { width: "100%", height: Math.min(width * 0.5625, tvMode ? 420 : 240), backgroundColor: "#000" },
+    audioStage: { height: 92, alignItems: "center", justifyContent: "center", backgroundColor: "#111827" },
+    playerBody: { padding: 14, gap: 10 },
+    songTitle: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: 16, textAlign: "right" },
+    meta: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "right" },
+    progressTrack: { height: 6, borderRadius: 999, backgroundColor: colors.border, overflow: "hidden", flexDirection: ROW_RTL },
+    progressFill: { height: "100%", backgroundColor: "#F59E0B", borderRadius: 999 },
+    controls: { flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 10 },
+    playBtn: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: "#F59E0B" },
+    smallBtn: { minHeight: 40, paddingHorizontal: 12, borderRadius: 999, alignItems: "center", justifyContent: "center", backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, flexDirection: ROW_RTL, gap: 6 },
+    smallBtnText: { color: colors.textPrimary, fontFamily: "Cairo_700Bold", fontSize: 12 },
+    list: { paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 18), gap: 10 },
+    section: { color: colors.textPrimary, fontFamily: "Cairo_800ExtraBold", fontSize: 16, textAlign: "right", marginTop: 8, marginBottom: 2 },
+    row: { borderRadius: 16, padding: 13, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, flexDirection: ROW_RTL, alignItems: "center", gap: 12 },
+    rowActive: { borderColor: "rgba(245,158,11,0.8)" },
+    badge: { minWidth: 54, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 999, backgroundColor: "#111827", alignItems: "center" },
+    badgeText: { color: "#FBBF24", fontFamily: "Cairo_800ExtraBold", fontSize: 12 },
+    rowText: { flex: 1, alignItems: "flex-end", gap: 2 },
+    footer: { paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 14), alignItems: "center" },
+    attribution: { color: colors.textSecondary, fontFamily: "Cairo_600SemiBold", fontSize: 12, textAlign: "center" },
+    center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 14 },
+  }), [colors, insets.bottom, insets.top, tvMode, width]);
+
+  const sections = [
+    { key: "OP", label: "شارات البداية", data: items.filter((i) => i.type === "OP") },
+    { key: "ED", label: "شارات النهاية", data: items.filter((i) => i.type === "ED") },
+  ].filter((section) => section.data.length > 0);
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <View style={styles.root}>
+        <View style={styles.header}>
+          <Pressable onPress={onClose} focusable={tvMode} nativeFocusOnly accessibilityLabel="رجوع"
+            style={({ focused }) => [styles.iconBtn, tvMode && tvFocusStyle(focused)]}>
+            <Ionicons name="arrow-forward" size={21} color={colors.textPrimary} />
+          </Pressable>
+          <View style={styles.headerText}>
+            <Text style={styles.title}>أوستات الأنمي</Text>
+            <Text style={styles.subtitle} numberOfLines={1}>{title}</Text>
+          </View>
+          <View style={styles.countBadge}><Text style={styles.countText}>{items.length}</Text></View>
+        </View>
+
+        {selected && mediaUrl ? (
+          <View style={styles.player}>
+            {mode === "video" && selected.videoUrl ? (
+              <Video
+                ref={videoRef}
+                source={{ uri: mediaUrl }}
+                style={styles.video}
+                paused={!playing}
+                resizeMode="contain"
+                controls={false}
+                onLoad={(event) => setDuration(event.duration || 0)}
+                onProgress={(event) => setPosition(event.currentTime || 0)}
+                onEnd={() => setPlaying(false)}
+                onError={() => { setPlayError(true); setPlaying(false); }}
+              />
+            ) : (
+              <>
+                <View style={styles.audioStage}>
+                  <Ionicons name="musical-notes" size={42} color="#FBBF24" />
+                </View>
+                <Video
+                  ref={videoRef}
+                  source={{ uri: mediaUrl }}
+                  style={{ width: 1, height: 1, opacity: 0 }}
+                  paused={!playing}
+                  controls={false}
+                  onLoad={(event) => setDuration(event.duration || 0)}
+                  onProgress={(event) => setPosition(event.currentTime || 0)}
+                  onEnd={() => setPlaying(false)}
+                  onError={() => { setPlayError(true); setPlaying(false); }}
+                />
+              </>
+            )}
+            <View style={styles.playerBody}>
+              <Text style={styles.songTitle} numberOfLines={2}>{selected.title}</Text>
+              <Text style={styles.meta}>
+                {[selected.artists?.join("، "), selected.episodes ? `الحلقات ${selected.episodes}` : "", mode === "video" && selected.resolution ? `${selected.resolution}p` : ""].filter(Boolean).join(" · ")}
+              </Text>
+              <View style={styles.progressTrack}>
+                <View style={[styles.progressFill, { width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%` }]} />
+              </View>
+              <View style={styles.controls}>
+                <Text style={styles.meta}>{formatTime(position)} / {formatTime(duration)}</Text>
+                <Pressable onPress={() => videoRef.current?.seek(Math.max(0, position - 10))} focusable={tvMode} nativeFocusOnly
+                  style={({ focused }) => [styles.smallBtn, tvMode && tvFocusStyle(focused)]}>
+                  <Text style={styles.smallBtnText}>-10</Text>
+                </Pressable>
+                <Pressable onPress={() => setPlaying((value) => !value)} focusable={tvMode} nativeFocusOnly
+                  accessibilityLabel={playing ? "إيقاف" : "تشغيل"}
+                  style={({ focused }) => [styles.playBtn, tvMode && tvFocusStyle(focused)]}>
+                  <Ionicons name={playing ? "pause" : "play"} size={25} color="#111827" />
+                </Pressable>
+                <Pressable onPress={() => videoRef.current?.seek(Math.min(duration || position + 10, position + 10))} focusable={tvMode} nativeFocusOnly
+                  style={({ focused }) => [styles.smallBtn, tvMode && tvFocusStyle(focused)]}>
+                  <Text style={styles.smallBtnText}>+10</Text>
+                </Pressable>
+                {selected.videoUrl && selected.audioUrl ? (
+                  <Pressable onPress={() => { setMode(mode === "audio" ? "video" : "audio"); setPlaying(true); setPlayError(false); }}
+                    focusable={tvMode} nativeFocusOnly
+                    style={({ focused }) => [styles.smallBtn, tvMode && tvFocusStyle(focused)]}>
+                    <Ionicons name={mode === "audio" ? "videocam-outline" : "musical-note-outline"} size={16} color={colors.textPrimary} />
+                    <Text style={styles.smallBtnText}>{mode === "audio" ? "فيديو" : "صوت"}</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              {playError ? <Text style={styles.meta}>تعذر تشغيل هذا المقطع الآن، جرّب الصوت أو الفيديو أو مقطعاً آخر.</Text> : null}
+            </View>
+          </View>
+        ) : null}
+
+        {loading && items.length === 0 ? (
+          <View style={styles.center}><ActivityIndicator size="large" color="#F59E0B" /></View>
+        ) : error && items.length === 0 ? (
+          <View style={styles.center}>
+            <Text style={styles.songTitle}>تعذر جلب الأوستات الآن</Text>
+            <Pressable onPress={onRetry} focusable={tvMode} nativeFocusOnly
+              style={({ focused }) => [styles.smallBtn, tvMode && tvFocusStyle(focused)]}>
+              <Text style={styles.smallBtnText}>إعادة المحاولة</Text>
+            </Pressable>
+          </View>
+        ) : items.length === 0 ? (
+          <View style={styles.center}><Text style={styles.songTitle}>لا شارات متاحة لهذا العمل بعد</Text></View>
+        ) : (
+          <FlatList
+            data={sections}
+            keyExtractor={(section) => section.key}
+            contentContainerStyle={styles.list}
+            renderItem={({ item: section }) => (
+              <View>
+                <Text style={styles.section}>{section.label}</Text>
+                {section.data.map((item) => (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => choose(item, "audio")}
+                    focusable={tvMode}
+                    nativeFocusOnly
+                    accessibilityLabel={`${item.type}${item.sequence} ${item.title}`}
+                    style={({ focused }) => [styles.row, selected?.id === item.id && styles.rowActive, tvMode && tvFocusStyle(focused)]}
+                  >
+                    <View style={styles.badge}><Text style={styles.badgeText}>{item.type}{item.sequence || ""}</Text></View>
+                    <View style={styles.rowText}>
+                      <Text style={styles.songTitle} numberOfLines={2}>{item.title}</Text>
+                      <Text style={styles.meta} numberOfLines={2}>
+                        {[item.artists?.join("، "), item.episodes ? `الحلقات ${item.episodes}` : ""].filter(Boolean).join(" · ")}
+                      </Text>
+                    </View>
+                    {item.videoUrl ? (
+                      <Pressable onPress={() => choose(item, "video")} focusable={tvMode} nativeFocusOnly
+                        accessibilityLabel="مشاهدة الشارة"
+                        style={({ focused }) => [styles.smallBtn, tvMode && tvFocusStyle(focused)]}>
+                        <Ionicons name="videocam-outline" size={17} color={colors.textPrimary} />
+                      </Pressable>
+                    ) : null}
+                    <Ionicons name={selected?.id === item.id && playing ? "pause-circle" : "play-circle"} size={30} color="#F59E0B" />
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          />
+        )}
+
+        <View style={styles.footer}>
+          <Pressable
+            onPress={() => { if (sourceUrl) void Linking.openURL(sourceUrl); }}
+            focusable={tvMode}
+            nativeFocusOnly
+            style={({ focused }) => [tvMode && tvFocusStyle(focused)]}
+          >
+            <Text style={styles.attribution}>الشارات من AnimeThemes · اضغط لزيارة المصدر</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
+  );
+}

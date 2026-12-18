@@ -14,6 +14,7 @@ import discoverRouter from "./discover.js";
 import partyRouter from "./party.js";
 import unifiedSearchRouter from "./unifiedSearch.js";
 import wallpapersRouter from "./wallpapers.js";
+import ostsRouter from "./osts.js";
 
 const router: IRouter = Router();
 
@@ -32,5 +33,6 @@ router.use(discoverRouter);
 router.use(partyRouter);
 router.use(unifiedSearchRouter);
 router.use(wallpapersRouter);
+router.use(ostsRouter);
 
 export default router;
