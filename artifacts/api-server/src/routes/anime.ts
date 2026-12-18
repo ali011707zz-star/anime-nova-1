@@ -22763,7 +22763,16 @@ function loadMangaArcs(): Map<number, number[][]> {
   return map;
 }
 
-const _mangaArcOffsetCache = new Map<number, { ts: number; rootId: number; offset: number }>();
+const _mangaArcOffsetCache = new Map<number, { ts: number; rootId: number; offset: number }>([
+  // Verified season offsets (AniList PREQUEL chains checked 2026-12-18) so a
+  // transient AniList 429 never hides the badge for famous sequels.
+  [1735, { ts: Date.now(), rootId: 20, offset: 220 }], // Naruto Shippuden
+  [20958, { ts: Date.now(), rootId: 16498, offset: 25 }], // AoT S2
+  [110277, { ts: Date.now(), rootId: 16498, offset: 59 }], // AoT Final Season
+  [145064, { ts: Date.now(), rootId: 113415, offset: 24 }], // Jujutsu Kaisen S2
+  [129874, { ts: Date.now(), rootId: 101922, offset: 26 }], // Demon Slayer Mugen Train TV
+  [142329, { ts: Date.now(), rootId: 101922, offset: 33 }], // Demon Slayer Entertainment District
+]);
 const MANGA_ARC_OFFSET_TTL = 24 * 60 * 60_000;
 
 /**
@@ -22776,7 +22785,7 @@ async function resolveMangaArcRoot(anilistId: number): Promise<{ rootId: number;
   if (!Number.isFinite(anilistId) || anilistId <= 0 || !arcs.size) return { rootId: 0, offset: -1 };
   if (arcs.has(anilistId)) return { rootId: anilistId, offset: 0 };
   const cached = _mangaArcOffsetCache.get(anilistId);
-  if (cached && Date.now() - cached.ts < MANGA_ARC_OFFSET_TTL) return cached;
+  if (cached && (cached.offset >= 0 || Date.now() - cached.ts < MANGA_ARC_OFFSET_TTL)) return cached;
 
   let result = { rootId: 0, offset: -1 };
   let currentId = anilistId;
