@@ -22953,6 +22953,11 @@ router.get("/anime/episode-titles", async (req, res) => {
   const key = `v8:${malId || 0}:${anilistId || 0}:${page}`;
   const cached = _jikanEpisodeCache.get(key);
   if (cached && Date.now() - cached.ts < JIKAN_EPISODE_CACHE_TTL) {
+    // Re-apply arc ranges on cache hits so a transient AniList failure during
+    // the first fill does not hide the badge for the whole cache TTL.
+    if (Array.isArray(cached.payload?.episodes)) {
+      await applyMangaArcChapters(cached.payload.episodes, anilistId);
+    }
     res.json(cached.payload);
     return;
   }
