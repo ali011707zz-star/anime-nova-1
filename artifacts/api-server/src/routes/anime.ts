@@ -22686,6 +22686,50 @@ function isGenericPlaceholderEpisodeTitle(raw: string): boolean {
   return false;
 }
 
+const _aniListExplicitChapterCache = new Map<number, { ts: number; chapters: Map<number, number[]> }>();
+const ANILIST_EXPLICIT_CHAPTER_TTL = 6 * 60 * 60_000;
+
+async function fetchAniListExplicitMangaChapters(anilistId: number): Promise<Map<number, number[]>> {
+  const empty = new Map<number, number[]>();
+  if (!Number.isFinite(anilistId) || anilistId <= 0) return empty;
+  const cached = _aniListExplicitChapterCache.get(anilistId);
+  if (cached && Date.now() - cached.ts < ANILIST_EXPLICIT_CHAPTER_TTL) return cached.chapters;
+
+  const query = `
+    query ($id: Int) {
+      Media(id: $id, type: ANIME) {
+        source
+        streamingEpisodes { title }
+      }
+    }
+  `;
+  const data = await Promise.race([
+    anilistFetchAndCache(
+      { query, variables: { id: anilistId } },
+      `episode-explicit-chapters:${anilistId}`,
+      ANILIST_EXPLICIT_CHAPTER_TTL,
+    ),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000)),
+  ]).catch(() => null);
+
+  const media = data?.data?.Media;
+  const chapters = new Map<number, number[]>();
+  // Only a manga-source anime can turn an explicit "Chapter N" episode title
+  // into a manga-chapter label. Novel/other sources stay hidden.
+  if (String(media?.source || "").toUpperCase() === "MANGA" && Array.isArray(media?.streamingEpisodes)) {
+    for (const item of media.streamingEpisodes) {
+      const title = String(item?.title || "").trim();
+      const episodeMatch = title.match(/^Episode\s+(\d+)\s*[-–—:]\s*(.+)$/i);
+      if (!episodeMatch || /\b(?:theater|theatre|special|ova|recap)\b/i.test(title)) continue;
+      const episode = Number.parseInt(episodeMatch[1], 10);
+      const explicit = extractExplicitMangaChapters(episodeMatch[2]);
+      if (episode > 0 && explicit.length) chapters.set(episode, explicit);
+    }
+  }
+  _aniListExplicitChapterCache.set(anilistId, { ts: media ? Date.now() : Date.now() - ANILIST_EXPLICIT_CHAPTER_TTL + 10 * 60_000, chapters });
+  return chapters;
+}
+
 async function populateArabicEpisodeTitles(
   episodes: any[],
   malId = 0,
@@ -22798,7 +22842,7 @@ router.get("/anime/episode-titles", async (req, res) => {
     return;
   }
 
-  const key = `v4:${malId || 0}:${anilistId || 0}:${page}`;
+  const key = `v7:${malId || 0}:${anilistId || 0}:${page}`;
   const cached = _jikanEpisodeCache.get(key);
   if (cached && Date.now() - cached.ts < JIKAN_EPISODE_CACHE_TTL) {
     res.json(cached.payload);
@@ -22806,6 +22850,8 @@ router.get("/anime/episode-titles", async (req, res) => {
   }
 
   let payload: any = null;
+
+  const aniListChaptersPromise = fetchAniListExplicitMangaChapters(anilistId).catch(() => new Map<number, number[]>());
 
   // 1) Primary fast catalog: api.ani.zip (works reliably in <200ms with built-in Arabic/English titles & episode thumbnails)
   try {
@@ -22866,9 +22912,11 @@ router.get("/anime/episode-titles", async (req, res) => {
         });
 
         await populateArabicEpisodeTitles(episodes, malId, anilistId, page);
+        const aniListChapters = await aniListChaptersPromise;
         for (const ep of episodes) {
           if (!Array.isArray(ep.mangaChapters) || !ep.mangaChapters.length) {
-            ep.mangaChapters = extractExplicitMangaChapters(ep.title_ar, ep.title_en, ep.title_romanji);
+            ep.mangaChapters = aniListChapters.get(Number(ep.episode || ep.mal_id || 0))
+              || extractExplicitMangaChapters(ep.title_ar, ep.title_en, ep.title_romanji);
           }
         }
 
@@ -22923,9 +22971,11 @@ router.get("/anime/episode-titles", async (req, res) => {
           continue;
         }
         await populateArabicEpisodeTitles(episodes, malId, anilistId, page);
+        const aniListChapters = await aniListChaptersPromise;
         for (const ep of episodes) {
           if (!Array.isArray(ep.mangaChapters) || !ep.mangaChapters.length) {
-            ep.mangaChapters = extractExplicitMangaChapters(ep.title_ar, ep.title_en, ep.title_romanji, ep.title);
+            ep.mangaChapters = aniListChapters.get(Number(ep.episode || ep.mal_id || 0))
+              || extractExplicitMangaChapters(ep.title_ar, ep.title_en, ep.title_romanji, ep.title);
           }
         }
 
