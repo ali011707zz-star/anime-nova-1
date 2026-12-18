@@ -22,6 +22,7 @@ import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
 import { CustomListPickerModal } from "@/components/CustomListPickerModal";
 import { CreatorWorksModal } from "@/components/CreatorWorksModal";
 import { PosterZoomModal } from "@/components/PosterZoomModal";
+import { AnimeWallpapersModal, type AnimeWallpaperItem } from "@/components/AnimeWallpapersModal";
 import { copyTextToClipboard } from "@/utils/clipboard";
 import { buildSmartRecReason } from "@/utils/smartRecsLogic";
 import { AnimeQuickSmartBars, AnimeWatchOrderTab, useAnimeWatchOrder } from "@/components/AnimeSmartPanels";
@@ -270,6 +271,11 @@ export default function AnimeDetailScreen() {
   const [showCustomLists, setShowCustomLists] = useState(false);
   const [showStudioModal, setShowStudioModal] = useState(false);
   const [posterZoomVisible, setPosterZoomVisible] = useState(false);
+  const [showWallpapers, setShowWallpapers] = useState(false);
+  const [wallpaperItems, setWallpaperItems] = useState<AnimeWallpaperItem[]>([]);
+  const [wallpapersLoading, setWallpapersLoading] = useState(false);
+  const [wallpapersError, setWallpapersError] = useState(false);
+  const [wallpapersRetryTick, setWallpapersRetryTick] = useState(0);
   const [copyToastText, setCopyToastText] = useState<string | null>(null);
   const copyToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleCopyTitle = useCallback((rawTitle: string) => {
@@ -320,7 +326,46 @@ export default function AnimeDetailScreen() {
     });
   }, [anime?.id, anime?.title?.romaji, anime?.title?.english, anime?.format, anime?.seasonYear, anime?.startDate?.year]);
 
+  useEffect(() => {
+    const animeId = Number(anime?.id || 0);
+    if (!animeId || anime?.isAdult) {
+      setWallpaperItems([]);
+      setWallpapersLoading(false);
+      setWallpapersError(false);
+      return;
+    }
+    let cancelled = false;
+    setWallpapersLoading(true);
+    setWallpapersError(false);
+    secureFetch(`${getBaseUrl()}/api/anime/${animeId}/wallpapers`, {
+      headers: { Accept: "application/json" },
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`wallpapers_${response.status}`);
+        return response.json();
+      })
+      .then((json: any) => {
+        if (cancelled) return;
+        setWallpaperItems(Array.isArray(json?.items) ? json.items : []);
+      })
+      .catch(() => {
+        if (!cancelled) setWallpapersError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setWallpapersLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [anime?.id, anime?.isAdult, wallpapersRetryTick]);
+
   const isFav = anime ? isFavorite(anime.id) : false;
+  const wallpaperCardImage =
+    wallpaperItems.find((item) => item.kind === "banner" || item.kind === "fanart")?.url ||
+    wallpaperItems.find((item) => item.kind === "episode" || item.kind === "trailer")?.url ||
+    wallpaperItems.find((item) => item.kind === "poster")?.url ||
+    anime?.bannerImage ||
+    anime?.coverImage?.extraLarge ||
+    anime?.coverImage?.large ||
+    null;
   const currentWatchStatus = anime ? getFavoriteStatus(anime.id) : undefined;
   const watchStatusMeta = isFav ? getWatchlistStatusMeta(currentWatchStatus) : null;
 
@@ -1007,6 +1052,65 @@ export default function AnimeDetailScreen() {
           ))}
         </View>
 
+        {/* ── Wallpapers for this anime only ── */}
+        {!anime.isAdult ? (
+          <View style={{ paddingHorizontal: 16, marginTop: 10 }}>
+            <Pressable
+              onPress={() => setShowWallpapers(true)}
+              focusable={tvMode}
+              nativeFocusOnly
+              onFocus={() => rememberDetailFocus("wallpapers")}
+              accessibilityLabel={`خلفيات الأنمي${wallpaperItems.length ? `، ${wallpaperItems.length} خلفية` : ""}`}
+              style={({ focused }) => [
+                {
+                  height: tvMode ? 132 : 96,
+                  borderRadius: 18,
+                  overflow: "hidden",
+                  backgroundColor: colors.card,
+                  borderWidth: 1,
+                  borderColor: "rgba(245,158,11,0.45)",
+                },
+                tvMode && tvFocusStyle(focused),
+              ]}
+            >
+              {wallpaperCardImage ? (
+                <Image
+                  source={{ uri: wallpaperCardImage }}
+                  style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, width: "100%", height: "100%" }}
+                  resizeMode="cover"
+                />
+              ) : null}
+              <LinearGradient
+                colors={["rgba(3,7,18,0.08)", "rgba(3,7,18,0.58)", "rgba(3,7,18,0.92)"]}
+                locations={[0, 0.52, 1]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+              />
+              <View style={{ flex: 1, paddingHorizontal: 16, paddingVertical: 13, flexDirection: ROW_RTL, alignItems: "flex-end", justifyContent: "space-between", gap: 12 }}>
+                <View style={{ flex: 1, alignItems: "flex-end" }}>
+                  <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 8 }}>
+                    <Ionicons name="images-outline" size={tvMode ? 24 : 20} color="#FBBF24" />
+                    <Text style={{ color: "#FFFFFF", fontFamily: "Cairo_800ExtraBold", fontSize: tvMode ? 20 : 16, textShadowColor: "rgba(0,0,0,0.65)", textShadowRadius: 6 }}>خلفيات الأنمي</Text>
+                  </View>
+                  <Text style={{ color: "rgba(255,255,255,0.82)", fontFamily: "Cairo_600SemiBold", fontSize: tvMode ? 13 : 11.5, marginTop: 3, textAlign: "right" }}>
+                    بوسترات وخلفيات هذا العمل بجودة عالية
+                  </Text>
+                </View>
+                {wallpapersLoading ? (
+                  <ActivityIndicator size="small" color="#FBBF24" />
+                ) : wallpaperItems.length > 0 ? (
+                  <View style={{ backgroundColor: "#F59E0B", borderRadius: 999, paddingHorizontal: 11, paddingVertical: 4 }}>
+                    <Text style={{ color: "#111827", fontFamily: "Cairo_800ExtraBold", fontSize: 12.5 }}>{wallpaperItems.length}</Text>
+                  </View>
+                ) : (
+                  <Ionicons name="chevron-back" size={19} color="#FFFFFF" />
+                )}
+              </View>
+            </Pressable>
+          </View>
+        ) : null}
+
         {/* ── MAL Stats ── */}
         {(score || allTimeRank || anime.idMal) && (
           <Pressable
@@ -1525,6 +1629,15 @@ export default function AnimeDetailScreen() {
         mode="studio"
         creatorName={primaryStudioNode?.name || studio || ""}
         studioId={primaryStudioNode?.id || null}
+      />
+      <AnimeWallpapersModal
+        visible={showWallpapers}
+        title={mediaTitles?.primary || anime?.title?.english || anime?.title?.romaji || ""}
+        items={wallpaperItems}
+        loading={wallpapersLoading}
+        error={wallpapersError}
+        onRetry={() => setWallpapersRetryTick((tick) => tick + 1)}
+        onClose={() => setShowWallpapers(false)}
       />
       <PosterZoomModal
         visible={posterZoomVisible}
