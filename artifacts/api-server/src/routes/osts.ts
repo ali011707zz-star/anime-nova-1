@@ -17,6 +17,9 @@ export type AnimeOstItem = {
   videoUrlHd: string | null;
   resolution: number | null;
   resolutionHd: number | null;
+  audioSize: number | null;
+  videoSize: number | null;
+  videoSizeHd: number | null;
   source: "AnimeThemes";
 };
 
@@ -44,7 +47,7 @@ async function readDisk(animeId: number) {
     const parsed = JSON.parse(await readFile(join(CACHE_DIR, `${animeId}.json`), "utf8"));
     // Payloads cached before videoUrlHd existed are treated as misses so
     // phones get the lighter encode without waiting out the fresh window.
-    if (parsed?.payload && Number.isFinite(parsed.at) && parsed.payload.items?.every((i: any) => "videoUrlHd" in i)) return parsed as { at: number; payload: OstPayload };
+    if (parsed?.payload && Number.isFinite(parsed.at) && parsed.payload.items?.every((i: any) => "videoSize" in i)) return parsed as { at: number; payload: OstPayload };
   } catch { /* cache miss */ }
   return null;
 }
@@ -117,7 +120,7 @@ const THEME_FIELDS = `
     id type sequence slug
     song { title { romaji native } staff { role relevance artist { name { main } } } }
     entries { episodes version nsfw videos { nodes {
-      id basename link resolution source tags lyrics nc audio { link }
+      id basename link resolution size source tags lyrics nc audio { link size }
     } } }
   }`;
 
@@ -207,8 +210,10 @@ function toItems(anime: any): AnimeOstItem[] {
       for (const video of Array.isArray(entry?.videos?.nodes) ? entry.videos.nodes : []) {
         const score = videoScore(video, entry);
         if (!best || score > best.score) best = { entry, video, score };
-        if (Number(video?.resolution || 0) <= 720 && (!bestLight || score > bestLight.score)) {
-          bestLight = { entry, video, score };
+        if (Number(video?.resolution || 0) <= 720 && !entry?.nsfw) {
+          const size = Number(video?.size || 0) || Number.MAX_SAFE_INTEGER;
+          const cur = Number(bestLight?.video?.size || 0) || Number.MAX_SAFE_INTEGER;
+          if (!bestLight || size < cur) bestLight = { entry, video, score };
         }
       }
     }
@@ -236,6 +241,9 @@ function toItems(anime: any): AnimeOstItem[] {
       videoUrlHd,
       resolution: Number(light.video?.resolution || 0) || null,
       resolutionHd: Number(best.video?.resolution || 0) || null,
+      audioSize: Number(best.video?.audio?.size || light.video?.audio?.size || 0) || null,
+      videoSize: Number(light.video?.size || 0) || null,
+      videoSizeHd: Number(best.video?.size || 0) || null,
       source: "AnimeThemes",
     });
   }

@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Video, { type VideoRef } from "react-native-video";
+import * as FileSystem from "expo-file-system";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { TvPressable as Pressable, tvFocusStyle, useTvMetrics } from "@/utils/tv";
@@ -30,6 +31,9 @@ export type AnimeOstItem = {
   videoUrlHd?: string | null;
   resolution?: number | null;
   resolutionHd?: number | null;
+  audioSize?: number | null;
+  videoSize?: number | null;
+  videoSizeHd?: number | null;
   source?: string;
 };
 
@@ -64,6 +68,16 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playError, setPlayError] = useState(false);
+  // Smart anti-stutter: audio (~3.6MB) downloads fully to a small phone
+  // cache first, then plays locally with zero network stalls. Video starts
+  // from the growing local file only after a safe fraction is down, where
+  // "safe" is computed from the measured download speed vs the file's
+  // bitrate, so playback cannot catch up with the download frontier.
+  const [localUri, setLocalUri] = useState<string | null>(null);
+  const [dl, setDl] = useState<{ pct: number; mbps: number; done: boolean } | null>(null);
+  const dlRef = useRef<FileSystem.DownloadResumable | null>(null);
+  const dlTokenRef = useRef(0);
+  const startedRef = useRef(false);
 
   const selected = useMemo(
     () => items.find((item) => item.id === selectedId) || null,
@@ -72,11 +86,7 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
   // Phone video uses the lighter <=720p encode when the catalog has one;
   // TV keeps the HD encode. Audio is always the default, lightest path.
   const videoUrl = selected ? (tvMode ? selected.videoUrlHd || selected.videoUrl : selected.videoUrl || selected.videoUrlHd) : null;
-  const mediaUrl = selected
-    ? mode === "video"
-      ? videoUrl || selected.audioUrl
-      : selected.audioUrl || videoUrl
-    : null;
+  const mediaUrl = localUri;
   const [buffering, setBuffering] = useState(false);
   const resumeAtRef = useRef(0);
   // White/light accent readable in both themes: white surface + dark ink
@@ -94,6 +104,11 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
 
   useEffect(() => {
     if (!visible) {
+      dlTokenRef.current += 1;
+      void dlRef.current?.pauseAsync().catch(() => {});
+      dlRef.current = null;
+      setLocalUri(null);
+      setDl(null);
       setSelectedId(null);
       setPlaying(false);
       setPosition(0);
@@ -101,6 +116,102 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
       setMode("audio");
     }
   }, [visible]);
+
+  const pruneCache = async (keepUri: string) => {
+    try {
+      const dir = `${FileSystem.cacheDirectory}ost-cache/`;
+      const names = await FileSystem.readDirectoryAsync(dir).catch(() => [] as string[]);
+      const infos: { uri: string; size: number; mtime: number }[] = [];
+      for (const name of names) {
+        const uri = dir + name;
+        const info: any = await FileSystem.getInfoAsync(uri, { size: true }).catch(() => null);
+        if (info?.exists) infos.push({ uri, size: info.size || 0, mtime: info.modificationTime || 0 });
+      }
+      let total = infos.reduce((sum, f) => sum + f.size, 0);
+      infos.sort((a, b) => a.mtime - b.mtime);
+      for (const f of infos) {
+        if (total <= 120 * 1024 * 1024) break;
+        if (f.uri === keepUri) continue;
+        await FileSystem.deleteAsync(f.uri, { idempotent: true }).catch(() => {});
+        total -= f.size;
+      }
+    } catch { /* cache hygiene only */ }
+  };
+
+  const startDownload = async (item: AnimeOstItem, nextMode: "audio" | "video") => {
+    const url = nextMode === "video"
+      ? (tvMode ? item.videoUrlHd || item.videoUrl : item.videoUrl || item.videoUrlHd)
+      : item.audioUrl || item.videoUrl;
+    if (!url) { setPlayError(true); return; }
+    const expected = nextMode === "video"
+      ? (tvMode ? item.videoSizeHd || item.videoSize : item.videoSize || item.videoSizeHd)
+      : item.audioSize;
+    const token = ++dlTokenRef.current;
+    void dlRef.current?.pauseAsync().catch(() => {});
+    dlRef.current = null;
+    startedRef.current = false;
+    setLocalUri(null);
+    setDl({ pct: 0, mbps: 0, done: false });
+    const base = (url.split("/").pop() || "ost").replace(/[^A-Za-z0-9._-]/g, "_");
+    const dir = `${FileSystem.cacheDirectory}ost-cache/`;
+    const dest = dir + base;
+    try {
+      await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+      const info: any = await FileSystem.getInfoAsync(dest, { size: true }).catch(() => null);
+      if (info?.exists && info.size > 100000 && (!expected || info.size >= expected * 0.99)) {
+        if (token !== dlTokenRef.current) return;
+        setDl({ pct: 100, mbps: 0, done: true });
+        startedRef.current = true;
+        setLocalUri(dest);
+        return;
+      }
+      if (info?.exists) await FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
+      const t0 = Date.now();
+      let lastBytes = 0;
+      let lastAt = t0;
+      let ema = 0;
+      const resumable = FileSystem.createDownloadResumable(url, dest, {}, (progress) => {
+        if (token !== dlTokenRef.current) return;
+        const written = progress.totalBytesWritten || 0;
+        const total = progress.totalBytesExpectedToWrite > 0 ? progress.totalBytesExpectedToWrite : expected || 0;
+        const now = Date.now();
+        if (now - lastAt >= 400 && written > lastBytes) {
+          const inst = ((written - lastBytes) * 8) / ((now - lastAt) / 1000) / 1e6;
+          ema = ema ? ema * 0.6 + inst * 0.4 : inst;
+          lastBytes = written;
+          lastAt = now;
+        }
+        const pct = total > 0 ? Math.min(100, (written / total) * 100) : 0;
+        setDl({ pct, mbps: ema, done: false });
+        if (nextMode === "video" && !startedRef.current && total > 0 && ema > 0) {
+          // Theme ~90s: bitrate Mbps = size*8/90/1e6. Start only when the
+          // downloaded frontier stays ahead of playback until completion.
+          const bitrate = (total * 8) / 90 / 1e6;
+          const needed = ema >= bitrate ? 0.2 : Math.min(0.95, 1 - ema / bitrate + 0.12);
+          if (pct / 100 >= needed) {
+            startedRef.current = true;
+            setLocalUri(dest);
+          }
+        }
+      });
+      dlRef.current = resumable;
+      const result = await resumable.downloadAsync();
+      if (token !== dlTokenRef.current) return;
+      if (!result?.uri) throw new Error("download_failed");
+      setDl({ pct: 100, mbps: ema, done: true });
+      if (!startedRef.current) {
+        startedRef.current = true;
+        setLocalUri(result.uri);
+      }
+      void pruneCache(result.uri);
+    } catch {
+      if (token !== dlTokenRef.current) return;
+      // Last resort: plain streaming as before.
+      setDl(null);
+      startedRef.current = true;
+      setLocalUri(url);
+    }
+  };
 
   const choose = (item: AnimeOstItem, nextMode: "audio" | "video") => {
     resumeAtRef.current = 0;
@@ -110,6 +221,7 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
     setPosition(0);
     setDuration(0);
     setPlayError(false);
+    void startDownload(item, nextMode);
   };
 
   const styles = useMemo(() => StyleSheet.create({
@@ -166,9 +278,9 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
           <View style={styles.countBadge}><Text style={styles.countText}>{items.length}</Text></View>
         </View>
 
-        {selected && mediaUrl ? (
+        {selected ? (
           <View style={styles.player}>
-            {mode === "video" && videoUrl ? (
+            {mode === "video" && videoUrl && mediaUrl ? (
               <Video
                 ref={videoRef}
                 source={{ uri: mediaUrl }}
@@ -190,7 +302,7 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
                 <View style={styles.audioStage}>
                   <Ionicons name="musical-notes" size={42} color={colors.textPrimary} />
                 </View>
-                <Video
+                {mediaUrl ? <Video
                   ref={videoRef}
                   source={{ uri: mediaUrl }}
                   style={{ width: 1, height: 1, opacity: 0 }}
@@ -204,7 +316,7 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
                   onProgress={(event) => setPosition(event.currentTime || 0)}
                   onEnd={() => setPlaying(false)}
                   onError={() => { setPlayError(true); setPlaying(false); }}
-                />
+                /> : null}
               </>
             )}
             <View style={styles.playerBody}>
@@ -231,7 +343,7 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
                   <Text style={styles.smallBtnText}>+10</Text>
                 </Pressable>
                 {videoUrl && selected.audioUrl ? (
-                  <Pressable onPress={() => { resumeAtRef.current = position; setMode(mode === "audio" ? "video" : "audio"); setPlaying(true); setPlayError(false); }}
+                  <Pressable onPress={() => { resumeAtRef.current = position; const next = mode === "audio" ? "video" : "audio"; setMode(next); setPlaying(true); setPlayError(false); if (selected) void startDownload(selected, next); }}
                     focusable={tvMode} nativeFocusOnly
                     style={({ focused }) => [styles.smallBtn, tvMode && tvFocusStyle(focused)]}>
                     <Ionicons name={mode === "audio" ? "videocam-outline" : "musical-note-outline"} size={16} color={colors.textPrimary} />
@@ -239,6 +351,18 @@ export function AnimeOstsModal({ visible, title, items, loading, error, sourceUr
                   </Pressable>
                 ) : null}
               </View>
+              {dl && !dl.done ? (
+                <View>
+                  <View style={styles.progressTrack}>
+                    <View style={[styles.progressFill, { width: `${Math.round(dl.pct)}%` }]} />
+                  </View>
+                  <Text style={styles.meta}>
+                    {mode === "audio"
+                      ? `جارٍ تحميل الصوت كاملاً أولاً ${Math.round(dl.pct)}٪${dl.mbps ? ` · سرعتك ${dl.mbps.toFixed(1)} Mbps` : ""} ثم يشتغل بلا تقطيع`
+                      : `جارٍ تحميل الفيديو ${Math.round(dl.pct)}٪${dl.mbps ? ` · سرعتك ${dl.mbps.toFixed(1)} Mbps` : ""} ويبدأ وحده عند نسبة آمنة لسرعتك`}
+                  </Text>
+                </View>
+              ) : null}
               {buffering && playing ? <Text style={styles.meta}>جارٍ التخزين المؤقت… إن استمر التقطيع فالصوت أخف بكثير على شبكتك.</Text> : null}
               {playError ? <Text style={styles.meta}>تعذر تشغيل هذا المقطع الآن، جرّب الصوت أو الفيديو أو مقطعاً آخر.</Text> : null}
             </View>
