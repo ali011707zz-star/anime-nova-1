@@ -136,13 +136,20 @@ jobs:
             tar -xzf "${TARBALL}" -C "${STAGE}"
 
             APP_DIR="/opt/anime-nova"
-            OTA_TARGET="${APP_DIR}/artifacts/nova-film/ota-dist"
+            # Protected live dir OUTSIDE the git checkout: Anime Nova publishes run
+            # git reset --hard in APP_DIR and must never overwrite Nova Film OTA.
+            OTA_TARGET="/opt/nova-film-ota-dist"
 
-            mkdir -p "${APP_DIR}/artifacts/nova-film"
+            mkdir -p "${APP_DIR}/artifacts/nova-film" "$(dirname "${OTA_TARGET}")"
             rm -rf "${OTA_TARGET}.next"
             cp -r "${STAGE}/artifacts/nova-film/ota-dist" "${OTA_TARGET}.next"
             rm -rf "${OTA_TARGET}"
             mv "${OTA_TARGET}.next" "${OTA_TARGET}"
+            # Keep the in-repo fallback copy in sync (ignored by git on this branch)
+            rm -rf "${APP_DIR}/artifacts/nova-film/ota-dist.next"
+            cp -r "${OTA_TARGET}" "${APP_DIR}/artifacts/nova-film/ota-dist.next"
+            rm -rf "${APP_DIR}/artifacts/nova-film/ota-dist"
+            mv "${APP_DIR}/artifacts/nova-film/ota-dist.next" "${APP_DIR}/artifacts/nova-film/ota-dist"
 
             # Ensure VPS app.ts is clean (restore from git if a previous copy patched extra imports)
             if [ -d "${APP_DIR}/.git" ]; then
