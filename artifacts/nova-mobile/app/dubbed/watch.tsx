@@ -30,6 +30,12 @@ import { useColors } from "@/hooks/useColors";
 import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
 import { createPlaybackTraceId, withPlaybackTrace } from "@/utils/playbackTrace";
 import { inferDubbedSourceFromKey, parseCarateenEpisodeUrl } from "@/utils/carateenEpisodeRef.mjs";
+import {
+  fetchLarozaDetailForDubbed,
+  fetchLarozaServersForDubbed,
+  resolveOneLarozaServerOnPhone,
+} from "@/utils/larozaClient";
+import type { LarozaClassifiedServer } from "@/utils/larozaLogic.mjs";
 import { pickAutoNextDubbedSlot, resolveDubbedAdjacentEpisodes, sortDubbedEpisodesAscending } from "@/utils/nextEpisodeLogic.mjs";
 import { getAutoNextSameServer, subscribeAutoNextSameServer } from "@/utils/autoNextSetting";
 import { extractMediaUrlFromHtml } from "@/utils/directStreamModeLogic.mjs";
