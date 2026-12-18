@@ -619,6 +619,20 @@ internal object NovaHlsEngine {
     var directSegsConfirmed = rootRes.directSegsConfirmed
     var segReferer = rootRes.segReferer
 
+    val hasSeparateAudio = playlistText.lineSequence().any { raw ->
+      val t = raw.trim()
+      t.startsWith("#EXT-X-MEDIA:") && t.contains("TYPE=AUDIO", ignoreCase = true) &&
+        t.contains("URI=\"", ignoreCase = true)
+    }
+    val variantNamesAudioGroup = playlistText.lineSequence().any { raw ->
+      val t = raw.trim()
+      t.startsWith("#EXT-X-STREAM-INF:") && t.contains("AUDIO=\"", ignoreCase = true) &&
+        !Regex("mp4a|ac-3|ec-3|opus", RegexOption.IGNORE_CASE).containsMatchIn(t)
+    }
+    if (hasSeparateAudio && variantNamesAudioGroup) {
+      return CandidateOutcome.UNSUPPORTED_PLAYLIST
+    }
+
     var media = parseMediaM3u8(playlistText, playlistUrl)
     var variantBandwidth = 0L
     val variants = parseMasterM3u8(playlistText, playlistUrl)

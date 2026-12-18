@@ -5,6 +5,7 @@ export interface HlsVariant {
   height: number;
   resolution: string;
   codecs: string;
+  audioGroup?: string;
 }
 
 export interface HlsByteRange { offset: number; length: number }
@@ -38,7 +39,9 @@ export interface HlsManifestCandidate {
 
 export function resolvePlaylistEntryUrl(value: string, baseUrl: string): string;
 export function parseM3u8AttrList(attrString: string): Record<string, string>;
-export function parseMasterM3u8(playlistText: string, baseUrl: string): { isMaster: boolean; variants: HlsVariant[] };
+export interface HlsAudioRendition { uri: string; groupId: string; language: string; name: string; isDefault: boolean; autoselect: boolean }
+export function parseMasterM3u8(playlistText: string, baseUrl: string): { isMaster: boolean; variants: HlsVariant[]; audioRenditions: HlsAudioRendition[] };
+export function hlsMasterNeedsAudioMux(master: { isMaster: boolean; variants: HlsVariant[]; audioRenditions?: HlsAudioRendition[] }, preferredQuality?: string): boolean;
 export function selectBestHlsVariant(variants: HlsVariant[], preferredQuality?: string): HlsVariant | null;
 export function rankHlsVariants(variants: HlsVariant[], preferredQuality?: string): HlsVariant[];
 export function parseMediaM3u8(playlistText: string, baseUrl: string): ParsedMediaM3u8;

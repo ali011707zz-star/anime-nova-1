@@ -20775,6 +20775,13 @@ async function prepareCachedHlsMp4(sourceUrl: string, site: string): Promise<str
         };
 
         let playlistText = await fetchManifestText(playlistUrl);
+        const hasSeparateAudio = playlistText.split(/\r?\n/).some((l) => {
+          const t = l.trim();
+          return t.startsWith("#EXT-X-MEDIA:") && /TYPE=AUDIO/i.test(t) && /URI="/i.test(t);
+        });
+        if (hasSeparateAudio) {
+          throw new Error("separate_audio_rendition");
+        }
         if (playlistText.includes("#EXT-X-STREAM-INF")) {
           const lines = playlistText.split(/\r?\n/);
           let bestBw = -1;

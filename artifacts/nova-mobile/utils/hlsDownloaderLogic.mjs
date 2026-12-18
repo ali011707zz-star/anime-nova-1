@@ -58,8 +58,23 @@ export function parseMasterM3u8(playlistText, baseUrl) {
     .map((l) => l.trim());
 
   const variants = [];
+  const audioRenditions = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
+    if (line.startsWith("#EXT-X-MEDIA:")) {
+      const attrs = parseM3u8AttrList(line.slice("#EXT-X-MEDIA:".length));
+      if (String(attrs.TYPE || "").toUpperCase() === "AUDIO" && attrs.URI) {
+        audioRenditions.push({
+          uri: resolvePlaylistEntryUrl(attrs.URI, baseUrl),
+          groupId: attrs["GROUP-ID"] || "",
+          language: attrs.LANGUAGE || "",
+          name: attrs.NAME || "",
+          isDefault: String(attrs.DEFAULT || "").toUpperCase() === "YES",
+          autoselect: String(attrs.AUTOSELECT || "").toUpperCase() === "YES",
+        });
+      }
+      continue;
+    }
     if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
     const attrs = parseM3u8AttrList(line.slice("#EXT-X-STREAM-INF:".length));
     let uri = "";
@@ -84,13 +99,37 @@ export function parseMasterM3u8(playlistText, baseUrl) {
       height,
       resolution,
       codecs: attrs.CODECS || "",
+      audioGroup: attrs.AUDIO || "",
     });
   }
 
   return {
     isMaster: variants.length > 0,
     variants,
+    audioRenditions,
   };
+}
+
+const AUDIO_CODEC_RE = /(mp4a|ac-3|ec-3|opus|mp3|aac)/i;
+const VIDEO_CODEC_RE = /(avc|hev|hvc|vp0?9|av01)/i;
+
+/**
+ * True when the chosen variant carries no audio of its own and the master
+ * declares a separate TYPE=AUDIO rendition playlist. Downloading only the
+ * variant segments (what both phone engines used to do) produces a silent
+ * file, so such masters must go through a muxing path instead.
+ */
+export function hlsMasterNeedsAudioMux(master, preferredQuality = "") {
+  if (!master?.isMaster || !master.audioRenditions?.length) return false;
+  const ranked = rankHlsVariants(master.variants, preferredQuality);
+  const variant = ranked[0];
+  if (!variant) return false;
+  const codecs = String(variant.codecs || "");
+  if (codecs && AUDIO_CODEC_RE.test(codecs)) return false;
+  if (variant.audioGroup) {
+    return master.audioRenditions.some((a) => a.groupId === variant.audioGroup);
+  }
+  return Boolean(codecs && VIDEO_CODEC_RE.test(codecs));
 }
 
 export function selectBestHlsVariant(variants, preferredQuality = "") {

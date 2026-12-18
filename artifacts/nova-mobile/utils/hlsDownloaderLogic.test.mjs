@@ -6,6 +6,7 @@ import {
   canPhoneFetchHlsDirectly,
   computeHlsSegmentConcurrency,
   decodeBase64Utf8,
+  hlsMasterNeedsAudioMux,
   parseMasterM3u8,
   parseMediaM3u8,
   selectBestHlsVariant,
@@ -159,4 +160,22 @@ test("decryptAes128Cbc round-trips a known vector and rankHlsVariants orders fal
     { uri: "720", height: 720, bandwidth: 3, codecs: "avc1" },
   ], "720p");
   assert.deepEqual(ranked.map((v) => v.uri), ["720", "1080"]);
+});
+
+test("separate TYPE=AUDIO rendition needs mux, muxed variant does not", () => {
+  const separate = parseMasterM3u8([
+    "#EXTM3U",
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="jpn",NAME="Japanese",DEFAULT=YES,AUTOSELECT=YES,URI="audio/jpn.m3u8"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=3500000,RESOLUTION=1920x1080,CODECS="avc1.640028",AUDIO="audio"',
+    "video_1080.m3u8",
+  ].join("\n"), "https://cdn.example.com/master.m3u8");
+  assert.equal(separate.audioRenditions.length, 1);
+  assert.equal(hlsMasterNeedsAudioMux(separate, "1080p"), true);
+  const muxed = parseMasterM3u8([
+    "#EXTM3U",
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="eng",NAME="English",URI="audio/eng.m3u8"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=3500000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2",AUDIO="audio"',
+    "video_1080.m3u8",
+  ].join("\n"), "https://cdn.example.com/master.m3u8");
+  assert.equal(hlsMasterNeedsAudioMux(muxed, "1080p"), false);
 });

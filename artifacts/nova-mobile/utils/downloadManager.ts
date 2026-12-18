@@ -33,6 +33,7 @@ import {
   computeHlsSegmentConcurrency,
   decodeBase64Utf8,
   decryptAes128Cbc,
+  hlsMasterNeedsAudioMux,
   hlsSegmentIv,
   parseMasterM3u8,
   parseMediaM3u8,
@@ -271,6 +272,7 @@ type RuntimeDownload = ActiveDownload & {
   mp4AbortController?: AbortController;
   hlsLastErrorAr?: string;
   nativeHlsTried?: boolean;
+  separateAudioMux?: boolean;
   nativeMp4?: boolean;
   nativeMp4Tried?: boolean;
   lastProgressAt?: number;
@@ -2409,6 +2411,10 @@ async function downloadHlsDirectToPhone(
       let media = parseMediaM3u8(playlistText, playlistUrl);
       let variantBandwidth = 0;
       const master = parseMasterM3u8(playlistText, playlistUrl);
+      if (hlsMasterNeedsAudioMux(master, entry.quality)) {
+        entry.separateAudioMux = true;
+        return "fallback";
+      }
       if (master.isMaster) {
         // Try variants in preference order: a dead/expired variant playlist
         // falls through to the next quality instead of failing the episode.
@@ -3390,6 +3396,48 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
   }
 }
 
+async function entryNeedsAudioMux(entry: RuntimeDownload): Promise<boolean> {
+  if (entry.separateAudioMux) return true;
+  const candidates = buildHlsManifestCandidates({
+    manifestUrl: entry.params.hlsManifestUrl,
+    fallbackUrl: entry.params.url,
+    headers: entry.params.headers,
+    baseUrl: getBaseUrl(),
+  });
+  for (const candidate of candidates) {
+    try {
+      const ctrl = new AbortController();
+      const meta = await fetchManifestWithMeta(
+        candidate.url,
+        requestHeaders(entry.params, candidate.url, candidate.headers),
+        ctrl.signal,
+        8_000,
+      );
+      if (!meta.text.includes("#EXTM3U")) continue;
+      const master = parseMasterM3u8(meta.text, candidate.url);
+      if (!master.isMaster) return false;
+      const needs = hlsMasterNeedsAudioMux(master, entry.quality);
+      if (needs) entry.separateAudioMux = true;
+      return needs;
+    } catch {}
+  }
+  return false;
+}
+
+function ensureMuxFallbackUrl(entry: RuntimeDownload): boolean {
+  if (entry.params.url.includes("/api/anime/download-mp4")) return true;
+  const base = getBaseUrl();
+  const manifest = entry.params.hlsManifestUrl || entry.params.url;
+  if (!base || !manifest) return false;
+  const proxyUrl = manifest.includes("/api/")
+    ? (manifest.startsWith("http") ? manifest : `${base}${manifest}`)
+    : `${base}/api/anime/hls-proxy?url=${encodeURIComponent(manifest)}${entry.params.headers?.Referer ? `&ref=${encodeURIComponent(entry.params.headers.Referer)}` : ""}`;
+  const query = new URLSearchParams({ site: entry.params.site, url: proxyUrl });
+  if (entry.params.subtitleUrl) query.set("subtitleUrl", entry.params.subtitleUrl);
+  entry.params = { ...entry.params, url: `${base}/api/anime/download-mp4?${query.toString()}` };
+  return true;
+}
+
 async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
   if (!active.has(entry.id) || entry.runningWorker || isPaused(entry)) return;
   entry.runningWorker = true;
@@ -3410,6 +3458,15 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
       hlsManifestUrl: entry.params.hlsManifestUrl,
     });
     if (isHls) {
+      if (await entryNeedsAudioMux(entry)) {
+        if (ensureMuxFallbackUrl(entry)) {
+          await runDownload(entry);
+          if ((entry.status as string) === "error") {
+            await recoverOrFallback(entry, entry.errorMessage, false);
+          }
+          return;
+        }
+      }
       if (Platform.OS === "android" && hasNativeHlsDownloader() && !entry.nativeHlsTried) {
         const nativeStarted = await beginNativeHlsDownload(entry).catch(() => false);
         if (nativeStarted) {
