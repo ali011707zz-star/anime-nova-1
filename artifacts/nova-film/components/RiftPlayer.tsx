@@ -8,7 +8,7 @@ import { Ionicons, MaterialCommunityIcons, MaterialIcons } from "@expo/vector-ic
 import { LinearGradient } from "expo-linear-gradient";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { StatusBar } from "expo-status-bar";
-import { useVideoPlayer, VideoView } from "expo-video";
+import { useVideoPlayer, VideoView, type BufferOptions } from "expo-video";
 import {
   NovaMedia3View,
   isNovaMedia3Available,
@@ -1751,8 +1751,8 @@ function RiftPlayerInner({
           setPlaybackStarted(true);
           setBuffering(false);
           setError(false);
-          if (engine === "nova-media3" && speedRef.current !== 1) {
-            try { player.playbackRate = speedRef.current; } catch {}
+          if (engine === "nova-media3" && preferredPlaybackSpeed !== 1) {
+            try { player.playbackRate = preferredPlaybackSpeed; } catch {}
           }
           if (manualSeekErrorTimeoutRef.current) {
             clearTimeout(manualSeekErrorTimeoutRef.current);
