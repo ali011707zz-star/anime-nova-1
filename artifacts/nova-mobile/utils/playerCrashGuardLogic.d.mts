@@ -95,6 +95,21 @@ export declare function shouldPreferIsolatedTabletPlayer(input: {
   winHeight?: number;
 }): boolean;
 export declare function isGalaxyNote10Model(model?: string | null): boolean;
+export declare function isBlackScreenSurfaceDevice(input: {
+  platformOS?: string;
+  isTablet?: boolean;
+  tvMode?: boolean;
+  hasLocalSource?: boolean;
+  winWidth?: number;
+  winHeight?: number;
+  model?: string;
+}): boolean;
+export type BlackScreenSurfaceRoute = "in-process" | "in-process-surface" | "isolated";
+export declare function resolveBlackScreenSurfaceRoute(input: {
+  affected?: boolean;
+  surfaceViewSupported?: boolean;
+  isolatedAvailable?: boolean;
+}): BlackScreenSurfaceRoute;
 export declare function shouldPreferIsolatedNote10Player(input: {
   platformOS?: string;
   tvMode?: boolean;

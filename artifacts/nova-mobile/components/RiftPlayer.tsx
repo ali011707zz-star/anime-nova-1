@@ -12,6 +12,7 @@ import { useVideoPlayer, VideoView, type BufferOptions } from "expo-video";
 import {
   NovaMedia3View,
   isNovaMedia3Available,
+  isNovaMedia3SurfaceViewSupported,
   useNovaMedia3Player,
   type NovaMedia3ViewProps,
 } from "@/lib/nova-media3";
@@ -58,6 +59,8 @@ import { logPlayerError } from "@/utils/crashLogger";
 import {
   capSubtitleCues,
   hasLocalPlaybackSource,
+  isBlackScreenSurfaceDevice,
+  resolveBlackScreenSurfaceRoute,
   isOpenSubtitlesDirectUrl,
   resolveForwardBufferSeconds,
   resolvePlayerEngine,
@@ -645,6 +648,7 @@ type InnerEngineProps = Props & {
   player: any;
   novaViewProps?: NovaMedia3ViewProps;
   novaSurfaceKey?: number;
+  novaSurfaceType?: "surfaceView" | "textureView";
   onOpenIsolated?: (positionSeconds?: number, sourceUrl?: string) => void;
 };
 
@@ -669,6 +673,22 @@ export function RiftPlayer(props: Props) {
     platformOS: Platform.OS, tvMode, hasLocalSource, isolatedAvailable,
     model: deviceModel,
   });
+  // Unified player: affected devices keep the full RiftPlayer design,
+  // buttons and features, backed by a SurfaceView inside NovaMedia3 —
+  // once the installed APK supports it natively. Older APKs keep the
+  // isolated player (picture works) until updated; OTA alone cannot
+  // add a native surface.
+  const blackScreenSurfaceDevice = isBlackScreenSurfaceDevice({
+    platformOS: Platform.OS, isTablet, tvMode, hasLocalSource,
+    winWidth, winHeight, model: deviceModel,
+  });
+  const surfaceViewSupported = isNovaMedia3SurfaceViewSupported();
+  const surfaceRoute = resolveBlackScreenSurfaceRoute({
+    affected: blackScreenSurfaceDevice,
+    surfaceViewSupported,
+    isolatedAvailable,
+  });
+  const useInProcessSurfaceView = surfaceRoute === "in-process-surface";
 
   const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean; isolatedPosition?: number; isolatedSourceUrl?: string }>(() => ({
     ready: !(Platform.OS === "android" && !tvMode && !hasLocalSource),
@@ -687,13 +707,17 @@ export function RiftPlayer(props: Props) {
         if (preferIsolatedNote10) {
           logPlayerError({ message: "note10_isolated_surface_route_iso1" });
         }
-        if (blackScreenPref && !preferIsolatedTablet && !preferIsolatedNote10) {
+        if (useInProcessSurfaceView) {
+          logPlayerError({ message: "black_screen_surface_inprocess_route_sv1" });
+        } else if (blackScreenPref && !preferIsolatedTablet && !preferIsolatedNote10) {
           logPlayerError({ message: "black_screen_pref_route_iso1" });
         }
         setGuardState({
           ready: true,
           useIsolated: Boolean(
-            (res.shouldUseIsolated || preferIsolatedTablet || preferIsolatedNote10 || blackScreenPref)
+            !useInProcessSurfaceView
+            && (res.shouldUseIsolated || surfaceRoute === "isolated"
+              || (blackScreenPref && !surfaceViewSupported))
             && isolatedAvailable,
           ),
         });
@@ -702,14 +726,14 @@ export function RiftPlayer(props: Props) {
         if (!cancelled) {
           setGuardState({
             ready: true,
-            useIsolated: Boolean((preferIsolatedTablet || preferIsolatedNote10) && isolatedAvailable),
+            useIsolated: Boolean(!useInProcessSurfaceView && surfaceRoute === "isolated" && isolatedAvailable),
           });
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [guardState.ready, isolatedAvailable, preferIsolatedTablet, preferIsolatedNote10]);
+  }, [guardState.ready, isolatedAvailable, preferIsolatedTablet, preferIsolatedNote10, useInProcessSurfaceView, surfaceRoute, surfaceViewSupported]);
 
   const handleOpenIsolated = useCallback((positionSeconds?: number, sourceUrl?: string) => {
     if (isolatedAvailable) {
@@ -757,6 +781,7 @@ export function RiftPlayer(props: Props) {
     return (
       <NovaMedia3RiftPlayer
         {...props}
+        novaSurfaceType={useInProcessSurfaceView ? "surfaceView" : undefined}
         onOpenIsolated={isolatedAvailable ? handleOpenIsolated : undefined}
       />
     );
@@ -770,7 +795,7 @@ export function RiftPlayer(props: Props) {
   );
 }
 
-function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: (positionSeconds?: number, sourceUrl?: string) => void }) {
+function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: (positionSeconds?: number, sourceUrl?: string) => void; novaSurfaceType?: "surfaceView" | "textureView" }) {
   const player = useNovaMedia3Player("", undefined, 0);
   return (
     <RiftPlayerInner
@@ -779,6 +804,7 @@ function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: (positionSeconds
       player={player}
       novaViewProps={player.viewProps}
       novaSurfaceKey={player.surfaceKey}
+      novaSurfaceType={props.novaSurfaceType}
     />
   );
 }
@@ -814,6 +840,7 @@ function RiftPlayerInner({
   player,
   novaViewProps,
   novaSurfaceKey,
+  novaSurfaceType,
   onOpenIsolated,
   sources,
   initialSourceIndex = 0,
@@ -4878,6 +4905,7 @@ function RiftPlayerInner({
             {...novaViewProps}
             style={tvMode ? s.tvVideo : s.video}
             contentFit={contentFit}
+            surfaceType={novaSurfaceType}
           />
         ) : (
           <VideoView
@@ -5952,25 +5980,6 @@ function RiftPlayerInner({
                           </Pressable>
                         );
                       })()}
-                      {!tvMode && onOpenIsolated && Platform.OS === "android" && !isLocalPlayback && (
-                        <Pressable
-                          onPress={() => {
-                            void rememberBlackScreenIsolatedPreference();
-                            logPlayerError({ message: "black_screen_manual_route_iso1" });
-                            onOpenIsolated?.(
-                              positionRef.current,
-                              playableSourcesRef.current[srcIdxRef.current]?.url,
-                            );
-                          }}
-                          style={s.blackScreenBtn}
-                          hitSlop={8}
-                          accessibilityRole="button"
-                          accessibilityLabel="الشاشة سوداء؟ التبديل لمشغّل بسطح مختلف"
-                        >
-                          <Ionicons name="contrast-outline" size={17} color="rgba(255,255,255,0.94)" />
-                          <Text style={s.blackScreenBtnText}>الشاشة سوداء؟</Text>
-                        </Pressable>
-                      )}
                     </View>
 
                     {/* أقصى اليمين السفلي الفعلي: تمدد الشاشة + السرعة */}
@@ -7610,15 +7619,6 @@ const s = StyleSheet.create({
     backgroundColor: "rgba(12,12,24,0.62)", borderWidth: 1, borderColor: "rgba(255,255,255,0.20)",
     alignItems: "center", justifyContent: "center",
     position: "relative",
-  },
-  blackScreenBtn: {
-    height: 42, borderRadius: 21, paddingHorizontal: 12,
-    backgroundColor: "rgba(12,12,24,0.62)", borderWidth: 1, borderColor: "rgba(255,255,255,0.20)",
-    alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6,
-  },
-  blackScreenBtnText: {
-    color: "rgba(255,255,255,0.94)", fontSize: 12.5,
-    fontFamily: "Cairo_700Bold", includeFontPadding: false,
   },
   bottomDownloadActive: {
     backgroundColor: "rgba(139,92,246,0.30)",
