@@ -8,7 +8,19 @@ import { Ionicons, MaterialCommunityIcons, MaterialIcons } from "@expo/vector-ic
 import { LinearGradient } from "expo-linear-gradient";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { StatusBar } from "expo-status-bar";
-import { useVideoPlayer, VideoView, type BufferOptions } from "expo-video";
+import { useVideoPlayer, VideoView } from "expo-video";
+import {
+  NovaMedia3View,
+  isNovaMedia3Available,
+  useNovaMedia3Player,
+  type NovaMedia3ViewProps,
+} from "@/lib/nova-media3";
+import { isIsolatedPlayerAvailable, openIsolatedPlayer } from "@/lib/isolatedPlayer";
+import {
+  beginPlayerLaunchGuard,
+  markPlayerLaunchOutcome,
+  markPlayerLaunchReady,
+} from "@/utils/playerLaunchGuard";
 import * as Brightness from "expo-brightness";
 import { VolumeManager } from "../lib/volume-manager";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -47,8 +59,10 @@ import { logPlayerError } from "@/utils/crashLogger";
 import { canAdvanceToNextEpisode } from "@/utils/nextEpisodeLogic.mjs";
 import {
   capSubtitleCues,
+  hasLocalPlaybackSource,
   isOpenSubtitlesDirectUrl,
   resolveForwardBufferSeconds,
+  resolvePlayerEngine,
   resolvePlayerSurfaceType,
   resolveSubtitleFetchUrl,
   shouldApplyBufferOptionsBeforeReplace,
@@ -56,6 +70,8 @@ import {
   shouldFetchSubtitleTracks,
   shouldLogPlayerErrorOnce,
   shouldReplaceNativeSource,
+  toNovaMedia3Url,
+  type PlayerEngine,
 } from "@/utils/playerCrashGuardLogic.mjs";
 import { secureFetch, getAuthToken, peekCachedAuthToken, refreshAuthToken } from "@/utils/secureApi";
 import { withMediaToken, shouldRetryWithFreshToken } from "@/utils/mediaTokenLogic.mjs";
@@ -516,14 +532,218 @@ function SpinRing({ size = 52 }: { size?: number }) {
   );
 }
 
-/* ─── Main Component ─── */
-export function RiftPlayer(props: Props) {
-  // TV reuses the same stable player surface as phones. TV-specific branches
-  // below only adjust sizing and remote-friendly controls.
-  return <ExpoRiftPlayer {...props} />;
+/* ─── Isolated (:player) Crash-Recovery Host ─── */
+function IsolatedPlayerHost({
+  sources,
+  initialSourceIndex = 0,
+  title,
+  episode,
+  episodeTitle,
+  initialPosition = 0,
+  skipIntro,
+  skipOutro,
+  onProgress,
+  onBack,
+  onFallbackInProcess,
+}: Props & { onFallbackInProcess: () => void }) {
+  const [statusText, setStatusText] = useState("جاري فتح المشغّل المعزول…");
+  const onProgressRef = useRef(onProgress);
+  onProgressRef.current = onProgress;
+  const onBackRef = useRef(onBack);
+  onBackRef.current = onBack;
+
+  const firstPlayable = useMemo(() => {
+    const valid = sources.filter((src) => isValidPlayerSourceUrl(src?.url?.trim()));
+    const idx = Math.min(Math.max(initialSourceIndex, 0), Math.max(valid.length - 1, 0));
+    return valid[idx] || valid[0];
+  }, [sources, initialSourceIndex]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!firstPlayable) {
+      setStatusText("تعذّر العثور على رابط فيديو صالح");
+      return;
+    }
+    const tokenizedUrl = withMediaToken(
+      firstPlayable.url.trim(),
+      peekCachedAuthToken(),
+      getBaseUrl(),
+    );
+    const epLabel = episode != null
+      ? (episodeTitle && episodeTitle !== `الحلقة ${episode}` ? `الحلقة ${episode} · ${episodeTitle}` : `الحلقة ${episode}`)
+      : episodeTitle;
+    openIsolatedPlayer({
+      sourceUrl: toNovaMedia3Url(tokenizedUrl, isHlsSourceUrl(firstPlayable.url, firstPlayable.contentType)),
+      sourceHeaders: firstPlayable.headers,
+      subtitleUrl: firstPlayable.subtitleUrl,
+      subtitleLanguage: "ar",
+      title,
+      episodeLabel: epLabel,
+      initialPositionSeconds: initialPosition > 5 ? initialPosition : 0,
+      introStartSeconds: skipIntro?.start,
+      introEndSeconds: skipIntro?.end,
+      outroStartSeconds: skipOutro?.start,
+      outroEndSeconds: skipOutro?.end,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.positionSeconds > 0) {
+          onProgressRef.current?.(res.positionSeconds, res.durationSeconds || 0);
+        }
+        void markPlayerLaunchOutcome("clean");
+        onBackRef.current?.();
+      })
+      .catch(() => {
+        if (!cancelled) onFallbackInProcess();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [firstPlayable, title, episode, episodeTitle, initialPosition, skipIntro, skipOutro, onFallbackInProcess]);
+
+  return (
+    <View style={s.errorWrap}>
+      <SpinRing size={42} />
+      <Text style={s.entryLoadingText}>{statusText}</Text>
+      <Pressable onPress={onFallbackInProcess} style={s.errorBtn}>
+        <Text style={s.errorBtnText}>العودة للمشغّل الداخلي</Text>
+      </Pressable>
+      <Pressable onPress={onBack} style={s.errorBtnBack}>
+        <Text style={s.errorBtnBackText}>رجوع</Text>
+      </Pressable>
+    </View>
+  );
 }
 
-function ExpoRiftPlayer({
+type InnerEngineProps = Props & {
+  engine: PlayerEngine;
+  player: any;
+  novaViewProps?: NovaMedia3ViewProps;
+  novaSurfaceKey?: number;
+  onOpenIsolated?: () => void;
+};
+
+/* ─── Main Component ─── */
+export function RiftPlayer(props: Props) {
+  const { tv: tvMode } = useTvMetrics();
+  const hasLocalSource = useMemo(() => hasLocalPlaybackSource(props.sources), [props.sources]);
+  const isolatedAvailable = Platform.OS === "android" && !tvMode && !hasLocalSource && isIsolatedPlayerAvailable();
+
+  const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean }>(() => ({
+    ready: !(Platform.OS === "android" && !tvMode && !hasLocalSource),
+    useIsolated: false,
+  }));
+
+  useEffect(() => {
+    if (guardState.ready) return;
+    let cancelled = false;
+    beginPlayerLaunchGuard()
+      .then((res) => {
+        if (cancelled) return;
+        setGuardState({
+          ready: true,
+          useIsolated: Boolean(res.shouldUseIsolated && isolatedAvailable),
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setGuardState({ ready: true, useIsolated: false });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [guardState.ready, isolatedAvailable]);
+
+  const handleOpenIsolated = useCallback(() => {
+    if (isolatedAvailable) {
+      setGuardState({ ready: true, useIsolated: true });
+    }
+  }, [isolatedAvailable]);
+
+  const handleFallbackInProcess = useCallback(() => {
+    void markPlayerLaunchOutcome("clean");
+    setGuardState({ ready: true, useIsolated: false });
+  }, []);
+
+  if (!guardState.ready) {
+    return (
+      <View style={s.root}>
+        <StatusBar hidden />
+        <View style={s.entryLoadingOverlay} pointerEvents="none">
+          <SpinRing size={42} />
+          <Text style={s.entryLoadingText}>جارٍ فتح الحلقة…</Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (guardState.useIsolated && isolatedAvailable) {
+    return <IsolatedPlayerHost {...props} onFallbackInProcess={handleFallbackInProcess} />;
+  }
+
+  const engine = resolvePlayerEngine({
+    platformOS: Platform.OS,
+    hasLocalSource,
+    novaMedia3Available: isNovaMedia3Available(),
+  });
+
+  if (engine === "nova-media3") {
+    return (
+      <NovaMedia3RiftPlayer
+        {...props}
+        onOpenIsolated={isolatedAvailable ? handleOpenIsolated : undefined}
+      />
+    );
+  }
+
+  return (
+    <ExpoVideoRiftPlayer
+      {...props}
+      onOpenIsolated={isolatedAvailable ? handleOpenIsolated : undefined}
+    />
+  );
+}
+
+function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: () => void }) {
+  const player = useNovaMedia3Player("", undefined, 0);
+  return (
+    <RiftPlayerInner
+      {...props}
+      engine="nova-media3"
+      player={player}
+      novaViewProps={player.viewProps}
+      novaSurfaceKey={player.surfaceKey}
+    />
+  );
+}
+
+function ExpoVideoRiftPlayer(props: Props & { onOpenIsolated?: () => void }) {
+  const preferredSpeed = useMemo(() => {
+    if (typeof preferredPlaybackSpeed === "number" && preferredPlaybackSpeed > 0) {
+      return preferredPlaybackSpeed;
+    }
+    return 1;
+  }, []);
+  const player = useVideoPlayer(null, (p) => {
+    p.preservesPitch = true;
+    p.playbackRate = preferredSpeed;
+    p.loop = false;
+    p.volume = 1;
+  });
+  return (
+    <RiftPlayerInner
+      {...props}
+      engine="expo-video"
+      player={player}
+    />
+  );
+}
+
+function RiftPlayerInner({
+  engine,
+  player,
+  novaViewProps,
+  novaSurfaceKey,
+  onOpenIsolated,
   sources,
   initialSourceIndex = 0,
   title,
@@ -553,7 +773,7 @@ function ExpoRiftPlayer({
   downloadProgress = 0,
   downloadQualityLabel,
   onSourceChange,
-}: Props) {
+}: InnerEngineProps) {
   // Theme updates affect controls only; the video surface remains black.
   const colors = useColors();
   // Keep the playback timeline physically left-to-right even when the app is RTL.
@@ -567,6 +787,7 @@ function ExpoRiftPlayer({
   const winSizeRef = useRef({ width: winWidth || W, height: winHeight || H });
   winSizeRef.current = { width: winWidth || W, height: winHeight || H };
   const [nativeSurfaceReady, setNativeSurfaceReady] = useState(() =>
+    engine === "nova-media3" ||
     !shouldDeferPlayerSurfaceMount({
       platformOS: Platform.OS,
       tvMode,
@@ -1209,18 +1430,7 @@ function ExpoRiftPlayer({
      تهيئة المشغّل عند تغيير srcIdx (التبديل يتم عبر player.replace فقط).
      روابط HLS تمرّر contentType صراحةً، وروابط التشغيل المباشر تحتفظ بـ headers
      التي يحتاجها الـ CDN. */
-  const player = useVideoPlayer(null, (p) => {
-    // expo-video 3.0.16's Android native player defaults this to false.
-    p.preservesPitch = true;
-    p.playbackRate = preferredPlaybackSpeed;
-    p.loop = false;
-    p.volume = 1;
-    /* Do not pass an initial source or set p.bufferOptions inside setup:
-       VideoPlayer(...) schedules prepare() asynchronously on mainQueue while
-       Property("bufferOptions").set mutates DefaultLoadControl synchronously on
-       the Expo module thread. Defer both until nativeSurfaceReady settles and
-       loadingStates is empty right before the first replace(). */
-  });
+  // Backing player instance is supplied cleanly by NovaMedia3RiftPlayer or ExpoVideoRiftPlayer.
 
   /* ─── Master cleanup on unmount — تحرير جميع الموارد النشطة ─── */
   useEffect(() => {
@@ -1286,6 +1496,7 @@ function ExpoRiftPlayer({
          كان تماماً (تلقائياً أو يدوياً)، دون تثبيت قيمة رقمية ودون تراكم.
          يُستدعى دائماً حتى لو فشلت قراءة الدخول أو حدثت إيماءة قبلها. */
       Brightness.restoreSystemBrightnessAsync().catch(() => {});
+      void markPlayerLaunchOutcome("clean");
 
       console.log("[RiftPlayer] 🧹 unmounted — all resources released");
     };
@@ -1536,9 +1747,13 @@ function ExpoRiftPlayer({
           }
         }
         if (e.status === "readyToPlay") {
+          void markPlayerLaunchReady();
           setPlaybackStarted(true);
           setBuffering(false);
           setError(false);
+          if (engine === "nova-media3" && speedRef.current !== 1) {
+            try { player.playbackRate = speedRef.current; } catch {}
+          }
           if (manualSeekErrorTimeoutRef.current) {
             clearTimeout(manualSeekErrorTimeoutRef.current);
             manualSeekErrorTimeoutRef.current = null;
@@ -1591,7 +1806,10 @@ function ExpoRiftPlayer({
             pendingSeekRef.current = { target: safeTarget, expiresAt };
             positionRef.current = safeTarget;
             setPosition(safeTarget);
-            try { player.currentTime = safeTarget; } catch {}
+            const curNative = Number((player as any).currentTime) || 0;
+            if (Math.abs(curNative - safeTarget) > 2.5) {
+              try { player.currentTime = safeTarget; } catch {}
+            }
           }
           try {
             if (!animePlayback || animePlaybackIntentRef.current) player.play();
@@ -1599,6 +1817,7 @@ function ExpoRiftPlayer({
           } catch {}
         }
         else if (e.status === "error") {
+          void markPlayerLaunchOutcome("error");
           const manualSeek = pendingSeekRef.current;
           if (
             manualSeek &&
@@ -1689,12 +1908,20 @@ function ExpoRiftPlayer({
         }
       }
     });
-    playerSubscriptionsRef.current = [sub1, sub2];
+    const sub3 = engine === "nova-media3"
+      ? (player as any).addListener("playToEnd", () => {
+          if (!aliveRef.current || isStale()) return;
+          setIsEnded(true);
+          setIsPlaying(false);
+        })
+      : null;
+    playerSubscriptionsRef.current = sub3 ? [sub1, sub2, sub3] : [sub1, sub2];
     return () => {
       try { sub1.remove(); } catch {}
       try { sub2.remove(); } catch {}
+      try { sub3?.remove(); } catch {}
       playerSubscriptionsRef.current = playerSubscriptionsRef.current.filter(
-        subscription => subscription !== sub1 && subscription !== sub2,
+        subscription => subscription !== sub1 && subscription !== sub2 && subscription !== sub3,
       );
       /* ⚠️ لا نُلغي loadTimeoutRef هنا — هذا الـ effect يُعاد تشغيله عند تغيير
          playableSources (وصول مصادر جديدة من الخلفية). إلغاء الـ timeout هنا
@@ -1819,6 +2046,7 @@ function ExpoRiftPlayer({
       if (nextState !== "active") {
         stallRef.current = { lastPos: positionRef.current, lastAt: 0 };
         stallNudgeTriedRef.current = false;
+        void markPlayerLaunchOutcome("backgrounded");
       } else if (isPlayingRef.current) {
         stallRef.current = { lastPos: positionRef.current, lastAt: Date.now() };
       }
@@ -3515,6 +3743,7 @@ function ExpoRiftPlayer({
       pendingSwitchIdxRef.current = srcIdx;
       return;
     }
+    const prevNativeUrl = nativeSrcUrlRef.current;
     nativeSrcIdxRef.current = srcIdx;
     nativeLoadNonceRef.current = sourceReloadNonce;
     nativeSrcUrlRef.current = nextSrc?.url || "";
@@ -3542,20 +3771,33 @@ function ExpoRiftPlayer({
       }, replaceSafetyTimeoutMs);
 
       try {
-        /* replace() يدير إيقاف الـpipeline السابق داخلياً؛ لا نضيف pause()
-           قبله لأن استدعاءين native متتاليين كانا سبباً لسباق الكراش. */
-        if (
-          shouldApplyBufferOptionsBeforeReplace({
-            platformOS: Platform.OS,
-            hasLoadedOnce: nativeBufferAppliedRef.current,
-          })
-        ) {
-          try {
-            player.bufferOptions = getPlaybackBufferOptions(animePlayback, isTablet, tvMode);
-          } catch {}
+        if (engine === "nova-media3") {
+          const tokenizedUrl = withMediaToken(nextSrc.url, mediaTokenRef.current, getBaseUrl());
+          const isHls = isHlsSourceUrl(nextSrc.url, nextSrc.contentType);
+          const media3Url = toNovaMedia3Url(tokenizedUrl, isHls);
+          const swPos = switchPosRef.current;
+          const initPos = initialPosition && initialPosition > 3 && !resumedRef.current ? initialPosition : 0;
+          const restoreTarget = swPos > 0.5 ? swPos : initPos;
+          const isSameUrlReload = prevNativeUrl === nextSrc.url && sourceReloadNonce > 0;
+          nativeBufferAppliedRef.current = true;
+          (player as any).replace(
+            { uri: media3Url, headers: nextSrc.headers },
+            { initialPosition: restoreTarget, forceReload: isSameUrlReload },
+          );
+        } else {
+          if (
+            shouldApplyBufferOptionsBeforeReplace({
+              platformOS: Platform.OS,
+              hasLoadedOnce: nativeBufferAppliedRef.current,
+            })
+          ) {
+            try {
+              (player as any).bufferOptions = getPlaybackBufferOptions(animePlayback, isTablet, tvMode);
+            } catch {}
+          }
+          nativeBufferAppliedRef.current = true;
+          (player as any).replace(toExpoVideoSource(nextSrc, mediaTokenRef.current) as any);
         }
-        nativeBufferAppliedRef.current = true;
-        player.replace(toExpoVideoSource(nextSrc, mediaTokenRef.current) as any);
       } catch (e) {
         logPlayerErrorOnce(
           `player.replace failed: ${String((e as any)?.message || e)}`,
@@ -3581,7 +3823,7 @@ function ExpoRiftPlayer({
         replaceCallTimerRef.current = null;
       }
     };
-  }, [player, playableSources, sourceReloadNonce, srcIdx, animePlayback, isTablet, tvMode, nativeSurfaceReady, logPlayerErrorOnce]);
+  }, [engine, player, playableSources, sourceReloadNonce, srcIdx, animePlayback, isTablet, tvMode, nativeSurfaceReady, initialPosition, logPlayerErrorOnce]);
 
   /* ─── Whisper audio transcription ─── */
   const triggerWhisper = useCallback(async () => {
@@ -4294,19 +4536,26 @@ function ExpoRiftPlayer({
       <View style={StyleSheet.absoluteFill}>
       {/* ── Video ── */}
       {nativeSurfaceReady && (
-        <VideoView
-          player={player}
-          style={tvMode ? s.tvVideo : s.video}
-          nativeControls={false}
-          contentFit={contentFit}
-          /* Android tablets use SurfaceView (HWC direct plane, same as working
-             modals) instead of allocating huge HWUI TextureView layers. */
-          surfaceType={resolvePlayerSurfaceType({
-            platformOS: Platform.OS,
-            isTablet,
-            tvMode,
-          })}
-        />
+        engine === "nova-media3" && novaViewProps ? (
+          <NovaMedia3View
+            key={novaSurfaceKey ?? 0}
+            {...novaViewProps}
+            style={tvMode ? s.tvVideo : s.video}
+            contentFit={contentFit}
+          />
+        ) : (
+          <VideoView
+            player={player}
+            style={tvMode ? s.tvVideo : s.video}
+            nativeControls={false}
+            contentFit={contentFit}
+            surfaceType={resolvePlayerSurfaceType({
+              platformOS: Platform.OS,
+              isTablet,
+              tvMode,
+            })}
+          />
+        )
       )}
       {!entryFadeDone && (
         <Animated.View
@@ -4439,6 +4688,12 @@ function ExpoRiftPlayer({
             <Pressable onPress={() => switchSource((srcIdx + 1) % sources.length)} style={s.errorBtn}>
               <Ionicons name="refresh" size={14} color="#ef4444" />
               <Text style={s.errorBtnText}>جرّب المصدر التالي</Text>
+            </Pressable>
+          )}
+          {onOpenIsolated && Platform.OS === "android" && !isLocalPlayback && (
+            <Pressable onPress={onOpenIsolated} style={s.errorBtnBack}>
+              <Ionicons name="shield-checkmark-outline" size={14} color="#c4b5fd" />
+              <Text style={[s.errorBtnBackText, { color: "#ddd6fe" }]}>المشغّل المعزول</Text>
             </Pressable>
           )}
           <Pressable onPress={onBack} style={s.errorBtnBack}>

@@ -68,3 +68,36 @@ export declare function shouldApplyBufferOptionsBeforeReplace(input: {
   platformOS?: string;
   hasLoadedOnce?: boolean;
 }): boolean;
+
+export const PLAYER_LAUNCH_CRASH_TTL_MS: number;
+export const PLAYER_ISOLATED_FALLBACK_TTL_MS: number;
+export type PlayerEngine = "nova-media3" | "expo-video";
+export interface LaunchGuardRecord {
+  status?: "launching" | "ready" | "clean" | "backgrounded" | "error";
+  startedAt?: number;
+  crashCount?: number;
+  isolatedFallback?: boolean;
+  isolatedAt?: number;
+}
+export declare function hasLocalPlaybackSource(
+  sources: Array<{ url?: string | null }> | null | undefined,
+): boolean;
+export declare function resolvePlayerEngine(input: {
+  platformOS?: string;
+  hasLocalSource?: boolean;
+  novaMedia3Available?: boolean;
+  forceExpoVideo?: boolean;
+}): PlayerEngine;
+export declare function isNovaMedia3HlsUrl(url: string | null | undefined): boolean;
+export declare function toNovaMedia3Url(
+  url: string | null | undefined,
+  isHls?: boolean,
+): string;
+export declare function evaluateLaunchGuardOnEnter(
+  record: LaunchGuardRecord | null | undefined,
+  options?: { nowMs?: number; crashTtlMs?: number; isolatedTtlMs?: number },
+): {
+  crashCount: number;
+  shouldUseIsolated: boolean;
+  detectedCrash: boolean;
+};

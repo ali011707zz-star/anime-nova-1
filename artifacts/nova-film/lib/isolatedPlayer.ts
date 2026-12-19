@@ -38,11 +38,21 @@ export type IsolatedPlayerResult = {
   crashed: boolean;
 };
 
-let nativeModule: { open(config: Record<string, unknown>): Promise<IsolatedPlayerResult> } | null = null;
+let nativeModule: { open(config: Record<string, unknown>): Promise<IsolatedPlayerResult> } | null | undefined = undefined;
+
 function getNativeModule() {
-  if (nativeModule) return nativeModule;
-  nativeModule = requireNativeModule("NovaIsolatedPlayer");
+  if (Platform.OS !== "android") return null;
+  if (nativeModule !== undefined) return nativeModule;
+  try {
+    nativeModule = requireNativeModule("NovaIsolatedPlayer");
+  } catch {
+    nativeModule = null;
+  }
   return nativeModule;
+}
+
+export function isIsolatedPlayerAvailable(): boolean {
+  return getNativeModule() !== null;
 }
 
 /**
@@ -50,13 +60,9 @@ function getNativeModule() {
  * player closes (user back-press, playback ended, playback error, or the
  * isolated process crashing) with the last known watch position so callers
  * can persist progress the same way they would for the in-process player.
- *
- * Android only — first isolation slice, no iOS equivalent yet (iOS does not
- * have this crash-isolation problem the same way: a single-process app is
- * standard there, and process-per-activity isn't an Android-style concept).
  */
 export async function openIsolatedPlayer(
-  config: IsolatedPlayerConfig
+  config: IsolatedPlayerConfig,
 ): Promise<IsolatedPlayerResult> {
   if (Platform.OS !== "android") {
     throw new Error("openIsolatedPlayer is only available on Android.");
@@ -64,7 +70,6 @@ export async function openIsolatedPlayer(
   if (!config.sourceUrl?.trim()) {
     throw new Error("openIsolatedPlayer requires a non-empty sourceUrl.");
   }
-
   const module = getNativeModule();
   if (!module) {
     throw new Error("NovaIsolatedPlayer native module is unavailable.");

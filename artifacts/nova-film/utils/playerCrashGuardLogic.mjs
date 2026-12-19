@@ -204,3 +204,111 @@ export function shouldApplyBufferOptionsBeforeReplace({
 } = {}) {
   return !(platformOS === "android" && Boolean(hasLoadedOnce));
 }
+
+
+export const PLAYER_LAUNCH_CRASH_TTL_MS = 10 * 60 * 1000;
+export const PLAYER_ISOLATED_FALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function hasLocalPlaybackSource(sources) {
+  if (!Array.isArray(sources)) return false;
+  return sources.some((src) => {
+    const raw = String(src?.url || "").trim().toLowerCase();
+    return raw.startsWith("file://") || raw.startsWith("content://");
+  });
+}
+
+/**
+ * Select the backing native player engine for RiftPlayer.
+ * expo-video 3.0.16 on Android hardcodes forceEnableMediaCodecAsynchronousQueueing(),
+ * attaches PictureInPictureHelperFragment + setPictureInPictureParams on every layout,
+ * and calls runBlocking() synchronously on currentTime/bufferedPosition getters — which
+ * triggers immediate native crashes on Qualcomm/HyperOS tablets (e.g. Xiaomi Pad 6,
+ * both fullscreen and narrow HyperOS Freeform windows).
+ *
+ * NovaMedia3View (already compiled inside the APK) renders via TextureView + clean
+ * DefaultRenderersFactory without PiP fragment/rect mutations or runBlocking getters,
+ * while local file:// / content:// playback stays on expo-video since NovaMedia3's
+ * OkHttpDataSource only handles http/https.
+ */
+export function resolvePlayerEngine({
+  platformOS,
+  hasLocalSource,
+  novaMedia3Available,
+  forceExpoVideo,
+} = {}) {
+  if (forceExpoVideo) return "expo-video";
+  if (platformOS !== "android") return "expo-video";
+  if (hasLocalSource) return "expo-video";
+  if (!novaMedia3Available) return "expo-video";
+  return "nova-media3";
+}
+
+export function isNovaMedia3HlsUrl(url) {
+  const raw = String(url || "").trim();
+  if (!raw) return false;
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {}
+  const lower = decoded.toLowerCase();
+  const path = lower.split("?")[0].split("#")[0];
+  return (
+    path.endsWith(".m3u8") ||
+    path.endsWith(".m3u") ||
+    lower.includes("/api/anime/hls-proxy") ||
+    lower.includes("/proxy/hls") ||
+    /\/(?:hls|playlist)(?:\/|\?|$)/.test(lower) ||
+    lower.includes("format=m3u8")
+  );
+}
+
+/**
+ * NovaMediaSourceFactory detects HLS from the URL string. When a CDN serves
+ * an HLS playlist from an extensionless URL (marked isHls/contentType="hls"),
+ * append #format=m3u8 so NovaMediaSourceFactory selects HlsMediaSource while
+ * OkHttp still sends the exact signed URL without altering path/query params.
+ */
+export function toNovaMedia3Url(url, isHls = false) {
+  const raw = String(url || "").trim();
+  if (!raw || !isHls || isNovaMedia3HlsUrl(raw)) return raw;
+  const hashIdx = raw.indexOf("#");
+  if (hashIdx === -1) return raw + "#format=m3u8";
+  const fragment = raw.slice(hashIdx + 1);
+  if (!fragment) return raw + "format=m3u8";
+  return raw + "&format=m3u8";
+}
+
+/**
+ * Pure state machine for the native-launch crash breadcrumb.
+ * If the previous Android in-process launch died natively before reaching
+ * readyToPlay or clean unmount, escalate to isolated (:player) fallback so
+ * the main app never stays stuck in a native crash loop.
+ */
+export function evaluateLaunchGuardOnEnter(
+  record,
+  { nowMs = Date.now(), crashTtlMs = PLAYER_LAUNCH_CRASH_TTL_MS, isolatedTtlMs = PLAYER_ISOLATED_FALLBACK_TTL_MS } = {},
+) {
+  if (!record || typeof record !== "object") {
+    return { crashCount: 0, shouldUseIsolated: false, detectedCrash: false };
+  }
+  const prevCrashes = Number.isFinite(Number(record.crashCount)) ? Math.max(0, Number(record.crashCount)) : 0;
+  const isolatedAt = Number(record.isolatedAt) || 0;
+  const isolatedActive = Boolean(record.isolatedFallback) && isolatedAt > 0 && nowMs - isolatedAt < isolatedTtlMs;
+  const startedAt = Number(record.startedAt) || 0;
+  const wasUnfinishedLaunch =
+    record.status === "launching" && startedAt > 0 && nowMs - startedAt < crashTtlMs;
+
+  if (wasUnfinishedLaunch) {
+    const nextCrashCount = prevCrashes + 1;
+    return {
+      crashCount: nextCrashCount,
+      shouldUseIsolated: nextCrashCount >= 1,
+      detectedCrash: true,
+    };
+  }
+  return {
+    crashCount: isolatedActive ? prevCrashes : 0,
+    shouldUseIsolated: isolatedActive,
+    detectedCrash: false,
+  };
+}
