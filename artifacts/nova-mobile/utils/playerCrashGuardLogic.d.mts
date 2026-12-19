@@ -94,6 +94,14 @@ export declare function shouldPreferIsolatedTabletPlayer(input: {
   winWidth?: number;
   winHeight?: number;
 }): boolean;
+export declare function isGalaxyNote10Model(model?: string | null): boolean;
+export declare function shouldPreferIsolatedNote10Player(input: {
+  platformOS?: string;
+  tvMode?: boolean;
+  hasLocalSource?: boolean;
+  isolatedAvailable?: boolean;
+  model?: string;
+}): boolean;
 export const PLAYER_LAUNCH_CRASH_TTL_MS: number;
 export const PLAYER_ISOLATED_FALLBACK_TTL_MS: number;
 export type PlayerEngine = "nova-media3" | "expo-video";

@@ -18,8 +18,10 @@ import {
 import { isIsolatedPlayerAvailable, openIsolatedPlayer } from "@/lib/isolatedPlayer";
 import {
   beginPlayerLaunchGuard,
+  hasBlackScreenIsolatedPreference,
   markPlayerLaunchOutcome,
   markPlayerLaunchReady,
+  rememberBlackScreenIsolatedPreference,
 } from "@/utils/playerLaunchGuard";
 import * as Brightness from "expo-brightness";
 import { VolumeManager } from "../lib/volume-manager";
@@ -66,6 +68,7 @@ import {
   shouldDeferPlayerSurfaceMount,
   shouldFetchSubtitleTracks,
   shouldLogPlayerErrorOnce,
+  shouldPreferIsolatedNote10Player,
   shouldPreferIsolatedTabletPlayer,
   shouldReplaceNativeSource,
   toNovaMedia3Url,
@@ -658,6 +661,14 @@ export function RiftPlayer(props: Props) {
     platformOS: Platform.OS, isTablet, tvMode, hasLocalSource,
     isolatedAvailable, winWidth, winHeight,
   });
+  // Galaxy Note 10/10+: same black TextureView as Pad 6 (2026-12-20,
+  // Black Clover S2E12). Route known model codes to the isolated
+  // SurfaceView player from the start.
+  const deviceModel = String((Platform.constants as any)?.Model || "");
+  const preferIsolatedNote10 = shouldPreferIsolatedNote10Player({
+    platformOS: Platform.OS, tvMode, hasLocalSource, isolatedAvailable,
+    model: deviceModel,
+  });
 
   const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean; isolatedPosition?: number; isolatedSourceUrl?: string }>(() => ({
     ready: !(Platform.OS === "android" && !tvMode && !hasLocalSource),
@@ -667,24 +678,38 @@ export function RiftPlayer(props: Props) {
   useEffect(() => {
     if (guardState.ready) return;
     let cancelled = false;
-    beginPlayerLaunchGuard()
-      .then((res) => {
+    Promise.all([beginPlayerLaunchGuard(), hasBlackScreenIsolatedPreference()])
+      .then(([res, blackScreenPref]) => {
         if (cancelled) return;
         if (preferIsolatedTablet) {
           logPlayerError({ message: "tablet_isolated_surface_route_iso1" });
         }
+        if (preferIsolatedNote10) {
+          logPlayerError({ message: "note10_isolated_surface_route_iso1" });
+        }
+        if (blackScreenPref && !preferIsolatedTablet && !preferIsolatedNote10) {
+          logPlayerError({ message: "black_screen_pref_route_iso1" });
+        }
         setGuardState({
           ready: true,
-          useIsolated: Boolean((res.shouldUseIsolated || preferIsolatedTablet) && isolatedAvailable),
+          useIsolated: Boolean(
+            (res.shouldUseIsolated || preferIsolatedTablet || preferIsolatedNote10 || blackScreenPref)
+            && isolatedAvailable,
+          ),
         });
       })
       .catch(() => {
-        if (!cancelled) setGuardState({ ready: true, useIsolated: preferIsolatedTablet });
+        if (!cancelled) {
+          setGuardState({
+            ready: true,
+            useIsolated: Boolean((preferIsolatedTablet || preferIsolatedNote10) && isolatedAvailable),
+          });
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [guardState.ready, isolatedAvailable, preferIsolatedTablet]);
+  }, [guardState.ready, isolatedAvailable, preferIsolatedTablet, preferIsolatedNote10]);
 
   const handleOpenIsolated = useCallback((positionSeconds?: number, sourceUrl?: string) => {
     if (isolatedAvailable) {
@@ -5004,7 +5029,17 @@ function RiftPlayerInner({
             </Pressable>
           )}
           {onOpenIsolated && Platform.OS === "android" && !isLocalPlayback && (
-            <Pressable onPress={() => onOpenIsolated?.(positionRef.current)} style={s.errorBtnBack}>
+            <Pressable
+              onPress={() => {
+                void rememberBlackScreenIsolatedPreference();
+                logPlayerError({ message: "black_screen_manual_route_iso1" });
+                onOpenIsolated?.(
+                  positionRef.current,
+                  playableSourcesRef.current[srcIdxRef.current]?.url,
+                );
+              }}
+              style={s.errorBtnBack}
+            >
               <Ionicons name="shield-checkmark-outline" size={14} color="#c4b5fd" />
               <Text style={[s.errorBtnBackText, { color: "#ddd6fe" }]}>المشغّل المعزول</Text>
             </Pressable>
@@ -5917,6 +5952,25 @@ function RiftPlayerInner({
                           </Pressable>
                         );
                       })()}
+                      {!tvMode && onOpenIsolated && Platform.OS === "android" && !isLocalPlayback && (
+                        <Pressable
+                          onPress={() => {
+                            void rememberBlackScreenIsolatedPreference();
+                            logPlayerError({ message: "black_screen_manual_route_iso1" });
+                            onOpenIsolated?.(
+                              positionRef.current,
+                              playableSourcesRef.current[srcIdxRef.current]?.url,
+                            );
+                          }}
+                          style={s.blackScreenBtn}
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel="الشاشة سوداء؟ التبديل لمشغّل بسطح مختلف"
+                        >
+                          <Ionicons name="contrast-outline" size={17} color="rgba(255,255,255,0.94)" />
+                          <Text style={s.blackScreenBtnText}>الشاشة سوداء؟</Text>
+                        </Pressable>
+                      )}
                     </View>
 
                     {/* أقصى اليمين السفلي الفعلي: تمدد الشاشة + السرعة */}
@@ -7556,6 +7610,15 @@ const s = StyleSheet.create({
     backgroundColor: "rgba(12,12,24,0.62)", borderWidth: 1, borderColor: "rgba(255,255,255,0.20)",
     alignItems: "center", justifyContent: "center",
     position: "relative",
+  },
+  blackScreenBtn: {
+    height: 42, borderRadius: 21, paddingHorizontal: 12,
+    backgroundColor: "rgba(12,12,24,0.62)", borderWidth: 1, borderColor: "rgba(255,255,255,0.20)",
+    alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6,
+  },
+  blackScreenBtnText: {
+    color: "rgba(255,255,255,0.94)", fontSize: 12.5,
+    fontFamily: "Cairo_700Bold", includeFontPadding: false,
   },
   bottomDownloadActive: {
     backgroundColor: "rgba(139,92,246,0.30)",

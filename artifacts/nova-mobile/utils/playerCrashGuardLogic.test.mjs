@@ -19,7 +19,9 @@ import {
   toNovaMedia3Url,
   evaluateLaunchGuardOnEnter,
   resolveTabletBlackScreenAction,
+  shouldPreferIsolatedNote10Player,
   shouldPreferIsolatedTabletPlayer,
+  isGalaxyNote10Model,
 } from "./playerCrashGuardLogic.mjs";
 
 const BASE = "https://anime-nova.top";
@@ -269,4 +271,21 @@ test("large tablets prefer isolated SurfaceView player from the start", () => {
   assert.equal(shouldPreferIsolatedTabletPlayer({...pad6, tvMode:true}), false);
   assert.equal(shouldPreferIsolatedTabletPlayer({...pad6, isTablet:false}), false);
   assert.equal(shouldPreferIsolatedTabletPlayer({...pad6, platformOS:"ios"}), false);
+});
+
+test("Galaxy Note 10 models prefer isolated SurfaceView player from the start", () => {
+  const base = { platformOS:"android", tvMode:false, hasLocalSource:false, isolatedAvailable:true };
+  for (const model of ["SM-N970F", "SM-N970U", "SM-N971N", "SM-N975F", "SM-N975U1", "SM-N976B", "SM-N976N", "Galaxy Note10", "Galaxy Note 10+"]) {
+    assert.equal(isGalaxyNote10Model(model), true, model);
+    assert.equal(shouldPreferIsolatedNote10Player({...base, model}), true, model);
+  }
+  // Note 10 Lite is different hardware; other phones keep in-process player.
+  for (const model of ["SM-N770F", "Galaxy Note10 Lite", "SM-G975F", "SM-N986B", "TECNO CK7n", ""]) {
+    assert.equal(isGalaxyNote10Model(model), false, model);
+    assert.equal(shouldPreferIsolatedNote10Player({...base, model}), false, model);
+  }
+  assert.equal(shouldPreferIsolatedNote10Player({...base, model:"SM-N975F", isolatedAvailable:false}), false);
+  assert.equal(shouldPreferIsolatedNote10Player({...base, model:"SM-N975F", hasLocalSource:true}), false);
+  assert.equal(shouldPreferIsolatedNote10Player({...base, model:"SM-N975F", tvMode:true}), false);
+  assert.equal(shouldPreferIsolatedNote10Player({...base, model:"SM-N975F", platformOS:"ios"}), false);
 });

@@ -272,6 +272,31 @@ export function shouldPreferIsolatedTabletPlayer({
   return shortest >= 700;
 }
 
+/**
+ * Samsung Galaxy Note 10 / Note 10+ (2026-12-20 report: Black Clover
+ * S2E12, position advancing 10:41/23:50, picture black). Same
+ * TextureView failure as Pad 6, so route known Note 10 model codes
+ * (SM-N970/N971/N975/N976) to the isolated SurfaceView player from
+ * the start. Note 10 Lite (SM-N770) is different hardware and is
+ * deliberately not matched; the in-player "black screen?" button
+ * covers any other model that shows the symptom.
+ */
+export function isGalaxyNote10Model(model) {
+  const m = String(model || "").trim();
+  if (!m) return false;
+  if (/galaxy\s*note\s*10\s*lite/i.test(m)) return false;
+  return /(?:^|[^a-z0-9])sm-n(?:970|971|975|976)[a-z0-9]*(?:[^a-z0-9]|$)/i.test(m)
+    || /galaxy\s*note\s*10\+?(?:[^a-z0-9]|$)/i.test(m);
+}
+
+export function shouldPreferIsolatedNote10Player({
+  platformOS, tvMode, hasLocalSource, isolatedAvailable, model,
+} = {}) {
+  if (platformOS !== "android" || tvMode) return false;
+  if (hasLocalSource || !isolatedAvailable) return false;
+  return isGalaxyNote10Model(model);
+}
+
 export const PLAYER_LAUNCH_CRASH_TTL_MS = 10 * 60 * 1000;
 export const PLAYER_ISOLATED_FALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
 
