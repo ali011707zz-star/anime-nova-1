@@ -66,6 +66,7 @@ import {
   shouldDeferPlayerSurfaceMount,
   shouldFetchSubtitleTracks,
   shouldLogPlayerErrorOnce,
+  shouldPreferIsolatedTabletPlayer,
   shouldReplaceNativeSource,
   toNovaMedia3Url,
   type PlayerEngine,
@@ -646,9 +647,17 @@ type InnerEngineProps = Props & {
 
 /* ─── Main Component ─── */
 export function RiftPlayer(props: Props) {
-  const { tv: tvMode } = useTvMetrics();
+  const { tv: tvMode, isTablet, width: winWidth, height: winHeight } = useTvMetrics();
   const hasLocalSource = useMemo(() => hasLocalPlaybackSource(props.sources), [props.sources]);
   const isolatedAvailable = Platform.OS === "android" && !tvMode && !hasLocalSource && isIsolatedPlayerAvailable();
+  // Pad 6 class: NovaMedia3 TextureView can stay black while position,
+  // duration, audio and subtitles advance, so no watchdog signature
+  // exists. Start in the isolated SurfaceView player instead; the
+  // in-process fallback below still applies if it fails to open.
+  const preferIsolatedTablet = shouldPreferIsolatedTabletPlayer({
+    platformOS: Platform.OS, isTablet, tvMode, hasLocalSource,
+    isolatedAvailable, winWidth, winHeight,
+  });
 
   const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean; isolatedPosition?: number; isolatedSourceUrl?: string }>(() => ({
     ready: !(Platform.OS === "android" && !tvMode && !hasLocalSource),
@@ -661,18 +670,21 @@ export function RiftPlayer(props: Props) {
     beginPlayerLaunchGuard()
       .then((res) => {
         if (cancelled) return;
+        if (preferIsolatedTablet) {
+          logPlayerError({ message: "tablet_isolated_surface_route_iso1" });
+        }
         setGuardState({
           ready: true,
-          useIsolated: Boolean(res.shouldUseIsolated && isolatedAvailable),
+          useIsolated: Boolean((res.shouldUseIsolated || preferIsolatedTablet) && isolatedAvailable),
         });
       })
       .catch(() => {
-        if (!cancelled) setGuardState({ ready: true, useIsolated: false });
+        if (!cancelled) setGuardState({ ready: true, useIsolated: preferIsolatedTablet });
       });
     return () => {
       cancelled = true;
     };
-  }, [guardState.ready, isolatedAvailable]);
+  }, [guardState.ready, isolatedAvailable, preferIsolatedTablet]);
 
   const handleOpenIsolated = useCallback((positionSeconds?: number, sourceUrl?: string) => {
     if (isolatedAvailable) {

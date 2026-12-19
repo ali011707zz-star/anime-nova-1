@@ -249,6 +249,29 @@ export function resolveTabletBlackScreenAction({
   return "none";
 }
 
+/**
+ * Large Android tablets (Pad 6 class, shortest side >= 700dp) render
+ * NovaMedia3 through a TextureView that can stay black while audio,
+ * subtitles, position and duration all advance normally (2026-12-19
+ * 21:50, Promised Neverland ep2 2:21/22:50) — a signature no JS
+ * watchdog can distinguish from healthy playback. Route those devices
+ * to the isolated player from the start: its PlayerView uses the
+ * default SurfaceView, and a native fault there cannot close the app.
+ * Smaller tablets, phones and TV keep the in-process player; when the
+ * isolated module is absent from the APK this returns false and the
+ * existing watchdog/server fallback remains the only path (APK update
+ * then required for a SurfaceView picture).
+ */
+export function shouldPreferIsolatedTabletPlayer({
+  platformOS, isTablet, tvMode, hasLocalSource, isolatedAvailable,
+  winWidth, winHeight,
+} = {}) {
+  if (platformOS !== "android" || !isTablet || tvMode) return false;
+  if (hasLocalSource || !isolatedAvailable) return false;
+  const shortest = Math.min(Number(winWidth) || 0, Number(winHeight) || 0);
+  return shortest >= 700;
+}
+
 export const PLAYER_LAUNCH_CRASH_TTL_MS = 10 * 60 * 1000;
 export const PLAYER_ISOLATED_FALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
 

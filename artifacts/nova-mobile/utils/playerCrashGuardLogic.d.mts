@@ -85,6 +85,15 @@ export declare function resolveTabletBlackScreenAction(input: {
   postRemountStalledMs?: number;
   positionAdvancedSinceRemount?: boolean;
 }): TabletBlackScreenAction;
+export declare function shouldPreferIsolatedTabletPlayer(input: {
+  platformOS?: string;
+  isTablet?: boolean;
+  tvMode?: boolean;
+  hasLocalSource?: boolean;
+  isolatedAvailable?: boolean;
+  winWidth?: number;
+  winHeight?: number;
+}): boolean;
 export const PLAYER_LAUNCH_CRASH_TTL_MS: number;
 export const PLAYER_ISOLATED_FALLBACK_TTL_MS: number;
 export type PlayerEngine = "nova-media3" | "expo-video";
