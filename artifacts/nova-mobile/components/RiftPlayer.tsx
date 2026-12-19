@@ -60,6 +60,7 @@ import {
   resolveForwardBufferSeconds,
   resolvePlayerEngine,
   resolvePlayerSurfaceType,
+  resolveTabletBlackScreenAction,
   resolveSubtitleFetchUrl,
   shouldApplyBufferOptionsBeforeReplace,
   shouldDeferPlayerSurfaceMount,
@@ -633,7 +634,7 @@ type InnerEngineProps = Props & {
   player: any;
   novaViewProps?: NovaMedia3ViewProps;
   novaSurfaceKey?: number;
-  onOpenIsolated?: () => void;
+  onOpenIsolated?: (positionSeconds?: number) => void;
 };
 
 /* ─── Main Component ─── */
@@ -642,7 +643,7 @@ export function RiftPlayer(props: Props) {
   const hasLocalSource = useMemo(() => hasLocalPlaybackSource(props.sources), [props.sources]);
   const isolatedAvailable = Platform.OS === "android" && !tvMode && !hasLocalSource && isIsolatedPlayerAvailable();
 
-  const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean }>(() => ({
+  const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean; isolatedPosition?: number }>(() => ({
     ready: !(Platform.OS === "android" && !tvMode && !hasLocalSource),
     useIsolated: false,
   }));
@@ -666,9 +667,9 @@ export function RiftPlayer(props: Props) {
     };
   }, [guardState.ready, isolatedAvailable]);
 
-  const handleOpenIsolated = useCallback(() => {
+  const handleOpenIsolated = useCallback((positionSeconds?: number) => {
     if (isolatedAvailable) {
-      setGuardState({ ready: true, useIsolated: true });
+      setGuardState({ ready: true, useIsolated: true, isolatedPosition: positionSeconds });
     }
   }, [isolatedAvailable]);
 
@@ -690,7 +691,15 @@ export function RiftPlayer(props: Props) {
   }
 
   if (guardState.useIsolated && isolatedAvailable) {
-    return <IsolatedPlayerHost {...props} onFallbackInProcess={handleFallbackInProcess} />;
+    return (
+      <IsolatedPlayerHost
+        {...props}
+        initialPosition={guardState.isolatedPosition && guardState.isolatedPosition > 0.5
+          ? guardState.isolatedPosition
+          : props.initialPosition}
+        onFallbackInProcess={handleFallbackInProcess}
+      />
+    );
   }
 
   const engine = resolvePlayerEngine({
@@ -716,7 +725,7 @@ export function RiftPlayer(props: Props) {
   );
 }
 
-function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: () => void }) {
+function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: (positionSeconds?: number) => void }) {
   const player = useNovaMedia3Player("", undefined, 0);
   return (
     <RiftPlayerInner
@@ -729,7 +738,7 @@ function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: () => void }) {
   );
 }
 
-function ExpoVideoRiftPlayer(props: Props & { onOpenIsolated?: () => void }) {
+function ExpoVideoRiftPlayer(props: Props & { onOpenIsolated?: (positionSeconds?: number) => void }) {
   const preferredSpeed = useMemo(() => {
     if (typeof preferredPlaybackSpeed === "number" && preferredPlaybackSpeed > 0) {
       return preferredPlaybackSpeed;
@@ -2280,6 +2289,52 @@ function RiftPlayerInner({
       if (progressTimer.current === id) progressTimer.current = null;
     };
   }, [animePlayback, beginSeekRecovery, isLocalPlayback, player, onProgress]); // eslint-disable-line
+
+  /* ─── Pad 6 black-screen watchdog ───
+     NovaMedia3 TextureView on large tablets can play audio/subtitles with a
+     black picture and no reported duration (0:51 / 0:00). Recreate the
+     surface once via same-source force reload; if the signature persists,
+     open the isolated player (default SurfaceView) at the same position. */
+  const blackScreenRef = useRef<{ key: string; checks: number; attempts: number; lastActionAt: number }>(
+    { key: "", checks: 0, attempts: 0, lastActionAt: 0 },
+  );
+  useEffect(() => {
+    if (engine !== "nova-media3" || !isTablet || tvMode) return;
+    const id = setInterval(() => {
+      if (AppState.currentState && AppState.currentState !== "active") return;
+      const srcKey = `${srcIdxRef.current}:${playableSourcesRef.current[srcIdxRef.current]?.url || ""}`;
+      const st = blackScreenRef.current;
+      if (st.key !== srcKey) { st.key = srcKey; st.checks = 0; st.attempts = 0; st.lastActionAt = 0; }
+      const pos = Number((player as any)?.currentTime) || positionRef.current || 0;
+      const dur = Number((player as any)?.duration) || durationRef.current || 0;
+      const playing = Boolean((player as any)?.playing) || isPlayingRef.current;
+      if (playing && pos >= 8 && dur <= 0 && !isErrorRef.current && !isEndedRef.current) {
+        st.checks += 1;
+      } else {
+        st.checks = 0;
+        if (dur > 0) st.attempts = 0;
+        return;
+      }
+      if (Date.now() - st.lastActionAt < 8_000) return;
+      const action = resolveTabletBlackScreenAction({
+        platformOS: Platform.OS, engine, isTablet, tvMode, playing,
+        position: pos, duration: dur, sustainedChecks: st.checks,
+        attempts: st.attempts, isolatedAvailable: Boolean(onOpenIsolated),
+      });
+      if (action === "none") return;
+      st.attempts += 1; st.checks = 0; st.lastActionAt = Date.now();
+      console.warn(`[RiftPlayer] tablet black-screen watchdog: ${action} at ${pos.toFixed(1)}s`);
+      logPlayerErrorOnce(`tablet_black_screen_${action}`, playableSourcesRef.current[srcIdxRef.current]);
+      if (action === "remount-surface") {
+        switchPosRef.current = pos; resumedRef.current = false;
+        setBuffering(true);
+        setSourceReloadNonce(value => value + 1);
+      } else {
+        onOpenIsolated?.(pos);
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [engine, isTablet, tvMode, player, onOpenIsolated, logPlayerErrorOnce]);
 
   /* ─── Subtitle cue lookup (lightweight interval + overlap-safe search + TV zero-glitch guard) ─── */
   const effectiveCues = useMemo(
@@ -4903,7 +4958,7 @@ function RiftPlayerInner({
             </Pressable>
           )}
           {onOpenIsolated && Platform.OS === "android" && !isLocalPlayback && (
-            <Pressable onPress={onOpenIsolated} style={s.errorBtnBack}>
+            <Pressable onPress={() => onOpenIsolated?.(positionRef.current)} style={s.errorBtnBack}>
               <Ionicons name="shield-checkmark-outline" size={14} color="#c4b5fd" />
               <Text style={[s.errorBtnBackText, { color: "#ddd6fe" }]}>المشغّل المعزول</Text>
             </Pressable>

@@ -206,6 +206,29 @@ export function shouldApplyBufferOptionsBeforeReplace({
 }
 
 
+/**
+ * Pad 6 black-screen watchdog decision (pure).
+ * Symptom: NovaMedia3 (TextureView) on a large tablet plays audio/subtitles
+ * and position advances, but the picture stays black and Media3 never reports
+ * a duration (UI shows 0:51 / 0:00). First recreate the surface once via a
+ * same-source force reload; if the same signature persists, escalate to the
+ * isolated player, whose PlayerView uses the default SurfaceView instead of
+ * TextureView. Phones/TV and healthy streams (duration known) never trigger.
+ */
+export function resolveTabletBlackScreenAction({
+  platformOS, engine, isTablet, tvMode, playing, position, duration,
+  sustainedChecks, attempts, isolatedAvailable,
+} = {}) {
+  if (platformOS !== "android" || engine !== "nova-media3") return "none";
+  if (!isTablet || tvMode || !playing) return "none";
+  if (!(Number(position) >= 8) || Number(duration) > 0) return "none";
+  if (!(Number(sustainedChecks) >= 3)) return "none";
+  const tried = Number(attempts) || 0;
+  if (tried < 1) return "remount-surface";
+  if (tried < 2 && isolatedAvailable) return "open-isolated";
+  return "none";
+}
+
 export const PLAYER_LAUNCH_CRASH_TTL_MS = 10 * 60 * 1000;
 export const PLAYER_ISOLATED_FALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
 

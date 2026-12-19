@@ -69,6 +69,19 @@ export declare function shouldApplyBufferOptionsBeforeReplace(input: {
   hasLoadedOnce?: boolean;
 }): boolean;
 
+export type TabletBlackScreenAction = "none" | "remount-surface" | "open-isolated";
+export declare function resolveTabletBlackScreenAction(input: {
+  platformOS?: string;
+  engine?: string;
+  isTablet?: boolean;
+  tvMode?: boolean;
+  playing?: boolean;
+  position?: number;
+  duration?: number;
+  sustainedChecks?: number;
+  attempts?: number;
+  isolatedAvailable?: boolean;
+}): TabletBlackScreenAction;
 export const PLAYER_LAUNCH_CRASH_TTL_MS: number;
 export const PLAYER_ISOLATED_FALLBACK_TTL_MS: number;
 export type PlayerEngine = "nova-media3" | "expo-video";

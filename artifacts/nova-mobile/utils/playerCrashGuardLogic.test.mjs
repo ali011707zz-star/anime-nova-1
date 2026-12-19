@@ -18,6 +18,7 @@ import {
   isNovaMedia3HlsUrl,
   toNovaMedia3Url,
   evaluateLaunchGuardOnEnter,
+  resolveTabletBlackScreenAction,
 } from "./playerCrashGuardLogic.mjs";
 
 const BASE = "https://anime-nova.top";
@@ -232,4 +233,17 @@ test("evaluateLaunchGuardOnEnter triggers isolated fallback after an unfinished 
     ),
     { crashCount: 0, shouldUseIsolated: false, detectedCrash: false },
   );
+});
+
+test("resolveTabletBlackScreenAction remounts once then opens isolated SurfaceView player", () => {
+  const base = { platformOS:"android", engine:"nova-media3", isTablet:true, tvMode:false,
+    playing:true, position:51, duration:0, sustainedChecks:3, isolatedAvailable:true };
+  assert.equal(resolveTabletBlackScreenAction({...base, attempts:0}), "remount-surface");
+  assert.equal(resolveTabletBlackScreenAction({...base, attempts:1}), "open-isolated");
+  assert.equal(resolveTabletBlackScreenAction({...base, attempts:2}), "none");
+  assert.equal(resolveTabletBlackScreenAction({...base, attempts:0, duration:1420}), "none");
+  assert.equal(resolveTabletBlackScreenAction({...base, attempts:0, isTablet:false}), "none");
+  assert.equal(resolveTabletBlackScreenAction({...base, attempts:0, tvMode:true}), "none");
+  assert.equal(resolveTabletBlackScreenAction({...base, attempts:0, sustainedChecks:2}), "none");
+  assert.equal(resolveTabletBlackScreenAction({...base, attempts:1, isolatedAvailable:false}), "none");
 });
