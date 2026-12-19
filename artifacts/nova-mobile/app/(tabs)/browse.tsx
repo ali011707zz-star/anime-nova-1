@@ -419,7 +419,7 @@ export default function BrowseScreen() {
   const [searchLoading, setSearchLoading] = useState(false);
 
   const listRef = useRef<FlatList<AnimeResult>>(null);
-  const gridFocusScroll = useTvListFocusScroll(listRef, 0.35);
+  const gridFocusScroll = useTvListFocusScroll(listRef, 0.35, { columns: gridColumns });
   const posterGridFocus = useTvGridFocus(tvMode);
   const genreGridFocus = useTvGridFocus(tvMode);
   const { preferredKey, ready, rememberFocus } = useTvFocusMemory(`browse:${browseSection}`);

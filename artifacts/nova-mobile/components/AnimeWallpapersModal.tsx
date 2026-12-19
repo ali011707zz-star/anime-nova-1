@@ -16,7 +16,7 @@ import * as FileSystem from "expo-file-system";
 import * as MediaLibrary from "expo-media-library";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
-import { TvPressable as Pressable, tvFocusStyle, useTvGridFocus, useTvMetrics } from "@/utils/tv";
+import { TvPressable as Pressable, tvFocusStyle, useTvGridFocus, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 
 export type AnimeWallpaperItem = {
   id: string;
@@ -49,6 +49,7 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
 
   const columns = tvMode ? 5 : 3;
   const posterGridFocus = useTvGridFocus(tvMode);
+  const focusScroll = useTvListFocusScroll(listRef, 0.35, { columns });
   const gap = 10;
   const cardWidth = Math.floor((width - 32 - gap * (columns - 1)) / columns);
   const cardHeight = Math.floor(cardWidth * 1.42);
@@ -184,15 +185,16 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
             scrollEnabled
             nestedScrollEnabled
             keyboardShouldPersistTaps="handled"
-            getItemLayout={(_, index) => {
-              const row = Math.floor(index / columns);
+            getItemLayout={(_, rowIndex) => {
+              // numColumns: VirtualizedList indexes rows, not items.
               const rowHeight = cardHeight + gap;
-              return { length: rowHeight, offset: rowHeight * row, index };
+              return { length: rowHeight, offset: rowHeight * rowIndex, index: rowIndex };
             }}
-            onScrollToIndexFailed={({ index }) => {
-              const row = Math.floor(index / columns);
+            onScrollToIndexFailed={({ index: row }) => {
               listRef.current?.scrollToOffset({ offset: Math.max(0, row * (cardHeight + gap)), animated: true });
             }}
+            onViewableItemsChanged={focusScroll.onViewableItemsChanged}
+            viewabilityConfig={focusScroll.viewabilityConfig}
             initialNumToRender={12}
             maxToRenderPerBatch={9}
             windowSize={7}
@@ -202,7 +204,7 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
                 onPress={() => setSelectedIndex(index)}
                 onFocus={() => {
                   if (!tvMode) return;
-                  listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
+                  focusScroll.scrollToFocusedIndex(index);
                 }}
                 focusable={tvMode}
                 accessibilityLabel={item.title || "فتح الخلفية"}

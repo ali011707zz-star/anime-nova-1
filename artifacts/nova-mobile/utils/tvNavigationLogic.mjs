@@ -236,6 +236,47 @@ export function selectBestTvFocusTarget(candidates) {
  * Left=index+1 in-row. Horizontal edges stay; Up from first row is null
  * (return to header/tabs); Down clamps into a short final row.
  */
+/**
+ * Scroll plan for a multi-column poster grid. FlatList scrollToIndex takes
+ * a ROW index when numColumns > 1 (VirtualizedList data is rows), while
+ * focus/viewability indices are item indices. Feeding an item index to
+ * scrollToIndex therefore jumps one row per card on every left/right
+ * press. Horizontal moves inside a row must never scroll vertically;
+ * only a row change to a clipped/off-screen row scrolls, by row.
+ */
+export function computeTvGridScrollPlan({ index, prevIndex, columns, viewableIndices } = {}) {
+  const cols = Math.floor(Number(columns));
+  const i = Math.floor(Number(index));
+  if (!Number.isFinite(cols) || !Number.isFinite(i) || cols <= 0 || i < 0) {
+    return { shouldScroll: false, row: 0, viewPosition: 0.35 };
+  }
+  const row = Math.floor(i / cols);
+  const prev = typeof prevIndex === "number" && prevIndex >= 0 ? Math.floor(prevIndex) : -1;
+  if (prev >= 0 && Math.floor(prev / cols) === row) {
+    return { shouldScroll: false, row, viewPosition: 0.35 };
+  }
+  const viewable = viewableIndices instanceof Set ? viewableIndices : new Set(Array.isArray(viewableIndices) ? viewableIndices : []);
+  if (viewable.size === 0) {
+    return row > 1
+      ? { shouldScroll: true, row, viewPosition: 0.35 }
+      : { shouldScroll: false, row, viewPosition: 0.35 };
+  }
+  const rows = [...viewable].map((v) => Math.floor(v / cols));
+  const minRow = Math.min(...rows);
+  const maxRow = Math.max(...rows);
+  const rowStart = row * cols;
+  const rowFullyViewable = Array.from({ length: cols }, (_, k) => rowStart + k).every((v) => viewable.has(v));
+  if (row > maxRow) return { shouldScroll: true, row, viewPosition: 0.85 };
+  if (row < minRow) return { shouldScroll: true, row, viewPosition: 0.15 };
+  if (!rowFullyViewable && row === maxRow && prev >= 0 && Math.floor(prev / cols) < row) {
+    return { shouldScroll: true, row, viewPosition: 0.85 };
+  }
+  if (!rowFullyViewable && row === minRow && prev >= 0 && Math.floor(prev / cols) > row) {
+    return { shouldScroll: true, row, viewPosition: 0.15 };
+  }
+  return { shouldScroll: false, row, viewPosition: 0.35 };
+}
+
 export function computeTvGridFocusTargets({ index, count, columns, rtl = true } = {}) {
   const total = Math.floor(Number(count));
   const cols = Math.floor(Number(columns));

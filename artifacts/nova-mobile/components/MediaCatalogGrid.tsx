@@ -195,7 +195,7 @@ export function MediaCatalogGrid({
   const requestSequence = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
   const flatListRef = useRef<FlatList<CatalogMedia>>(null);
-  const focusScroll = useTvListFocusScroll(flatListRef, 0.35);
+  const focusScroll = useTvListFocusScroll(flatListRef, 0.35, { columns });
 
   const cacheKey = `${mediaType}_${variant}_${countryOfOrigin || ""}_${status || ""}_${format || ""}_${search || ""}_${sort}`;
 

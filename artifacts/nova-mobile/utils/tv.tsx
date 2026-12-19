@@ -1,4 +1,4 @@
-import { computeTvFocusRingMetrics, computeTvGridFocusTargets, computeTvRailScrollPlan, shouldRenderJsTvFocusRing } from "./tvNavigationLogic.mjs";
+import { computeTvFocusRingMetrics, computeTvGridFocusTargets, computeTvGridScrollPlan, computeTvRailScrollPlan, shouldRenderJsTvFocusRing } from "./tvNavigationLogic.mjs";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React from "react";
 import {
@@ -324,8 +324,11 @@ export const TV_FOCUS_VIEWABILITY_CONFIG = {
 export function useTvListFocusScroll<T>(
   listRef: React.RefObject<FlatList<T> | null>,
   viewPosition = 0.35,
+  options?: { columns?: number },
 ) {
+  const gridColumns = Math.floor(Number(options?.columns ?? 0));
   const rafRef = React.useRef<number | null>(null);
+  const gridScrollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastScrollAtRef = React.useRef<number>(0);
   const lastIndexRef = React.useRef<number>(-1);
   const viewableSetRef = React.useRef<Set<number>>(new Set());
@@ -357,6 +360,7 @@ export function useTvListFocusScroll<T>(
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
       }
+      if (gridScrollTimerRef.current) clearTimeout(gridScrollTimerRef.current);
     };
   }, []);
 
@@ -365,6 +369,40 @@ export function useTvListFocusScroll<T>(
 
     const prevIndex = lastIndexRef.current;
     lastIndexRef.current = index;
+
+    if (gridColumns > 1) {
+      // Multi-column grid: FlatList scrollToIndex takes a ROW index, and a
+      // left/right move inside one row must never scroll vertically.
+      // Debounced so an intermediate wrong native focus (corrected by
+      // useTvGridFocus) is superseded by the real target before scrolling.
+      if (gridScrollTimerRef.current) clearTimeout(gridScrollTimerRef.current);
+      const plan = computeTvGridScrollPlan({
+        index,
+        prevIndex,
+        columns: gridColumns,
+        viewableIndices: viewableSetRef.current,
+      });
+      if (!plan.shouldScroll) return;
+      gridScrollTimerRef.current = setTimeout(() => {
+        gridScrollTimerRef.current = null;
+        if (!listRef?.current || lastIndexRef.current !== index) return;
+        try {
+          listRef.current.scrollToIndex({
+            index: plan.row,
+            animated: true,
+            viewPosition: plan.viewPosition,
+          });
+        } catch {
+          try {
+            listRef.current.scrollToOffset({
+              offset: Math.max(0, plan.row * 300),
+              animated: true,
+            });
+          } catch {}
+        }
+      }, 80);
+      return;
+    }
     // No same-index early return: after a data refresh or tab switch the
     // same index can be re-focused while clipped at an edge, and the plan
     // below already no-ops for safely interior items.
@@ -406,7 +444,7 @@ export function useTvListFocusScroll<T>(
         } catch {}
       }
     });
-  }, [listRef, viewPosition]);
+  }, [listRef, viewPosition, gridColumns]);
 
   return {
     onViewableItemsChanged,
@@ -652,6 +690,11 @@ export function useTvGridFocus(enabled: boolean) {
   const callbacksRef = React.useRef(new Map<number, (node: View | null) => void>());
   const syncTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [handles, setHandles] = React.useState<Record<number, number>>({});
+  const handleToIndexRef = React.useRef(new Map<number, number>());
+  const focusedIndexRef = React.useRef<number | null>(null);
+  const focusedTagRef = React.useRef<number | null>(null);
+  const metaRef = React.useRef({ count: 0, columns: 0, rtl: true });
+  const pendingTargetRef = React.useRef<{ index: number; at: number } | null>(null);
 
   const sync = React.useCallback(() => {
     if (!enabled) return;
@@ -659,12 +702,17 @@ export function useTvGridFocus(enabled: boolean) {
     syncTimerRef.current = setTimeout(() => {
       syncTimerRef.current = null;
       const next: Record<number, number> = {};
+      const reverse = new Map<number, number>();
       nodesRef.current.forEach((node, index) => {
         try {
           const handle = findNodeHandle(node);
-          if (typeof handle === "number" && handle > 0) next[index] = handle;
+          if (typeof handle === "number" && handle > 0) {
+            next[index] = handle;
+            reverse.set(handle, index);
+          }
         } catch {}
       });
+      handleToIndexRef.current = reverse;
       setHandles((prev) => {
         const prevKeys = Object.keys(prev);
         const nextKeys = Object.keys(next);
@@ -677,6 +725,63 @@ export function useTvGridFocus(enabled: boolean) {
   React.useEffect(() => () => {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
   }, []);
+
+  // Authoritative D-pad correction for poster grids. nextFocus* alone is
+  // not enough: handles can be stale across virtualization/data changes,
+  // and Android's generic FocusFinder then drops left/right to the row
+  // below. The native key event reaches JS before the queued focus-change
+  // event, so focusedIndexRef still names the card the user pressed from;
+  // we focus the exact grid neighbour (or the same card at an edge) and
+  // the intermediate wrong native move is immediately superseded.
+  React.useEffect(() => {
+    if (!enabled || Platform.OS !== "android") return;
+    const focusSub = DeviceEventEmitter.addListener("novaTvFocusChanged", (evt: any) => {
+      const tag = typeof evt?.viewTag === "number" && evt.viewTag > 0 ? evt.viewTag : null;
+      const index = tag !== null ? handleToIndexRef.current.get(tag) : undefined;
+      if (index === undefined) {
+        // Focus left this grid (header/tabs/modal): stop claiming keys.
+        // A queued correct-target event, if our correction landed, will
+        // re-claim immediately after this intermediate event.
+        pendingTargetRef.current = null;
+        focusedIndexRef.current = null;
+        focusedTagRef.current = null;
+        return;
+      }
+      const pending = pendingTargetRef.current;
+      if (pending && index !== pending.index && Date.now() - pending.at < 400) {
+        // Intermediate wrong native landing; keep the intended target.
+        return;
+      }
+      if (pending && index === pending.index) pendingTargetRef.current = null;
+      focusedIndexRef.current = index;
+      focusedTagRef.current = tag;
+    });
+    const keySub = DeviceEventEmitter.addListener("novaTvKeyEvent", (evt: any) => {
+      const action = Number(evt?.action ?? 0);
+      const keyCode = Number(evt?.keyCode ?? 0);
+      if (action !== 0) return; // ACTION_DOWN only
+      const direction =
+        keyCode === 19 ? "up" : keyCode === 20 ? "down" : keyCode === 21 ? "left" : keyCode === 22 ? "right" : null;
+      if (!direction) return;
+      const index = focusedIndexRef.current;
+      if (index === null) return;
+      const { count, columns, rtl } = metaRef.current;
+      if (count <= 0 || columns <= 0 || index >= count) return;
+      const target = computeTvGridFocusTargets({ index, count, columns, rtl })[direction];
+      if (target === null) return; // e.g. Up from first row -> header/tabs
+      const node = nodesRef.current.get(target);
+      if (!node) return; // unmounted vertical neighbour: native search/scroll
+      pendingTargetRef.current = { index: target, at: Date.now() };
+      focusedIndexRef.current = target;
+      try {
+        (node as any)?.focus?.();
+      } catch {}
+    });
+    return () => {
+      focusSub.remove();
+      keySub.remove();
+    };
+  }, [enabled]);
 
   const register = React.useCallback((index: number) => {
     let cb = callbacksRef.current.get(index);
@@ -692,6 +797,7 @@ export function useTvGridFocus(enabled: boolean) {
   }, [sync]);
 
   const getProps = React.useCallback((index: number, count: number, columns: number, rtl = true): TvGridFocusProps => {
+    metaRef.current = { count, columns, rtl };
     const targets = computeTvGridFocusTargets({ index, count, columns, rtl });
     const handleOf = (target: number | null) => (target === null ? undefined : handles[target]);
     const self = handles[index];

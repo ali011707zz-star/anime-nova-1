@@ -8,6 +8,7 @@ import {
   resolveTvFirstKeyAction,
   selectBestTvFocusTarget,
   computeTvGridFocusTargets,
+  computeTvGridScrollPlan,
 } from "./tvNavigationLogic.mjs";
 
 test("computeTvRailScrollPlan proactively scrolls when stepping onto the leading edge (far-left in RTL)", () => {
@@ -194,4 +195,42 @@ test("remote simulation: browse poster grid traverse never drops a row on left/r
   for (let n = 0; n < columns; n++) press("right");
   assert.equal(index, 6);
   press("up"); assert.equal(index, 0);
+});
+
+test("poster grid scroll: left/right inside a row never scrolls, row change scrolls by ROW not item", () => {
+  const columns = 5;
+  const viewable = new Set(Array.from({ length: 15 }, (_, i) => i)); // rows 0-2 fully viewable
+  // Donghua regression: pressing left across row 0 (0->1->...->4) must not scroll at all.
+  for (let i = 1; i < columns; i++) {
+    assert.deepEqual(
+      computeTvGridScrollPlan({ index: i, prevIndex: i - 1, columns, viewableIndices: viewable }),
+      { shouldScroll: false, row: 0, viewPosition: 0.35 },
+    );
+  }
+  // Down into a fully viewable row: no scroll.
+  assert.equal(computeTvGridScrollPlan({ index: 7, prevIndex: 2, columns, viewableIndices: viewable }).shouldScroll, false);
+  // Down to row 3 (below viewable rows): scroll to ROW 3, never item index 17.
+  assert.deepEqual(
+    computeTvGridScrollPlan({ index: 17, prevIndex: 12, columns, viewableIndices: viewable }),
+    { shouldScroll: true, row: 3, viewPosition: 0.85 },
+  );
+  // Up above viewable rows scrolls to that row near the top.
+  const lower = new Set(Array.from({ length: 15 }, (_, i) => i + 15));
+  assert.deepEqual(
+    computeTvGridScrollPlan({ index: 12, prevIndex: 17, columns, viewableIndices: lower }),
+    { shouldScroll: true, row: 2, viewPosition: 0.15 },
+  );
+});
+
+test("remote simulation: donghua grid left presses stay in row 0 with zero vertical scroll", () => {
+  const columns = 5; const count = 30;
+  const viewable = new Set(Array.from({ length: 15 }, (_, i) => i));
+  let index = 0; let scrolls = 0;
+  for (let n = 0; n < 10; n++) {
+    const prev = index;
+    index = computeTvGridFocusTargets({ index, count, columns }).left ?? index;
+    if (computeTvGridScrollPlan({ index, prevIndex: prev, columns, viewableIndices: viewable }).shouldScroll) scrolls++;
+  }
+  assert.equal(index, 4); // edge stays put, never drops to row below
+  assert.equal(scrolls, 0);
 });

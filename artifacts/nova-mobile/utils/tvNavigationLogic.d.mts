@@ -47,6 +47,13 @@ export function selectBestTvFocusTarget<T extends {
   headerAction?: boolean;
 }>(candidates: T[]): T | null;
 
+export function computeTvGridScrollPlan(params: {
+  index: number;
+  prevIndex: number;
+  columns: number;
+  viewableIndices: Set<number> | number[];
+}): { shouldScroll: boolean; row: number; viewPosition: number };
+
 export function computeTvGridFocusTargets(params: {
   index: number;
   count: number;

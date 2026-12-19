@@ -195,7 +195,7 @@ export default function LatestEpisodesScreen() {
   const gridGap = tvMode ? 14 : 10;
   const cardWidth = Math.max(96, Math.floor((width - gridPadding * 2 - gridGap * (columns - 1)) / columns));
   const listRef = useRef<FlatList<LatestEpisodeItem>>(null);
-  const focusScroll = useTvListFocusScroll(listRef, 0.35);
+  const focusScroll = useTvListFocusScroll(listRef, 0.35, { columns });
   const filters: Array<{ id: LatestFilter; label: string }> = [
     { id: "subbed", label: "أحدث الأنمي" },
     { id: "dubbed", label: "أحدث الكرتون" },
