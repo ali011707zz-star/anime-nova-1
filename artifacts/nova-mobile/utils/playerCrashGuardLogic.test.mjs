@@ -245,5 +245,14 @@ test("resolveTabletBlackScreenAction remounts once then opens isolated SurfaceVi
   assert.equal(resolveTabletBlackScreenAction({...base, attempts:0, isTablet:false}), "none");
   assert.equal(resolveTabletBlackScreenAction({...base, attempts:0, tvMode:true}), "none");
   assert.equal(resolveTabletBlackScreenAction({...base, attempts:0, sustainedChecks:2}), "none");
-  assert.equal(resolveTabletBlackScreenAction({...base, attempts:1, isolatedAvailable:false}), "none");
+  assert.equal(resolveTabletBlackScreenAction({...base, attempts:1, isolatedAvailable:false}), "switch-source");
+  // Phase B: duration appeared after remount but position froze (Pad 6 4:23/24:02)
+  const frozen = {...base, playing:false, duration:1442, sustainedChecks:0, attempts:1,
+    intentToPlay:true, postRemountStalledMs:10_000, positionAdvancedSinceRemount:false};
+  assert.equal(resolveTabletBlackScreenAction(frozen), "open-isolated");
+  assert.equal(resolveTabletBlackScreenAction({...frozen, isolatedAvailable:false}), "switch-source");
+  assert.equal(resolveTabletBlackScreenAction({...frozen, positionAdvancedSinceRemount:true}), "none");
+  assert.equal(resolveTabletBlackScreenAction({...frozen, postRemountStalledMs:9_000}), "none");
+  assert.equal(resolveTabletBlackScreenAction({...frozen, intentToPlay:false}), "none");
+  assert.equal(resolveTabletBlackScreenAction({...frozen, attempts:2}), "none");
 });

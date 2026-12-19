@@ -69,7 +69,7 @@ export declare function shouldApplyBufferOptionsBeforeReplace(input: {
   hasLoadedOnce?: boolean;
 }): boolean;
 
-export type TabletBlackScreenAction = "none" | "remount-surface" | "open-isolated";
+export type TabletBlackScreenAction = "none" | "remount-surface" | "open-isolated" | "switch-source";
 export declare function resolveTabletBlackScreenAction(input: {
   platformOS?: string;
   engine?: string;
@@ -81,6 +81,9 @@ export declare function resolveTabletBlackScreenAction(input: {
   sustainedChecks?: number;
   attempts?: number;
   isolatedAvailable?: boolean;
+  intentToPlay?: boolean;
+  postRemountStalledMs?: number;
+  positionAdvancedSinceRemount?: boolean;
 }): TabletBlackScreenAction;
 export const PLAYER_LAUNCH_CRASH_TTL_MS: number;
 export const PLAYER_ISOLATED_FALLBACK_TTL_MS: number;

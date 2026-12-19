@@ -218,14 +218,34 @@ export function shouldApplyBufferOptionsBeforeReplace({
 export function resolveTabletBlackScreenAction({
   platformOS, engine, isTablet, tvMode, playing, position, duration,
   sustainedChecks, attempts, isolatedAvailable,
+  intentToPlay, postRemountStalledMs, positionAdvancedSinceRemount,
 } = {}) {
   if (platformOS !== "android" || engine !== "nova-media3") return "none";
-  if (!isTablet || tvMode || !playing) return "none";
+  if (!isTablet || tvMode) return "none";
+  const tried = Number(attempts) || 0;
+  /*
+   * Phase B (Pad 6, 2026-12-19 evening): the remount itself made Media3
+   * report a duration (24:02) while the picture stayed black and the
+   * position froze at 4:23 with the player showing "paused". The old
+   * guard reset its attempts as soon as a duration appeared, so it never
+   * escalated. After a remount, a frozen position for 10s while the user
+   * still intends to play is therefore treated as the same black-screen
+   * failure, regardless of duration/playing flags: escalate to the
+   * isolated SurfaceView player, or to the next server when the isolated
+   * native module is absent from this APK.
+   */
+  if (
+    tried >= 1 && tried < 2 && intentToPlay
+    && Number(postRemountStalledMs) >= 10_000
+    && !positionAdvancedSinceRemount
+  ) {
+    return isolatedAvailable ? "open-isolated" : "switch-source";
+  }
+  if (!playing) return "none";
   if (!(Number(position) >= 8) || Number(duration) > 0) return "none";
   if (!(Number(sustainedChecks) >= 3)) return "none";
-  const tried = Number(attempts) || 0;
   if (tried < 1) return "remount-surface";
-  if (tried < 2 && isolatedAvailable) return "open-isolated";
+  if (tried < 2) return isolatedAvailable ? "open-isolated" : "switch-source";
   return "none";
 }
 
