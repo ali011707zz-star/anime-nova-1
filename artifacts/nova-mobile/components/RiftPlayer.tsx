@@ -690,7 +690,7 @@ export function RiftPlayer(props: Props) {
   });
   const useInProcessSurfaceView = surfaceRoute === "in-process-surface";
 
-  const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean; isolatedPosition?: number; isolatedSourceUrl?: string }>(() => ({
+  const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean; useSurfaceView?: boolean; isolatedPosition?: number; isolatedSourceUrl?: string }>(() => ({
     ready: !(Platform.OS === "android" && !tvMode && !hasLocalSource),
     useIsolated: false,
   }));
@@ -714,6 +714,7 @@ export function RiftPlayer(props: Props) {
         }
         setGuardState({
           ready: true,
+          useSurfaceView: Boolean(useInProcessSurfaceView || (blackScreenPref && surfaceViewSupported)),
           useIsolated: Boolean(
             !useInProcessSurfaceView
             && (res.shouldUseIsolated || surfaceRoute === "isolated"
@@ -726,6 +727,7 @@ export function RiftPlayer(props: Props) {
         if (!cancelled) {
           setGuardState({
             ready: true,
+            useSurfaceView: useInProcessSurfaceView,
             useIsolated: Boolean(!useInProcessSurfaceView && surfaceRoute === "isolated" && isolatedAvailable),
           });
         }
@@ -781,7 +783,7 @@ export function RiftPlayer(props: Props) {
     return (
       <NovaMedia3RiftPlayer
         {...props}
-        novaSurfaceType={useInProcessSurfaceView ? "surfaceView" : undefined}
+        novaSurfaceType={(useInProcessSurfaceView || guardState.useSurfaceView) ? "surfaceView" : undefined}
         onOpenIsolated={isolatedAvailable ? handleOpenIsolated : undefined}
       />
     );
