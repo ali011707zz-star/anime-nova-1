@@ -278,8 +278,7 @@ export function shouldPreferIsolatedTabletPlayer({
  * TextureView failure as Pad 6, so route known Note 10 model codes
  * (SM-N970/N971/N975/N976) to the isolated SurfaceView player from
  * the start. Note 10 Lite (SM-N770) is different hardware and is
- * deliberately not matched; the in-player "black screen?" button
- * covers any other model that shows the symptom.
+ * deliberately not matched.
  */
 export function isGalaxyNote10Model(model) {
   const m = String(model || "").trim();
@@ -287,34 +286,6 @@ export function isGalaxyNote10Model(model) {
   if (/galaxy\s*note\s*10\s*lite/i.test(m)) return false;
   return /(?:^|[^a-z0-9])sm-n(?:970|971|975|976)[a-z0-9]*(?:[^a-z0-9]|$)/i.test(m)
     || /galaxy\s*note\s*10\+?(?:[^a-z0-9]|$)/i.test(m);
-}
-
-/**
- * Devices whose NovaMedia3 TextureView stays black (Pad 6 class large
- * tablets, Galaxy Note 10/10+). The unified fix is the SAME in-process
- * RiftPlayer UI/features backed by a SurfaceView surface inside
- * NovaMedia3View — but that surfaceType prop only exists in APKs built
- * after it was added natively. Until such an APK is installed, keep the
- * isolated SurfaceView player (picture works, reduced UI) rather than
- * returning to a black TextureView via OTA alone.
- */
-export function isBlackScreenSurfaceDevice({
-  platformOS, isTablet, tvMode, hasLocalSource, winWidth, winHeight, model,
-} = {}) {
-  if (platformOS !== "android" || tvMode || hasLocalSource) return false;
-  if (isGalaxyNote10Model(model)) return true;
-  if (!isTablet) return false;
-  const shortest = Math.min(Number(winWidth) || 0, Number(winHeight) || 0);
-  return shortest >= 700;
-}
-
-export function resolveBlackScreenSurfaceRoute({
-  affected, surfaceViewSupported, isolatedAvailable,
-} = {}) {
-  if (!affected) return "in-process";
-  if (surfaceViewSupported) return "in-process-surface";
-  if (isolatedAvailable) return "isolated";
-  return "in-process";
 }
 
 export function shouldPreferIsolatedNote10Player({

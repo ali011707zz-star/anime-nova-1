@@ -289,24 +289,3 @@ test("Galaxy Note 10 models prefer isolated SurfaceView player from the start", 
   assert.equal(shouldPreferIsolatedNote10Player({...base, model:"SM-N975F", tvMode:true}), false);
   assert.equal(shouldPreferIsolatedNote10Player({...base, model:"SM-N975F", platformOS:"ios"}), false);
 });
-
-test("black-screen devices use unified in-process SurfaceView when APK supports it", async () => {
-  const { isBlackScreenSurfaceDevice, resolveBlackScreenSurfaceRoute } =
-    await import("./playerCrashGuardLogic.mjs");
-  const pad6 = { platformOS:"android", isTablet:true, tvMode:false,
-    hasLocalSource:false, winWidth:1152, winHeight:720, model:"22081212C" };
-  const note10 = { platformOS:"android", isTablet:false, tvMode:false,
-    hasLocalSource:false, winWidth:412, winHeight:869, model:"SM-N975F" };
-  assert.equal(isBlackScreenSurfaceDevice(pad6), true);
-  assert.equal(isBlackScreenSurfaceDevice(note10), true);
-  assert.equal(isBlackScreenSurfaceDevice({...note10, model:"SM-N770F"}), false);
-  assert.equal(isBlackScreenSurfaceDevice({...pad6, winWidth:960, winHeight:600}), false);
-  assert.equal(isBlackScreenSurfaceDevice({...pad6, tvMode:true}), false);
-  assert.equal(isBlackScreenSurfaceDevice({...note10, hasLocalSource:true}), false);
-  // New APK: same RiftPlayer UI/features, SurfaceView underneath.
-  assert.equal(resolveBlackScreenSurfaceRoute({affected:true, surfaceViewSupported:true, isolatedAvailable:true}), "in-process-surface");
-  // Old APK via OTA: prop would be ignored, keep isolated picture.
-  assert.equal(resolveBlackScreenSurfaceRoute({affected:true, surfaceViewSupported:false, isolatedAvailable:true}), "isolated");
-  assert.equal(resolveBlackScreenSurfaceRoute({affected:true, surfaceViewSupported:false, isolatedAvailable:false}), "in-process");
-  assert.equal(resolveBlackScreenSurfaceRoute({affected:false, surfaceViewSupported:true, isolatedAvailable:true}), "in-process");
-});

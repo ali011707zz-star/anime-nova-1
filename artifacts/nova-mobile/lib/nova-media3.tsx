@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, View } from "react-native";
-import { requireNativeModule, requireNativeViewManager } from "expo-modules-core";
+import { requireNativeViewManager } from "expo-modules-core";
 
 export type NovaMedia3Event =
   | "playingChange"
@@ -45,8 +45,6 @@ export type NovaMedia3ViewProps = {
   onPlayerError?: (event: NativePlaybackEvent) => void;
   style?: unknown;
   contentFit?: "contain" | "cover" | "fill";
-  /** Native NovaMedia3View surface; only honoured by APKs that ship it. */
-  surfaceType?: "surfaceView" | "textureView";
 };
 
 let cachedNativeView: any | null | undefined = undefined;
@@ -64,26 +62,6 @@ function getNativeView(): any | null {
 
 export function isNovaMedia3Available(): boolean {
   return getNativeView() !== null;
-}
-
-let cachedSurfaceViewSupport: boolean | undefined = undefined;
-
-/**
- * True only when the installed APK's NovaMedia3 native module advertises
- * the surfaceType prop (SurfaceView inside the in-process player). Older
- * APKs ignore the prop and would stay black on Pad 6 / Note 10, so OTA
- * must keep routing those installs to the isolated player until updated.
- */
-export function isNovaMedia3SurfaceViewSupported(): boolean {
-  if (Platform.OS !== "android") return false;
-  if (cachedSurfaceViewSupport !== undefined) return cachedSurfaceViewSupport;
-  try {
-    const mod: any = requireNativeModule("NovaMedia3");
-    cachedSurfaceViewSupport = Boolean(mod?.supportsSurfaceView);
-  } catch {
-    cachedSurfaceViewSupport = false;
-  }
-  return cachedSurfaceViewSupport;
 }
 
 function encodeCommand(sequence: number, action: string, value?: number) {
@@ -380,16 +358,5 @@ export function useNovaMedia3Player(
 
 export function NovaMedia3View(props: NovaMedia3ViewProps) {
   const NativeView = getNativeView() ?? View;
-  // Safe rollback guard (2026-12-20 black-screen spread report): never
-  // send the surfaceType prop to an APK that does not advertise native
-  // SurfaceView support, and never send it as undefined. Healthy phones
-  // and older APKs must receive exactly the pre-unified prop set; only
-  // affected devices (Pad 6 / Note 10 / remembered preference) on a
-  // supporting APK get surfaceType="surfaceView". Older affected APKs
-  // are routed to the isolated player by RiftPlayer instead.
-  const { surfaceType, ...rest } = props;
-  const nativeProps = surfaceType === "surfaceView" && isNovaMedia3SurfaceViewSupported()
-    ? { ...rest, surfaceType }
-    : rest;
-  return <NativeView {...nativeProps} />;
+  return <NativeView {...props} />;
 }

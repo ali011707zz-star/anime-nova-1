@@ -37,8 +37,9 @@ class NovaMedia3View(
    * side of the video. The TV player is always rendered below React Native
    * controls, so keep it as a TextureView in the same clipped hierarchy.
    */
-  private var surfaceType = "textureView"
-  private var playerView = inflatePlayerView()
+  private var playerView =
+    LayoutInflater.from(context)
+      .inflate(R.layout.nova_media3_player_view, this, false) as PlayerView
   private var exoPlayer: ExoPlayer? = null
   private var currentUrl: String? = null
   private var headersJson = "{}"
@@ -115,38 +116,6 @@ class NovaMedia3View(
     }
   }
 
-  private fun inflatePlayerView(): PlayerView =
-    LayoutInflater.from(context).inflate(
-      if (surfaceType == "surfaceView") R.layout.nova_media3_player_surface_view
-      else R.layout.nova_media3_player_view,
-      this, false
-    ) as PlayerView
-
-  /**
-   * Switch the video surface in place, keeping the same ExoPlayer,
-   * position and buffering. "surfaceView" is for Pad 6 / Note 10 class
-   * devices whose TextureView stays black; everything else keeps the
-   * default TextureView. The React Native controls above are untouched,
-   * so the player design/buttons/features are identical either way.
-   */
-  fun setSurfaceType(value: String?) {
-    val next = if (value == "surfaceView") "surfaceView" else "textureView"
-    if (next == surfaceType) return
-    surfaceType = next
-    if (!attached) {
-      // Not on screen yet: swap the (playerless) view so first attach
-      // already uses the requested surface.
-      val oldView = playerView
-      removeView(oldView)
-      val replacement = inflatePlayerView()
-      configurePlayerView(replacement)
-      playerView = replacement
-      addView(replacement, 0)
-      return
-    }
-    resetVideoSurface()
-  }
-
   private fun configurePlayerView(view: PlayerView) {
     view.layoutParams = LayoutParams(
       ViewGroup.LayoutParams.MATCH_PARENT,
@@ -174,7 +143,6 @@ class NovaMedia3View(
   }
 
   private fun scheduleSurfaceReset() {
-    if (surfaceType == "surfaceView") return
     if (surfaceResetPending || !attached || exoPlayer == null) return
     surfacePrimed = true
     surfaceResetPending = true
@@ -196,7 +164,8 @@ class NovaMedia3View(
     oldView.player = null
     removeView(oldView)
 
-    val replacement = inflatePlayerView()
+    val replacement = LayoutInflater.from(context)
+      .inflate(R.layout.nova_media3_player_view, this, false) as PlayerView
     configurePlayerView(replacement)
     playerView = replacement
     addView(replacement, 0)

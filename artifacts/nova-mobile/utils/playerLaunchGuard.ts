@@ -6,29 +6,6 @@ import {
 } from "./playerCrashGuardLogic.mjs";
 
 const STORAGE_KEY = "nova_player_launch_guard_v1";
-const BLACK_SCREEN_ISOLATED_PREF_KEY = "nova_black_screen_isolated_pref_v1";
-
-/**
- * The user pressed "الشاشة سوداء؟" in the player: this device's
- * TextureView stays black while audio/subtitles/position advance
- * (Pad 6, Note 10). Remember it so every later episode on this
- * device starts directly in the isolated SurfaceView player.
- */
-export async function rememberBlackScreenIsolatedPreference(): Promise<void> {
-  if (Platform.OS !== "android") return;
-  try {
-    await AsyncStorage.setItem(BLACK_SCREEN_ISOLATED_PREF_KEY, "1");
-  } catch {}
-}
-
-export async function hasBlackScreenIsolatedPreference(): Promise<boolean> {
-  if (Platform.OS !== "android") return false;
-  try {
-    return (await AsyncStorage.getItem(BLACK_SCREEN_ISOLATED_PREF_KEY)) === "1";
-  } catch {
-    return false;
-  }
-}
 
 async function readRecord(): Promise<LaunchGuardRecord | null> {
   try {
