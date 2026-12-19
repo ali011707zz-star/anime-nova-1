@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ImagePicker from "expo-image-picker";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvGridFocus, useTvMetrics, type TvGridFocusProps } from "@/utils/tv";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { getGridColumnCount } from "@/components/AnimeCard";
 import { AnimeFilterSheet, type AnimeFilterOption } from "@/components/AnimeFilterSheet";
@@ -303,16 +303,24 @@ const AnimeCard = React.memo(function AnimeCard({
   columns,
   s,
   tvMode,
+  tvGridFocusProps,
 }: {
   anime: AnimeResult;
   onPressAnime: (anime: AnimeResult) => void;
   columns: number;
   s: ReturnType<typeof createSearchStyles>;
   tvMode: boolean;
+  tvGridFocusProps?: TvGridFocusProps;
 }) {
   const coverUri = upgradePosterUrl(anime.coverImage?.large || anime.coverImage?.extraLarge || "", { tvMode });
   return (
     <Pressable
+      ref={tvGridFocusProps?.ref}
+      onLayout={tvGridFocusProps?.onLayout}
+      nextFocusRight={tvGridFocusProps?.nextFocusRight}
+      nextFocusLeft={tvGridFocusProps?.nextFocusLeft}
+      nextFocusUp={tvGridFocusProps?.nextFocusUp}
+      nextFocusDown={tvGridFocusProps?.nextFocusDown}
       onPress={() => onPressAnime(anime)}
       focusable={tvMode}
       nativeFocusOnly
@@ -380,13 +388,14 @@ const AnimeCard = React.memo(function AnimeCard({
 
 
 const UnifiedCard = React.memo(function UnifiedCard({
-  item, onPressItem, s, tvMode, railWidth,
+  item, onPressItem, s, tvMode, railWidth, tvGridFocusProps,
 }: {
   item: UnifiedItem;
   onPressItem: (item: UnifiedItem) => void;
   s: ReturnType<typeof createSearchStyles>;
   tvMode: boolean;
   railWidth?: number;
+  tvGridFocusProps?: TvGridFocusProps;
 }) {
   const badge = BADGE_STYLES[item.badge] || BADGE_STYLES.subbed;
   const coverUri = item.poster
@@ -395,6 +404,12 @@ const UnifiedCard = React.memo(function UnifiedCard({
   const showAr = item.titleAr && item.titleAr !== item.title;
   return (
     <Pressable
+      ref={tvGridFocusProps?.ref}
+      onLayout={tvGridFocusProps?.onLayout}
+      nextFocusRight={tvGridFocusProps?.nextFocusRight}
+      nextFocusLeft={tvGridFocusProps?.nextFocusLeft}
+      nextFocusUp={tvGridFocusProps?.nextFocusUp}
+      nextFocusDown={tvGridFocusProps?.nextFocusDown}
       onPress={() => onPressItem(item)}
       focusable={tvMode}
       nativeFocusOnly
@@ -463,6 +478,8 @@ export default function SearchScreen() {
   // on lower-powered Android TV hardware.
   const { tv: tvMode } = useTvMetrics();
   const gridColumns = getGridColumnCount(width, height);
+  const unifiedGridFocus = useTvGridFocus(tvMode);
+  const resultsGridFocus = useTvGridFocus(tvMode);
   const gridWidth = Math.min(Math.max(width - 24, 0), tvMode ? 1100 : 900);
   // Fixed card width for the unified-search horizontal shelves; also feeds
   // their getItemLayout (ListMetricsAggregator FATAL guard, see index.tsx).
@@ -979,9 +996,9 @@ export default function SearchScreen() {
                 </Text>
               </View>
             }
-            renderItem={({ item }) => (
+            renderItem={({ item, index }) => (
               <View style={{ flex: 1 / gridColumns }}>
-                <UnifiedCard item={item} s={s} tvMode={tvMode} onPressItem={handlePressUnified} />
+                <UnifiedCard item={item} s={s} tvMode={tvMode} onPressItem={handlePressUnified} tvGridFocusProps={unifiedGridFocus.getProps(index, groups[tab as UnifiedSection].length, gridColumns)} />
               </View>
             )}
           />
@@ -1016,12 +1033,13 @@ export default function SearchScreen() {
                 ) : null}
               </View>
             }
-            renderItem={({ item }) => (
+            renderItem={({ item, index }) => (
               <AnimeCard
                 anime={item}
                 columns={gridColumns}
                 s={s}
                 tvMode={tvMode}
+                tvGridFocusProps={resultsGridFocus.getProps(index, results.length, gridColumns)}
                 onPressAnime={handlePressSearchAnime}
               />
             )}

@@ -226,3 +226,34 @@ export function selectBestTvFocusTarget(candidates) {
   };
   return eligible.reduce((best, cur) => (score(cur) > score(best) ? cur : best), eligible[0]);
 }
+
+
+/**
+ * Explicit D-pad targets for a poster grid. Poster grids are vertical
+ * FlatLists, so the native horizontal-row handler (HorizontalScrollView
+ * only) never sees left/right and generic FocusFinder can drop a row.
+ * RTL: index 0 is rightmost, indices grow leftwards; Right=index-1,
+ * Left=index+1 in-row. Horizontal edges stay; Up from first row is null
+ * (return to header/tabs); Down clamps into a short final row.
+ */
+export function computeTvGridFocusTargets({ index, count, columns, rtl = true } = {}) {
+  const total = Math.floor(Number(count));
+  const cols = Math.floor(Number(columns));
+  const i = Math.floor(Number(index));
+  if (!Number.isFinite(total) || !Number.isFinite(cols) || !Number.isFinite(i) || total <= 0 || cols <= 0 || i < 0 || i >= total) {
+    return { right: null, left: null, up: null, down: null };
+  }
+  const column = i % cols;
+  const rowStart = i - column;
+  const rowEnd = Math.min(rowStart + cols - 1, total - 1);
+  const visuallyRight = column > 0 ? i - 1 : i;
+  const visuallyLeft = i < rowEnd ? i + 1 : i;
+  const up = i - cols >= 0 ? i - cols : null;
+  let down;
+  if (i + cols < total) down = i + cols;
+  else if (rowStart + cols < total) down = total - 1;
+  else down = i;
+  return rtl
+    ? { right: visuallyRight, left: visuallyLeft, up, down }
+    : { right: visuallyLeft, left: visuallyRight, up, down };
+}

@@ -46,3 +46,10 @@ export function selectBestTvFocusTarget<T extends {
   primaryAction?: boolean;
   headerAction?: boolean;
 }>(candidates: T[]): T | null;
+
+export function computeTvGridFocusTargets(params: {
+  index: number;
+  count: number;
+  columns: number;
+  rtl?: boolean;
+}): { right: number | null; left: number | null; up: number | null; down: number | null };

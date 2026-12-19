@@ -19,7 +19,7 @@ import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 import type { ThemePalette } from "@/constants/colors";
 import { getBaseUrl } from "@/utils/api";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvGridFocus, useTvMetrics } from "@/utils/tv";
 
 type Facet = { name: string; titleCount: number };
 type Classification = {
@@ -363,6 +363,7 @@ export default function StarDimaCatalogScreen() {
   const { width, height } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
   const columns = tvMode || width >= 720 ? 4 : 3;
+  const posterGridFocus = useTvGridFocus(tvMode);
   const contentWidth = Math.min(Math.max(width - 24, 0), tvMode ? 1100 : 900);
   const cardGap = 9;
   const cardWidth = Math.max(1, (contentWidth - cardGap * (columns - 1)) / columns);
@@ -541,13 +542,14 @@ export default function StarDimaCatalogScreen() {
     </Pressable>
   );
 
-  const renderItem = ({ item }: { item: CatalogTitle }) => {
+  const renderItem = ({ item, index }: { item: CatalogTitle; index: number }) => {
     const localizationBadge = item.classification?.localizationLabels?.[0];
     const families = item.classification?.contentFamilies || [];
     const categorySummary = (item.genres || []).slice(0, 2).join("، ");
     const poster = item.poster_url || item.backdrop_url;
     return (
       <Pressable
+        {...posterGridFocus.getProps(index, items.length, columns)}
         onPress={() => setSelectedTitle(item)}
         focusable={tvMode}
         accessibilityRole="button"

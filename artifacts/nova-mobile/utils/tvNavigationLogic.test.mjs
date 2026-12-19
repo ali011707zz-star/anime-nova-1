@@ -7,6 +7,7 @@ import {
   shouldRenderJsTvFocusRing,
   resolveTvFirstKeyAction,
   selectBestTvFocusTarget,
+  computeTvGridFocusTargets,
 } from "./tvNavigationLogic.mjs";
 
 test("computeTvRailScrollPlan proactively scrolls when stepping onto the leading edge (far-left in RTL)", () => {
@@ -170,4 +171,27 @@ test("remote simulation: latest grid (6 columns) vertical traverse keeps focused
     prev = index;
     assert.ok(row >= minRow && row < minRow + visibleRows, `row ${row} not revealed (minRow ${minRow})`);
   }
+});
+
+
+test("poster grid RTL: right/left stay in row, up/down change row, edges stay put", () => {
+  assert.deepEqual(computeTvGridFocusTargets({ index: 8, count: 36, columns: 6 }), { right: 7, left: 9, up: 2, down: 14 });
+  assert.deepEqual(computeTvGridFocusTargets({ index: 0, count: 36, columns: 6 }), { right: 0, left: 1, up: null, down: 6 });
+  assert.deepEqual(computeTvGridFocusTargets({ index: 5, count: 36, columns: 6 }), { right: 4, left: 5, up: null, down: 11 });
+  assert.equal(computeTvGridFocusTargets({ index: 35, count: 36, columns: 6 }).down, 35);
+  assert.equal(computeTvGridFocusTargets({ index: 11, count: 14, columns: 6 }).down, 13);
+  assert.equal(computeTvGridFocusTargets({ index: 13, count: 14, columns: 6 }).left, 13);
+  assert.deepEqual(computeTvGridFocusTargets({ index: 8, count: 36, columns: 6, rtl: false }), { right: 9, left: 7, up: 2, down: 14 });
+  assert.deepEqual(computeTvGridFocusTargets({ index: 99, count: 36, columns: 6 }), { right: null, left: null, up: null, down: null });
+});
+
+test("remote simulation: browse poster grid traverse never drops a row on left/right", () => {
+  const columns = 6; const count = 36; let index = 0;
+  const press = (dir) => { index = computeTvGridFocusTargets({ index, count, columns })[dir] ?? index; };
+  for (let n = 0; n < columns; n++) press("left");
+  assert.equal(index, 5);
+  press("down"); assert.equal(index, 11);
+  for (let n = 0; n < columns; n++) press("right");
+  assert.equal(index, 6);
+  press("up"); assert.equal(index, 0);
 });

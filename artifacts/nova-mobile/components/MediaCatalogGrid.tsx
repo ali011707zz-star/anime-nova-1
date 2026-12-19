@@ -16,7 +16,7 @@ import { getBaseUrl } from "@/utils/api";
 import { translateMangaGenre } from "@/utils/mangaLocalization";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { useColors } from "@/hooks/useColors";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
+import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvGridFocus, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 import { proxyPosterUrl } from "@/utils/media";
 import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
 
@@ -180,6 +180,7 @@ export function MediaCatalogGrid({
   const { width, height } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
   const columns = width >= 1200 ? 6 : width >= 900 ? 5 : width >= 560 ? 4 : 3;
+  const posterGridFocus = useTvGridFocus(tvMode);
   const gridWidth = Math.max(0, width - 32);
   const cardGap = 12;
   const cardWidth = Math.floor((gridWidth - cardGap * (columns - 1)) / columns);
@@ -385,6 +386,7 @@ export function MediaCatalogGrid({
 
     return (
       <Pressable
+        {...posterGridFocus.getProps(index, items.length, columns)}
         testID={tvMode && index === 0 ? "nova-tv-preferred-focus" : `catalog-item-${item.id}`}
         hasTVPreferredFocus={tvMode && index === 0}
         onPress={() => openMedia(item)}

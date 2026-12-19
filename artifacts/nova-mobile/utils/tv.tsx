@@ -1,4 +1,4 @@
-import { computeTvFocusRingMetrics, computeTvRailScrollPlan, shouldRenderJsTvFocusRing } from "./tvNavigationLogic.mjs";
+import { computeTvFocusRingMetrics, computeTvGridFocusTargets, computeTvRailScrollPlan, shouldRenderJsTvFocusRing } from "./tvNavigationLogic.mjs";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React from "react";
 import {
@@ -626,6 +626,89 @@ export function TvFocusGuideView({
   ...props
 }: React.ComponentProps<typeof View> & { autoFocus?: boolean }) {
   return <View {...props} />;
+}
+
+export type TvGridFocusProps = {
+  ref: (node: View | null) => void;
+  onLayout: () => void;
+  nextFocusRight?: number;
+  nextFocusLeft?: number;
+  nextFocusUp?: number;
+  nextFocusDown?: number;
+};
+
+/**
+ * Explicit D-pad wiring for one poster grid. Each card spreads the returned
+ * props onto its TvPressable; neighbours are addressed by native node handle
+ * so left/right stay inside the row instead of falling through to Android's
+ * generic FocusFinder (which drops to the row below in vertical FlatLists).
+ * Handles are collected from mounted cards only, so virtualization is safe:
+ * an unmounted vertical neighbour leaves that direction to native search,
+ * while horizontal neighbours (same row, always mounted together) and both
+ * horizontal edges are always explicit.
+ */
+export function useTvGridFocus(enabled: boolean) {
+  const nodesRef = React.useRef(new Map<number, View>());
+  const callbacksRef = React.useRef(new Map<number, (node: View | null) => void>());
+  const syncTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [handles, setHandles] = React.useState<Record<number, number>>({});
+
+  const sync = React.useCallback(() => {
+    if (!enabled) return;
+    if (syncTimerRef.current) return;
+    syncTimerRef.current = setTimeout(() => {
+      syncTimerRef.current = null;
+      const next: Record<number, number> = {};
+      nodesRef.current.forEach((node, index) => {
+        try {
+          const handle = findNodeHandle(node);
+          if (typeof handle === "number" && handle > 0) next[index] = handle;
+        } catch {}
+      });
+      setHandles((prev) => {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(next);
+        if (prevKeys.length === nextKeys.length && nextKeys.every((k) => prev[Number(k)] === next[Number(k)])) return prev;
+        return next;
+      });
+    }, 0);
+  }, [enabled]);
+
+  React.useEffect(() => () => {
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+  }, []);
+
+  const register = React.useCallback((index: number) => {
+    let cb = callbacksRef.current.get(index);
+    if (!cb) {
+      cb = (node: View | null) => {
+        if (node) nodesRef.current.set(index, node);
+        else nodesRef.current.delete(index);
+        sync();
+      };
+      callbacksRef.current.set(index, cb);
+    }
+    return cb;
+  }, [sync]);
+
+  const getProps = React.useCallback((index: number, count: number, columns: number, rtl = true): TvGridFocusProps => {
+    const targets = computeTvGridFocusTargets({ index, count, columns, rtl });
+    const handleOf = (target: number | null) => (target === null ? undefined : handles[target]);
+    const self = handles[index];
+    return {
+      ref: register(index),
+      onLayout: sync,
+      // Horizontal is always explicit (edge = self) so a left/right press can
+      // never fall through to generic search and drop a row.
+      nextFocusRight: enabled ? (handleOf(targets.right) ?? self) : undefined,
+      nextFocusLeft: enabled ? (handleOf(targets.left) ?? self) : undefined,
+      // Up from the first row stays undefined: return to header/tabs.
+      nextFocusUp: enabled ? handleOf(targets.up) : undefined,
+      nextFocusDown: enabled ? handleOf(targets.down) : undefined,
+    };
+  }, [enabled, handles, register, sync]);
+
+  return { getProps };
 }
 
 export function tvLayout(width: number, height: number) {

@@ -26,7 +26,7 @@ import {
   type LatestEpisodeItem,
 } from "@/utils/latestEpisodes";
 import { getPosterUri, getTvPosterUri } from "@/utils/media";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
+import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvGridFocus, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 
 const CACHE_KEY = "nova-latest-episodes";
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
@@ -190,6 +190,7 @@ export default function LatestEpisodesScreen() {
   // focused card (and its ring) sat mostly off-screen and the cursor
   // appeared to vanish. Match the other catalog grids: 6/5/4 columns.
   const columns = tvMode ? (width >= 1200 ? 6 : width >= 900 ? 5 : 4) : 3;
+  const posterGridFocus = useTvGridFocus(tvMode);
   const gridPadding = tvMode ? 28 : 14;
   const gridGap = tvMode ? 14 : 10;
   const cardWidth = Math.max(96, Math.floor((width - gridPadding * 2 - gridGap * (columns - 1)) / columns));
@@ -326,6 +327,7 @@ export default function LatestEpisodesScreen() {
           }
           renderItem={({ item, index }) => (
             <Pressable
+              {...posterGridFocus.getProps(index, visibleItems.length, columns)}
               accessibilityRole="button"
               accessibilityLabel={`مشاهدة ${item.name} الحلقة ${item.episode}`}
               onPress={() => {

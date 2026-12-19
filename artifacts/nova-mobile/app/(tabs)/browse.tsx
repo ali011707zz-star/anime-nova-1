@@ -7,7 +7,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
-import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
+import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable as Pressable, useTvGridFocus, useTvListFocusScroll, useTvMetrics, type TvGridFocusProps } from "@/utils/tv";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { getGridColumnCount } from "@/components/AnimeCard";
@@ -123,6 +123,7 @@ const GenreCard = React.memo(function GenreCard({
   horizontal = false,
   g,
   tvMode,
+  tvGridFocusProps,
 }: {
   item: typeof GENRES_WITH_COVERS[0];
   liveCoverUrl?: string;
@@ -131,11 +132,18 @@ const GenreCard = React.memo(function GenreCard({
   horizontal?: boolean;
   g: BrowseStyles;
   tvMode: boolean;
+  tvGridFocusProps?: TvGridFocusProps;
 }) {
   const [imgErr, setImgErr] = useState(false);
 
   return (
     <Pressable
+      ref={tvGridFocusProps?.ref}
+      onLayout={tvGridFocusProps?.onLayout}
+      nextFocusRight={tvGridFocusProps?.nextFocusRight}
+      nextFocusLeft={tvGridFocusProps?.nextFocusLeft}
+      nextFocusUp={tvGridFocusProps?.nextFocusUp}
+      nextFocusDown={tvGridFocusProps?.nextFocusDown}
       onPress={onPress}
       focusable={tvMode}
       nativeFocusOnly
@@ -194,6 +202,7 @@ const AnimeCard = React.memo(function AnimeCard({
   onFocusAnime,
   g,
   tvMode,
+  tvGridFocusProps,
 }: {
   anime: AnimeResult;
   onPressAnime: (anime: AnimeResult) => void;
@@ -203,12 +212,19 @@ const AnimeCard = React.memo(function AnimeCard({
   onFocusAnime?: (id: number) => void;
   g: BrowseStyles;
   tvMode: boolean;
+  tvGridFocusProps?: TvGridFocusProps;
 }) {
   const fmt = anime.format ? FORMAT_AR[anime.format] : null;
   const isFilm = anime.format === "MOVIE";
   const posterUri = upgradePosterUrl(anime.coverImage?.large || anime.coverImage?.extraLarge || "", { tvMode });
   return (
     <Pressable
+      ref={tvGridFocusProps?.ref}
+      onLayout={tvGridFocusProps?.onLayout}
+      nextFocusRight={tvGridFocusProps?.nextFocusRight}
+      nextFocusLeft={tvGridFocusProps?.nextFocusLeft}
+      nextFocusUp={tvGridFocusProps?.nextFocusUp}
+      nextFocusDown={tvGridFocusProps?.nextFocusDown}
       onPress={() => onPressAnime(anime)}
       focusable={tvMode}
       nativeFocusOnly
@@ -404,6 +420,8 @@ export default function BrowseScreen() {
 
   const listRef = useRef<FlatList<AnimeResult>>(null);
   const gridFocusScroll = useTvListFocusScroll(listRef, 0.35);
+  const posterGridFocus = useTvGridFocus(tvMode);
+  const genreGridFocus = useTvGridFocus(tvMode);
   const { preferredKey, ready, rememberFocus } = useTvFocusMemory(`browse:${browseSection}`);
   const userInteractedHeaderRef = useRef(false);
   const genRef = useRef(0);
@@ -819,13 +837,14 @@ export default function BrowseScreen() {
             updateCellsBatchingPeriod={40}
             windowSize={7}
             removeClippedSubviews={false}
-            renderItem={({ item }) => (
+            renderItem={({ item, index }) => (
               <GenreCard
                 item={item}
                 liveCoverUrl={genreCovers[item.genre]}
                 columns={genreColumns}
                 g={g}
                 tvMode={tvMode}
+                tvGridFocusProps={genreGridFocus.getProps(index, GENRES_WITH_COVERS.length, genreColumns)}
                 onPress={() => openGenre(item.genre, item.ar)}
               />
             )}
@@ -898,6 +917,7 @@ export default function BrowseScreen() {
                     cardH={gridCardH}
                     g={g}
                     tvMode={tvMode}
+                    tvGridFocusProps={posterGridFocus.getProps(index, filteredItems.length, gridColumns)}
                     hasTVPreferredFocus={
                       hasPreferredGridCard && preferredKey === String(item.id)
                     }

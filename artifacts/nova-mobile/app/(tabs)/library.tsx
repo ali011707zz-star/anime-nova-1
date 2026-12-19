@@ -12,7 +12,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useColors } from "@/hooks/useColors";
 import { FavoriteAnime, historyRoute, resolveFavoriteRouteTarget, useApp } from "@/context/AppContext";
 import { latestHistoryByWork } from "@/utils/watchHistoryLogic.mjs";
-import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvGridFocus, useTvMetrics } from "@/utils/tv";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { getGridColumnCount, getRailCardWidth } from "@/components/AnimeCard";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
@@ -84,6 +84,8 @@ export default function LibraryScreen() {
   const topPad = Platform.OS === "web" ? 0 : Math.max(insets.top, 0);
   const visibleTabs = TABS;
   const gridColumns = getGridColumnCount(width, height);
+  const favoritesGridFocus = useTvGridFocus(tvMode);
+  const charactersGridFocus = useTvGridFocus(tvMode);
   const tvPosterWidth = getRailCardWidth(width, gridColumns, 8);
   const gridWidth = tvMode && width >= 700
     ? tvPosterWidth * gridColumns + 8 * (gridColumns - 1) + 32
@@ -567,8 +569,9 @@ export default function LibraryScreen() {
             columnWrapperStyle={{ gap: 8 }}
             contentContainerStyle={[s.favGrid, { paddingBottom: insets.bottom + 100 }]}
             showsVerticalScrollIndicator={false}
-            renderItem={({ item }) => (
+            renderItem={({ item, index }) => (
               <Pressable
+                {...favoritesGridFocus.getProps(index, filteredFavs.length, gridColumns)}
                 onPress={() => void openFavoriteItem(item)}
                 focusable={tvMode}
                 style={({ focused }) => [s.favCard, tvMode && s.tvFavCard, tvMode && width >= 700 && { flex: 0, width: tvPosterWidth }, tvMode && tvFocusStyle(focused)]}
@@ -665,10 +668,11 @@ export default function LibraryScreen() {
             columnWrapperStyle={{ gap: 10 }}
             contentContainerStyle={[s.charGrid, { paddingBottom: insets.bottom + 100 }]}
             showsVerticalScrollIndicator={false}
-            renderItem={({ item }) => (
+            renderItem={({ item, index }) => (
               <View style={[s.charCard, tvMode && width >= 700 && { flex: 0, width: tvPosterWidth }]}>
                 <LibraryImage uri={item.image} style={[s.charImg, { backgroundColor: "#1C1C22" }]} />
                 <Pressable
+                  {...charactersGridFocus.getProps(index, filteredChars.length, gridColumns)}
                   onPress={() => removeChar(item.id)}
                   focusable={tvMode}
                   style={({ focused }) => [s.charHeart, tvMode && tvFocusStyle(focused)]}

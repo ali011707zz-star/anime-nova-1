@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl } from "@/utils/api";
-import { isTvDevice, useTvMetrics, TvPressable as Pressable } from "@/utils/tv";
+import { isTvDevice, useTvGridFocus, useTvMetrics, TvPressable as Pressable } from "@/utils/tv";
 import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
 import { useColors } from "@/hooks/useColors";
 import type { ThemePalette } from "@/constants/colors";
@@ -87,6 +87,7 @@ export default function AnimationsScreen() {
   // Keep TV cards readable without decoding a large poster batch at once.
   const { tv: tvMode } = useTvMetrics();
   const gridColumns = tvMode ? 4 : 3;
+  const posterGridFocus = useTvGridFocus(tvMode);
   const gridWidth = Math.min(Math.max(width - 24, 0), tvMode ? 1100 : 900);
 
   const [type, setType] = useState<MediaType>("movie");
@@ -191,8 +192,10 @@ export default function AnimationsScreen() {
 
   const activeFilterCount = (genre !== 0 ? 1 : 0) + (sort !== "popularity.desc" ? 1 : 0) + (year ? 1 : 0);
 
-  const renderItem = ({ item }: { item: TmdbItem }) => (
+  const renderItem = ({ item, index }: { item: TmdbItem; index: number }) => (
     <Pressable
+      {...posterGridFocus.getProps(index, items.length, gridColumns)}
+      focusable={tvMode}
       style={[s.card, tvMode && s.tvCard, { flex: 1 / gridColumns }]}
       onPress={() => router.push(`/animation/${type}/${item.id}`)}
     >

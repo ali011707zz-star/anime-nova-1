@@ -29,7 +29,7 @@ import {
   type LarozaCartoon3Filter,
 } from "@/utils/larozaClient";
 import type { LarozaCatalogItem } from "@/utils/larozaLogic.mjs";
-import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvGridFocus, useTvMetrics, type TvGridFocusProps } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import {
   catalogBadge,
@@ -283,7 +283,7 @@ function getGridMetrics(width: number, tvMode = false) {
 // Shared card helpers
 // ─────────────────────────────────────────────────────────
 
-const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, badge, badgeTint, sourceBadge, meta, testID, onPress, onSelectItem, itemPayload, retryToken, retryDelayMs, cardWidth, cardHeight, tvMode: tvModeProp, onFocus }: {
+const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, badge, badgeTint, sourceBadge, meta, testID, onPress, onSelectItem, itemPayload, retryToken, retryDelayMs, cardWidth, cardHeight, tvMode: tvModeProp, onFocus, tvGridFocusProps }: {
   uri: string | null; title: string; seasons: number;
   tint: string; badge?: string; badgeTint?: string; sourceBadge?: string;
   meta?: string; testID?: string; onPress?: () => void;
@@ -292,6 +292,7 @@ const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, b
   cardWidth?: number; cardHeight?: number;
   tvMode?: boolean;
   onFocus?: () => void;
+  tvGridFocusProps?: TvGridFocusProps;
 }) {
   const colors = useColors();
   const [failedUri, setFailedUri] = useState<string | null>(null);
@@ -343,6 +344,12 @@ const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, b
 
   return (
     <Pressable
+      ref={tvGridFocusProps?.ref}
+      onLayout={tvGridFocusProps?.onLayout}
+      nextFocusRight={tvGridFocusProps?.nextFocusRight}
+      nextFocusLeft={tvGridFocusProps?.nextFocusLeft}
+      nextFocusUp={tvGridFocusProps?.nextFocusUp}
+      nextFocusDown={tvGridFocusProps?.nextFocusDown}
       onPress={handleCardPress}
       onFocus={onFocus}
       testID={testID}
@@ -464,6 +471,7 @@ function AnimationList({ searchQ }: { searchQ: string }) {
   const { width } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
   const { gridWidth, columns, gap, cardWidth, cardHeight } = getGridMetrics(width, tvMode);
+  const posterGridFocus = useTvGridFocus(tvMode);
   const listRef = useRef<FlatList<any>>(null);
   const scrollRow = useCallback((idx: number) => {
     if (!tvMode) return;
@@ -626,6 +634,7 @@ function AnimationList({ searchQ }: { searchQ: string }) {
         <View style={{ width: cardWidth }}>
           {row.kind === "aw" ? (
             <PosterCard
+              tvGridFocusProps={posterGridFocus.getProps(rowIdx, rows.length, columns)}
               onFocus={() => scrollRow(rowIdx)}
               uri={row.item.poster || null}
               title={row.item.titleAr || row.item.title}
@@ -640,6 +649,7 @@ function AnimationList({ searchQ }: { searchQ: string }) {
             />
           ) : (
             <PosterCard
+              tvGridFocusProps={posterGridFocus.getProps(rowIdx, rows.length, columns)}
               onFocus={() => scrollRow(rowIdx)}
               uri={row.item.poster_url || row.item.backdrop_url || null}
               title={row.item.title_ar || row.item.title || row.item.title_en || "عنوان"}
@@ -704,6 +714,7 @@ function CartoonList({ searchQ }: { searchQ: string }) {
   const { width } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
   const { gridWidth, columns, gap, cardWidth, cardHeight } = getGridMetrics(width, tvMode);
+  const posterGridFocus = useTvGridFocus(tvMode);
   const listRef = useRef<FlatList<any>>(null);
   const scrollRow = useCallback((idx: number) => {
     if (!tvMode) return;
@@ -938,6 +949,7 @@ function CartoonList({ searchQ }: { searchQ: string }) {
         <View style={{ width: cardWidth }}>
           {row.kind === "dubbed" ? (
             <PosterCard
+              tvGridFocusProps={posterGridFocus.getProps(rowIdx, rows.length, columns)}
               onFocus={() => scrollRow(rowIdx)}
               uri={dubbedImgUri(row.item, BASE)}
               title={row.item.title}
@@ -952,6 +964,7 @@ function CartoonList({ searchQ }: { searchQ: string }) {
             />
           ) : (
             <PosterCard
+              tvGridFocusProps={posterGridFocus.getProps(rowIdx, rows.length, columns)}
               onFocus={() => scrollRow(rowIdx)}
               uri={row.item.poster_url || row.item.backdrop_url || null}
               title={row.item.title_ar || row.item.title || row.item.title_en || "عنوان"}
@@ -1013,6 +1026,7 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
   const { width } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
   const { gridWidth, columns, gap, cardWidth, cardHeight } = getGridMetrics(width, tvMode);
+  const posterGridFocus = useTvGridFocus(tvMode);
   const listRef = useRef<FlatList<any>>(null);
   const scrollRow = useCallback((idx: number) => {
     if (!tvMode) return;
@@ -1198,6 +1212,7 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
       renderItem={({ item, index: rowIdx }) => (
         <View style={{ width: cardWidth }}>
           <PosterCard
+            tvGridFocusProps={posterGridFocus.getProps(rowIdx, series.length, columns)}
             onFocus={() => scrollRow(rowIdx)}
             uri={item.image || null}
             title={item.title}
@@ -1273,6 +1288,7 @@ function Cartoon2List({ searchQ }: { searchQ: string }) {
   const { width } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
   const { gridWidth, columns, gap, cardWidth, cardHeight } = getGridMetrics(width, tvMode);
+  const posterGridFocus = useTvGridFocus(tvMode);
   const listRef = useRef<FlatList<any>>(null);
   const scrollRow = useCallback((idx: number) => {
     if (!tvMode) return;
@@ -1500,6 +1516,7 @@ function Cartoon2List({ searchQ }: { searchQ: string }) {
         renderItem={({ item, index: rowIdx }) => (
           <View style={{ width: cardWidth }}>
             <PosterCard
+              tvGridFocusProps={posterGridFocus.getProps(rowIdx, items.length, columns)}
               onFocus={() => scrollRow(rowIdx)}
               uri={item.image || null}
               title={item.title}
@@ -1618,6 +1635,7 @@ function DubbedAnimeList({ searchQ }: { searchQ: string }) {
   const { width } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
   const { gridWidth, columns, gap, cardWidth, cardHeight } = getGridMetrics(width, tvMode);
+  const posterGridFocus = useTvGridFocus(tvMode);
   const listRef = useRef<FlatList<any>>(null);
   const scrollRow = useCallback((idx: number) => {
     if (!tvMode) return;
@@ -1831,6 +1849,7 @@ function DubbedAnimeList({ searchQ }: { searchQ: string }) {
           return (
             <View style={{ width: cardWidth }}>
               <PosterCard
+                tvGridFocusProps={posterGridFocus.getProps(index, items.length, columns)}
                 onFocus={() => scrollRow(index)}
                 uri={proxyPosterUrl(item.poster) || item.poster || null}
                 title={item.title}
@@ -1906,6 +1925,7 @@ function RiyoAnimationList({ searchQ }: { searchQ: string }) {
   const { width } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
   const { columns, gridWidth, gap, cardWidth, cardHeight } = getGridMetrics(width, tvMode);
+  const posterGridFocus = useTvGridFocus(tvMode);
   const listRef = useRef<FlatList<LarozaCatalogItem>>(null);
   const scrollRow = useCallback((idx: number) => {
     if (!tvMode) return;
@@ -2052,6 +2072,7 @@ function RiyoAnimationList({ searchQ }: { searchQ: string }) {
         renderItem={({ item, index }) => (
           <View style={{ width: cardWidth }}>
             <PosterCard
+              tvGridFocusProps={posterGridFocus.getProps(index, items.length, columns)}
               onFocus={() => scrollRow(index)}
               uri={item.poster || null}
               title={item.displayTitle || item.seriesTitle || item.title}
@@ -2099,6 +2120,7 @@ function Cartoon3List({ searchQ }: { searchQ: string }) {
   const { width } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
   const { columns, gridWidth, gap, cardWidth, cardHeight } = getGridMetrics(width, tvMode);
+  const posterGridFocus = useTvGridFocus(tvMode);
   const listRef = useRef<FlatList<LarozaCatalogItem>>(null);
   const scrollRow = useCallback((idx: number) => {
     if (!tvMode) return;
@@ -2245,6 +2267,7 @@ function Cartoon3List({ searchQ }: { searchQ: string }) {
         renderItem={({ item, index }) => (
           <View style={{ width: cardWidth }}>
             <PosterCard
+              tvGridFocusProps={posterGridFocus.getProps(index, items.length, columns)}
               onFocus={() => scrollRow(index)}
               uri={item.poster || null}
               title={item.seriesTitle || item.displayTitle || item.title}

@@ -9,7 +9,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
-import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { tvFocusStyle, TvPressable as Pressable, useTvGridFocus, useTvMetrics, type TvGridFocusProps } from "@/utils/tv";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { useColors } from "@/hooks/useColors";
 import { isLegacyCartoonEntry } from "@/hooks/useDubbedCatalogFeed";
@@ -39,13 +39,19 @@ function getImg(s: Series): string | null {
   return f ? `${base}/api/dubbed/img?f=${encodeURIComponent(f)}` : null;
 }
 
-function SeriesCard({ s, onPress }: { s: Series; onPress: () => void }) {
+function SeriesCard({ s, onPress, tvGridFocusProps }: { s: Series; onPress: () => void; tvGridFocusProps?: TvGridFocusProps }) {
   const colors = useColors();
   const { tv: tvMode } = useTvMetrics();
   const rawImgUri = getImg(s);
   const imgUri = rawImgUri ? upgradePosterUrl(rawImgUri, { tvMode }) : null;
   return (
     <Pressable
+      ref={tvGridFocusProps?.ref}
+      onLayout={tvGridFocusProps?.onLayout}
+      nextFocusRight={tvGridFocusProps?.nextFocusRight}
+      nextFocusLeft={tvGridFocusProps?.nextFocusLeft}
+      nextFocusUp={tvGridFocusProps?.nextFocusUp}
+      nextFocusDown={tvGridFocusProps?.nextFocusDown}
       onPress={onPress}
       focusable={tvMode}
       style={({ pressed, focused }) => [styles.card, { opacity: pressed ? 0.7 : 1 }, tvMode && tvFocusStyle(focused)]}
@@ -84,6 +90,7 @@ export default function DubbedScreen() {
   const router = useRouter();
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   const numColumns = 3;
+  const posterGridFocus = useTvGridFocus(tvMode);
   const gridWidth = Math.min(Math.max(width - 24, 0), 900);
 
   const [series, setSeries] = useState<Series[]>([]);
@@ -229,9 +236,9 @@ export default function DubbedScreen() {
             />
           }
           columnWrapperStyle={{ gap: 10 }}
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <View style={{ flex: 1 / numColumns }}>
-              <SeriesCard s={item} onPress={() => openDetail(item)} />
+              <SeriesCard s={item} onPress={() => openDetail(item)} tvGridFocusProps={posterGridFocus.getProps(index, displayList.length, numColumns)} />
             </View>
           )}
           onEndReached={() => {

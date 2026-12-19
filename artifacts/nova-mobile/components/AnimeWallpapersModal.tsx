@@ -16,7 +16,7 @@ import * as FileSystem from "expo-file-system";
 import * as MediaLibrary from "expo-media-library";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
-import { TvPressable as Pressable, tvFocusStyle, useTvMetrics } from "@/utils/tv";
+import { TvPressable as Pressable, tvFocusStyle, useTvGridFocus, useTvMetrics } from "@/utils/tv";
 
 export type AnimeWallpaperItem = {
   id: string;
@@ -48,6 +48,7 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
   const listRef = useRef<FlatList<AnimeWallpaperItem>>(null);
 
   const columns = tvMode ? 5 : 3;
+  const posterGridFocus = useTvGridFocus(tvMode);
   const gap = 10;
   const cardWidth = Math.floor((width - 32 - gap * (columns - 1)) / columns);
   const cardHeight = Math.floor(cardWidth * 1.42);
@@ -197,6 +198,7 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
             windowSize={7}
             renderItem={({ item, index }) => (
               <Pressable
+                {...posterGridFocus.getProps(index, items.length, columns)}
                 onPress={() => setSelectedIndex(index)}
                 onFocus={() => {
                   if (!tvMode) return;
