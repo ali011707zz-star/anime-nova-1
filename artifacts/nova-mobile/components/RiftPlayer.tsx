@@ -783,7 +783,7 @@ export function RiftPlayer(props: Props) {
     return (
       <NovaMedia3RiftPlayer
         {...props}
-        novaSurfaceType={(useInProcessSurfaceView || guardState.useSurfaceView) ? "surfaceView" : undefined}
+        novaSurfaceType={(surfaceViewSupported && (useInProcessSurfaceView || guardState.useSurfaceView)) ? "surfaceView" : undefined}
         onOpenIsolated={isolatedAvailable ? handleOpenIsolated : undefined}
       />
     );

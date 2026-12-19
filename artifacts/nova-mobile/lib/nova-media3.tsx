@@ -380,5 +380,16 @@ export function useNovaMedia3Player(
 
 export function NovaMedia3View(props: NovaMedia3ViewProps) {
   const NativeView = getNativeView() ?? View;
-  return <NativeView {...props} />;
+  // Safe rollback guard (2026-12-20 black-screen spread report): never
+  // send the surfaceType prop to an APK that does not advertise native
+  // SurfaceView support, and never send it as undefined. Healthy phones
+  // and older APKs must receive exactly the pre-unified prop set; only
+  // affected devices (Pad 6 / Note 10 / remembered preference) on a
+  // supporting APK get surfaceType="surfaceView". Older affected APKs
+  // are routed to the isolated player by RiftPlayer instead.
+  const { surfaceType, ...rest } = props;
+  const nativeProps = surfaceType === "surfaceView" && isNovaMedia3SurfaceViewSupported()
+    ? { ...rest, surfaceType }
+    : rest;
+  return <NativeView {...nativeProps} />;
 }
