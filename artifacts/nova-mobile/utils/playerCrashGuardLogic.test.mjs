@@ -13,11 +13,6 @@ import {
   shouldDeferPlayerSurfaceMount,
   shouldReplaceNativeSource,
   unwrapSubtitleProxyUrl,
-  hasLocalPlaybackSource,
-  resolvePlayerEngine,
-  isNovaMedia3HlsUrl,
-  toNovaMedia3Url,
-  evaluateLaunchGuardOnEnter,
 } from "./playerCrashGuardLogic.mjs";
 
 const BASE = "https://anime-nova.top";
@@ -151,85 +146,4 @@ test("bufferOptions applies before initial replace only on Android", () => {
   assert.equal(shouldApplyBufferOptionsBeforeReplace({ platformOS: "android", hasLoadedOnce: false }), true);
   assert.equal(shouldApplyBufferOptionsBeforeReplace({ platformOS: "android", hasLoadedOnce: true }), false);
   assert.equal(shouldApplyBufferOptionsBeforeReplace({ platformOS: "ios", hasLoadedOnce: true }), true);
-});
-
-test("hasLocalPlaybackSource identifies file:// and content:// URIs", () => {
-  assert.equal(hasLocalPlaybackSource([{ url: "file:///storage/emulated/0/ep1.mp4" }]), true);
-  assert.equal(hasLocalPlaybackSource([{ url: "content://media/external/video/1" }]), true);
-  assert.equal(hasLocalPlaybackSource([{ url: "https://cdn.example.com/v.m3u8" }]), false);
-  assert.equal(hasLocalPlaybackSource([]), false);
-});
-
-test("resolvePlayerEngine chooses nova-media3 on Android HTTP/HTTPS when available", () => {
-  assert.equal(
-    resolvePlayerEngine({ platformOS: "android", hasLocalSource: false, novaMedia3Available: true }),
-    "nova-media3",
-  );
-  assert.equal(
-    resolvePlayerEngine({ platformOS: "android", hasLocalSource: true, novaMedia3Available: true }),
-    "expo-video",
-  );
-  assert.equal(
-    resolvePlayerEngine({ platformOS: "android", hasLocalSource: false, novaMedia3Available: false }),
-    "expo-video",
-  );
-  assert.equal(
-    resolvePlayerEngine({ platformOS: "ios", hasLocalSource: false, novaMedia3Available: true }),
-    "expo-video",
-  );
-  assert.equal(
-    resolvePlayerEngine({ platformOS: "android", hasLocalSource: false, novaMedia3Available: true, forceExpoVideo: true }),
-    "expo-video",
-  );
-});
-
-test("toNovaMedia3Url preserves query signatures and adds #format=m3u8 only when HLS lacks pattern", () => {
-  assert.equal(
-    toNovaMedia3Url("https://cdn.example.com/v/master.m3u8?t=1", true),
-    "https://cdn.example.com/v/master.m3u8?t=1",
-  );
-  assert.equal(
-    toNovaMedia3Url("https://anime-nova.top/api/anime/hls-proxy?url=abc", true),
-    "https://anime-nova.top/api/anime/hls-proxy?url=abc",
-  );
-  assert.equal(
-    toNovaMedia3Url("https://cdn.example.com/stream/999?sig=xyz", true),
-    "https://cdn.example.com/stream/999?sig=xyz#format=m3u8",
-  );
-  assert.equal(
-    toNovaMedia3Url("https://cdn.example.com/stream/999?sig=xyz", false),
-    "https://cdn.example.com/stream/999?sig=xyz",
-  );
-  assert.equal(isNovaMedia3HlsUrl("https://cdn.example.com/stream/999?sig=xyz#format=m3u8"), true);
-});
-
-test("evaluateLaunchGuardOnEnter triggers isolated fallback after an unfinished native launch", () => {
-  const now = 1_700_000_000_000;
-  assert.deepEqual(evaluateLaunchGuardOnEnter(null, { nowMs: now }), {
-    crashCount: 0,
-    shouldUseIsolated: false,
-    detectedCrash: false,
-  });
-  assert.deepEqual(
-    evaluateLaunchGuardOnEnter({ status: "launching", startedAt: now - 5_000, crashCount: 0 }, { nowMs: now }),
-    { crashCount: 1, shouldUseIsolated: true, detectedCrash: true },
-  );
-  assert.deepEqual(
-    evaluateLaunchGuardOnEnter({ status: "backgrounded", startedAt: now - 5_000, crashCount: 0 }, { nowMs: now }),
-    { crashCount: 0, shouldUseIsolated: false, detectedCrash: false },
-  );
-  assert.deepEqual(
-    evaluateLaunchGuardOnEnter(
-      { status: "clean", crashCount: 1, isolatedFallback: true, isolatedAt: now - 60_000 },
-      { nowMs: now },
-    ),
-    { crashCount: 1, shouldUseIsolated: true, detectedCrash: false },
-  );
-  assert.deepEqual(
-    evaluateLaunchGuardOnEnter(
-      { status: "clean", crashCount: 1, isolatedFallback: true, isolatedAt: now - 48 * 60 * 60 * 1000 },
-      { nowMs: now },
-    ),
-    { crashCount: 0, shouldUseIsolated: false, detectedCrash: false },
-  );
 });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { requireNativeViewManager } from "expo-modules-core";
 
@@ -6,10 +6,7 @@ export type NovaMedia3Event =
   | "playingChange"
   | "statusChange"
   | "progress"
-  | "ended"
-  | "playToEnd";
-
-export type NovaMedia3Status = "idle" | "loading" | "readyToPlay" | "error";
+  | "ended";
 
 type NativePlaybackEvent = {
   state?: "idle" | "loading" | "readyToPlay" | "ended" | "error";
@@ -18,22 +15,6 @@ type NativePlaybackEvent = {
   duration?: number;
   message?: string;
 };
-
-export type NovaMedia3ReplaceSource =
-  | string
-  | {
-      uri?: string;
-      headers?: Record<string, string>;
-      contentType?: "hls" | "progressive";
-    };
-
-export type NovaMedia3ReplaceOptions =
-  | Record<string, string>
-  | {
-      headers?: Record<string, string>;
-      initialPosition?: number;
-      forceReload?: boolean;
-    };
 
 export type NovaMedia3ViewProps = {
   sourceUrl?: string;
@@ -47,75 +28,35 @@ export type NovaMedia3ViewProps = {
   contentFit?: "contain" | "cover" | "fill";
 };
 
-let cachedNativeView: any | null | undefined = undefined;
-
-function getNativeView(): any | null {
-  if (Platform.OS !== "android") return null;
-  if (cachedNativeView !== undefined) return cachedNativeView;
-  try {
-    cachedNativeView = requireNativeViewManager<NovaMedia3ViewProps>("NovaMedia3");
-  } catch {
-    cachedNativeView = null;
-  }
-  return cachedNativeView;
-}
-
-export function isNovaMedia3Available(): boolean {
-  return getNativeView() !== null;
-}
+const NativeView: any =
+  Platform.OS === "android"
+    ? requireNativeViewManager<NovaMedia3ViewProps>("NovaMedia3")
+    : View;
 
 function encodeCommand(sequence: number, action: string, value?: number) {
   return `${sequence}:${action}${value === undefined ? "" : `:${value}`}`;
 }
 
-function unwrapNativeEvent(event: any): NativePlaybackEvent {
-  if (!event || typeof event !== "object") return {};
-  return (event.nativeEvent ?? event) as NativePlaybackEvent;
-}
-
-function normalizeStatus(state?: NativePlaybackEvent["state"]): NovaMedia3Status {
-  if (state === "loading" || state === "readyToPlay" || state === "error") return state;
-  return "idle";
-}
-
 /**
- * Adapter matching the player surface used by RiftPlayer & RiftPlayerNative.
- * Native callbacks update refs (no synchronous runBlocking bridge getters),
- * while commands are serialized through a single commit queue so back-to-back
- * calls like seek() + play() are never coalesced away by React batching.
+ * Adapter matching the player surface used by RiftPlayer.
+ * Native callbacks update refs (not a second player object), while commands
+ * are serialized through props so Expo's view lifecycle remains deterministic.
  */
 export function useNovaMedia3Player(
   initialUrl: string,
   initialHeaders?: Record<string, string>,
   initialPosition = 0,
 ) {
-  const safeInitPos = initialPosition > 5 ? initialPosition : 0;
   const [sourceUrl, setSourceUrl] = useState(initialUrl);
   const [sourceHeaders, setSourceHeaders] = useState(
     JSON.stringify(initialHeaders ?? {}),
   );
-  const [initialPositionProp, setInitialPositionProp] = useState(safeInitPos);
-  const [surfaceKey, setSurfaceKey] = useState(0);
   const [command, setCommand] = useState("");
-
-  const sourceUrlRef = useRef(initialUrl);
-  sourceUrlRef.current = sourceUrl;
-
   const sequenceRef = useRef(0);
-  const commandQueueRef = useRef<string[]>([]);
-  const inFlightCommitRef = useRef(false);
-
-  const currentTimeRef = useRef(safeInitPos);
-  const progressAnchorRef = useRef<{ pos: number; at: number }>({
-    pos: safeInitPos,
-    at: Date.now(),
-  });
+  const currentTimeRef = useRef(initialPosition);
   const durationRef = useRef(0);
   const playingRef = useRef(false);
-  const statusRef = useRef<NovaMedia3Status>(initialUrl ? "loading" : "idle");
-  const playbackRateRef = useRef(1);
-  const volumeRef = useRef(1);
-
+  const initialPositionRef = useRef(initialPosition > 5 ? initialPosition : 0);
   const listenersRef = useRef(
     new Map<NovaMedia3Event, Set<(event: any) => void>>(),
   );
@@ -124,201 +65,75 @@ export function useNovaMedia3Player(
     listenersRef.current.get(event)?.forEach((listener) => listener(payload));
   }, []);
 
-  useEffect(() => {
-    inFlightCommitRef.current = false;
-    if (commandQueueRef.current.length > 0) {
-      const nextCmd = commandQueueRef.current.shift()!;
-      inFlightCommitRef.current = true;
-      setCommand(nextCmd);
-    }
-  }, [command]);
-
   const onPlaybackState = useCallback(
-    (rawEvent: NativePlaybackEvent) => {
-      const event = unwrapNativeEvent(rawEvent);
-      const nextStatus = normalizeStatus(event.state);
-      const wasPlaying = playingRef.current;
-      statusRef.current = nextStatus;
-
-      if (typeof event.currentTime === "number" && Number.isFinite(event.currentTime)) {
-        const prevPos = progressAnchorRef.current.pos;
-        const moved = Math.abs(event.currentTime - prevPos) > 0.01;
-        currentTimeRef.current = event.currentTime;
-        if (moved || (!wasPlaying && Boolean(event.isPlaying))) {
-          progressAnchorRef.current = { pos: event.currentTime, at: Date.now() };
-        }
-      }
-      if (typeof event.duration === "number" && Number.isFinite(event.duration)) {
-        durationRef.current = event.duration;
-      }
-      if (typeof event.isPlaying === "boolean") {
-        playingRef.current = event.isPlaying;
-      }
-      if (event.state === "ended") {
-        playingRef.current = false;
-      }
-
-      const normalized = {
-        ...event,
-        status: nextStatus,
-        ...(nextStatus === "error"
-          ? { error: { message: event.message || "Playback error" } }
-          : {}),
-      };
-      emit("statusChange", normalized);
-      emit("playingChange", normalized);
-      if (event.state === "ended") {
-        emit("ended", normalized);
-        emit("playToEnd", normalized);
-      }
+    (event: NativePlaybackEvent) => {
+      if (typeof event.currentTime === "number") currentTimeRef.current = event.currentTime;
+      if (typeof event.duration === "number") durationRef.current = event.duration;
+      if (typeof event.isPlaying === "boolean") playingRef.current = event.isPlaying;
+      emit("statusChange", event);
+      emit("playingChange", event);
+      if (event.state === "ended") emit("ended", event);
     },
     [emit],
   );
 
   const onProgress = useCallback(
-    (rawEvent: NativePlaybackEvent) => {
-      const event = unwrapNativeEvent(rawEvent);
-      if (typeof event.currentTime === "number" && Number.isFinite(event.currentTime)) {
-        const prevPos = progressAnchorRef.current.pos;
-        const moved = Math.abs(event.currentTime - prevPos) > 0.01;
-        currentTimeRef.current = event.currentTime;
-        if (moved) {
-          progressAnchorRef.current = { pos: event.currentTime, at: Date.now() };
-        }
-      }
-      if (typeof event.duration === "number" && Number.isFinite(event.duration)) {
-        durationRef.current = event.duration;
-      }
+    (event: NativePlaybackEvent) => {
+      if (typeof event.currentTime === "number") currentTimeRef.current = event.currentTime;
+      if (typeof event.duration === "number") durationRef.current = event.duration;
       emit("progress", event);
     },
     [emit],
   );
 
   const onPlayerError = useCallback(
-    (rawEvent: NativePlaybackEvent) => {
-      const event = unwrapNativeEvent(rawEvent);
-      statusRef.current = "error";
-      playingRef.current = false;
-      emit("statusChange", {
-        ...event,
-        state: "error",
-        status: "error",
-        error: { message: event.message || "Playback error" },
-      });
+    (event: NativePlaybackEvent) => {
+      emit("statusChange", { ...event, state: "error" });
     },
     [emit],
   );
 
   const send = useCallback((action: string, value?: number) => {
     sequenceRef.current += 1;
-    const encoded = encodeCommand(sequenceRef.current, action, value);
-    if (!inFlightCommitRef.current) {
-      inFlightCommitRef.current = true;
-      setCommand(encoded);
-      return;
-    }
-    const queue = commandQueueRef.current;
-    if (action === "seek" && queue.length > 0 && queue[queue.length - 1].includes(":seek:")) {
-      queue[queue.length - 1] = encoded;
-    } else {
-      queue.push(encoded);
-    }
+    setCommand(encodeCommand(sequenceRef.current, action, value));
   }, []);
 
   const player = useMemo(() => {
     const api = {
       get currentTime() {
-        const anchor = progressAnchorRef.current;
-        if (playingRef.current && statusRef.current === "readyToPlay") {
-          const elapsed = Math.min(0.65, Math.max(0, (Date.now() - anchor.at) / 1000));
-          const extrapolated = anchor.pos + elapsed * playbackRateRef.current;
-          return durationRef.current > 0
-            ? Math.min(extrapolated, durationRef.current)
-            : extrapolated;
-        }
-        return anchor.pos;
+        return currentTimeRef.current;
       },
       set currentTime(value: number) {
-        const target = Math.max(0, Number.isFinite(value) ? value : 0);
-        currentTimeRef.current = target;
-        progressAnchorRef.current = { pos: target, at: Date.now() };
-        send("seek", target);
+        currentTimeRef.current = Math.max(0, value || 0);
+        send("seek", currentTimeRef.current);
       },
       get duration() {
         return durationRef.current;
       },
-      get bufferedPosition() {
-        return currentTimeRef.current;
-      },
       get playing() {
         return playingRef.current;
       },
-      get status() {
-        return statusRef.current;
-      },
       get volume() {
-        return volumeRef.current;
+        return 1;
       },
       set volume(value: number) {
-        const next = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 1));
-        volumeRef.current = next;
-        send("volume", next);
+        send("volume", Math.max(0, Math.min(1, value)));
       },
       get playbackRate() {
-        return playbackRateRef.current;
+        return 1;
       },
       set playbackRate(value: number) {
-        const next = Math.max(0.25, Math.min(3, value || 1));
-        playbackRateRef.current = next;
-        send("speed", next);
+        send("speed", Math.max(0.25, Math.min(3, value || 1)));
       },
-      preservesPitch: true,
-      loop: false,
       play() {
-        progressAnchorRef.current = { pos: progressAnchorRef.current.pos, at: Date.now() };
         send("play");
       },
       pause() {
-        playingRef.current = false;
         send("pause");
       },
-      replace(next: NovaMedia3ReplaceSource, headersOrOpts?: NovaMedia3ReplaceOptions) {
-        const url = typeof next === "string" ? next : String(next?.uri || "");
-        const inlineHeaders = typeof next === "object" && next ? next.headers : undefined;
-        const isOptsObject =
-          headersOrOpts &&
-          typeof headersOrOpts === "object" &&
-          ("initialPosition" in headersOrOpts || "forceReload" in headersOrOpts || "headers" in headersOrOpts);
-        const headers = isOptsObject
-          ? ((headersOrOpts as { headers?: Record<string, string> }).headers ?? inlineHeaders)
-          : ((headersOrOpts as Record<string, string> | undefined) ?? inlineHeaders);
-        const nextInitPos = isOptsObject
-          ? Number((headersOrOpts as { initialPosition?: number }).initialPosition) || 0
-          : 0;
-        const forceReload = isOptsObject
-          ? Boolean((headersOrOpts as { forceReload?: boolean }).forceReload)
-          : false;
-
-        commandQueueRef.current = [];
-        inFlightCommitRef.current = false;
-        setCommand("");
-
-        statusRef.current = url ? "loading" : "idle";
-        playingRef.current = false;
-        durationRef.current = 0;
-        const safePos = nextInitPos > 5 ? nextInitPos : 0;
-        currentTimeRef.current = safePos;
-        progressAnchorRef.current = { pos: safePos, at: Date.now() };
-        setInitialPositionProp(safePos);
-
-        const nextHeadersJson = JSON.stringify(headers ?? {});
-        const sameUrl = url && url === sourceUrlRef.current;
-        sourceUrlRef.current = url;
+      replace(url: string, headers?: Record<string, string>) {
         setSourceUrl(url);
-        setSourceHeaders(nextHeadersJson);
-        if (forceReload || sameUrl) {
-          setSurfaceKey((k) => k + 1);
-        }
+        setSourceHeaders(JSON.stringify(headers ?? {}));
       },
       enterPictureInPicture() {
         send("pip");
@@ -344,19 +159,18 @@ export function useNovaMedia3Player(
     () => ({
       sourceUrl,
       sourceHeaders,
-      initialPosition: initialPositionProp,
+      initialPosition: initialPositionRef.current,
       command,
       onPlaybackState,
       onProgress,
       onPlayerError,
     }),
-    [sourceUrl, sourceHeaders, initialPositionProp, command, onPlaybackState, onProgress, onPlayerError],
+    [sourceUrl, sourceHeaders, command, onPlaybackState, onProgress, onPlayerError],
   );
 
-  return Object.assign(player, { viewProps, surfaceKey });
+  return Object.assign(player, { viewProps });
 }
 
 export function NovaMedia3View(props: NovaMedia3ViewProps) {
-  const NativeView = getNativeView() ?? View;
   return <NativeView {...props} />;
 }

@@ -53,11 +53,7 @@ export function queueOrientationLock(lock: OrientationLock, force = false): void
   if (force) lastAppliedLock = null;
   pendingLock = lock;
   deferredBackgroundLock = null;
-  if (lock === LANDSCAPE_LOCK && typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(() => flushOrientationLockQueue());
-  } else {
-    flushOrientationLockQueue();
-  }
+  flushOrientationLockQueue();
 }
 
 if (Platform.OS !== "web") {
