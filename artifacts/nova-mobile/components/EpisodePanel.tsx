@@ -1,5 +1,7 @@
-import React, { useMemo } from "react";
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Animated,
+  Easing,
   FlatList,
   Image,
   StyleSheet,
@@ -42,6 +44,98 @@ function formatDuration(item: EpisodePanelItem, current: boolean, currentDuratio
   return "";
 }
 
+
+type EpisodeRowProps = {
+  item: EpisodePanelItem;
+  index: number;
+  current: boolean;
+  duration: string;
+  imageUri?: string;
+  tvMode: boolean;
+  rowHeight: number;
+  onPressItem: (item: EpisodePanelItem, current: boolean) => void;
+  onFocusItem: (index: number) => void;
+};
+
+const EpisodeRow = memo(function EpisodeRow({
+  item,
+  index,
+  current,
+  duration,
+  imageUri,
+  tvMode,
+  rowHeight,
+  onPressItem,
+  onFocusItem,
+}: EpisodeRowProps) {
+  return (
+    <Pressable
+      focusable={tvMode}
+      hasTVPreferredFocus={tvMode && current}
+      testID={tvMode && current ? "nova-tv-preferred-focus" : undefined}
+      onFocus={tvMode ? () => onFocusItem(index) : undefined}
+      onPress={() => onPressItem(item, current)}
+      style={({ pressed, focused }: any) => [
+        styles.row,
+        tvMode && styles.rowTv,
+        { height: rowHeight },
+        current && styles.rowCurrent,
+        focused && styles.focused,
+        pressed && styles.rowPressed,
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={`الحلقة ${item.episode}${current ? " الحالية" : ""}`}
+    >
+      <View style={[styles.posterWrap, tvMode && styles.posterWrapTv]}>
+        {imageUri ? (
+          <Image source={{ uri: imageUri }} style={styles.poster} resizeMode="cover" />
+        ) : (
+          <View style={[styles.poster, styles.posterFallback]}>
+            <Ionicons name="film-outline" size={tvMode ? 30 : 24} color="rgba(245,197,66,0.75)" />
+          </View>
+        )}
+        <View style={styles.numberBadge}>
+          <Text style={[styles.numberText, tvMode && styles.numberTextTv]}>{item.episode}</Text>
+        </View>
+        {current ? (
+          <View style={styles.playingBadge}>
+            <Ionicons name="play" size={tvMode ? 16 : 12} color="#111" />
+          </View>
+        ) : null}
+      </View>
+
+      <View style={styles.meta}>
+        <Text
+          style={[styles.episodeTitle, tvMode && styles.episodeTitleTv, current && styles.episodeTitleCurrent]}
+          numberOfLines={2}
+        >
+          {item.title || `الحلقة ${item.episode}`}
+        </Text>
+        <View style={styles.metaRow}>
+          {item.subtitle ? (
+            <Text style={[styles.metaText, tvMode && styles.metaTextTv]} numberOfLines={1}>
+              {item.subtitle}
+            </Text>
+          ) : null}
+          {duration ? (
+            <View style={styles.durationPill}>
+              <Ionicons name="time-outline" size={tvMode ? 15 : 12} color="#f5c542" />
+              <Text style={[styles.durationText, tvMode && styles.durationTextTv]}>{duration}</Text>
+            </View>
+          ) : null}
+          {current ? <Text style={[styles.nowText, tvMode && styles.nowTextTv]}>يُشغّل الآن</Text> : null}
+        </View>
+      </View>
+
+      <Ionicons
+        name={current ? "checkmark-circle" : "chevron-back"}
+        size={tvMode ? 28 : 21}
+        color={current ? "#f5c542" : "rgba(255,255,255,0.42)"}
+      />
+    </Pressable>
+  );
+});
+
 export function EpisodePanel({
   visible,
   items,
@@ -77,19 +171,104 @@ export function EpisodePanel({
     ),
   );
 
-  if (!visible || data.length < 2) return null;
+  // Slide/fade the panel in and out instead of popping it. The panel stays
+  // mounted while closing so the exit animation can finish; touches are
+  // disabled as soon as `visible` flips off.
+  const progress = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const [rendered, setRendered] = useState(visible);
+  const renderedRef = useRef(visible);
+  useEffect(() => {
+    if (visible) {
+      renderedRef.current = true;
+      setRendered(true);
+      const anim = Animated.timing(progress, {
+        toValue: 1,
+        duration: 230,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      });
+      anim.start();
+      return () => anim.stop();
+    }
+    if (!renderedRef.current) return;
+    const anim = Animated.timing(progress, {
+      toValue: 0,
+      duration: 180,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    });
+    anim.start(({ finished }) => {
+      if (finished) {
+        renderedRef.current = false;
+        setRendered(false);
+      }
+    });
+    return () => anim.stop();
+  }, [visible, progress]);
+
+  const listRef = useRef<FlatList<EpisodePanelItem>>(null);
+  const onFocusItem = useCallback(
+    (index: number) => {
+      if (!tvMode) return;
+      // Keep the focused row centred so remote navigation glides instead of
+      // jumping when focus reaches the edge of the visible window.
+      try {
+        listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
+      } catch {}
+    },
+    [tvMode],
+  );
+  const onPressItem = useCallback(
+    (item: EpisodePanelItem, current: boolean) => {
+      if (current) onClose();
+      else onSelect(item);
+    },
+    [onClose, onSelect],
+  );
+  const renderItem = useCallback(
+    ({ item, index }: { item: EpisodePanelItem; index: number }) => {
+      const current = currentItemId
+        ? item.id === currentItemId
+        : item.episode === currentEpisode;
+      return (
+        <EpisodeRow
+          item={item}
+          index={index}
+          current={current}
+          duration={formatDuration(item, current, currentDurationSeconds)}
+          imageUri={item.posterUrl || posterUrl}
+          tvMode={tvMode}
+          rowHeight={rowHeight}
+          onPressItem={onPressItem}
+          onFocusItem={onFocusItem}
+        />
+      );
+    },
+    [currentItemId, currentEpisode, currentDurationSeconds, posterUrl, tvMode, rowHeight, onPressItem, onFocusItem],
+  );
+
+  if (!rendered || data.length < 2) return null;
+
+  const translateX = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [panelWidth + 24, 0],
+  });
 
   return (
     <View style={styles.root} pointerEvents="box-none">
-      <Pressable
-        focusable={!tvMode}
-        style={styles.backdrop}
-        onPress={onClose}
-        accessibilityRole="button"
-        accessibilityLabel="إغلاق قائمة الحلقات"
-      />
-      <View
+      <Animated.View style={[styles.backdrop, { opacity: progress }]}>
+        <Pressable
+          focusable={!tvMode}
+          pointerEvents={visible ? "auto" : "none"}
+          style={StyleSheet.absoluteFillObject}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="إغلاق قائمة الحلقات"
+        />
+      </Animated.View>
+      <Animated.View
         testID={tvMode ? "nova-tv-modal-root" : undefined}
+        pointerEvents={visible ? "auto" : "none"}
         style={[
           styles.panel,
           tvMode && styles.panelTv,
@@ -98,6 +277,7 @@ export function EpisodePanel({
             // RN mirrors physical edges in RTL; left is the physical right
             // edge in the app's RTL layout, matching the subtitle panel.
             left: 0,
+            transform: [{ translateX }],
           },
         ]}
       >
@@ -105,12 +285,12 @@ export function EpisodePanel({
           colors={["rgba(212,175,55,0.20)", "rgba(212,175,55,0.02)"]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
-          style={styles.header}
+          style={[styles.header, tvMode && styles.headerTv]}
         >
           <View style={styles.headerTextWrap}>
             <View style={styles.headerTitleRow}>
-              <View style={styles.headerIcon}>
-                <Ionicons name="list" size={tvMode ? 24 : 19} color="#f5c542" />
+              <View style={[styles.headerIcon, tvMode && styles.headerIconTv]}>
+                <Ionicons name="list" size={tvMode ? 22 : 17} color="#f5c542" />
               </View>
               <Text style={[styles.headerTitle, tvMode && styles.headerTitleTv]}>الحلقات</Text>
               <View style={styles.countBadge}>
@@ -135,103 +315,42 @@ export function EpisodePanel({
             accessibilityRole="button"
             accessibilityLabel="إغلاق الحلقات"
           >
-            <Ionicons name="close" size={tvMode ? 26 : 20} color="#fff" />
+            <Ionicons name="close" size={tvMode ? 24 : 18} color="#fff" />
           </Pressable>
         </LinearGradient>
 
         <FlatList
+          ref={listRef}
           data={data}
           keyExtractor={(item) => item.id}
-          initialScrollIndex={currentIndex}
+          renderItem={renderItem}
+          extraData={currentIndex}
+          initialScrollIndex={Math.max(0, currentIndex - 2)}
           getItemLayout={(_, index) => ({
             length: rowHeight + 8,
-            offset: 10 + (rowHeight + 8) * index,
+            offset: 8 + (rowHeight + 8) * index,
             index,
           })}
-          onScrollToIndexFailed={({ index, averageItemLength }) => {
-            // getItemLayout normally prevents this; keep a safe fallback for
-            // very long catalogs on low-memory TVs.
-            void index;
-            void averageItemLength;
+          onScrollToIndexFailed={({ index }) => {
+            try {
+              listRef.current?.scrollToOffset({
+                offset: Math.max(0, (rowHeight + 8) * index - rowHeight),
+                animated: false,
+              });
+            } catch {}
           }}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => {
-            const current = currentItemId
-              ? item.id === currentItemId
-              : item.episode === currentEpisode;
-            const duration = formatDuration(item, current, currentDurationSeconds);
-            const imageUri = item.posterUrl || posterUrl;
-            return (
-              <Pressable
-                focusable={tvMode}
-                hasTVPreferredFocus={tvMode && current}
-                testID={tvMode && current ? "nova-tv-preferred-focus" : undefined}
-                onPress={() => {
-                  if (current) onClose();
-                  else onSelect(item);
-                }}
-                style={({ focused }: any) => [
-                  styles.row,
-                  tvMode && styles.rowTv,
-                  { height: rowHeight },
-                  current && styles.rowCurrent,
-                  focused && styles.focused,
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={`الحلقة ${item.episode}${current ? " الحالية" : ""}`}
-              >
-                <View style={[styles.posterWrap, tvMode && styles.posterWrapTv]}>
-                  {imageUri ? (
-                    <Image source={{ uri: imageUri }} style={styles.poster} resizeMode="cover" />
-                  ) : (
-                    <View style={[styles.poster, styles.posterFallback]}>
-                      <Ionicons name="film-outline" size={tvMode ? 30 : 24} color="rgba(245,197,66,0.75)" />
-                    </View>
-                  )}
-                  <View style={styles.numberBadge}>
-                    <Text style={[styles.numberText, tvMode && styles.numberTextTv]}>{item.episode}</Text>
-                  </View>
-                  {current ? (
-                    <View style={styles.playingBadge}>
-                      <Ionicons name="play" size={tvMode ? 16 : 12} color="#111" />
-                    </View>
-                  ) : null}
-                </View>
-
-                <View style={styles.meta}>
-                  <Text
-                    style={[styles.episodeTitle, tvMode && styles.episodeTitleTv, current && styles.episodeTitleCurrent]}
-                    numberOfLines={2}
-                  >
-                    {item.title || `الحلقة ${item.episode}`}
-                  </Text>
-                  <View style={styles.metaRow}>
-                    {item.subtitle ? (
-                      <Text style={[styles.metaText, tvMode && styles.metaTextTv]} numberOfLines={1}>
-                        {item.subtitle}
-                      </Text>
-                    ) : null}
-                    {duration ? (
-                      <View style={styles.durationPill}>
-                        <Ionicons name="time-outline" size={tvMode ? 15 : 12} color="#f5c542" />
-                        <Text style={[styles.durationText, tvMode && styles.durationTextTv]}>{duration}</Text>
-                      </View>
-                    ) : null}
-                    {current ? <Text style={[styles.nowText, tvMode && styles.nowTextTv]}>يُشغّل الآن</Text> : null}
-                  </View>
-                </View>
-
-                <Ionicons
-                  name={current ? "checkmark-circle" : "chevron-back"}
-                  size={tvMode ? 28 : 21}
-                  color={current ? "#f5c542" : "rgba(255,255,255,0.42)"}
-                />
-              </Pressable>
-            );
-          }}
+          initialNumToRender={12}
+          maxToRenderPerBatch={8}
+          updateCellsBatchingPeriod={16}
+          windowSize={7}
+          removeClippedSubviews={!tvMode}
+          decelerationRate="normal"
+          scrollEventThrottle={16}
+          overScrollMode="never"
         />
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -266,29 +385,31 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingTop: 18,
-    paddingBottom: 14,
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 9,
     borderBottomWidth: 1,
     borderBottomColor: "rgba(212,175,55,0.24)",
   },
-  headerTextWrap: { flex: 1, minWidth: 0, gap: 5 },
+  headerTv: { paddingTop: 14, paddingBottom: 11, paddingHorizontal: 18 },
+  headerTextWrap: { flex: 1, minWidth: 0, gap: 3 },
   headerTitleRow: { flexDirection: "row", alignItems: "center", gap: 9 },
   headerIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
+    width: 30,
+    height: 30,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(212,175,55,0.14)",
     borderWidth: 1,
     borderColor: "rgba(212,175,55,0.42)",
   },
-  headerTitle: { color: "#fff", fontSize: 19, fontFamily: "Cairo_800ExtraBold" },
-  headerTitleTv: { fontSize: 27 },
+  headerIconTv: { width: 36, height: 36, borderRadius: 12 },
+  headerTitle: { color: "#fff", fontSize: 17, fontFamily: "Cairo_800ExtraBold" },
+  headerTitleTv: { fontSize: 24 },
   countBadge: {
-    minWidth: 30,
+    minWidth: 26,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 999,
@@ -299,20 +420,20 @@ const styles = StyleSheet.create({
   },
   countText: { color: "#f5c542", fontSize: 12, fontFamily: "Cairo_800ExtraBold" },
   countTextTv: { fontSize: 16 },
-  headerSubtitle: { color: "rgba(255,255,255,0.58)", fontSize: 12, fontFamily: "Cairo_600SemiBold" },
-  headerSubtitleTv: { fontSize: 16 },
+  headerSubtitle: { color: "rgba(255,255,255,0.58)", fontSize: 11, fontFamily: "Cairo_600SemiBold" },
+  headerSubtitleTv: { fontSize: 15 },
   closeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(255,255,255,0.08)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.16)",
   },
-  closeBtnTv: { width: 54, height: 54, borderRadius: 18 },
-  listContent: { padding: 10, paddingBottom: 22 },
+  closeBtnTv: { width: 48, height: 48, borderRadius: 16 },
+  listContent: { padding: 10, paddingTop: 8, paddingBottom: 22 },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -334,7 +455,9 @@ const styles = StyleSheet.create({
     borderColor: "#fff",
     borderWidth: 2,
     backgroundColor: "rgba(212,175,55,0.24)",
+    transform: [{ scale: 1.015 }],
   },
+  rowPressed: { opacity: 0.82, transform: [{ scale: 0.99 }] },
   posterWrap: {
     width: 54,
     height: 70,
