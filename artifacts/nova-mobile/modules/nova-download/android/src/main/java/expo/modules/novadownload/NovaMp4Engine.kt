@@ -87,6 +87,7 @@ internal object NovaMp4Engine {
   }
 
   private val controls = ConcurrentHashMap<String, JobControl>()
+  private val resultChannelEnsured = AtomicBoolean(false)
 
   private fun prefs(ctx: Context) =
     ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -857,12 +858,16 @@ internal object NovaMp4Engine {
       val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         ?: return
       val channelId = "nova-downloads-complete"
+      // Idempotent create, once per process, no existence-check Binder
+      // round-trip (same ANR class as the foreground service).
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-        nm.getNotificationChannel(channelId) == null
+        resultChannelEnsured.compareAndSet(false, true)
       ) {
-        nm.createNotificationChannel(
-          NotificationChannel(channelId, "اكتمال التنزيلات", NotificationManager.IMPORTANCE_DEFAULT)
-        )
+        runCatching {
+          nm.createNotificationChannel(
+            NotificationChannel(channelId, "اكتمال التنزيلات", NotificationManager.IMPORTANCE_DEFAULT)
+          )
+        }.onFailure { resultChannelEnsured.set(false) }
       }
       val smallIcon = ctx.applicationInfo.icon.takeIf { it != 0 }
         ?: android.R.drawable.stat_sys_download_done
