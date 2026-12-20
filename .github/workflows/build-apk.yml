@@ -92,7 +92,7 @@ jobs:
           username: ${{ env.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           port: 22
-          source: /tmp/anime-nova-apk-publish/*.apk
+          source: anime-nova-apk-publish/*.apk
           target: /tmp/anime-nova-apk-${{ github.run_id }}
           overwrite: true
       - name: Activate exact v1236 website APK
