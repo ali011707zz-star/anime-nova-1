@@ -2,7 +2,7 @@ import { Download, Send, Smartphone, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 
-const APP_VERSION = "1.0.12";
+const APP_VERSION = "1.0.15";
 const APK_URL = `/Anime-Nova.apk?v=${APP_VERSION}`;
 const TV_APK_URL = `/nova.apk?v=${APP_VERSION}`;
 const TELEGRAM_URL = "https://t.me/Anime_NOVA_0";

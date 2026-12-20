@@ -56,6 +56,73 @@ jobs:
             --data-binary "@$APK_FILE" \
             "https://animenovaa.duckdns.org/api/ota/upload-apk"
 
+  publish-existing-1236:
+    name: Publish exact Anime Nova 1.0.15 artifact v1236
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-existing-1236]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+    steps:
+      - name: Download exact signed v1236 artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/17378622690/zip" -o /tmp/AnimeNova-v1236.zip
+          echo "3977c31f364f9ed9af92a729315fb769f2ba7775d7420e942cc7310e1bcbc493  /tmp/AnimeNova-v1236.zip" | sha256sum -c -
+          mkdir -p /tmp/AnimeNova-v1236
+          unzip -o /tmp/AnimeNova-v1236.zip -d /tmp/AnimeNova-v1236
+          APK_FILE="$(find /tmp/AnimeNova-v1236 -type f -name '*.apk' | head -1)"
+          test -n "$APK_FILE" && test -s "$APK_FILE"
+          mkdir -p /tmp/anime-nova-apk-publish
+          cp "$APK_FILE" /tmp/anime-nova-apk-publish/app-release.apk
+          sha256sum /tmp/anime-nova-apk-publish/app-release.apk
+          ls -lh /tmp/anime-nova-apk-publish/app-release.apk
+      - name: Publish exact v1236 APK to website
+        if: ${{ env.VPS_HOST != '' && env.VPS_USER != '' && env.VPS_SSH_KEY != '' }}
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ env.VPS_HOST }}
+          username: ${{ env.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: 22
+          source: /tmp/anime-nova-apk-publish/*.apk
+          target: /tmp/anime-nova-apk-${{ github.run_id }}
+          overwrite: true
+      - name: Activate exact v1236 website APK
+        if: ${{ env.VPS_HOST != '' && env.VPS_USER != '' && env.VPS_SSH_KEY != '' }}
+        uses: appleboy/ssh-action@v1.2.2
+        env:
+          RUN_ID: ${{ github.run_id }}
+        with:
+          host: ${{ env.VPS_HOST }}
+          username: ${{ env.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: 22
+          envs: RUN_ID
+          script: |
+            set -eu
+            apk_dir="/tmp/anime-nova-apk-${RUN_ID}"
+            apk="$(find "$apk_dir" -type f -name '*.apk' | head -1)"
+            test -n "$apk" && test -s "$apk"
+            backup="/opt/backups/publish-v1015-run1236-${RUN_ID}"
+            mkdir -p "$backup"
+            for dir in /opt/anime-nova/public /opt/anime-nova/artifacts/anime-scraper/public /opt/anime-nova/artifacts/anime-scraper/dist/public; do
+              mkdir -p "$dir"
+              for name in "Anime Nova.apk" "Anime-Nova.apk" "nova.apk" "Anime-Nova-TV.apk"; do
+                if [ -f "$dir/$name" ]; then cp -p "$dir/$name" "$backup/$(echo "$dir" | tr / _)-$name"; fi
+                install -m 0644 "$apk" "$dir/$name"
+              done
+            done
+            sha256sum /opt/anime-nova/public/nova.apk /opt/anime-nova/public/Anime-Nova.apk /opt/anime-nova/public/Anime-Nova-TV.apk
+            rm -rf "$apk_dir"
+
   build:
     name: Build Android APK
     runs-on: ubuntu-latest

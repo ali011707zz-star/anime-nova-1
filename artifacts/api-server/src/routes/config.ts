@@ -16,8 +16,8 @@ const PERMANENTLY_DISABLED_SOURCES = [
   "consumet_gogo",
 ] as const;
 
-const LATEST_APP_VERSION = "1.0.14";
-const LATEST_VERSION_CODE = 15;
+const LATEST_APP_VERSION = "1.0.15";
+const LATEST_VERSION_CODE = 16;
 
 function compareSemver(a: string, b: string): number {
   const pa = String(a || "0.0.0").replace(/[^0-9.]/g, "").split(".").map((x) => parseInt(x, 10) || 0);
@@ -38,12 +38,12 @@ const DEFAULT_CONFIG = {
   apkUrl: "https://anime-nova.top/nova.apk?v=" + LATEST_APP_VERSION,
   tvDownloaderCode: "2576388",
   forceUpdate: false,
-  updateTitle: "تحديث جديد (v1.0.14)",
-  updateMessage: "يتوفر تحديث اختياري جديد (" + LATEST_APP_VERSION + ") يصلح حفظ الأفلام والحلقات في المعرض، بما فيها الملفات الكبيرة وصيغ TS وMKV.",
+  updateTitle: "تحديث جديد (v1.0.15)",
+  updateMessage: "يتوفر تحديث اختياري جديد (" + LATEST_APP_VERSION + ") يصلح تجمّد التطبيق أثناء التنزيل على بعض الأجهزة.",
   updateChangelog: [
-    "إصلاح حفظ الأفلام والحلقات المحملة في مجلد Movies/Nova Anime باسم عربي واضح",
-    "دعم حفظ الملفات الكبيرة وصيغ TS وMKV دون حد الحجم السابق",
-    "تحسينات استقرار المشغل على الأجهزة اللوحية",
+    "إصلاح تجمّد التطبيق أثناء التنزيل على بعض أجهزة أندرويد",
+    "تحسين استقرار خدمة التنزيل في الخلفية وإشعارات التقدم",
+    "قائمة الحلقات داخل المشغّل للانتقال السريع بين الحلقات",
   ],
   maintenanceMode: false,
   maintenanceMessage: "",
@@ -161,7 +161,7 @@ router.get("/config", async (req, res) => {
       latestVersionCode: Math.max(Number(mergedCfg.latestVersionCode || 0), LATEST_VERSION_CODE),
       apkUrl: DEFAULT_CONFIG.apkUrl,
       tvDownloaderCode: mergedCfg.tvDownloaderCode || DEFAULT_CONFIG.tvDownloaderCode,
-      forceUpdate: false, // 1.0.14 is optional; min supported stays 1.0.12 (server guard)
+      forceUpdate: false, // 1.0.15 is optional; min supported stays 1.0.12 (server guard)
       updateTitle: DEFAULT_CONFIG.updateTitle,
       updateMessage: DEFAULT_CONFIG.updateMessage,
       updateChangelog: DEFAULT_CONFIG.updateChangelog,
