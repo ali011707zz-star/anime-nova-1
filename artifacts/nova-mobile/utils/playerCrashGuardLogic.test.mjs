@@ -289,3 +289,23 @@ test("Galaxy Note 10 models prefer isolated SurfaceView player from the start", 
   assert.equal(shouldPreferIsolatedNote10Player({...base, model:"SM-N975F", tvMode:true}), false);
   assert.equal(shouldPreferIsolatedNote10Player({...base, model:"SM-N975F", platformOS:"ios"}), false);
 });
+
+test("black-screen special build forces unified SurfaceView on Android phones/tablets", async () => {
+  const { isBlackScreenSurfaceDevice, resolveBlackScreenSurfaceRoute } =
+    await import("./playerCrashGuardLogic.mjs");
+  const pad6 = { platformOS:"android", isTablet:true, tvMode:false,
+    hasLocalSource:false, winWidth:1152, winHeight:720, model:"22081212C" };
+  const note10 = { platformOS:"android", isTablet:false, tvMode:false,
+    hasLocalSource:false, winWidth:412, winHeight:869, model:"SM-N975F" };
+  const anyPhone = { platformOS:"android", isTablet:false, tvMode:false,
+    hasLocalSource:true, winWidth:412, winHeight:869, model:"ANY-MODEL" };
+  assert.equal(isBlackScreenSurfaceDevice(pad6), true);
+  assert.equal(isBlackScreenSurfaceDevice(note10), true);
+  // Special build: unknown affected models and local files included.
+  assert.equal(isBlackScreenSurfaceDevice(anyPhone), true);
+  assert.equal(isBlackScreenSurfaceDevice({...anyPhone, tvMode:true}), false);
+  assert.equal(isBlackScreenSurfaceDevice({...anyPhone, platformOS:"ios"}), false);
+  assert.equal(resolveBlackScreenSurfaceRoute({affected:true, surfaceViewSupported:true, isolatedAvailable:true}), "in-process-surface");
+  assert.equal(resolveBlackScreenSurfaceRoute({affected:true, surfaceViewSupported:false, isolatedAvailable:true}), "isolated");
+  assert.equal(resolveBlackScreenSurfaceRoute({affected:false, surfaceViewSupported:true, isolatedAvailable:true}), "in-process");
+});

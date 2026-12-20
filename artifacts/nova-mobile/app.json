@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "ANIME NOVA",
+    "name": "ANIME NOVA شاشة سوداء",
     "slug": "anime-nova-",
     "owner": "ali011707s-team",
-    "version": "1.0.14",
+    "version": "1.0.15-blackscreen",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "com.googleusercontent.apps.413058110781-cbielvl5jhrf2bje392f8l9fnulvegp7",
@@ -34,7 +34,7 @@
         "backgroundColor": "#09090B"
       },
       "package": "com.nova.anime",
-      "versionCode": 15,
+      "versionCode": 16,
       "backgroundColor": "#09090B",
       "usesCleartextTraffic": false,
       "permissions": [
@@ -254,11 +254,10 @@
         "projectId": "07296477-c5e8-4a47-a804-95f28b46ef7b"
       }
     },
-    "runtimeVersion": "1.0.10",
+    "runtimeVersion": "1.0.15-blackscreen-special",
     "updates": {
-      "enabled": true,
-      "url": "https://anime-nova.top/api/ota/manifest",
-      "checkAutomatically": "ON_LOAD",
+      "enabled": false,
+      "checkAutomatically": "NEVER",
       "fallbackToCacheTimeout": 0
     },
     "notification": {

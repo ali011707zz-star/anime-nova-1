@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, View } from "react-native";
-import { requireNativeViewManager } from "expo-modules-core";
+import { requireNativeModule, requireNativeViewManager } from "expo-modules-core";
 
 export type NovaMedia3Event =
   | "playingChange"
@@ -45,6 +45,8 @@ export type NovaMedia3ViewProps = {
   onPlayerError?: (event: NativePlaybackEvent) => void;
   style?: unknown;
   contentFit?: "contain" | "cover" | "fill";
+  /** Native NovaMedia3View surface; only honoured by APKs that ship it. */
+  surfaceType?: "surfaceView" | "textureView";
 };
 
 let cachedNativeView: any | null | undefined = undefined;
@@ -62,6 +64,26 @@ function getNativeView(): any | null {
 
 export function isNovaMedia3Available(): boolean {
   return getNativeView() !== null;
+}
+
+let cachedSurfaceViewSupport: boolean | undefined = undefined;
+
+/**
+ * True only when the installed APK's NovaMedia3 native module advertises
+ * the surfaceType prop (SurfaceView inside the in-process player). Older
+ * APKs ignore the prop and would stay black on Pad 6 / Note 10, so OTA
+ * must keep routing those installs to the isolated player until updated.
+ */
+export function isNovaMedia3SurfaceViewSupported(): boolean {
+  if (Platform.OS !== "android") return false;
+  if (cachedSurfaceViewSupport !== undefined) return cachedSurfaceViewSupport;
+  try {
+    const mod: any = requireNativeModule("NovaMedia3");
+    cachedSurfaceViewSupport = Boolean(mod?.supportsSurfaceView);
+  } catch {
+    cachedSurfaceViewSupport = false;
+  }
+  return cachedSurfaceViewSupport;
 }
 
 function encodeCommand(sequence: number, action: string, value?: number) {

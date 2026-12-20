@@ -12,6 +12,7 @@ import { useVideoPlayer, VideoView, type BufferOptions } from "expo-video";
 import {
   NovaMedia3View,
   isNovaMedia3Available,
+  isNovaMedia3SurfaceViewSupported,
   useNovaMedia3Player,
   type NovaMedia3ViewProps,
 } from "@/lib/nova-media3";
@@ -56,6 +57,8 @@ import { logPlayerError } from "@/utils/crashLogger";
 import {
   capSubtitleCues,
   hasLocalPlaybackSource,
+  isBlackScreenSurfaceDevice,
+  resolveBlackScreenSurfaceRoute,
   isOpenSubtitlesDirectUrl,
   resolveForwardBufferSeconds,
   resolvePlayerEngine,
@@ -643,6 +646,7 @@ type InnerEngineProps = Props & {
   player: any;
   novaViewProps?: NovaMedia3ViewProps;
   novaSurfaceKey?: number;
+  novaSurfaceType?: "surfaceView" | "textureView";
   onOpenIsolated?: (positionSeconds?: number, sourceUrl?: string) => void;
 };
 
@@ -661,14 +665,28 @@ export function RiftPlayer(props: Props) {
   });
   // Galaxy Note 10/10+: same black TextureView as Pad 6 (2026-12-20,
   // Black Clover S2E12). Route known model codes to the isolated
-  // SurfaceView player automatically from the start — no button.
+  // SurfaceView player from the start.
   const deviceModel = String((Platform.constants as any)?.Model || "");
   const preferIsolatedNote10 = shouldPreferIsolatedNote10Player({
     platformOS: Platform.OS, tvMode, hasLocalSource, isolatedAvailable,
     model: deviceModel,
   });
+  // BLACK-SCREEN SPECIAL BUILD: full RiftPlayer design/buttons/features,
+  // backed by SurfaceView inside NovaMedia3 on every Android phone/tablet.
+  // OTA is disabled in this build so general OTA can never revert it.
+  const blackScreenSurfaceDevice = isBlackScreenSurfaceDevice({
+    platformOS: Platform.OS, isTablet, tvMode, hasLocalSource,
+    winWidth, winHeight, model: deviceModel,
+  });
+  const surfaceViewSupported = isNovaMedia3SurfaceViewSupported();
+  const surfaceRoute = resolveBlackScreenSurfaceRoute({
+    affected: blackScreenSurfaceDevice,
+    surfaceViewSupported,
+    isolatedAvailable,
+  });
+  const useInProcessSurfaceView = surfaceRoute === "in-process-surface";
 
-  const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean; isolatedPosition?: number; isolatedSourceUrl?: string }>(() => ({
+  const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean; useSurfaceView?: boolean; isolatedPosition?: number; isolatedSourceUrl?: string }>(() => ({
     ready: !(Platform.OS === "android" && !tvMode && !hasLocalSource),
     useIsolated: false,
   }));
@@ -685,10 +703,17 @@ export function RiftPlayer(props: Props) {
         if (preferIsolatedNote10) {
           logPlayerError({ message: "note10_isolated_surface_route_iso1" });
         }
+        if (useInProcessSurfaceView) {
+          logPlayerError({ message: "black_screen_special_surface_inprocess_sv1" });
+        }
         setGuardState({
           ready: true,
+          useSurfaceView: useInProcessSurfaceView,
+          // Crash-guard fallback still wins: if the in-process player
+          // previously crashed on launch, isolated remains the escape.
           useIsolated: Boolean(
-            (res.shouldUseIsolated || preferIsolatedTablet || preferIsolatedNote10)
+            (res.shouldUseIsolated
+              || (!useInProcessSurfaceView && surfaceRoute === "isolated"))
             && isolatedAvailable,
           ),
         });
@@ -697,14 +722,15 @@ export function RiftPlayer(props: Props) {
         if (!cancelled) {
           setGuardState({
             ready: true,
-            useIsolated: Boolean((preferIsolatedTablet || preferIsolatedNote10) && isolatedAvailable),
+            useSurfaceView: useInProcessSurfaceView,
+            useIsolated: Boolean(!useInProcessSurfaceView && surfaceRoute === "isolated" && isolatedAvailable),
           });
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [guardState.ready, isolatedAvailable, preferIsolatedTablet, preferIsolatedNote10]);
+  }, [guardState.ready, isolatedAvailable, preferIsolatedTablet, preferIsolatedNote10, useInProcessSurfaceView, surfaceRoute, surfaceViewSupported]);
 
   const handleOpenIsolated = useCallback((positionSeconds?: number, sourceUrl?: string) => {
     if (isolatedAvailable) {
@@ -752,6 +778,7 @@ export function RiftPlayer(props: Props) {
     return (
       <NovaMedia3RiftPlayer
         {...props}
+        novaSurfaceType={(useInProcessSurfaceView || guardState.useSurfaceView) ? "surfaceView" : undefined}
         onOpenIsolated={isolatedAvailable ? handleOpenIsolated : undefined}
       />
     );
@@ -765,7 +792,7 @@ export function RiftPlayer(props: Props) {
   );
 }
 
-function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: (positionSeconds?: number, sourceUrl?: string) => void }) {
+function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: (positionSeconds?: number, sourceUrl?: string) => void; novaSurfaceType?: "surfaceView" | "textureView" }) {
   const player = useNovaMedia3Player("", undefined, 0);
   return (
     <RiftPlayerInner
@@ -774,6 +801,7 @@ function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: (positionSeconds
       player={player}
       novaViewProps={player.viewProps}
       novaSurfaceKey={player.surfaceKey}
+      novaSurfaceType={props.novaSurfaceType}
     />
   );
 }
@@ -809,6 +837,7 @@ function RiftPlayerInner({
   player,
   novaViewProps,
   novaSurfaceKey,
+  novaSurfaceType,
   onOpenIsolated,
   sources,
   initialSourceIndex = 0,
@@ -4873,6 +4902,7 @@ function RiftPlayerInner({
             {...novaViewProps}
             style={tvMode ? s.tvVideo : s.video}
             contentFit={contentFit}
+            surfaceType={novaSurfaceType}
           />
         ) : (
           <VideoView

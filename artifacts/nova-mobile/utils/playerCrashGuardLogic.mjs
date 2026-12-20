@@ -278,7 +278,8 @@ export function shouldPreferIsolatedTabletPlayer({
  * TextureView failure as Pad 6, so route known Note 10 model codes
  * (SM-N970/N971/N975/N976) to the isolated SurfaceView player from
  * the start. Note 10 Lite (SM-N770) is different hardware and is
- * deliberately not matched.
+ * deliberately not matched; the in-player "black screen?" button
+ * covers any other model that shows the symptom.
  */
 export function isGalaxyNote10Model(model) {
   const m = String(model || "").trim();
@@ -286,6 +287,29 @@ export function isGalaxyNote10Model(model) {
   if (/galaxy\s*note\s*10\s*lite/i.test(m)) return false;
   return /(?:^|[^a-z0-9])sm-n(?:970|971|975|976)[a-z0-9]*(?:[^a-z0-9]|$)/i.test(m)
     || /galaxy\s*note\s*10\+?(?:[^a-z0-9]|$)/i.test(m);
+}
+
+/**
+ * BLACK-SCREEN SPECIAL BUILD ONLY (branch black-screen-special).
+ * This APK is handed manually to a user whose picture stays black, so
+ * every Android phone/tablet playback uses the SAME in-process
+ * RiftPlayer design/buttons/features backed by SurfaceView. TV keeps
+ * the stock surface. This branch must never merge into main as-is:
+ * main/OTA keep the pre-button logic for healthy devices.
+ */
+export function isBlackScreenSurfaceDevice({
+  platformOS, tvMode,
+} = {}) {
+  return platformOS === "android" && !tvMode;
+}
+
+export function resolveBlackScreenSurfaceRoute({
+  affected, surfaceViewSupported, isolatedAvailable,
+} = {}) {
+  if (!affected) return "in-process";
+  if (surfaceViewSupported) return "in-process-surface";
+  if (isolatedAvailable) return "isolated";
+  return "in-process";
 }
 
 export function shouldPreferIsolatedNote10Player({
