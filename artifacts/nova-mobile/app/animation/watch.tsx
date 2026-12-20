@@ -344,7 +344,7 @@ function SrcRow({ src, idx, isBusy, onPlay }: { src: AnimSrc; idx: number; isBus
 /* ══════════════════════════════════════════════════════════════ */
 export default function AnimationWatchScreen() {
   const params = useLocalSearchParams<{
-    id: string; type: string; ep: string; season: string; title: string; poster: string; etitle?: string; autoplay?: string; totalEps?: string;
+    id: string; type: string; ep: string; season: string; title: string; poster: string; etitle?: string; autoplay?: string; totalEps?: string; autoSite?: string; autoQuality?: string;
   }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -361,6 +361,9 @@ export default function AnimationWatchScreen() {
   const titleStr  = decodeURIComponent(params.title  || "");
   const posterUrl = params.poster ? decodeURIComponent(params.poster) : "";
   const epTitle   = params.etitle ? decodeURIComponent(params.etitle) : undefined;
+  const autoPlayRequested = params.autoplay === "1";
+  const autoSite = params.autoSite ? decodeURIComponent(params.autoSite) : "";
+  const autoQuality = params.autoQuality ? decodeURIComponent(params.autoQuality) : "";
 
   const analyticsRef = useRef<ReturnType<typeof startMobileWatchAnalytics> | null>(null);
   useEffect(() => {
@@ -711,6 +714,34 @@ export default function AnimationWatchScreen() {
     setScreen("picker");
   }, [titleStr, type, tmdbId, season, ep, tvMode]);
 
+  /* اختيار من لوحة الحلقات: انتقال مباشر مع تفضيل نفس موقع/جودة السيرفر. */
+  const selectAnimationEpisode = useCallback((targetEp: number) => {
+    if (type === "movie" || targetEp < 1 || (totalEps > 0 && targetEp > totalEps)) return;
+    const t = encodeURIComponent(titleStr);
+    const p = encodeURIComponent(posterUrl);
+    const site = playingSrc?.site ? `&autoSite=${encodeURIComponent(playingSrc.site)}` : "";
+    const quality = playingSrc ? `&autoQuality=${encodeURIComponent(getSrcQuality(playingSrc))}` : "";
+    router.replace(
+      `/animation/watch?id=${tmdbId}&type=${type}&ep=${targetEp}&season=${season}&totalEps=${totalEps}&title=${t}&poster=${p}&autoplay=1${site}${quality}` as any,
+    );
+  }, [type, totalEps, titleStr, posterUrl, playingSrc, tmdbId, season, router]);
+
+  useEffect(() => {
+    if (!autoPlayRequested || autoPlayFiredRef.current || screen !== "picker" || sources.length === 0) return;
+    const matched =
+      sources.find((src) => autoSite && src.site === autoSite && (!autoQuality || getSrcQuality(src) === autoQuality)) ||
+      sources.find((src) => autoSite && src.site === autoSite) ||
+      sources.find((src) => isDirectPlayable(src)) ||
+      sources[0];
+    if (!matched) return;
+    const timer = setTimeout(() => {
+      if (autoPlayFiredRef.current) return;
+      autoPlayFiredRef.current = true;
+      void playSrc(matched);
+    }, tvMode ? 850 : 60);
+    return () => clearTimeout(timer);
+  }, [autoPlayRequested, autoSite, autoQuality, screen, sources, playSrc, tvMode]);
+
   /* ── نتيجة استخراج WebView المخفي ── */
   const handleHiddenResolved = useCallback((stream: ResolvedStream) => {
     const baseSrc = resolvingSrc || playingSrc;
@@ -913,6 +944,9 @@ export default function AnimationWatchScreen() {
         initialSourceIndex={Math.max(0, startIdx)}
         title={titleStr}
         episode={type !== "movie" ? ep : undefined}
+        totalEps={type !== "movie" ? totalEps || undefined : undefined}
+        posterUrl={posterUrl || undefined}
+        onEpisodeSelect={type !== "movie" ? selectAnimationEpisode : undefined}
         episodeTitle={epTitle}
         initialPosition={resumeTime}
         onBack={() => {
@@ -973,7 +1007,9 @@ export default function AnimationWatchScreen() {
         initialSourceIndex={startIdx}
         title={titleStr}
         episode={type !== "movie" ? ep : undefined}
-         totalEps={totalEps || undefined}
+         totalEps={type !== "movie" ? totalEps || undefined : undefined}
+        posterUrl={posterUrl || undefined}
+        onEpisodeSelect={type !== "movie" ? selectAnimationEpisode : undefined}
         initialPosition={resumeTime}
         onToggleOrientation={onToggleOrientation}
         onBack={() => {

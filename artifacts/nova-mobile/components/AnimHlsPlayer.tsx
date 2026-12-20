@@ -11,6 +11,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { StatusBar } from "expo-status-bar";
+import { EpisodePanel } from "./EpisodePanel";
+import { useTvMetrics } from "@/utils/tv";
 
 /* ── Types ── */
 export interface AnimHlsSource {
@@ -34,6 +36,9 @@ interface Props {
   onError?: () => void;
   onNextEpisode?: () => void;
   onPrevEpisode?: () => void;
+  totalEps?: number;
+  posterUrl?: string;
+  onEpisodeSelect?: (ep: number) => void;
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -129,6 +134,8 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;}
 .anip__ep-nav{position:absolute;right:18px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px;z-index:21;}
 .anip__ep-btn{display:flex;align-items:center;gap:6px;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.18);border-radius:10px;padding:8px 11px;cursor:pointer;color:rgba(255,255,255,0.88);font-size:11px;font-weight:700;}
 .anip__ep-btn:active{opacity:0.7;}
+.anip__episodes-btn{display:flex;align-items:center;gap:6px;background:rgba(20,16,4,.72);border:1px solid rgba(212,175,55,.55);border-radius:999px;padding:7px 12px;cursor:pointer;color:#f5c542;font-size:12px;font-weight:800;white-space:nowrap;}
+.anip__episodes-btn:active{opacity:.75;}
 
 /* ── Bottom bar ── */
 .anip__bottom-bar{position:absolute;bottom:0;left:0;right:0;padding:0 16px 18px;z-index:21;}
@@ -282,6 +289,7 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;}
           <button class="anip__btn anip__skip-btn" onclick="skip(10)">10 &#8634;</button>
         </div>
         <div class="anip__cluster">
+          <button class="anip__episodes-btn" id="episodesBtn" onclick="post({k:'episodes'})" style="display:none"><span>&#9776;</span><span>الحلقات</span></button>
           <button class="anip__btn" onclick="toggleSpeed()" style="font-size:11px;font-weight:700;color:rgba(255,255,255,0.75);" id="speedBtn">1x</button>
         </div>
       </div>
@@ -387,6 +395,7 @@ var playBtn      = document.getElementById('playBtn');
 var playIcon     = document.getElementById('playIcon');
 var epNav        = document.getElementById('epNav');
 var prevEpBtn    = document.getElementById('prevEpBtn');
+var episodesBtn  = document.getElementById('episodesBtn');
 var nextEpBtn    = document.getElementById('nextEpBtn');
 var curTimeEl    = document.getElementById('curTimeEl');
 var durEl        = document.getElementById('durEl');
@@ -975,13 +984,14 @@ function showSwipe(el) {
 function hideSwipe(el) { el.classList.remove('anip__swipe--on'); }
 
 /* ── Episode nav setup (called from RN) ── */
-window.NOVA_setEpNav = function(hasPrev, hasNext) {
+window.NOVA_setEpNav = function(hasPrev, hasNext, hasEpisodes) {
   HAS_PREV_EP = hasPrev;
   HAS_NEXT_EP = hasNext;
   var any = hasPrev || hasNext;
   epNav.style.display = any ? 'flex' : 'none';
   prevEpBtn.style.display = hasPrev ? 'flex' : 'none';
   nextEpBtn.style.display = hasNext ? 'flex' : 'none';
+  if (episodesBtn) episodesBtn.style.display = hasEpisodes ? 'flex' : 'none';
 };
 
 /* ── Exposed functions for RN bridge ── */
@@ -1024,18 +1034,25 @@ export default function AnimHlsPlayer({
   onError,
   onNextEpisode,
   onPrevEpisode,
+  totalEps,
+  posterUrl,
+  onEpisodeSelect,
 }: Props) {
   const webRef = useRef<WebView>(null);
   const loadedRef = useRef(false);
+  const { tv: tvMode } = useTvMetrics();
+  const [showEpisodePanel, setShowEpisodePanel] = useState(false);
+  const [duration, setDuration] = useState(0);
 
   /* ── Set episode nav after WebView ready ── */
   const setEpNav = useCallback(() => {
     const hasPrev = !!onPrevEpisode;
     const hasNext = !!onNextEpisode;
+    const hasEpisodes = Boolean(onEpisodeSelect && Number(totalEps) > 1);
     webRef.current?.injectJavaScript(
-      `(function(){if(window.NOVA_setEpNav)window.NOVA_setEpNav(${hasPrev},${hasNext});true;})();`
+      `(function(){if(window.NOVA_setEpNav)window.NOVA_setEpNav(${hasPrev},${hasNext},${hasEpisodes});true;})();`
     );
-  }, [onPrevEpisode, onNextEpisode]);
+  }, [onPrevEpisode, onNextEpisode, onEpisodeSelect, totalEps]);
 
   /* ── Messages from WebView ── */
   const handleMessage = useCallback(
@@ -1051,7 +1068,10 @@ export default function AnimHlsPlayer({
           onPrevEpisode?.();
         } else if (msg.k === "next_ep") {
           onNextEpisode?.();
+        } else if (msg.k === "episodes") {
+          setShowEpisodePanel(true);
         } else if (msg.k === "t") {
+          if (Number(msg.d) > 0) setDuration(Number(msg.d));
           onProgress?.(msg.t, msg.d);
         } else if (msg.k === "err") {
           console.warn("[AnimHlsPlayer] err:", msg.msg);
@@ -1106,6 +1126,21 @@ export default function AnimHlsPlayer({
           onError?.();
         }}
         renderError={() => <View style={{ flex: 1, backgroundColor: "#000" }} />}
+      />
+      <EpisodePanel
+        visible={showEpisodePanel}
+        totalEpisodes={totalEps}
+        currentEpisode={episode}
+        title={title}
+        posterUrl={posterUrl}
+        currentEpisodeTitle={episodeTitle}
+        currentDurationSeconds={duration}
+        tvMode={tvMode}
+        onClose={() => setShowEpisodePanel(false)}
+        onSelect={(item) => {
+          setShowEpisodePanel(false);
+          onEpisodeSelect?.(item.episode);
+        }}
       />
     </View>
   );
