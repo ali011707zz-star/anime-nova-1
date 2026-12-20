@@ -285,14 +285,18 @@ export default function StardimaPlayerScreen() {
     title,
   ]);
 
-  const openAdjacentEpisode = useCallback(async (direction: "next" | "prev") => {
+  const openEpisodeAtPosition = useCallback(async (
+    targetIndex: number,
+    direction: "next" | "prev" | "select",
+  ) => {
     try { await saveProgress(); } catch {}
-    const fallbackId = readParam(direction === "next" ? params.nextEpisodeId : params.prevEpisodeId);
-    const targetIndex = currentEpisodeIndex + (direction === "next" ? 1 : -1);
+    const fallbackId = direction === "select"
+      ? ""
+      : readParam(direction === "next" ? params.nextEpisodeId : params.prevEpisodeId);
     const target = episodeSequence[targetIndex];
-    const fallbackEpisode = readParam(direction === "next" ? params.nextEpisodeNumber : params.prevEpisodeNumber);
-    const fallbackSeason = readParam(direction === "next" ? params.nextSeasonNumber : params.prevSeasonNumber);
-    const fallbackTitle = readParam(direction === "next" ? params.nextEpisodeTitle : params.prevEpisodeTitle);
+    const fallbackEpisode = direction === "select" ? "" : readParam(direction === "next" ? params.nextEpisodeNumber : params.prevEpisodeNumber);
+    const fallbackSeason = direction === "select" ? "" : readParam(direction === "next" ? params.nextSeasonNumber : params.prevSeasonNumber);
+    const fallbackTitle = direction === "select" ? "" : readParam(direction === "next" ? params.nextEpisodeTitle : params.prevEpisodeTitle);
     if (!target && !fallbackId) return;
     const episode = target || {
       id: fallbackId,
@@ -331,7 +335,7 @@ export default function StardimaPlayerScreen() {
       targetParams.nextEpisodeTitle = next.title || `الحلقة ${next.episode_number}`;
       targetParams.nextEpisodeIndex = String(targetPosition + 1);
     }
-    if (direction === "next" && autoNextEnabledRef.current) {
+    if ((direction === "next" || direction === "select") && autoNextEnabledRef.current) {
       targetParams.autoPlayNext = "1";
       if (serverName) targetParams.autoServerName = serverName;
       if (selectedQuality) targetParams.autoQuality = selectedQuality;
@@ -348,6 +352,12 @@ export default function StardimaPlayerScreen() {
     saveProgress,
     title,
   ]);
+
+  const openAdjacentEpisode = useCallback(
+    (direction: "next" | "prev") =>
+      openEpisodeAtPosition(currentEpisodeIndex + (direction === "next" ? 1 : -1), direction),
+    [currentEpisodeIndex, openEpisodeAtPosition],
+  );
 
   const resolveSelectedServer = useCallback(async (signal: AbortSignal) => {
     if (!/^\d+$/.test(serverId)) {
@@ -468,6 +478,23 @@ export default function StardimaPlayerScreen() {
         title={title}
         episode={playerEpisode}
         totalEps={playerTotalEps}
+        posterUrl={poster || undefined}
+        episodeItems={mediaType !== "movie" && episodeSequence.length > 1
+          ? episodeSequence.map((item, index) => ({
+              id: `stardima-${String(item.id)}`,
+              episode: Number(item.episode_number) || index + 1,
+              title: item.title || item.episode_label || `الحلقة ${Number(item.episode_number) || index + 1}`,
+              subtitle: `الموسم ${Number(item.season_number) || 1}`,
+              posterUrl: poster || undefined,
+              selectIndex: index,
+            }))
+          : undefined}
+        currentEpisodeItemId={episodeId ? `stardima-${episodeId}` : undefined}
+        onEpisodeItemSelect={(item) => {
+          if (typeof item.selectIndex === "number") {
+            void openEpisodeAtPosition(item.selectIndex, "select");
+          }
+        }}
         initialPosition={resumeTime}
         episodeTitle={[
           episodeTitle,

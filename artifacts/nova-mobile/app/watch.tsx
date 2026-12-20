@@ -4438,7 +4438,9 @@ export default function WatchScreen() {
     }
     goEp(epNum - 1);
   }, [isAwDubbed, awPreviousTarget, goToAwEpisode, goEp, epNum]);
-  const onRiftEpisodeSelect = useCallback((n: number) => goEp(n), [goEp]);
+  /* اختيار من لوحة الحلقات = انتقال مباشر بنفس السيرفر المفضل،
+     لا رجوع لمنتقي السيرفرات (auto=true مثل الحلقة التالية). */
+  const onRiftEpisodeSelect = useCallback((n: number) => goEp(n, true), [goEp]);
 
   const downloadSlots = useMemo(() => {
     return Q_KEYS.flatMap((quality) =>
@@ -4740,6 +4742,18 @@ export default function WatchScreen() {
             })())}
         initialPosition={resumeTime}
         totalEps={playerTotalEps}
+        posterUrl={coverUrl || undefined}
+        episodeItems={isAwDubbed && currentAwEpisodeNumbers.length > 1
+          ? currentAwEpisodeNumbers.map((n, index) => ({
+              id: `aw-${awSeasonIndex}-${n}`,
+              episode: n,
+              title: `الحلقة ${n}`,
+              subtitle: awCurrentSeason.label,
+              posterUrl: coverUrl || undefined,
+              selectIndex: index,
+            }))
+          : undefined}
+        currentEpisodeItemId={isAwDubbed ? `aw-${awSeasonIndex}-${epNum}` : undefined}
         onBack={onRiftBack}
         onToggleOrientation={onToggleOrientation}
         onError={onRiftError}

@@ -2211,6 +2211,24 @@ export default function DubbedWatchScreen() {
           title={`${title || ""} · ${season || ""}`}
           episode={episodeNumber}
           totalEps={playerTotalEps}
+          posterUrl={posterUrl || undefined}
+          episodeItems={episodeList.length > 1
+            ? episodeList.map((item, index) => ({
+                id: `dubbed-${index}-${item.epId || item.url || item.number}`,
+                episode: item.number,
+                title: item.title || `الحلقة ${item.number}`,
+                subtitle: item.seasonLabel,
+                posterUrl: posterUrl || undefined,
+                selectIndex: index,
+              }))
+            : undefined}
+          currentEpisodeItemId={currentEpIndex >= 0 && episodeList[currentEpIndex]
+            ? `dubbed-${currentEpIndex}-${episodeList[currentEpIndex].epId || episodeList[currentEpIndex].url || episodeList[currentEpIndex].number}`
+            : undefined}
+          onEpisodeItemSelect={(item) => {
+            const target = episodeList[item.selectIndex ?? -1];
+            if (target) navigateToEpisode(target, true);
+          }}
           initialPosition={resumeTime}
           onToggleOrientation={onToggleOrientation}
           onProgress={onProgress}

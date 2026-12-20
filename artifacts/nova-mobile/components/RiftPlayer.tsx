@@ -66,6 +66,8 @@ import {
   setSmartSleepEpisodes,
 } from "@/utils/sleepTimerStore";
 import { PartyOverlayModal, usePartyRoom, type PartyNavParams, type PartyRoom } from "./PartyOverlayModal";
+import { EpisodePanel, type EpisodePanelItem } from "./EpisodePanel";
+import { canShowEpisodePanel } from "@/utils/episodePanelLogic.mjs";
 import { recordAnimeWatchedForBadges } from "@/utils/achievements";
 import {
   buildSkipScopeKey,
@@ -240,6 +242,12 @@ type Props = {
   onPrevEpisode?: () => void;
   onPreviousEpisode?: () => void;
   onEpisodeSelect?: (ep: number) => void;
+  /** قائمة حلقات اختيارية للوحة الجانبية؛ عند غيابها تُبنى من totalEps. */
+  episodeItems?: EpisodePanelItem[];
+  /** اختيار عنصر كامل (يلزم للمدبلج/StarDima حيث يتكرر رقم الحلقة بين المواسم). */
+  onEpisodeItemSelect?: (item: EpisodePanelItem) => void;
+  currentEpisodeItemId?: string;
+  posterUrl?: string;
   partyNavParams?: PartyNavParams;
   onPartyEpisodeChange?: (ep: number) => void;
   onPartyNavigateRoom?: (room: PartyRoom) => void;
@@ -547,6 +555,10 @@ function ExpoRiftPlayer({
   onNextEpisode,
   onPrevEpisode,
   onEpisodeSelect,
+  episodeItems,
+  onEpisodeItemSelect,
+  currentEpisodeItemId,
+  posterUrl,
   partyNavParams,
   onPartyEpisodeChange,
   onPartyNavigateRoom,
@@ -617,8 +629,9 @@ function ExpoRiftPlayer({
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [showFitMenu, setShowFitMenu]     = useState(false);
   const [showSubPanel, setShowSubPanel]   = useState(false);
+  const [showEpisodePanel, setShowEpisodePanel] = useState(false);
   const menuOpenRef = useRef(false);
-  menuOpenRef.current = showSpeedMenu || showFitMenu || showSubPanel;
+  menuOpenRef.current = showSpeedMenu || showFitMenu || showSubPanel || showEpisodePanel;
 
   const fadeOutRef = useRef<(durationMs?: number) => void>(() => {});
   const playerLayoutWidthRef = useRef<number>(0);
@@ -740,6 +753,7 @@ function ExpoRiftPlayer({
   const tvSeekFwdBtnRef = useRef<View | null>(null);
   const tvLockBtnRef = useRef<View | null>(null);
   const tvMuteBtnRef = useRef<View | null>(null);
+  const tvEpisodesBtnRef = useRef<View | null>(null);
   const tvFitBtnRef = useRef<View | null>(null);
   const tvSpeedBtnRef = useRef<View | null>(null);
   const [tvProgressHandles, setTvProgressHandles] = useState<{ left?: number; center?: number; right?: number }>({});
@@ -751,6 +765,7 @@ function ExpoRiftPlayer({
     seekFwd?: number;
     lock?: number;
     mute?: number;
+    episodes?: number;
     fit?: number;
     speed?: number;
   }>({});
@@ -789,6 +804,11 @@ function ExpoRiftPlayer({
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (showEpisodePanel) {
+        setShowEpisodePanel(false);
+        if (tvMode) setTimeout(() => { try { (tvEpisodesBtnRef.current as any)?.focus?.(); } catch {} }, 90);
+        return true;
+      }
       const action = resolveTvBackAction({
         showSubPanel,
         showFitMenu,
@@ -823,7 +843,7 @@ function ExpoRiftPlayer({
       return true;
     });
     return () => subscription.remove();
-  }, [onBack, showSubPanel, showFitMenu, showSpeedMenu, tvMode, isLocked, error, isEnded]);
+  }, [onBack, showEpisodePanel, showSubPanel, showFitMenu, showSpeedMenu, tvMode, isLocked, error, isEnded]);
   const [showUnlock, setShowUnlock]     = useState(false);
   const [contentFit, setContentFit]     = useState<"contain" | "cover" | "fill">("contain");
   const [screenshotSaved, setScreenshotSaved] = useState(false);
@@ -3076,6 +3096,7 @@ function ExpoRiftPlayer({
       const seekFwd = findNodeHandle(tvSeekFwdBtnRef.current) ?? undefined;
       const lock = findNodeHandle(tvLockBtnRef.current) ?? undefined;
       const mute = findNodeHandle(tvMuteBtnRef.current) ?? undefined;
+      const episodes = findNodeHandle(tvEpisodesBtnRef.current) ?? undefined;
       const fit = findNodeHandle(tvFitBtnRef.current) ?? undefined;
       const speed = findNodeHandle(tvSpeedBtnRef.current) ?? undefined;
       setTvProgressHandles(prev =>
@@ -3091,9 +3112,10 @@ function ExpoRiftPlayer({
         prev.seekFwd === seekFwd &&
         prev.lock === lock &&
         prev.mute === mute &&
+        prev.episodes === episodes &&
         prev.fit === fit &&
         prev.speed === speed
-      ) ? prev : { back, cc, seekBack, play, seekFwd, lock, mute, fit, speed });
+      ) ? prev : { back, cc, seekBack, play, seekFwd, lock, mute, episodes, fit, speed });
       if (useNativeKeyBridge) {
         if (center) {
           (tvProgressRef.current as any)?.setNativeProps?.({
@@ -4213,16 +4235,16 @@ function ExpoRiftPlayer({
   }, [tvMode, inIntroRange, inOutroRange, isLocked, error, isEnded]);
 
   useEffect(() => {
-    if (showControls && !showSpeedMenu && !showFitMenu && !showSubPanel && !isLocked && !error && !isEnded) {
+    if (showControls && !showSpeedMenu && !showFitMenu && !showSubPanel && !showEpisodePanel && !isLocked && !error && !isEnded) {
       schedHide();
-    } else if (showSpeedMenu || showFitMenu || showSubPanel) {
+    } else if (showSpeedMenu || showFitMenu || showSubPanel || showEpisodePanel) {
       if (hideTimer.current) clearTimeout(hideTimer.current);
     }
-  }, [showControls, showSpeedMenu, showFitMenu, showSubPanel, isLocked, error, isEnded, schedHide]);
+  }, [showControls, showSpeedMenu, showFitMenu, showSubPanel, showEpisodePanel, isLocked, error, isEnded, schedHide]);
 
   useEffect(() => {
     if (!tvMode || !showControls || isLocked || error || isEnded || inIntroRange || inOutroRange) return;
-    if (showSubPanel || showSpeedMenu || showFitMenu || showSubSheet || showSpeedSheet || showViewSheet) return;
+    if (showSubPanel || showSpeedMenu || showFitMenu || showEpisodePanel || showSubSheet || showSpeedSheet || showViewSheet) return;
     const focusProgress = () => {
       try {
         syncTvProgressHandles();
@@ -4241,7 +4263,7 @@ function ExpoRiftPlayer({
       clearTimeout(t1);
       clearTimeout(t2);
     };
-  }, [tvMode, showControls, isLocked, error, isEnded, inIntroRange, inOutroRange, showSubPanel, showSpeedMenu, showFitMenu, showSubSheet, showSpeedSheet, showViewSheet, syncTvProgressHandles]);
+  }, [tvMode, showControls, isLocked, error, isEnded, inIntroRange, inOutroRange, showSubPanel, showSpeedMenu, showFitMenu, showEpisodePanel, showSubSheet, showSpeedSheet, showViewSheet, syncTvProgressHandles]);
 
   const hideUnlockBarSmooth = useCallback(() => {
     if (unlockTimer.current) {
@@ -4991,7 +5013,7 @@ function ExpoRiftPlayer({
                 ? `الحلقة : ${episode}${episodeTitle ? `  ·  ${episodeTitle}` : ""}`
                 : (episodeTitle || "");
 
-            const tvBgFocusable = tvMode ? !(showFitMenu || showSpeedMenu || showSubPanel) : undefined;
+            const tvBgFocusable = tvMode ? !(showFitMenu || showSpeedMenu || showSubPanel || showEpisodePanel) : undefined;
             const allowProgressPreferred =
               tvMode &&
               !inIntroRange &&
@@ -4999,6 +5021,7 @@ function ExpoRiftPlayer({
               !showSubPanel &&
               !showSpeedMenu &&
               !showFitMenu &&
+              !showEpisodePanel &&
               Date.now() > suppressProgressAutoFocusUntilRef.current;
             allowProgressPreferredRef.current = Boolean(allowProgressPreferred);
             const ccBtn = subtitlesDisabled ? null : (
@@ -5480,7 +5503,7 @@ function ExpoRiftPlayer({
                         }}
                         nextFocusUp={tvMode ? tvProgressHandles.center : undefined}
                         nextFocusLeft={tvMode ? tvNavHandles.lock : undefined}
-                        nextFocusRight={tvMode ? tvNavHandles.fit : undefined}
+                        nextFocusRight={tvMode ? (tvNavHandles.episodes ?? tvNavHandles.fit) : undefined}
                         style={[s.bottomIconCircle, tvMode && s.tvBottomIconCircle, isMuted && s.ctrlIconBtnMuted]}
                         hitSlop={10}
                         accessibilityRole="button"
@@ -5560,8 +5583,43 @@ function ExpoRiftPlayer({
                       })()}
                     </View>
 
-                    {/* أقصى اليمين السفلي الفعلي: تمدد الشاشة + السرعة */}
+                    {/* أقصى اليمين السفلي الفعلي: الحلقات + تمدد الشاشة + السرعة */}
                     <View style={[s.bottomSideGroup, { flexDirection: physicalRowDir }]}>
+                      {canShowEpisodePanel({
+                        items: episodeItems,
+                        totalEpisodes: totalEps,
+                        hasSelectHandler: Boolean(onEpisodeSelect || onEpisodeItemSelect),
+                      }) && (
+                        <Pressable
+                          ref={tvEpisodesBtnRef}
+                          focusable={tvBgFocusable}
+                          onFocus={tvMode ? markOtherTvControlFocused : undefined}
+                          onLayout={tvMode ? syncTvProgressHandles : undefined}
+                          onPress={() => {
+                            if (hideTimer.current) clearTimeout(hideTimer.current);
+                            setShowFitMenu(false);
+                            setShowSpeedMenu(false);
+                            setShowSubPanel(false);
+                            setShowEpisodePanel(true);
+                          }}
+                          nextFocusUp={tvMode ? tvProgressHandles.center : undefined}
+                          nextFocusLeft={tvMode ? tvNavHandles.mute : undefined}
+                          nextFocusRight={tvMode ? tvNavHandles.fit : undefined}
+                          style={[
+                            s.episodesBtn,
+                            tvMode && s.tvEpisodesBtn,
+                            showEpisodePanel && s.episodesBtnActive,
+                          ]}
+                          hitSlop={10}
+                          accessibilityRole="button"
+                          accessibilityLabel="قائمة الحلقات"
+                        >
+                          <Ionicons name="list" size={tvMode ? 24 : 19} color="#f5c542" />
+                          {(tvMode || winWidth >= 560) && (
+                            <Text style={[s.episodesBtnText, tvMode && s.tvEpisodesBtnText]}>الحلقات</Text>
+                          )}
+                        </Pressable>
+                      )}
                       <View style={s.bottomDropAnchor}>
                         {showFitMenu && !tvMode && (
                           <View
@@ -5591,7 +5649,7 @@ function ExpoRiftPlayer({
                           onLayout={tvMode ? syncTvProgressHandles : undefined}
                           onPress={() => { setShowFitMenu(v => !v); setShowSpeedMenu(false); fadeIn(); }}
                           nextFocusUp={tvMode ? tvProgressHandles.center : undefined}
-                          nextFocusLeft={tvMode ? tvNavHandles.mute : undefined}
+                          nextFocusLeft={tvMode ? (tvNavHandles.episodes ?? tvNavHandles.mute) : undefined}
                           nextFocusRight={tvMode ? tvNavHandles.speed : undefined}
                           style={[s.bottomIconCircle, tvMode && s.tvBottomIconCircle, (showFitMenu || contentFit !== "contain") && s.bottomPillBtnActive]}
                           hitSlop={10}
@@ -5682,6 +5740,34 @@ function ExpoRiftPlayer({
         </Pressable>
       )}
 
+
+      <EpisodePanel
+        visible={showEpisodePanel && !isLocked && !error}
+        items={episodeItems}
+        totalEpisodes={totalEps}
+        currentEpisode={episode}
+        currentItemId={currentEpisodeItemId}
+        title={title}
+        posterUrl={posterUrl}
+        currentEpisodeTitle={episodeTitle}
+        currentDurationSeconds={duration}
+        tvMode={tvMode}
+        onClose={() => {
+          setShowEpisodePanel(false);
+          if (tvMode) {
+            suppressProgressAutoFocusUntilRef.current = Date.now() + 450;
+            setTimeout(() => { try { (tvEpisodesBtnRef.current as any)?.focus?.(); } catch {} }, 90);
+          } else {
+            schedHide();
+          }
+        }}
+        onSelect={(item) => {
+          setShowEpisodePanel(false);
+          aliveRef.current = false;
+          if (onEpisodeItemSelect) onEpisodeItemSelect(item);
+          else onEpisodeSelect?.(item.episode);
+        }}
+      />
 
       {/* ════════════════════════════════════════
           ANDROID TV MODALS: أبعاد الشاشة + سرعة التشغيل (تركيز D-pad مضمون بدون رجوع للمكان نفسه)
@@ -7219,6 +7305,17 @@ const s = StyleSheet.create({
   tvBottomIconCircle: {
     width: 54, height: 54, borderRadius: 18,
   },
+  episodesBtn: {
+    height: 42, minWidth: 42, borderRadius: 21,
+    paddingHorizontal: 11,
+    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
+    backgroundColor: "rgba(20,16,4,0.72)",
+    borderWidth: 1, borderColor: "rgba(212,175,55,0.55)",
+  },
+  tvEpisodesBtn: { height: 54, minWidth: 54, borderRadius: 18, paddingHorizontal: 16 },
+  episodesBtnActive: { backgroundColor: "rgba(212,175,55,0.24)", borderColor: "#f5c542" },
+  episodesBtnText: { color: "#f5c542", fontSize: 12, fontFamily: "Cairo_800ExtraBold" },
+  tvEpisodesBtnText: { fontSize: 16 },
   speedMicroBadge: {
     position: "absolute", top: -4, right: -4,
     backgroundColor: "#8B5CF6", borderRadius: 8,
