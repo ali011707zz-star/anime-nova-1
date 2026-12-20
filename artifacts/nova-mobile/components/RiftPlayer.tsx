@@ -60,14 +60,11 @@ import {
   resolveForwardBufferSeconds,
   resolvePlayerEngine,
   resolvePlayerSurfaceType,
-  resolveTabletBlackScreenAction,
   resolveSubtitleFetchUrl,
   shouldApplyBufferOptionsBeforeReplace,
   shouldDeferPlayerSurfaceMount,
   shouldFetchSubtitleTracks,
   shouldLogPlayerErrorOnce,
-  shouldPreferIsolatedNote10Player,
-  shouldPreferIsolatedTabletPlayer,
   shouldReplaceNativeSource,
   toNovaMedia3Url,
   type PlayerEngine,
@@ -561,8 +558,7 @@ function IsolatedPlayerHost({
   onProgress,
   onBack,
   onFallbackInProcess,
-  isolatedSourceUrl,
-}: Props & { onFallbackInProcess: () => void; isolatedSourceUrl?: string }) {
+}: Props & { onFallbackInProcess: () => void }) {
   const [statusText, setStatusText] = useState("جاري فتح المشغّل المعزول…");
   const onProgressRef = useRef(onProgress);
   onProgressRef.current = onProgress;
@@ -571,15 +567,9 @@ function IsolatedPlayerHost({
 
   const firstPlayable = useMemo(() => {
     const valid = sources.filter((src) => isValidPlayerSourceUrl(src?.url?.trim()));
-    // Watchdog escalation must keep the server the user is actually on
-    // (e.g. KW), not silently restart from the initially selected one.
-    const current = isolatedSourceUrl
-      ? valid.find((src) => src?.url?.trim() === isolatedSourceUrl.trim())
-      : undefined;
-    if (current) return current;
     const idx = Math.min(Math.max(initialSourceIndex, 0), Math.max(valid.length - 1, 0));
     return valid[idx] || valid[0];
-  }, [sources, initialSourceIndex, isolatedSourceUrl]);
+  }, [sources, initialSourceIndex]);
 
   useEffect(() => {
     let cancelled = false;
@@ -643,32 +633,16 @@ type InnerEngineProps = Props & {
   player: any;
   novaViewProps?: NovaMedia3ViewProps;
   novaSurfaceKey?: number;
-  onOpenIsolated?: (positionSeconds?: number, sourceUrl?: string) => void;
+  onOpenIsolated?: () => void;
 };
 
 /* ─── Main Component ─── */
 export function RiftPlayer(props: Props) {
-  const { tv: tvMode, isTablet, width: winWidth, height: winHeight } = useTvMetrics();
+  const { tv: tvMode } = useTvMetrics();
   const hasLocalSource = useMemo(() => hasLocalPlaybackSource(props.sources), [props.sources]);
   const isolatedAvailable = Platform.OS === "android" && !tvMode && !hasLocalSource && isIsolatedPlayerAvailable();
-  // Pad 6 class: NovaMedia3 TextureView can stay black while position,
-  // duration, audio and subtitles advance, so no watchdog signature
-  // exists. Start in the isolated SurfaceView player instead; the
-  // in-process fallback below still applies if it fails to open.
-  const preferIsolatedTablet = shouldPreferIsolatedTabletPlayer({
-    platformOS: Platform.OS, isTablet, tvMode, hasLocalSource,
-    isolatedAvailable, winWidth, winHeight,
-  });
-  // Galaxy Note 10/10+: same black TextureView as Pad 6 (2026-12-20,
-  // Black Clover S2E12). Route known model codes to the isolated
-  // SurfaceView player automatically from the start — no button.
-  const deviceModel = String((Platform.constants as any)?.Model || "");
-  const preferIsolatedNote10 = shouldPreferIsolatedNote10Player({
-    platformOS: Platform.OS, tvMode, hasLocalSource, isolatedAvailable,
-    model: deviceModel,
-  });
 
-  const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean; isolatedPosition?: number; isolatedSourceUrl?: string }>(() => ({
+  const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean }>(() => ({
     ready: !(Platform.OS === "android" && !tvMode && !hasLocalSource),
     useIsolated: false,
   }));
@@ -679,36 +653,22 @@ export function RiftPlayer(props: Props) {
     beginPlayerLaunchGuard()
       .then((res) => {
         if (cancelled) return;
-        if (preferIsolatedTablet) {
-          logPlayerError({ message: "tablet_isolated_surface_route_iso1" });
-        }
-        if (preferIsolatedNote10) {
-          logPlayerError({ message: "note10_isolated_surface_route_iso1" });
-        }
         setGuardState({
           ready: true,
-          useIsolated: Boolean(
-            (res.shouldUseIsolated || preferIsolatedTablet || preferIsolatedNote10)
-            && isolatedAvailable,
-          ),
+          useIsolated: Boolean(res.shouldUseIsolated && isolatedAvailable),
         });
       })
       .catch(() => {
-        if (!cancelled) {
-          setGuardState({
-            ready: true,
-            useIsolated: Boolean((preferIsolatedTablet || preferIsolatedNote10) && isolatedAvailable),
-          });
-        }
+        if (!cancelled) setGuardState({ ready: true, useIsolated: false });
       });
     return () => {
       cancelled = true;
     };
-  }, [guardState.ready, isolatedAvailable, preferIsolatedTablet, preferIsolatedNote10]);
+  }, [guardState.ready, isolatedAvailable]);
 
-  const handleOpenIsolated = useCallback((positionSeconds?: number, sourceUrl?: string) => {
+  const handleOpenIsolated = useCallback(() => {
     if (isolatedAvailable) {
-      setGuardState({ ready: true, useIsolated: true, isolatedPosition: positionSeconds, isolatedSourceUrl: sourceUrl });
+      setGuardState({ ready: true, useIsolated: true });
     }
   }, [isolatedAvailable]);
 
@@ -730,16 +690,7 @@ export function RiftPlayer(props: Props) {
   }
 
   if (guardState.useIsolated && isolatedAvailable) {
-    return (
-      <IsolatedPlayerHost
-        {...props}
-        isolatedSourceUrl={guardState.isolatedSourceUrl}
-        initialPosition={guardState.isolatedPosition && guardState.isolatedPosition > 0.5
-          ? guardState.isolatedPosition
-          : props.initialPosition}
-        onFallbackInProcess={handleFallbackInProcess}
-      />
-    );
+    return <IsolatedPlayerHost {...props} onFallbackInProcess={handleFallbackInProcess} />;
   }
 
   const engine = resolvePlayerEngine({
@@ -765,7 +716,7 @@ export function RiftPlayer(props: Props) {
   );
 }
 
-function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: (positionSeconds?: number, sourceUrl?: string) => void }) {
+function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: () => void }) {
   const player = useNovaMedia3Player("", undefined, 0);
   return (
     <RiftPlayerInner
@@ -778,7 +729,7 @@ function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: (positionSeconds
   );
 }
 
-function ExpoVideoRiftPlayer(props: Props & { onOpenIsolated?: (positionSeconds?: number, sourceUrl?: string) => void }) {
+function ExpoVideoRiftPlayer(props: Props & { onOpenIsolated?: () => void }) {
   const preferredSpeed = useMemo(() => {
     if (typeof preferredPlaybackSpeed === "number" && preferredPlaybackSpeed > 0) {
       return preferredPlaybackSpeed;
@@ -2329,78 +2280,6 @@ function RiftPlayerInner({
       if (progressTimer.current === id) progressTimer.current = null;
     };
   }, [animePlayback, beginSeekRecovery, isLocalPlayback, player, onProgress]); // eslint-disable-line
-
-  /* ─── Pad 6 black-screen watchdog ───
-     NovaMedia3 TextureView on large tablets can play audio/subtitles with a
-     black picture and no reported duration (0:51 / 0:00). Recreate the
-     surface once via same-source force reload; if the signature persists,
-     open the isolated player (default SurfaceView) at the same position. */
-  const blackScreenRef = useRef<{
-    key: string; checks: number; attempts: number; lastActionAt: number;
-    remountAt: number; remountPos: number; advancedSinceRemount: boolean;
-  }>({ key: "", checks: 0, attempts: 0, lastActionAt: 0, remountAt: 0, remountPos: 0, advancedSinceRemount: false });
-  useEffect(() => {
-    if (engine !== "nova-media3" || !isTablet || tvMode) return;
-    const id = setInterval(() => {
-      if (AppState.currentState && AppState.currentState !== "active") return;
-      const srcKey = `${srcIdxRef.current}:${playableSourcesRef.current[srcIdxRef.current]?.url || ""}`;
-      const st = blackScreenRef.current;
-      if (st.key !== srcKey) {
-        st.key = srcKey; st.checks = 0; st.attempts = 0; st.lastActionAt = 0;
-        st.remountAt = 0; st.remountPos = 0; st.advancedSinceRemount = false;
-      }
-      if (isErrorRef.current || isEndedRef.current || isDraggingRef.current || pendingSeekRef.current) return;
-      const pos = Number((player as any)?.currentTime) || positionRef.current || 0;
-      const dur = Number((player as any)?.duration) || durationRef.current || 0;
-      const playing = Boolean((player as any)?.playing) || isPlayingRef.current;
-      // The frozen Pad 6 frame showed a play icon (player paused itself),
-      // so phase B keys off the user's play intent, not the playing flag.
-      const intentToPlay = playing || (animePlayback ? animePlaybackIntentRef.current : isPlayingRef.current);
-      if (st.remountAt > 0 && pos > st.remountPos + 2) st.advancedSinceRemount = true;
-      if (playing && pos >= 8 && dur <= 0) {
-        st.checks += 1;
-      } else {
-        st.checks = 0;
-        // Do NOT reset attempts when a duration appears: on Pad 6 the
-        // remount produced a duration (24:02) with a still-black, frozen
-        // picture, and resetting here is why escalation never happened.
-        if (st.attempts === 0) return;
-      }
-      const now = Date.now();
-      if (now - st.lastActionAt < 8_000) return;
-      const action = resolveTabletBlackScreenAction({
-        platformOS: Platform.OS, engine, isTablet, tvMode, playing,
-        position: pos, duration: dur, sustainedChecks: st.checks,
-        attempts: st.attempts, isolatedAvailable: Boolean(onOpenIsolated),
-        intentToPlay,
-        postRemountStalledMs: st.remountAt > 0 ? now - st.remountAt : 0,
-        positionAdvancedSinceRemount: st.advancedSinceRemount,
-      });
-      if (action === "none") return;
-      st.attempts += 1; st.checks = 0; st.lastActionAt = now;
-      const src = playableSourcesRef.current[srcIdxRef.current];
-      console.warn(`[RiftPlayer] tablet black-screen watchdog: ${action} at ${pos.toFixed(1)}s dur=${dur.toFixed(0)} isolated=${Boolean(onOpenIsolated)}`);
-      logPlayerError({
-        message: `tablet_black_screen_${action}_iso${onOpenIsolated ? 1 : 0}_pos${Math.round(pos)}_dur${Math.round(dur)}`,
-        url: src?.url, site: src?.site,
-      });
-      if (action === "remount-surface") {
-        st.remountAt = now; st.remountPos = pos; st.advancedSinceRemount = false;
-        switchPosRef.current = pos; resumedRef.current = false;
-        setBuffering(true);
-        setSourceReloadNonce(value => value + 1);
-      } else if (action === "open-isolated") {
-        onOpenIsolated?.(pos, src?.url);
-      } else {
-        // No isolated native module in this APK: hand over to the existing
-        // error auto-cycle, which tries the next server at this position.
-        switchPosRef.current = pos; resumedRef.current = false;
-        setBuffering(false);
-        setError(true);
-      }
-    }, 1000);
-    return () => clearInterval(id);
-  }, [engine, isTablet, tvMode, player, onOpenIsolated, animePlayback]);
 
   /* ─── Subtitle cue lookup (lightweight interval + overlap-safe search + TV zero-glitch guard) ─── */
   const effectiveCues = useMemo(
@@ -5024,7 +4903,7 @@ function RiftPlayerInner({
             </Pressable>
           )}
           {onOpenIsolated && Platform.OS === "android" && !isLocalPlayback && (
-            <Pressable onPress={() => onOpenIsolated?.(positionRef.current)} style={s.errorBtnBack}>
+            <Pressable onPress={onOpenIsolated} style={s.errorBtnBack}>
               <Ionicons name="shield-checkmark-outline" size={14} color="#c4b5fd" />
               <Text style={[s.errorBtnBackText, { color: "#ddd6fe" }]}>المشغّل المعزول</Text>
             </Pressable>

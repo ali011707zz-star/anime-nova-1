@@ -18,10 +18,6 @@ import {
   isNovaMedia3HlsUrl,
   toNovaMedia3Url,
   evaluateLaunchGuardOnEnter,
-  resolveTabletBlackScreenAction,
-  shouldPreferIsolatedNote10Player,
-  shouldPreferIsolatedTabletPlayer,
-  isGalaxyNote10Model,
 } from "./playerCrashGuardLogic.mjs";
 
 const BASE = "https://anime-nova.top";
@@ -236,56 +232,4 @@ test("evaluateLaunchGuardOnEnter triggers isolated fallback after an unfinished 
     ),
     { crashCount: 0, shouldUseIsolated: false, detectedCrash: false },
   );
-});
-
-test("resolveTabletBlackScreenAction remounts once then opens isolated SurfaceView player", () => {
-  const base = { platformOS:"android", engine:"nova-media3", isTablet:true, tvMode:false,
-    playing:true, position:51, duration:0, sustainedChecks:3, isolatedAvailable:true };
-  assert.equal(resolveTabletBlackScreenAction({...base, attempts:0}), "remount-surface");
-  assert.equal(resolveTabletBlackScreenAction({...base, attempts:1}), "open-isolated");
-  assert.equal(resolveTabletBlackScreenAction({...base, attempts:2}), "none");
-  assert.equal(resolveTabletBlackScreenAction({...base, attempts:0, duration:1420}), "none");
-  assert.equal(resolveTabletBlackScreenAction({...base, attempts:0, isTablet:false}), "none");
-  assert.equal(resolveTabletBlackScreenAction({...base, attempts:0, tvMode:true}), "none");
-  assert.equal(resolveTabletBlackScreenAction({...base, attempts:0, sustainedChecks:2}), "none");
-  assert.equal(resolveTabletBlackScreenAction({...base, attempts:1, isolatedAvailable:false}), "switch-source");
-  // Phase B: duration appeared after remount but position froze (Pad 6 4:23/24:02)
-  const frozen = {...base, playing:false, duration:1442, sustainedChecks:0, attempts:1,
-    intentToPlay:true, postRemountStalledMs:10_000, positionAdvancedSinceRemount:false};
-  assert.equal(resolveTabletBlackScreenAction(frozen), "open-isolated");
-  assert.equal(resolveTabletBlackScreenAction({...frozen, isolatedAvailable:false}), "switch-source");
-  assert.equal(resolveTabletBlackScreenAction({...frozen, positionAdvancedSinceRemount:true}), "none");
-  assert.equal(resolveTabletBlackScreenAction({...frozen, postRemountStalledMs:9_000}), "none");
-  assert.equal(resolveTabletBlackScreenAction({...frozen, intentToPlay:false}), "none");
-  assert.equal(resolveTabletBlackScreenAction({...frozen, attempts:2}), "none");
-});
-
-test("large tablets prefer isolated SurfaceView player from the start", () => {
-  const pad6 = { platformOS:"android", isTablet:true, tvMode:false,
-    hasLocalSource:false, isolatedAvailable:true, winWidth:1152, winHeight:720 };
-  assert.equal(shouldPreferIsolatedTabletPlayer(pad6), true);
-  assert.equal(shouldPreferIsolatedTabletPlayer({...pad6, winWidth:720, winHeight:1152}), true);
-  assert.equal(shouldPreferIsolatedTabletPlayer({...pad6, winWidth:960, winHeight:600}), false);
-  assert.equal(shouldPreferIsolatedTabletPlayer({...pad6, isolatedAvailable:false}), false);
-  assert.equal(shouldPreferIsolatedTabletPlayer({...pad6, hasLocalSource:true}), false);
-  assert.equal(shouldPreferIsolatedTabletPlayer({...pad6, tvMode:true}), false);
-  assert.equal(shouldPreferIsolatedTabletPlayer({...pad6, isTablet:false}), false);
-  assert.equal(shouldPreferIsolatedTabletPlayer({...pad6, platformOS:"ios"}), false);
-});
-
-test("Galaxy Note 10 models prefer isolated SurfaceView player from the start", () => {
-  const base = { platformOS:"android", tvMode:false, hasLocalSource:false, isolatedAvailable:true };
-  for (const model of ["SM-N970F", "SM-N970U", "SM-N971N", "SM-N975F", "SM-N975U1", "SM-N976B", "SM-N976N", "Galaxy Note10", "Galaxy Note 10+"]) {
-    assert.equal(isGalaxyNote10Model(model), true, model);
-    assert.equal(shouldPreferIsolatedNote10Player({...base, model}), true, model);
-  }
-  // Note 10 Lite is different hardware; other phones keep in-process player.
-  for (const model of ["SM-N770F", "Galaxy Note10 Lite", "SM-G975F", "SM-N986B", "TECNO CK7n", ""]) {
-    assert.equal(isGalaxyNote10Model(model), false, model);
-    assert.equal(shouldPreferIsolatedNote10Player({...base, model}), false, model);
-  }
-  assert.equal(shouldPreferIsolatedNote10Player({...base, model:"SM-N975F", isolatedAvailable:false}), false);
-  assert.equal(shouldPreferIsolatedNote10Player({...base, model:"SM-N975F", hasLocalSource:true}), false);
-  assert.equal(shouldPreferIsolatedNote10Player({...base, model:"SM-N975F", tvMode:true}), false);
-  assert.equal(shouldPreferIsolatedNote10Player({...base, model:"SM-N975F", platformOS:"ios"}), false);
 });

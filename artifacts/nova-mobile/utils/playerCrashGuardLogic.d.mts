@@ -69,39 +69,6 @@ export declare function shouldApplyBufferOptionsBeforeReplace(input: {
   hasLoadedOnce?: boolean;
 }): boolean;
 
-export type TabletBlackScreenAction = "none" | "remount-surface" | "open-isolated" | "switch-source";
-export declare function resolveTabletBlackScreenAction(input: {
-  platformOS?: string;
-  engine?: string;
-  isTablet?: boolean;
-  tvMode?: boolean;
-  playing?: boolean;
-  position?: number;
-  duration?: number;
-  sustainedChecks?: number;
-  attempts?: number;
-  isolatedAvailable?: boolean;
-  intentToPlay?: boolean;
-  postRemountStalledMs?: number;
-  positionAdvancedSinceRemount?: boolean;
-}): TabletBlackScreenAction;
-export declare function shouldPreferIsolatedTabletPlayer(input: {
-  platformOS?: string;
-  isTablet?: boolean;
-  tvMode?: boolean;
-  hasLocalSource?: boolean;
-  isolatedAvailable?: boolean;
-  winWidth?: number;
-  winHeight?: number;
-}): boolean;
-export declare function isGalaxyNote10Model(model?: string | null): boolean;
-export declare function shouldPreferIsolatedNote10Player(input: {
-  platformOS?: string;
-  tvMode?: boolean;
-  hasLocalSource?: boolean;
-  isolatedAvailable?: boolean;
-  model?: string;
-}): boolean;
 export const PLAYER_LAUNCH_CRASH_TTL_MS: number;
 export const PLAYER_ISOLATED_FALLBACK_TTL_MS: number;
 export type PlayerEngine = "nova-media3" | "expo-video";

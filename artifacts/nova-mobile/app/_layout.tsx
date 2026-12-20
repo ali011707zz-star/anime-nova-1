@@ -364,20 +364,11 @@ function RootLayout() {
 
   // أظهر شاشة Anime NOVA المخصصة فوراً بدلاً من إبقاء native splash (الأيقونة فقط)
   // فوقها أثناء انتظار الخطوط.
-  // Silent OTA check & background download for v1.0.10+ builds.
-  // 2026-12-20 black-screen night: fetchUpdateAsync alone left devices
-  // stuck on a bad bundle until a manual force-close, because a fetched
-  // OTA only applies on the next cold start. Apply it immediately when
-  // it arrives at cold start or on return from a long background stay
-  // (low disruption), once per update id so a reload loop is impossible.
-  // Mid-session fetches still wait for the next cold start, so playback
-  // is never interrupted.
+  // Silent OTA check & background download for v1.0.10+ builds
   useEffect(() => {
     if (__DEV__ || Platform.OS === "web" || !RUNTIME_INTEGRITY.trusted) return;
     let disposed = false;
     let lastCheckedAt = 0;
-    const mountedAt = Date.now();
-    let backgroundedAt = 0;
     const checkOta = async () => {
       if (disposed || AppState.currentState === "background") return;
       const now = Date.now();
@@ -389,29 +380,6 @@ function RootLayout() {
         const res = await Updates.checkForUpdateAsync();
         if (res.isAvailable && !disposed) {
           await Updates.fetchUpdateAsync();
-          const atColdStart = Date.now() - mountedAt < 45_000;
-          const backFromLongBackground =
-            backgroundedAt > 0 && Date.now() - backgroundedAt >= 60_000;
-          if (!disposed && (atColdStart || backFromLongBackground)) {
-            const updateId = String(
-              (res.manifest as { id?: string } | undefined)?.id || "",
-            );
-            const AsyncStorage = (
-              await import("@react-native-async-storage/async-storage")
-            ).default;
-            const reloadedFor = await AsyncStorage.getItem(
-              "nova_ota_reloaded_for_id",
-            ).catch(() => null);
-            if (!updateId || reloadedFor !== updateId) {
-              if (updateId) {
-                await AsyncStorage.setItem(
-                  "nova_ota_reloaded_for_id",
-                  updateId,
-                ).catch(() => {});
-              }
-              await Updates.reloadAsync();
-            }
-          }
         }
       } catch {
         // Silent OTA check must never interrupt startup or playback.
@@ -419,9 +387,6 @@ function RootLayout() {
     };
     const timer = setTimeout(() => { void checkOta(); }, 3000);
     const sub = AppState.addEventListener("change", (state) => {
-      if (state === "background" || state === "inactive") {
-        backgroundedAt = Date.now();
-      }
       if (state === "active") void checkOta();
     });
     return () => {
