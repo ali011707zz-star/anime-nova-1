@@ -3,7 +3,7 @@
     "name": "ANIME NOVA شاشة سوداء",
     "slug": "anime-nova-",
     "owner": "ali011707s-team",
-    "version": "1.0.15-blackscreen",
+    "version": "1.0.16-blackscreen",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "com.googleusercontent.apps.413058110781-cbielvl5jhrf2bje392f8l9fnulvegp7",
@@ -34,7 +34,7 @@
         "backgroundColor": "#09090B"
       },
       "package": "com.nova.anime",
-      "versionCode": 16,
+      "versionCode": 17,
       "backgroundColor": "#09090B",
       "usesCleartextTraffic": false,
       "permissions": [

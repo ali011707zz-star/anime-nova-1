@@ -43,6 +43,7 @@ class NovaMedia3View(
   private var currentUrl: String? = null
   private var headersJson = "{}"
   private var initialPositionSeconds = 0.0
+  private var pendingSeekSeconds: Double? = null
   private var lastCommandSequence = 0L
   private var attached = false
   private var shouldAutoPlay = true
@@ -67,12 +68,22 @@ class NovaMedia3View(
 
   private val progressRunnable = object : Runnable {
     override fun run() {
-      val player = exoPlayer
-      if (attached && player != null) {
-        emitProgress(player)
-        mainHandler.postDelayed(this, 500L)
+      if (!attached) return
+      try {
+        exoPlayer?.let { emitProgress(it) }
+      } catch (_: Throwable) {
+        // A dropped event must never kill the progress chain: without it
+        // the JS bar/subtitles freeze while playback keeps advancing.
+      } finally {
+        if (attached) mainHandler.postDelayed(this, 500L)
       }
     }
+  }
+
+  private fun startProgressUpdates() {
+    if (!attached) return
+    mainHandler.removeCallbacks(progressRunnable)
+    mainHandler.post(progressRunnable)
   }
 
   init {
@@ -210,6 +221,7 @@ class NovaMedia3View(
     val next = value?.trim().takeUnless { it.isNullOrEmpty() }
     if (next == currentUrl) return
     currentUrl = next
+    pendingSeekSeconds = null
     schedulePrepare()
   }
 
@@ -243,12 +255,22 @@ class NovaMedia3View(
       "play" -> {
         shouldAutoPlay = true
         exoPlayer?.play()
+        startProgressUpdates()
       }
       "pause" -> {
         shouldAutoPlay = false
         exoPlayer?.pause()
       }
-      "seek" -> parts.getOrNull(2)?.toDoubleOrNull()?.let { exoPlayer?.seekTo((it * 1000).toLong()) }
+      "seek" -> parts.getOrNull(2)?.toDoubleOrNull()?.let { target ->
+        // Never lose a seek that arrives before the player is ready
+        // (source switch / surface remount): apply it on STATE_READY.
+        pendingSeekSeconds = target
+        exoPlayer?.let { player ->
+          player.seekTo((target * 1000).toLong())
+          emitProgress(player)
+        }
+        startProgressUpdates()
+      }
       "speed" -> parts.getOrNull(2)?.toFloatOrNull()?.takeIf { it > 0f }?.let {
         exoPlayer?.setPlaybackSpeed(it)
       }
@@ -263,8 +285,7 @@ class NovaMedia3View(
     super.onAttachedToWindow()
     attached = true
     schedulePrepare()
-    mainHandler.removeCallbacks(progressRunnable)
-    mainHandler.post(progressRunnable)
+    startProgressUpdates()
   }
 
   override fun onDetachedFromWindow() {
@@ -273,6 +294,7 @@ class NovaMedia3View(
     surfacePrimed = false
     mainHandler.removeCallbacks(prepareRunnable)
     mainHandler.removeCallbacks(progressRunnable)
+    pendingSeekSeconds = null
     releasePlayer()
     super.onDetachedFromWindow()
   }
@@ -329,7 +351,12 @@ class NovaMedia3View(
         when (state) {
           Player.STATE_BUFFERING -> emitState("loading", player.isPlaying)
           Player.STATE_READY -> {
-            if (initialPositionSeconds > 0) {
+            val pendingSeek = pendingSeekSeconds
+            if (pendingSeek != null) {
+              pendingSeekSeconds = null
+              initialPositionSeconds = 0.0
+              player.seekTo((pendingSeek * 1000).toLong())
+            } else if (initialPositionSeconds > 0) {
               player.seekTo((initialPositionSeconds * 1000).toLong())
               initialPositionSeconds = 0.0
             }
@@ -339,6 +366,17 @@ class NovaMedia3View(
           Player.STATE_ENDED -> emitState("ended", false)
           Player.STATE_IDLE -> emitState("idle", false)
         }
+      }
+
+      override fun onPositionDiscontinuity(
+        oldPosition: Player.PositionInfo,
+        newPosition: Player.PositionInfo,
+        reason: Int
+      ) {
+        if (exoPlayer !== player || generation != playerGeneration) return
+        // Confirm seeks/discontinuities immediately instead of waiting
+        // for the next 500ms progress tick.
+        emitProgress(player)
       }
 
       override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -355,6 +393,7 @@ class NovaMedia3View(
     try {
       player.setMediaSource(NovaMediaSourceFactory.buildMediaSource(context, url, headersJson))
       player.prepare()
+      startProgressUpdates()
     } catch (error: Throwable) {
       emitError(error)
     }
@@ -366,8 +405,9 @@ class NovaMedia3View(
       mapOf(
         "state" to state,
         "isPlaying" to isPlaying,
-        "currentTime" to (player?.currentPosition ?: 0L) / 1000.0,
-        "duration" to durationSeconds(player)
+        "currentTime" to positionSeconds(player),
+        "duration" to durationSeconds(player),
+        "bufferedPosition" to bufferedSeconds(player)
       )
     )
   }
@@ -377,8 +417,9 @@ class NovaMedia3View(
       mapOf(
         "state" to if (player.playbackState == Player.STATE_BUFFERING) "loading" else "readyToPlay",
         "isPlaying" to player.isPlaying,
-        "currentTime" to player.currentPosition.coerceAtLeast(0L) / 1000.0,
-        "duration" to durationSeconds(player)
+        "currentTime" to positionSeconds(player),
+        "duration" to durationSeconds(player),
+        "bufferedPosition" to bufferedSeconds(player)
       )
     )
   }
@@ -389,14 +430,41 @@ class NovaMedia3View(
         "state" to "error",
         "message" to (error.message ?: error.javaClass.simpleName),
         "isPlaying" to false,
-        "currentTime" to (player?.currentPosition ?: 0L) / 1000.0,
-        "duration" to durationSeconds(player)
+        "currentTime" to positionSeconds(player),
+        "duration" to durationSeconds(player),
+        "bufferedPosition" to bufferedSeconds(player)
       )
     )
   }
 
+  /**
+   * Content-timeline position, not period-relative currentPosition: on
+   * multi-period/discontinuity HLS the period position can sit still while
+   * playback advances, freezing the bar and subtitles.
+   */
+  private fun positionSeconds(player: ExoPlayer?): Double {
+    if (player == null) return 0.0
+    val content = player.contentPosition
+    val current = player.currentPosition
+    val chosen = when {
+      content != C.TIME_UNSET && content >= 0 -> content
+      current >= 0 -> current
+      else -> 0L
+    }
+    return chosen.coerceAtLeast(0L) / 1000.0
+  }
+
+  private fun bufferedSeconds(player: ExoPlayer?): Double {
+    if (player == null) return 0.0
+    val buffered = player.bufferedPosition
+    return if (buffered == C.TIME_UNSET || buffered < 0) positionSeconds(player)
+    else maxOf(buffered.coerceAtLeast(0L) / 1000.0, positionSeconds(player))
+  }
+
   private fun durationSeconds(player: ExoPlayer?): Double {
-    val duration = player?.duration ?: C.TIME_UNSET
+    val content = player?.contentDuration ?: C.TIME_UNSET
+    val duration = if (content != C.TIME_UNSET && content >= 0) content
+      else player?.duration ?: C.TIME_UNSET
     return if (duration == C.TIME_UNSET || duration < 0) 0.0 else duration / 1000.0
   }
 

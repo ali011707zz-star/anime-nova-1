@@ -75,6 +75,7 @@ import {
   toNovaMedia3Url,
   type PlayerEngine,
 } from "@/utils/playerCrashGuardLogic.mjs";
+import { shouldReleasePendingSeek } from "@/utils/novaMedia3ProgressLogic.mjs";
 import { canAdvanceToNextEpisode } from "@/utils/nextEpisodeLogic.mjs";
 import { secureFetch, getAuthToken, peekCachedAuthToken, refreshAuthToken } from "@/utils/secureApi";
 import { withMediaToken, shouldRetryWithFreshToken } from "@/utils/mediaTokenLogic.mjs";
@@ -1151,6 +1152,8 @@ function RiftPlayerInner({
   /* ─── Seekbar drag ─── */
   const [isDragging, setIsDragging]     = useState(false);
   const isDraggingRef                   = useRef(false);
+  const dragLastMoveAtRef               = useRef(0);
+  const restoreAwaitSinceRef            = useRef(0);
   const [dragPct, setDragPct]           = useState(0);
   /* Keep the requested position visible until native playback confirms the seek. */
   const [postSeekPct, setPostSeekPct]   = useState<number | null>(null);
@@ -2213,16 +2216,43 @@ function RiftPlayerInner({
             pendingRestoreRef.current = null;
           }
         }
-        const awaitingInitialRestore = !resumedRef.current &&
+        let awaitingInitialRestore = !resumedRef.current &&
           ((initialPosition && initialPosition > 3) || switchPosRef.current > 0.5);
+        if (awaitingInitialRestore) {
+          if (!restoreAwaitSinceRef.current) restoreAwaitSinceRef.current = Date.now();
+          const restoreTarget = switchPosRef.current > 0.5
+            ? switchPosRef.current
+            : (initialPosition || 0);
+          // A missed readyToPlay must not freeze the bar at the resume
+          // position while playback/subtitles advance past it.
+          if ((player.playing && pos > restoreTarget + 2)
+            || Date.now() - restoreAwaitSinceRef.current > 9_000) {
+            resumedRef.current = true;
+            restoreAwaitSinceRef.current = 0;
+            awaitingInitialRestore = false;
+          }
+        } else {
+          restoreAwaitSinceRef.current = 0;
+        }
+        // A lost seekbar release (SurfaceView overlay) must not leave the
+        // bar frozen in drag mode while playback advances.
+        if (isDraggingRef.current && dragLastMoveAtRef.current
+          && Date.now() - dragLastMoveAtRef.current > 15_000) {
+          isDraggingRef.current = false;
+          setIsDragging(false);
+        }
         const pendingSeek = pendingSeekRef.current;
         let awaitingNativeSeek = awaitingInitialRestore || Boolean(pendingRestoreRef.current);
         if (pendingSeek) {
           const tolerance = Math.max(1.5, dur * 0.004);
           const reachedTarget = Math.abs(pos - pendingSeek.target) <= tolerance;
-          const resumedPastTarget = !!player.playing &&
-            pos > pendingSeek.target &&
-            pos - pendingSeek.target <= Math.max(4, dur * 0.01);
+          // Playback overtaking the target also confirms the seek. The old
+          // upper bound left the bar frozen at the target forever when a
+          // delayed seek was overtaken by more than a few seconds while
+          // scenes/subtitles kept advancing (black-screen special build).
+          const resumedPastTarget = shouldReleasePendingSeek({
+            pos, target: pendingSeek.target, playing: !!player.playing, tolerance,
+          }) && !reachedTarget;
           if (reachedTarget || resumedPastTarget) {
             logPlaybackStage(
               playbackTraceStateRef.current.url,
@@ -4390,11 +4420,13 @@ function RiftPlayerInner({
         }
         setPostSeekPct(null);
         isDraggingRef.current = true;
+        dragLastMoveAtRef.current = Date.now();
         setIsDragging(true);
         setDragPct(pct);
         stallRef.current = { lastPos: positionRef.current, lastAt: Date.now() };
       },
       onPanResponderMove: (_event, gesture) => {
+        dragLastMoveAtRef.current = Date.now();
         const x = Number(gesture.moveX);
         if (Number.isFinite(x)) lastMoveX.current = x;
         const pct = progressPctFromAbsolute(x);
