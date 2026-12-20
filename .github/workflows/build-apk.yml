@@ -80,10 +80,10 @@ jobs:
           unzip -o /tmp/AnimeNova-v1236.zip -d /tmp/AnimeNova-v1236
           APK_FILE="$(find /tmp/AnimeNova-v1236 -type f -name '*.apk' | head -1)"
           test -n "$APK_FILE" && test -s "$APK_FILE"
-          mkdir -p /tmp/anime-nova-apk-publish
-          cp "$APK_FILE" /tmp/anime-nova-apk-publish/app-release.apk
-          sha256sum /tmp/anime-nova-apk-publish/app-release.apk
-          ls -lh /tmp/anime-nova-apk-publish/app-release.apk
+          mkdir -p anime-nova-apk-publish
+          cp "$APK_FILE" anime-nova-apk-publish/app-release.apk
+          sha256sum anime-nova-apk-publish/app-release.apk
+          ls -lh anime-nova-apk-publish/app-release.apk
       - name: Publish exact v1236 APK to website
         if: ${{ env.VPS_HOST != '' && env.VPS_USER != '' && env.VPS_SSH_KEY != '' }}
         uses: appleboy/scp-action@v0.1.7
