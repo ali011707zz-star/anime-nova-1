@@ -51,7 +51,24 @@ class NovaHlsForegroundService : Service() {
     @Volatile
     private var activeService: NovaHlsForegroundService? = null
 
+    // NotificationManager calls are Binder IPC. On some MIUI/Android 11
+    // devices that IPC can stall for seconds, so it must never run on the
+    // main thread (ANR REACT-NATIVE-1A) and must not repeat per start.
+    private val channelEnsured = AtomicBoolean(false)
+    private val channelEnsureStarted = AtomicBoolean(false)
+    private val notificationExecutor = Executors.newSingleThreadExecutor { runnable ->
+      Thread(runnable, "NovaDownloadNotifications").apply { isDaemon = true }
+    }
+    private val refreshQueued = AtomicBoolean(false)
+    private val refreshForcePending = AtomicBoolean(false)
+
     fun ensureRunning(ctx: Context) {
+      // Already running: refreshing is enough. Re-starting the service
+      // would re-enter onStartCommand on the main thread for every job.
+      activeService?.let {
+        it.refreshNotification()
+        return
+      }
       val appCtx = ctx.applicationContext
       val intent = Intent(appCtx, NovaHlsForegroundService::class.java).apply {
         action = ACTION_SYNC
@@ -63,7 +80,6 @@ class NovaHlsForegroundService : Service() {
           appCtx.startService(intent)
         }
       }
-      activeService?.refreshNotification()
     }
 
     fun onJobsChanged() {
@@ -78,12 +94,12 @@ class NovaHlsForegroundService : Service() {
   override fun onCreate() {
     super.onCreate()
     activeService = this
-    ensureChannel()
+    ensureChannelAsync()
     startInForeground(buildNotification("جاري تجهيز التنزيل...", "", 0, true))
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    ensureChannel()
+    ensureChannelAsync()
     // Process restart / sticky restart: resume every unfinished native job
     // from its persisted record; partial segments/chunks are kept.
     runCatching { NovaHlsEngine.resumePending(applicationContext) }
@@ -96,25 +112,47 @@ class NovaHlsForegroundService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onDestroy() {
-    activeService = null
+    if (activeService === this) activeService = null
     releaseWakeLock()
     super.onDestroy()
   }
 
-  private fun ensureChannel() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-      if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-        val ch = NotificationChannel(
-          CHANNEL_ID,
-          "التنزيلات السريعة",
-          NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-          setShowBadge(false)
-          setSound(null, null)
-          enableVibration(false)
+  private fun ensureChannelAsync() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || channelEnsured.get()) return
+    if (!channelEnsureStarted.compareAndSet(false, true)) return
+    val appCtx = applicationContext
+    notificationExecutor.execute {
+      val ok = runCatching {
+        // The channel survives process death and app updates, so a
+        // persisted flag lets later processes skip Binder entirely.
+        val prefs = appCtx.getSharedPreferences("nova_download_notifications", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("channel_$CHANNEL_ID", false)) {
+          val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: error("NotificationManager unavailable")
+          // Creating a channel is idempotent; the old existence check
+          // was the Binder call that ANR'd on the main thread.
+          nm.createNotificationChannel(
+            NotificationChannel(
+              CHANNEL_ID,
+              "التنزيلات السريعة",
+              NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+              setShowBadge(false)
+              setSound(null, null)
+              enableVibration(false)
+            }
+          )
+          prefs.edit().putBoolean("channel_$CHANNEL_ID", true).apply()
         }
-        nm.createNotificationChannel(ch)
+        true
+      }.getOrDefault(false)
+      if (ok) {
+        channelEnsured.set(true)
+        // Re-post now that the channel definitely exists (first install
+        // may have called startForeground before async creation finished).
+        refreshNotification(force = true)
+      } else {
+        channelEnsureStarted.set(false)
       }
     }
   }
@@ -178,6 +216,17 @@ class NovaHlsForegroundService : Service() {
   }
 
   fun refreshNotification(force: Boolean = false) {
+    // notify()/startForeground() are Binder IPC too: keep them, and the
+    // summary/prefs work behind them, off the main thread.
+    if (force) refreshForcePending.set(true)
+    if (!refreshQueued.compareAndSet(false, true)) return
+    notificationExecutor.execute {
+      refreshQueued.set(false)
+      refreshNotificationNow(refreshForcePending.getAndSet(false))
+    }
+  }
+
+  private fun refreshNotificationNow(force: Boolean) {
     val active = NovaHlsEngine.getActiveSummaries(this) + NovaMp4Engine.getActiveSummaries(this)
     if (active.isEmpty()) {
       releaseWakeLock()
