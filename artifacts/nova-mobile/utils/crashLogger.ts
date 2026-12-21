@@ -9,6 +9,7 @@ import { getBaseUrl } from "@/utils/api";
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Sentry from "@sentry/react-native";
+import * as Updates from "expo-updates";
 
 const STORAGE_KEY = "nova-crash-log";
 const MAX_ENTRIES = 100;
@@ -26,6 +27,16 @@ export interface CrashEntry {
   appVersion?: string;
   deviceModel?: string;
   platform?: string;
+  otaUpdateId?: string;
+}
+
+/** OTA update id running right now (short form is enough to identify it). */
+export function currentOtaUpdateId(): string {
+  try {
+    return Updates.updateId || "";
+  } catch {
+    return "";
+  }
 }
 
 /* ─── الشاشة الحالية (سياق لتقارير الأعطال) ───
@@ -56,7 +67,8 @@ export async function logCrash(entry: Omit<CrashEntry, "ts">): Promise<void> {
       ? `${entry.context} | ${screenContext}`
       : entry.context
     : screenContext || undefined;
-  const full: CrashEntry = { ...entry, app: CRASH_APP_ID, context, ts: Date.now() };
+  const otaUpdateId = entry.otaUpdateId || currentOtaUpdateId() || undefined;
+  const full: CrashEntry = { ...entry, app: CRASH_APP_ID, context, otaUpdateId, ts: Date.now() };
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     const existing: CrashEntry[] = raw ? JSON.parse(raw) : [];
@@ -99,6 +111,7 @@ async function uploadCrash(entry: CrashEntry): Promise<void> {
         version: Platform.Version,
         appVersion,
         deviceModel,
+        otaUpdateId: entry.otaUpdateId || currentOtaUpdateId() || undefined,
       }),
       // timeout قصير حتى لا يُعيق التطبيق
       signal: AbortSignal.timeout?.(5000),
@@ -127,6 +140,10 @@ export async function clearCrashLog(): Promise<void> {
 
 /* ─── تثبيت المعالجات العالمية — يُستدعى مرة واحدة في _layout.tsx ─── */
 export function installGlobalCrashHandlers(): void {
+  try {
+    const otaId = currentOtaUpdateId();
+    if (otaId) Sentry.setTag("ota_update_id", otaId.slice(0, 8));
+  } catch {}
   // ── JS exceptions ──
   try {
     const ErrorUtils = (globalThis as any).ErrorUtils;

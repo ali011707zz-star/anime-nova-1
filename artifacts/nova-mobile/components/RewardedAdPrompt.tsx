@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  AppState,
   BackHandler,
   Linking,
   Modal,
@@ -15,6 +16,7 @@ import { subscribeRewardPrompt } from "@/utils/adPolicy";
 import type { RewardKind } from "@/utils/adPolicy";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
+import { SilentErrorBoundary } from "@/components/ErrorBoundary";
 
 type PendingPrompt = {
   kind: RewardKind;
@@ -48,6 +50,15 @@ export function RewardedAdPrompt() {
   const [adError, setAdError] = useState("");
   const router = useRouter();
   const { tv: tvMode } = useTvMetrics();
+  // Do not present the prompt (or create its preview video player) while
+  // the activity is gone; it appears when the app returns to foreground.
+  const [appActive, setAppActive] = useState(AppState.currentState === "active");
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      setAppActive(state === "active");
+    });
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     return subscribeRewardPrompt((kind, confirm, resolve) => {
@@ -106,7 +117,7 @@ export function RewardedAdPrompt() {
     return () => sub.remove();
   }, [pending, busy]);
 
-  if (!pending) return null;
+  if (!pending || !appActive) return null;
 
   const content = (
     <View
@@ -134,7 +145,11 @@ export function RewardedAdPrompt() {
           </View>
 
           <View style={styles.mediaFrame}>
-            {pending ? <AdPreviewVideo /> : null}
+            {pending && appActive ? (
+              <SilentErrorBoundary label="RewardedAdPreviewVideo">
+                <AdPreviewVideo />
+              </SilentErrorBoundary>
+            ) : null}
           </View>
 
           <Text style={[styles.title, { color: colors.textPrimary }]}>{title}</Text>

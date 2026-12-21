@@ -1,4 +1,4 @@
-import React, { Component, ComponentType, PropsWithChildren } from "react";
+import React, { Component, ComponentType, PropsWithChildren, ReactNode } from "react";
 import * as Sentry from "@sentry/react-native";
 
 import { ErrorFallback, ErrorFallbackProps } from "@/components/ErrorFallback";
@@ -66,5 +66,65 @@ export class ErrorBoundary extends Component<
     ) : (
       this.props.children
     );
+  }
+}
+
+export type SilentErrorBoundaryProps = PropsWithChildren<{
+  /** Short label for crash reports, e.g. "TelegramAnnouncementVideo". */
+  label?: string;
+  /** Rendered instead of the crashed subtree; defaults to nothing. */
+  fallback?: ReactNode;
+  /** When this changes, a previous error is cleared so the subtree retries. */
+  resetKey?: string | number | boolean;
+  onError?: (error: Error) => void;
+}>;
+
+type SilentErrorBoundaryState = { error: Error | null };
+
+/**
+ * Local, silent boundary for decorative video players (announcement,
+ * rewarded-ad preview, server-scan animation, OST player). A native
+ * VideoPlayer failure there (e.g. activity gone while backgrounded) must
+ * never take down the whole app or show a full-screen error: the
+ * decorative subtree simply disappears (or shows its fallback) and the
+ * failure is logged as non-fatal.
+ */
+export class SilentErrorBoundary extends Component<
+  SilentErrorBoundaryProps,
+  SilentErrorBoundaryState
+> {
+  state: SilentErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): SilentErrorBoundaryState {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: { componentStack: string }): void {
+    logCrash({
+      type: "render",
+      isFatal: false,
+      message: error?.message ?? String(error),
+      context: `SilentErrorBoundary:${this.props.label || "decorative"}`,
+      stack: (error?.stack ?? "") + "\n\nComponent Stack:" + info.componentStack.slice(0, 400),
+    }).catch(() => {});
+    try {
+      Sentry.withScope((scope) => {
+        scope.setTag("decorative_boundary", this.props.label || "decorative");
+        scope.setLevel("warning");
+        Sentry.captureException(error);
+      });
+    } catch {}
+    try { this.props.onError?.(error); } catch {}
+  }
+
+  componentDidUpdate(prevProps: SilentErrorBoundaryProps): void {
+    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
+    }
+  }
+
+  render() {
+    if (this.state.error) return this.props.fallback ?? null;
+    return this.props.children;
   }
 }
