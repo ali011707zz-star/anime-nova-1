@@ -1279,7 +1279,7 @@ router.get("/config", (_req: Request, res: Response) => {
     app: "nova-film",
     version: latestVersion,
     latestVersion,
-    latestVersionCode: 11,
+    latestVersionCode: 14,
     minVersion,
     versionName: `NOVA FILM v${latestVersion}`,
     forceUpdate: false,

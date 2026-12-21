@@ -21,7 +21,7 @@ export const DEFAULT_MIN_NOVA2_VERSION = "0.1.0";
 export const NOVA_FILM_CLIENT_ID = "nova-film-mobile-v1";
 export const NOVA_FILM_PACKAGE_NAME = "com.nova.film";
 export const DEFAULT_MIN_NOVA_FILM_VERSION = "1.1.0";
-export const LATEST_NOVA_FILM_VERSION = "1.1.0";
+export const LATEST_NOVA_FILM_VERSION = "1.1.2";
 
 function isPrivateIpv4(host: string): boolean {
   const octets = host.split(".").map(Number);
