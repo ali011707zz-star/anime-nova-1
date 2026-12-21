@@ -24,12 +24,36 @@ router.post("/api/report", async (req, res) => {
     type,
     page: rawPage,
     userDisplayName: rawDisplayName,
+    appVersion: rawAppVersion,
+    versionCode: rawVersionCode,
+    otaUpdateId: rawOtaUpdateId,
+    deviceModel: rawDeviceModel,
+    platform: rawPlatform,
   } = req.body as {
     message?: string;
     type?: string;
     page?: string;
     userDisplayName?: string;
+    appVersion?: string;
+    versionCode?: number;
+    otaUpdateId?: string;
+    deviceModel?: string;
+    platform?: string;
   };
+  const cleanField = (v: unknown, max: number) =>
+    typeof v === "string" ? v.replace(/[*_`\[\]]/g, "").trim().slice(0, max) : "";
+  const appVersion = cleanField(rawAppVersion, 24);
+  const versionCode = Number.isSafeInteger(rawVersionCode) && Number(rawVersionCode) > 0
+    ? String(rawVersionCode) : "";
+  const otaUpdateId = cleanField(rawOtaUpdateId, 64);
+  const deviceModel = cleanField(rawDeviceModel, 80);
+  const platform = cleanField(rawPlatform, 40);
+  const deviceLine = [
+    appVersion ? `v${appVersion}${versionCode ? ` (${versionCode})` : ""}` : "",
+    deviceModel,
+    platform,
+    otaUpdateId ? `OTA ${otaUpdateId.slice(0, 8)}` : "",
+  ].filter(Boolean).join(" · ");
 
   const message = typeof rawMessage === "string" ? rawMessage.trim().slice(0, 4000) : "";
   const page = typeof rawPage === "string" ? rawPage.trim().slice(0, 500) : "";
@@ -47,7 +71,7 @@ router.post("/api/report", async (req, res) => {
     await sbInsert("reports", {
       type:              type || "other",
       message,
-      page:              page || null,
+      page:              [page, deviceLine].filter(Boolean).join(" · ").slice(0, 500) || null,
       user_display_name: userDisplayName || null,
     });
   } catch (dbErr) {
@@ -72,6 +96,7 @@ router.post("/api/report", async (req, res) => {
       `📋 *النوع:* ${typeLabel[type || "other"] ?? "💬 أخرى"}`,
       userDisplayName ? `👤 *المرسل:* ${userDisplayName}` : "",
       page           ? `📍 *الصفحة:* ${page}` : "",
+      deviceLine     ? `📱 *الإصدار والجهاز:* ${deviceLine}` : "",
       ``,
       `📝 *الرسالة:*`,
       message,

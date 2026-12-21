@@ -50,7 +50,7 @@ export function openAppUpdateModal(): void {
   }
 }
 
-type UpdateStep = "prompt" | "ota_updating" | "up_to_date";
+type UpdateStep = "prompt" | "ota_updating" | "up_to_date" | "error";
 
 const DEFAULT_CHANGELOG = [
   "تشغيل فوري وسيرفرات مرقّمة سريعة (1 و 2 و 3)",
@@ -75,7 +75,12 @@ export function AppUpdateModal() {
     (latestVersionCode > CURRENT_VERSION_CODE && compareAppVersions(CURRENT_APP_VERSION, rawRemoteVersion) <= 0);
 
   const displayVersion = hasNewerVersion ? rawRemoteVersion : CURRENT_APP_VERSION;
-  const officialUpdateUrl = "https://anime-nova.top";
+  // The update button opens the direct APK link from remote config,
+  // not the website homepage. Only trust https links on our own domain.
+  const rawApkUrl = String(remoteConfig.apkUrl || "").trim();
+  const officialUpdateUrl = /^https:\/\/anime-nova\.top\//i.test(rawApkUrl)
+    ? rawApkUrl
+    : "https://anime-nova.top/nova.apk";
   const rawChangelog =
     Array.isArray(remoteConfig.updateChangelog) && remoteConfig.updateChangelog.length > 0
       ? remoteConfig.updateChangelog
@@ -140,7 +145,8 @@ export function AppUpdateModal() {
       try {
         await Linking.openURL(officialUpdateUrl);
       } catch {
-        setErrorMessage("تعذّر فتح صفحة التحديث، افتح anime-nova.top من المتصفح.");
+        setStep("error");
+        setErrorMessage("تعذّر فتح رابط تنزيل التحديث المباشر. تحقق من الاتصال ثم حاول مجدداً، أو حمّله من anime-nova.top/nova.apk");
       }
       return;
     }
@@ -158,16 +164,19 @@ export function AppUpdateModal() {
           return;
         }
         setStep("up_to_date");
-        setStatusNote("أنت على أحدث نسخة والتحديث الداخلي مطبّق بالكامل ✓");
+        setStatusNote("تم الفحص: لا يوجد تحديث داخلي جديد، ونسختك الحالية محدّثة ✓");
       } catch {
-        setStep("up_to_date");
-        setStatusNote("أنت تستخدم أحدث إصدار من التطبيق حالياً ✓");
+        // Honest error: a failed check does NOT mean "latest version".
+        setStep("error");
+        setStatusNote(null);
+        setErrorMessage("تعذّر فحص التحديث الداخلي الآن. تحقق من الاتصال بالإنترنت ثم اضغط للمحاولة مجدداً.");
       }
       return;
     }
 
-    setStep("up_to_date");
-    setStatusNote("أنت تستخدم أحدث إصدار من التطبيق حالياً ✓");
+    setStep("error");
+    setStatusNote(null);
+    setErrorMessage("فحص التحديث الداخلي غير متاح على هذه النسخة. يمكنك تنزيل أحدث إصدار من anime-nova.top/nova.apk");
   }, [hasNewerVersion, officialUpdateUrl, step]);
 
   const handleClose = useCallback(() => {
@@ -216,7 +225,7 @@ export function AppUpdateModal() {
             </Text>
           ) : (
             <Text style={[styles.subtitle, tvMode && styles.tvSubtitle]}>
-              {`أنت تستخدم أحدث إصدار (${CURRENT_APP_VERSION}). اضغط بالأسفل لفحص وتطبيق أي تحديث داخلي فوري.`}
+              {`إصدارك الحالي (${CURRENT_APP_VERSION}). اضغط بالأسفل لفحص وتطبيق أي تحديث داخلي فوري.`}
             </Text>
           )}
 
@@ -258,11 +267,18 @@ export function AppUpdateModal() {
                 <ActivityIndicator size="small" color="#FFFFFF" />
               </>
             ) : step === "up_to_date" ? (
-              <Text style={styles.primaryPillBtnText}>تم التحديث ✓</Text>
+              <Text style={styles.primaryPillBtnText}>تم الفحص ✓</Text>
+            ) : step === "error" ? (
+              <>
+                <Text style={styles.primaryPillBtnText}>
+                  {hasNewerVersion ? "إعادة محاولة التنزيل" : "إعادة فحص التحديث"}
+                </Text>
+                <Ionicons name="refresh-outline" size={17} color="#FFFFFF" />
+              </>
             ) : (
               <>
                 <Text style={styles.primaryPillBtnText}>
-                  {hasNewerVersion ? "فتح صفحة التحديث" : "فحص وتحديث داخلي"}
+                  {hasNewerVersion ? "تنزيل التحديث مباشرة" : "فحص وتحديث داخلي"}
                 </Text>
                 <Ionicons name={hasNewerVersion ? "open-outline" : "download-outline"} size={17} color="#FFFFFF" />
               </>

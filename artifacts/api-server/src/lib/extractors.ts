@@ -15,6 +15,7 @@
 
 import * as cheerio from "cheerio";
 import { fetchExternalSafely } from "./security.js";
+import { plausibleAniListId } from "./anilistIdLogic.mjs";
 
 // ─── TopCinemaa ───────────────────────────────────────────────────────────────
 
@@ -235,7 +236,7 @@ async function fetchKawaiiExtractorSources(
 }
 
 export async function extractDirectKawaiiAnime(anilistId: number, ep: number) {
-  if (!Number.isSafeInteger(anilistId) || anilistId <= 0 ||
+  if (!plausibleAniListId(anilistId) ||
       !Number.isSafeInteger(ep) || ep <= 0) {
     throw new Error("Kawaii requires a valid AniList ID and episode number");
   }

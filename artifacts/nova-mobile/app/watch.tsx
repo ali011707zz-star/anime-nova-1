@@ -70,6 +70,7 @@ import {
 } from "@/utils/admDownloader";
 import { ensureDownloadAllowed, ensureWatchAccess, getAdState } from "@/utils/adPolicy";
 import { RewardedAdPrompt } from "@/components/RewardedAdPrompt";
+import { SilentErrorBoundary } from "@/components/ErrorBoundary";
 import { startMobileWatchAnalytics } from "@/utils/analytics";
 import { createPlaybackTraceId, withPlaybackTrace } from "@/utils/playbackTrace";
 import { useColors } from "@/hooks/useColors";
@@ -1125,7 +1126,15 @@ function ServerScanGif() {
   const [useFallback, setUseFallback] = useState(false);
   const handleFallback = useCallback(() => setUseFallback(true), []);
   if (useFallback) return <ServerScanAnimation />;
-  return <ServerScanVideoPlayer onFallback={handleFallback} />;
+  return (
+    <SilentErrorBoundary
+      label="ServerScanVideoPlayer"
+      fallback={<ServerScanAnimation />}
+      onError={handleFallback}
+    >
+      <ServerScanVideoPlayer onFallback={handleFallback} />
+    </SilentErrorBoundary>
+  );
 }
 
 /* timeout موحّد افتراضي */

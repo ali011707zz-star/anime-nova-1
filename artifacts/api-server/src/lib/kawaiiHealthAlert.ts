@@ -29,6 +29,12 @@ export function notifyKawaiiIncident(
   attempts: readonly KawaiiIncidentAttempt[] = [],
   context: KawaiiIncidentContext = {},
 ): void {
+  // A synthetic/implausible id or a pure 502 "not found" is not an outage:
+  // never raise a system alert for it.
+  if (context.anilistId !== undefined &&
+      !(Number.isSafeInteger(context.anilistId) && context.anilistId > 0 && context.anilistId <= 1_000_000)) return;
+  if (kind === "api_unavailable" && attempts.length > 0 &&
+      attempts.every((a) => a.status === 502 || a.status === 404)) return;
   if (incidentActive || alertInFlight) return;
   if (kind === "api_unavailable") {
     consecutiveApiFailures += 1;

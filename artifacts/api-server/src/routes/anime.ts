@@ -26,6 +26,7 @@ import {
   sanimeEpisodeVariants,
 } from "../lib/sanimeSource.mjs";
 import { createKawaiiApiResolver } from "../lib/kawaiiApiFailover.mjs";
+import { plausibleAniListId } from "../lib/anilistIdLogic.mjs";
 import {
   classifySourceQuality,
   inspectHlsAvailability,
@@ -7738,6 +7739,7 @@ async function fetchKawaiiSkipTimes(
   episode: number,
   needs: SkipNeeds,
 ): Promise<{ ok: boolean; value: SkipTimes }> {
+  if (!plausibleAniListId(anilistId)) return { ok: true, value: { intro: null, outro: null } };
   const urls = KAWAII_API_BASES.map(base => ({
     url: `${base}/api/miruro?anilistId=${anilistId}&ep=${episode}`,
     referer: `${base}/`,
@@ -7773,6 +7775,7 @@ async function fetchMegaPlaySkipTimes(
   episode: number,
   needs: SkipNeeds,
 ): Promise<{ ok: boolean; value: SkipTimes }> {
+  if (!plausibleAniListId(anilistId)) return { ok: true, value: { intro: null, outro: null } };
   try {
     const embedUrl = `https://megaplay.buzz/stream/ani/${anilistId}/${episode}/sub`;
     const page = await fetch(embedUrl, {
@@ -7816,6 +7819,7 @@ async function fetchAniZipSkipTimes(
   episode: number,
   needs: SkipNeeds,
 ): Promise<{ ok: boolean; value: SkipTimes }> {
+  if (!plausibleAniListId(anilistId)) return { ok: true, value: { intro: null, outro: null } };
   try {
     const response = await fetch(
       `https://api.anizip.moe/mappings?anilist_id=${anilistId}`,
@@ -8095,6 +8099,11 @@ function rebuildKawaiiCachedSources(sources: UnifiedSource[]): UnifiedSource[] {
   });
 }
 
+// Per-id negative cache: a 502/empty answer for one id+episode is cached
+// for that pair only — it never blocks Kawaii for other titles/users.
+const _kawaiiNegativeCache = new Map<string, number>();
+const KAWAII_NEGATIVE_TTL_MS = 10 * 60_000;
+
 async function getKawaiiAnimeSources(
   _title: string,
   _english: string | null,
@@ -8104,7 +8113,12 @@ async function getKawaiiAnimeSources(
   parentSignal?: AbortSignal,
   traceId = "",
 ): Promise<UnifiedSource[]> {
+  // Synthetic hash ids must never reach Kawaii (502 + global cooldown).
+  anilistId = plausibleAniListId(anilistId);
   if (!anilistId) return [];
+  const negativeKey = `${anilistId}:${ep}`;
+  const negativeUntil = _kawaiiNegativeCache.get(negativeKey) || 0;
+  if (negativeUntil > Date.now()) return [];
   try {
     type KawaiiApiData = {
       sources?: Array<{ url: string; quality?: string; isM3U8?: boolean; type?: string }>;
@@ -8195,9 +8209,18 @@ async function getKawaiiAnimeSources(
       },
     });
     if (!resolved) {
-      const systemicFailure = attemptEvents.length > 0 && attemptEvents.every(({ outcome, status }) =>
+      // 502/404 = unknown id/episode at Kawaii, not an outage: no systemic
+      // alert, no global cooldown — negative-cache this id+episode only.
+      const notFoundFailure = sawValidEmptyPayload ||
+        (attemptEvents.length > 0 && attemptEvents.every(({ outcome, status }) =>
+          outcome === "http_error" && (status === 502 || status === 404)));
+      if (notFoundFailure) {
+        if (_kawaiiNegativeCache.size > 2000) _kawaiiNegativeCache.clear();
+        _kawaiiNegativeCache.set(negativeKey, Date.now() + KAWAII_NEGATIVE_TTL_MS);
+      }
+      const systemicFailure = !notFoundFailure && attemptEvents.length > 0 && attemptEvents.every(({ outcome, status }) =>
         ["timeout", "budget_timeout", "network_error", "invalid_json"].includes(outcome || "") ||
-        (outcome === "http_error" && status !== null && status >= 400 && status <= 599)
+        (outcome === "http_error" && status !== null && status >= 400 && status <= 599 && status !== 502 && status !== 404)
       );
       const malformedApiFailure = !sawValidEmptyPayload && sawMalformedPayload && attemptEvents.length > 0;
       const incidentContext = {
@@ -8440,6 +8463,7 @@ async function getMegaPlayAnimeSources(
   signal?: AbortSignal,
   audioMode: "sub" | "dub" = "sub",
 ): Promise<UnifiedSource[]> {
+  anilistId = plausibleAniListId(anilistId);
   if (!anilistId || !Number.isFinite(ep) || ep < 1) return [];
   const isDubMode = audioMode === "dub";
   const targetSite = isDubMode ? "megaplay_dub" : "megaplay";
@@ -8617,17 +8641,17 @@ async function getMegaPlayAnimeSources(
 
 const _kawaiiMetaCache = new Map<string, { data: any; ts: number }>();
 router.get("/anime/kawaii-meta", async (req: Request, res: Response) => {
-  let anilistId = parseInt(String(req.query.anilistId || "0"), 10);
+  let anilistId = plausibleAniListId(parseInt(String(req.query.anilistId || "0"), 10)) || 0;
   const ep = parseInt(String(req.query.ep || "1"), 10);
   const title = String(req.query.title || "").trim();
   const english = String(req.query.english || "").trim() || null;
   const titleAr = String(req.query.titleAr || "").trim() || null;
   const empty = { arabicSubUrl: null, englishSubUrl: null, subtitleRef: null, intro: null, outro: null };
-  if (title && !(Number.isSafeInteger(anilistId) && anilistId > 0)) {
-    anilistId = await Promise.race([
+  if (title && !anilistId) {
+    anilistId = plausibleAniListId(await Promise.race([
       resolveAniListIdForSource(title, english, [], titleAr),
       new Promise<number | undefined>(resolve => setTimeout(() => resolve(undefined), 3500)),
-    ]) || anilistId;
+    ])) || 0;
   }
   if (!anilistId) return res.json(empty);
   const kawaiiCacheKey = `${anilistId}:${ep}`;
@@ -8707,7 +8731,7 @@ router.get("/anime/kawaii-meta", async (req: Request, res: Response) => {
 });
 
 router.get("/anime/skip-times", async (req: Request, res: Response) => {
-  let anilistId = Number(req.query.anilistId || 0);
+  let anilistId = plausibleAniListId(Number(req.query.anilistId || 0)) || 0;
   const episode = Number(req.query.ep);
   const title = String(req.query.title || "").trim();
   const english = String(req.query.english || "").trim() || null;
@@ -8722,11 +8746,11 @@ router.get("/anime/skip-times", async (req: Request, res: Response) => {
     outro: isRequested(req.query.outro),
   };
 
-  if (title && (!Number.isSafeInteger(anilistId) || anilistId <= 0)) {
-    anilistId = (await Promise.race([
+  if (title && !anilistId) {
+    anilistId = plausibleAniListId(await Promise.race([
       resolveAniListIdForSource(title, english, [], titleAr),
       new Promise<number | undefined>(resolve => setTimeout(() => resolve(undefined), 3500)),
-    ])) || anilistId;
+    ])) || 0;
   }
 
   if (
@@ -8749,7 +8773,7 @@ router.get("/anime/skip-times", async (req: Request, res: Response) => {
         resolveAniListIdForSource(title, english, [], titleAr),
         new Promise<number | undefined>(resolve => setTimeout(() => resolve(undefined), 3500)),
       ]);
-      if (resolvedId && resolvedId !== anilistId) {
+      if (resolvedId && plausibleAniListId(resolvedId) && resolvedId !== anilistId) {
         anilistId = resolvedId;
         malId = await getMalIdForAniList(anilistId).catch(() => null);
       }
@@ -8817,7 +8841,7 @@ router.get("/anime/aniskip", async (req: Request, res: Response) => {
 });
 
 router.get("/anime/anizip", async (req: Request, res: Response) => {
-  const anilistId = Number(req.query.anilistId || 0);
+  const anilistId = plausibleAniListId(Number(req.query.anilistId || 0)) || 0;
   const ep = Number(req.query.ep || 1);
   if (!anilistId || !ep) return res.json({ found: false });
   try {
@@ -10684,6 +10708,7 @@ async function getReanímeSources(
   audioMode: "sub" | "dub" = "sub",
 ): Promise<UnifiedSource[]> {
   if (REANIME_DISABLED) return [];
+  anilistId = plausibleAniListId(anilistId);
   if (!anilistId) return [];
   const isDubMode = audioMode === "dub";
   const targetSite = isDubMode ? "reflix_dub" : "reflix";
@@ -11633,6 +11658,7 @@ const KAWAII_SUB_TTL = 5 * 60 * 1000;
 
 // ── Helper: kawaii subtitle للمصادر الأخرى (عربي مباشر أو إنجليزي→عربي) ──
 async function getKawaiiSubForSource(anilistId: number | undefined, ep: number): Promise<string | undefined> {
+  anilistId = plausibleAniListId(anilistId);
   if (!anilistId) return undefined;
   const cKey = `${anilistId}:${ep}`;
   const hit = _kawaiiSubCache.get(cKey);
@@ -13260,6 +13286,7 @@ const NEKO_TTL = 4 * 3_600_000;
 async function getNekowatchSources(
   _title: string, _english: string | null, ep: number, anilistId?: number,
 ): Promise<UnifiedSource[]> {
+  anilistId = plausibleAniListId(anilistId);
   if (!anilistId) return [];
   const ck = `nekowatch:${anilistId}:${ep}`;
   const hit = _nekoCacheMap.get(ck);
@@ -14423,14 +14450,12 @@ router.get("/anime/sources-stream", scraperQueueMiddleware, async (req, res) => 
   const title     = ((req.query.title   as string) || "").trim();
   const english   = ((req.query.english as string) || "").trim() || null;
   const ep        = parseInt((req.query.ep    as string) || "1");
-  let anilistId = parseInt((req.query.anilistId as string) || (req.query.anime as string) || "0") || undefined;
+  // Implausible ids (synthetic catalog hashes >1,000,000) are unresolved:
+  // resolve by title below, never forward them to AniList-keyed providers.
+  let anilistId = plausibleAniListId(parseInt((req.query.anilistId as string) || (req.query.anime as string) || "0"));
   const anslayerId = parseInt((req.query.anslayerId as string) || "0") || undefined;
   const awAnimeId = String(req.query.awAnimeId || "").trim() || undefined;
   const anifoxId = String(req.query.anifoxId || "").trim() || undefined;
-  // Latest-episode links may carry the AnimeSlayer id in `anime` while also
-  // forwarding it as `anilistId`. Do not pass that catalog id to AniList-based
-  // providers; let the title resolver find a verified AniList id instead.
-  if (anilistId && anslayerId && anilistId === anslayerId) anilistId = undefined;
   // Latest-episode links may carry the AnimeSlayer id in `anime` while also
   // forwarding it as `anilistId`. Treat that equal pair as unresolved rather
   // than sending an AnimeSlayer id to AniList-based providers.
@@ -14580,7 +14605,7 @@ router.get("/anime/sources-stream", scraperQueueMiddleware, async (req, res) => 
         resolveAniListIdForSource(title, english, titleVariants, titleAr),
         new Promise<number | undefined>(resolve => setTimeout(() => resolve(anilistId), 2500)),
       ]).then(resolvedByTitle => {
-        if (resolvedByTitle) anilistId = resolvedByTitle;
+        if (plausibleAniListId(resolvedByTitle)) anilistId = resolvedByTitle;
         tracePlayback(
           sourceCheckTrace,
           "sources-stream",
@@ -15573,11 +15598,16 @@ router.get("/anime/fetch-source", scraperQueueMiddleware, async (req, res) => {
   const title     = ((req.query.title   as string) || "").trim();
   const english   = ((req.query.english as string) || "").trim() || null;
   const ep        = parseInt((req.query.ep    as string) || "1");
-  let anilistId = parseInt((req.query.anilistId as string) || (req.query.anime as string) || "0") || undefined;
+  // Implausible ids (synthetic catalog hashes >1,000,000) are unresolved:
+  // resolve by title below, never forward them to Kawaii/MegaPlay/Reflix.
+  let anilistId = plausibleAniListId(parseInt((req.query.anilistId as string) || (req.query.anime as string) || "0"));
   const format    = ((req.query.format  as string) || "").trim().toUpperCase();
   const isMovieParam = (req.query.isMovie as string) === "true";
   const isMovie   = format === "MOVIE" || format === "MOVIE_SHORT" || isMovieParam;
   const anslayerId = parseInt((req.query.anslayerId as string) || "0") || undefined;
+  // Same guard as sources-stream: an AnimeSlayer id forwarded as anilistId
+  // is a catalog id, not an AniList id — treat it as unresolved.
+  if (anilistId && anslayerId && anilistId === anslayerId) anilistId = undefined;
   const awAnimeId = String(req.query.awAnimeId || "").trim() || undefined;
   const anifoxId = String(req.query.anifoxId || "").trim() || undefined;
   const titleAr    = ((req.query.titleAr as string) || "").trim() || null;
@@ -15809,7 +15839,7 @@ router.get("/anime/fetch-source", scraperQueueMiddleware, async (req, res) => {
         resolveAniListIdForSource(title, english, titleVariants, titleAr),
         new Promise<number | undefined>(resolve => setTimeout(() => resolve(undefined), 2500)),
       ]);
-      if (resolvedByTitle) anilistId = resolvedByTitle;
+      if (plausibleAniListId(resolvedByTitle)) anilistId = resolvedByTitle;
     }
   } catch (error: any) {
     console.warn(`[fetch-source] AniList resolution failed for ${site}:`, error?.message ?? error);
@@ -15822,13 +15852,13 @@ router.get("/anime/fetch-source", scraperQueueMiddleware, async (req, res) => {
   const skipWarmupPromise = (!isMovie && ep > 0)
     ? (async () => {
         try {
-          let resolvedId = anilistId && anilistId > 0 ? anilistId : undefined;
+          let resolvedId = plausibleAniListId(anilistId);
           if ((!resolvedId || site === "anslayer") && title) {
             const byTitle = await Promise.race([
               resolveAniListIdForSource(title, english, titleVariants, titleAr),
               new Promise<number | undefined>(r => setTimeout(() => r(undefined), 1800)),
             ]);
-            if (byTitle) resolvedId = byTitle;
+            if (plausibleAniListId(byTitle)) resolvedId = byTitle;
           }
           if (!resolvedId) return;
           const malId = await Promise.race([
@@ -17218,7 +17248,7 @@ const idMapCache = new Map<string, { ts: number; data: any }>();
 const IDMAP_TTL  = 72 * 3_600_000;
 
 router.get("/anime/id-map", async (req, res) => {
-  const anilistId = String(req.query.anilistId || req.query.anilist_id || "").trim();
+  const anilistId = String(plausibleAniListId(req.query.anilistId || req.query.anilist_id) || "");
   if (!anilistId) { res.json({}); return; }
 
   const hit = idMapCache.get(anilistId);
@@ -17666,7 +17696,7 @@ async function kitsuFindEpisode(titles: string[], ep: number, season: number):
 }
 
 router.get("/anime/subtitle-tracks", async (req, res) => {
-  const anilistId = String(req.query.anilistId || "").trim();
+  const anilistId = String(plausibleAniListId(req.query.anilistId) || "");
   const ep        = Math.max(1, parseInt(String(req.query.ep     || "1"), 10) || 1);
   const season    = Math.max(1, parseInt(String(req.query.season || "1"), 10) || 1);
   const title     = String(req.query.title   || "").trim();
@@ -21313,7 +21343,7 @@ async function fetchAWCatalog(): Promise<any[]> {
  * Returns array of tracks with proxy-text URLs (CORS-safe).
  */
 router.get("/anime/subtitles", async (req, res) => {
-  const anilistId = parseInt(String(req.query.anilistId || "0"), 10);
+  const anilistId = plausibleAniListId(parseInt(String(req.query.anilistId || "0"), 10)) || 0;
   const ep        = parseInt(String(req.query.ep || "1"), 10);
 
   interface SubTrack { url: string; label: string; lang: string; source: string; }

@@ -2,9 +2,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Linking from "expo-linking";
-import React, { useCallback, useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
+  AppState,
   BackHandler,
   Easing,
   Modal,
@@ -15,6 +16,7 @@ import {
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "../utils/tv";
 import { useColors } from "../hooks/useColors";
 import { useApp } from "../context/AppContext";
+import { SilentErrorBoundary } from "./ErrorBoundary";
 
 const TELEGRAM_URL = "https://t.me/Anime_NOVA_0";
 
@@ -81,6 +83,15 @@ export function TelegramAnnouncementModal({
   const isWhiteTheme = theme === "white";
   const { tv: tvMode } = useTvMetrics();
   const openingTelegramRef = useRef(false);
+  // Never create/play the decorative video while the activity is gone
+  // (background/inactive): that is the native VideoPlayer FATAL path.
+  const [appActive, setAppActive] = useState(AppState.currentState === "active");
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      setAppActive(state === "active");
+    });
+    return () => sub.remove();
+  }, []);
 
   const cardOpacity = useRef(new Animated.Value(0)).current;
   const cardScale = useRef(new Animated.Value(0.93)).current;
@@ -218,7 +229,11 @@ export function TelegramAnnouncementModal({
                 style={styles.videoGradientRing}
               >
                 <View style={styles.miniVideoFrame}>
-                  <PhoneAnnouncementVideo visible={visible} />
+                  {visible && appActive ? (
+                    <SilentErrorBoundary label="TelegramAnnouncementVideo" resetKey={visible}>
+                      <PhoneAnnouncementVideo visible={visible} />
+                    </SilentErrorBoundary>
+                  ) : null}
                 </View>
               </LinearGradient>
 

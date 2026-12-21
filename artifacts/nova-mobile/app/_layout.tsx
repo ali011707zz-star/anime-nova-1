@@ -445,12 +445,25 @@ function RootLayout() {
       // Let the first screen settle before presenting the announcement. The
       // native Modal already fades, but opening it on the same frame as the
       // splash disappears feels like a layout jump on slower devices.
+      let activeSub: { remove: () => void } | undefined;
+      const present = () => {
+        if (!isTvDevice()) setTelegramAnnouncementVisible(true);
+      };
       const t = setTimeout(() => {
-        if (!isTvDevice()) {
-          setTelegramAnnouncementVisible(true);
+        if (AppState.currentState === "active") {
+          present();
+        } else {
+          // Wait for foreground: presenting (and creating its video
+          // player) with no activity is a native FATAL path.
+          activeSub = AppState.addEventListener("change", (state) => {
+            if (state === "active") {
+              activeSub?.remove();
+              present();
+            }
+          });
         }
       }, 450);
-      return () => clearTimeout(t);
+      return () => { clearTimeout(t); activeSub?.remove(); };
     }
   }, [brandSplashVisible, tvMode]);
 

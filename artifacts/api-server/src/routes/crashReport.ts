@@ -32,6 +32,7 @@ interface CrashEntry {
   version?: string | number;
   appVersion?: string;
   deviceModel?: string;
+  otaUpdateId?: string;
 }
 
 // حد أقصى 500 خطأ في الذاكرة
@@ -65,6 +66,8 @@ router.post("/", (req, res) => {
       version: entry.version !== undefined ? String(entry.version).slice(0, 32) : undefined,
       appVersion: typeof entry.appVersion === "string" ? entry.appVersion.slice(0, 32) : undefined,
       deviceModel: typeof entry.deviceModel === "string" ? entry.deviceModel.slice(0, 80) : undefined,
+      otaUpdateId: typeof entry.otaUpdateId === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(entry.otaUpdateId)
+        ? entry.otaUpdateId : undefined,
     };
 
     crashLog.unshift(bounded);
@@ -83,8 +86,9 @@ router.post("/", (req, res) => {
         100,
       );
       const appVer = bounded.appVersion ? ` v${sanitizeAlertText(bounded.appVersion, 24)}` : "";
+      const otaTag = bounded.otaUpdateId ? ` OTA ${bounded.otaUpdateId.slice(0, 8)}` : "";
       sendAdminAlert(
-        `🔴 Nova Mobile FATAL CRASH${appVer}\n` +
+        `🔴 Nova Mobile FATAL CRASH${appVer}${otaTag}\n` +
         `📱 ${device || "unknown device"}\n` +
         `📌 [${sanitizeAlertText(bounded.type, 60)}] ${sanitizeAlertText(bounded.message, 300)}\n` +
         (bounded.context ? `🔗 ${sanitizeAlertText(bounded.context, 120)}\n` : "") +

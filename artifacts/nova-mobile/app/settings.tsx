@@ -1,4 +1,6 @@
-import { CURRENT_APP_VERSION, openAppUpdateModal } from "@/components/AppUpdateModal";
+import { CURRENT_APP_VERSION, CURRENT_VERSION_CODE, openAppUpdateModal } from "@/components/AppUpdateModal";
+import Constants from "expo-constants";
+import * as Updates from "expo-updates";
 import { openRequestContentModal } from "@/components/RequestContentModal";
 import { getAutoNextSameServer, setAutoNextSameServer } from "@/utils/autoNextSetting";
 import { Ionicons } from "@expo/vector-icons";
@@ -172,10 +174,23 @@ function ReportSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
     if (!msg.trim()) return;
     setStatus("sending");
     try {
+      const pc = Platform.constants as any;
+      const deviceModel = String(pc?.Model ?? pc?.systemName ?? Constants.deviceName ?? Platform.OS);
+      let otaUpdateId = "";
+      try { otaUpdateId = Updates.updateId || ""; } catch {}
       const r = await fetch(`${getBaseUrl()}/api/report`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type, message: msg.trim(), page: "mobile/settings" }),
+        body: JSON.stringify({
+          type,
+          message: msg.trim(),
+          page: "mobile/settings",
+          appVersion: CURRENT_APP_VERSION,
+          versionCode: CURRENT_VERSION_CODE,
+          otaUpdateId,
+          deviceModel,
+          platform: `${Platform.OS} ${Platform.Version}`,
+        }),
       });
       const d = await r.json();
       if (d.ok) setStatus("ok");

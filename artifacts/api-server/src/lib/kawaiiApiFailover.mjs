@@ -1,5 +1,9 @@
+// 502 from Kawaii means "unknown AniList id / episode", not an outage.
+// It must never put the provider into a global cooldown that blocks
+// Kawaii for every other user; the caller negative-caches that one id.
 const RETRYABLE_STATUS = (status) =>
-  status === 408 || status === 429 || (Number.isFinite(status) && status >= 500);
+  status === 408 || status === 429 ||
+  (Number.isFinite(status) && status >= 500 && status !== 502);
 
 function notify(callback, event) {
   try {

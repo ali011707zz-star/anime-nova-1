@@ -16,6 +16,7 @@ import { useVideoPlayer, VideoView } from "expo-video";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { TvPressable as Pressable, tvFocusStyle, useTvMetrics } from "@/utils/tv";
+import { SilentErrorBoundary } from "@/components/ErrorBoundary";
 
 export type AnimeOstItem = {
   id: string;
@@ -55,7 +56,19 @@ function formatTime(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-export function AnimeOstsModal({ visible, title, items, loading, error, sourceUrl, onRetry, onClose }: Props) {
+export function AnimeOstsModal(props: Props) {
+  // The OST player is created only while the modal is actually visible.
+  // Mounting it (hidden) on every details page created a native
+  // VideoPlayer with no need — and a FATAL risk if the activity went away.
+  if (!props.visible) return null;
+  return (
+    <SilentErrorBoundary label="AnimeOstsModal">
+      <AnimeOstsModalInner {...props} />
+    </SilentErrorBoundary>
+  );
+}
+
+function AnimeOstsModalInner({ visible, title, items, loading, error, sourceUrl, onRetry, onClose }: Props) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();

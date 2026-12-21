@@ -1,4 +1,5 @@
 import { encryptParam } from "./security.js";
+import { plausibleAniListId } from "./anilistIdLogic.mjs";
 import { isNonOriginalVideo } from "./source-policy.js";
 import { probeHlsManifest, probeHlsQuality, probeHlsVariants } from "./consumet.js";
 import { decryptReanimeEmbed } from "./reanime-stream.js";
@@ -388,6 +389,7 @@ export async function getAnivexaSources(
   english: string | null = null,
   titleVariants: string[] = [],
 ): Promise<NovaSource[]> {
+  anilistId = plausibleAniListId(anilistId);
   const provider = providerForSite(site);
   const baseUrl = anivexaBaseUrl();
   if (!provider || !baseUrl || !Number.isFinite(ep) || ep < 1) {

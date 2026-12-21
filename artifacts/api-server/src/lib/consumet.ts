@@ -1,4 +1,5 @@
 import { encryptParam } from "./security.js";
+import { plausibleAniListId } from "./anilistIdLogic.mjs";
 import { isDubbedSearchVariant, isNonOriginalVideo } from "./source-policy.js";
 import { lookupAniListTitle } from "./anilist-title.js";
 import { Buffer } from "node:buffer";
@@ -475,7 +476,7 @@ async function getAnivexaFallbackSources(
 ): Promise<NovaSource[]> {
   const fallback = ANIVEXA_FALLBACKS[site];
   const baseUrl = (process.env.ANIVEXA_API_URL || "").trim().replace(/\/+$/, "");
-  if (!fallback || !baseUrl || !anilistId) return [];
+  if (!fallback || !baseUrl || !plausibleAniListId(anilistId)) return [];
 
   const payload = await getJson<{
     streams?: Array<{
@@ -620,6 +621,7 @@ export async function checkConsumetEpisode(
   variants: string[] = [],
   anilistId?: number,
 ): Promise<{ available: boolean; quality?: string; qualityRank?: number; serverCount?: number }> {
+  anilistId = plausibleAniListId(anilistId);
   const providerInfo = providerForSite(site);
   const baseUrl = consumetBaseUrl();
   if (!providerInfo || !baseUrl || !title || !Number.isFinite(ep) || ep < 1) {
@@ -649,6 +651,7 @@ export async function getConsumetSources(
   variants: string[] = [],
   anilistId?: number,
 ): Promise<NovaSource[]> {
+  anilistId = plausibleAniListId(anilistId);
   const providerInfo = providerForSite(site);
   const baseUrl = consumetBaseUrl();
   if (!providerInfo || !baseUrl || !title || !Number.isFinite(ep) || ep < 1) {
