@@ -62,6 +62,8 @@ import {
   isOpenSubtitlesDirectUrl,
   resolveForwardBufferSeconds,
   resolvePlayerEngine,
+  resolveMaxBufferBytes,
+  shouldAllowAutoSourceSwitch,
   resolvePlayerSurfaceType,
   resolveTabletBlackScreenAction,
   resolveSubtitleFetchUrl,
@@ -217,6 +219,10 @@ function getPlaybackBufferOptions(
     // Pad6-class tablets: 45s of forward buffer on a large surface is heavy
     // native memory; 20s still rides out dips. Phone/TV keep 45s.
     preferredForwardBufferDuration: resolveForwardBufferSeconds({ isTablet, tvMode }),
+    // Duration alone is unbounded memory at high bitrates and can kill
+    // low-RAM phones silently; cap bytes too (ordinary bitrates unaffected).
+    maxBufferBytes: resolveMaxBufferBytes({ isTablet, tvMode }),
+    prioritizeTimeOverSizeThreshold: false,
   };
 }
 
@@ -470,7 +476,7 @@ async function _fetchStreamedSubtitles(
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    if (signal?.aborted) { reader.cancel(); break; }
+    if (signal?.aborted) { reader.cancel().catch(() => {}); break; }
     buffer += decoder.decode(value, { stream: true });
 
     // Parse complete SSE events (delimited by \n\n)
@@ -2072,6 +2078,9 @@ function RiftPlayerInner({
 
   /* ─── Auto-advance on error ─── */
   const consecutiveErrorsRef = useRef(0);
+  /* Rescue budget across brief readyToPlay cycles: timestamps of automatic
+     source switches. Never reset by a short successful play. */
+  const autoSwitchTimestampsRef = useRef<number[]>([]);
   /* MAX_SOURCE_CYCLES: حد أقصى لعدد المصادر المُجرَّبة تلقائياً قبل الاستسلام.
      بدون هذا الحد، إذا أضافت الـ background fetches مصادر جديدة لـ frozenSources
      أثناء الدوران، يستمر RiftPlayer في المحاولة للأبد → كل مصدر يفتح buffer جديد
@@ -2129,7 +2138,14 @@ function RiftPlayerInner({
     consecutiveErrorsRef.current += 1;
     /* لا تدور في حلقة — جرّب المصادر التالية بحد أقصى MAX_SOURCE_CYCLES */
     const nextIdx = srcIdx + 1;
-    if (nextIdx >= curLen || consecutiveErrorsRef.current >= MAX_SOURCE_CYCLES) {
+    if (
+      nextIdx >= curLen
+      || consecutiveErrorsRef.current >= MAX_SOURCE_CYCLES
+      || !shouldAllowAutoSourceSwitch({
+        switchTimestamps: autoSwitchTimestampsRef.current,
+        nowMs: Date.now(),
+      })
+    ) {
       setIsAutoCycling(false); // كل المصادر جُرِّبت أو وصلنا للحد الأقصى
       if (!terminalErrorRef.current) {
         terminalErrorRef.current = true;
@@ -2138,6 +2154,10 @@ function RiftPlayerInner({
       return;
     }
     setIsAutoCycling(true); // suppress full error UI — show silent loading instead
+    autoSwitchTimestampsRef.current = [
+      ...autoSwitchTimestampsRef.current.filter((ts) => Date.now() - ts <= 180_000),
+      Date.now(),
+    ];
     const t = setTimeout(() => switchSource(nextIdx), 600);
     return () => clearTimeout(t);
   }, [error, isLocalPlayback, srcIdx]); // eslint-disable-line
