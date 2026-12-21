@@ -47,6 +47,14 @@ import { streamMultiRangeMediaVPS } from "../lib/multiRangeStreamer.js";
 import { getAnimeFillerData } from "../services/fillerService.js";
 import { getPersistentArabicTitles, savePersistentArabicTitles, getSavedTranslation } from "../services/episodeTitlesStore.js";
 import { extractExplicitMangaChapters, arcChapterRangeForEpisode } from "../lib/episodeMangaChaptersLogic.mjs";
+import {
+  EPISODE_PROBE_MAX_AHEAD,
+  airedFromAniListMeta,
+  evaluateProbeSignals,
+  foldProbeResults,
+  planProbeEpisodes,
+  shouldProbeBeyondSchedule,
+} from "../lib/episodeReleaseProbeLogic.mjs";
 import { createHash, createHmac, createDecipheriv, createCipheriv, randomBytes } from "crypto";
 import { execSync, execFile, spawn } from "child_process";
 import { createReadStream, existsSync, writeFileSync, readFileSync, readdirSync, mkdirSync, rmSync, statSync, renameSync, openSync, writeSync, closeSync } from "fs";
@@ -22604,14 +22612,26 @@ async function getAnsLayerLatestEpisode(anilistId: number): Promise<number> {
   }
 }
 
-const _anilistAiredEpisodeCache = new Map<number, { ts: number; episode: number }>();
 const ANILIST_AIRED_EPISODE_TTL = 5 * 60_000;
 
-async function getAniListAiredEpisode(anilistId: number): Promise<number> {
-  if (!Number.isFinite(anilistId) || anilistId <= 0) return 0;
-  const cached = _anilistAiredEpisodeCache.get(anilistId);
+type AniListEpisodeMeta = {
+  status: string;
+  listedEpisodes: number;
+  nextEpisode: number;
+  nextAiringAt: number;
+  aired: number;
+  romaji: string;
+  english: string;
+  format: string;
+};
+
+const _anilistEpisodeMetaCache = new Map<number, { ts: number; meta: AniListEpisodeMeta | null }>();
+
+async function getAniListEpisodeMeta(anilistId: number): Promise<AniListEpisodeMeta | null> {
+  if (!Number.isFinite(anilistId) || anilistId <= 0) return null;
+  const cached = _anilistEpisodeMetaCache.get(anilistId);
   if (cached && Date.now() - cached.ts < ANILIST_AIRED_EPISODE_TTL) {
-    return cached.episode;
+    return cached.meta;
   }
 
   const query = `
@@ -22619,24 +22639,232 @@ async function getAniListAiredEpisode(anilistId: number): Promise<number> {
       Media(id: $id, type: ANIME) {
         status
         episodes
-        nextAiringEpisode { episode }
+        format
+        title { romaji english }
+        nextAiringEpisode { episode airingAt }
       }
     }
   `;
   const data = await anilistFetchAndCache(
     { query, variables: { id: anilistId } },
-    `episode-airing:${anilistId}`,
+    `episode-airing:v2:${anilistId}`,
     ANILIST_AIRED_EPISODE_TTL,
   );
   const media = data?.data?.Media;
-  const nextEpisode = Number(media?.nextAiringEpisode?.episode || 0);
-  const listedEpisodes = Number(media?.episodes || 0);
-  const episode = media?.status === "RELEASING" && nextEpisode > 0
-    ? Math.max(0, nextEpisode - 1)
-    : listedEpisodes;
+  if (!media) {
+    // Cache the miss briefly so a transient AniList failure does not turn
+    // every episode-list open into a fresh upstream query.
+    _anilistEpisodeMetaCache.set(anilistId, {
+      ts: Date.now() - ANILIST_AIRED_EPISODE_TTL + 60_000,
+      meta: null,
+    });
+    return null;
+  }
+  const status = String(media.status || "");
+  const listedEpisodes = Number(media.episodes || 0);
+  const nextEpisode = Number(media.nextAiringEpisode?.episode || 0);
+  const meta: AniListEpisodeMeta = {
+    status,
+    listedEpisodes,
+    nextEpisode,
+    nextAiringAt: Number(media.nextAiringEpisode?.airingAt || 0),
+    aired: airedFromAniListMeta({ status, nextEpisode, listedEpisodes }),
+    romaji: String(media.title?.romaji || ""),
+    english: String(media.title?.english || ""),
+    format: String(media.format || ""),
+  };
+  _anilistEpisodeMetaCache.set(anilistId, { ts: Date.now(), meta });
+  return meta;
+}
 
-  _anilistAiredEpisodeCache.set(anilistId, { ts: Date.now(), episode });
-  return episode;
+async function getAniListAiredEpisode(anilistId: number): Promise<number> {
+  const meta = await getAniListEpisodeMeta(anilistId).catch(() => null);
+  return meta?.aired || 0;
+}
+
+// ── Episodes released ahead of the AniList schedule ─────────────────────
+// AniList can lag the real release (e.g. a donghua whose platform drops the
+// next episode days before the AniList boundary) while Arabic subtitles and
+// servers already exist. The schedule is a floor, not a ceiling: probe the
+// next episodes sequentially against real sources and only extend the
+// released total while each one is corroborated. The first missing episode
+// stops the extension, so no phantom episode is ever listed.
+// Kill switch: EPISODE_SCHEDULE_PROBE_DISABLED=1.
+const _episodeProbeCache = new Map<number, { ts: number; base: number; released: number }>();
+const _episodeProbeFlights = new Map<number, Promise<number>>();
+const EPISODE_PROBE_POSITIVE_TTL = 30 * 60_000;
+const EPISODE_PROBE_NEGATIVE_TTL = 10 * 60_000;
+const EPISODE_PROBE_DEADLINE_MS = 25_000;
+
+function novaInternalApiBaseUrl(): string {
+  const configured = process.env.NOVA_INTERNAL_API_URL?.trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  const port = Number.parseInt(process.env.PORT || "5000", 10);
+  return `http://127.0.0.1:${Number.isInteger(port) && port > 0 && port <= 65_535 ? port : 5000}`;
+}
+
+async function probeEpisodeArabicSubtitle(
+  meta: AniListEpisodeMeta,
+  anilistId: number,
+  malId: number,
+  ep: number,
+): Promise<boolean> {
+  try {
+    const season = extractSeasonNum(meta.romaji) ?? extractSeasonNum(meta.english) ?? 1;
+    const params = new URLSearchParams({
+      anilistId: String(anilistId),
+      ep: String(ep),
+      season: String(season),
+      title: meta.romaji,
+      english: meta.english || meta.romaji,
+    });
+    if (malId > 0) params.set("malId", String(malId));
+    const resp = await fetch(`${novaInternalApiBaseUrl()}/api/anime/subtitle-tracks?${params.toString()}`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!resp.ok) return false;
+    const data = await resp.json() as any;
+    const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
+    return tracks.some((track: any) => /^ar\b|^ar-/i.test(String(track?.lang || "")));
+  } catch {
+    return false;
+  }
+}
+
+async function probeEpisodeSourceSites(
+  meta: AniListEpisodeMeta,
+  anilistId: number,
+  ep: number,
+): Promise<string[]> {
+  const sites = new Set<string>();
+  try {
+    const params = new URLSearchParams({
+      title: meta.romaji,
+      english: meta.english,
+      anime: String(anilistId),
+      anilistId: String(anilistId),
+      ep: String(ep),
+      format: meta.format,
+      mode: "check",
+    });
+    const resp = await fetch(`${novaInternalApiBaseUrl()}/api/anime/sources-stream?${params.toString()}`, {
+      headers: { Accept: "text/event-stream" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!resp.ok || !resp.body) return [];
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const deadline = Date.now() + 10_000;
+    try {
+      while (Date.now() < deadline && sites.size < 2) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop() || "";
+        for (const block of blocks) {
+          const payload = block
+            .split(/\r?\n/)
+            .filter(line => line.startsWith("data:"))
+            .map(line => line.slice(5).trim())
+            .join("\n");
+          if (!payload || payload === "[DONE]" || payload === "[INCOMPLETE]") continue;
+          try {
+            const row = JSON.parse(payload);
+            if (row?.available === true && row?.site) sites.add(String(row.site).toLowerCase());
+          } catch { /* ignore malformed SSE row */ }
+        }
+      }
+    } finally {
+      try { await reader.cancel(); } catch { /* already closed */ }
+      try { reader.releaseLock(); } catch { /* already released */ }
+    }
+  } catch { /* keep whatever sites were corroborated before the failure */ }
+  return [...sites];
+}
+
+async function probeEpisodeConfirmed(
+  meta: AniListEpisodeMeta,
+  anilistId: number,
+  malId: number,
+  ep: number,
+): Promise<boolean> {
+  // An Arabic subtitle track for the exact episode is the strongest signal
+  // and usually answers fast; only fall back to the full source scan when
+  // no Arabic track exists yet (hardsub-only early releases).
+  if (await probeEpisodeArabicSubtitle(meta, anilistId, malId, ep)) return true;
+  const sourceSites = await probeEpisodeSourceSites(meta, anilistId, ep);
+  return evaluateProbeSignals({ arabicSubtitle: false, sourceSites });
+}
+
+async function probeReleasedBeyondSchedule(input: {
+  anilistId: number;
+  malId: number;
+  baseReleased: number;
+  page: number;
+}): Promise<number> {
+  const base0 = Math.max(0, Math.floor(Number(input.baseReleased) || 0));
+  try {
+    if (process.env.EPISODE_SCHEDULE_PROBE_DISABLED === "1") return base0;
+    if (!Number.isFinite(input.anilistId) || input.anilistId <= 0 || input.page !== 1) return base0;
+    const meta = await getAniListEpisodeMeta(input.anilistId);
+    if (!meta || !shouldProbeBeyondSchedule(meta)) return base0;
+    // A premiere months away cannot be watchable yet; do not spend source
+    // scans on it. Early releases land within days of the schedule date.
+    if (meta.nextAiringAt > 0 && meta.nextAiringAt * 1000 > Date.now() + 14 * 24 * 3600_000) {
+      return base0;
+    }
+    const base = Math.max(base0, meta.aired);
+    const scheduleCap = meta.aired + EPISODE_PROBE_MAX_AHEAD;
+    if (base >= scheduleCap) return base;
+    const plan = planProbeEpisodes({
+      baseReleased: base,
+      listedEpisodes: meta.listedEpisodes,
+      maxAhead: scheduleCap - base,
+    });
+    if (!plan.length) return base;
+
+    const cached = _episodeProbeCache.get(input.anilistId);
+    if (cached && cached.base === base) {
+      const ttl = cached.released > base ? EPISODE_PROBE_POSITIVE_TTL : EPISODE_PROBE_NEGATIVE_TTL;
+      if (Date.now() - cached.ts < ttl) return cached.released;
+    }
+    const inFlight = _episodeProbeFlights.get(input.anilistId);
+    if (inFlight) return Math.max(base, await inFlight);
+
+    const flight = (async () => {
+      const results: Array<{ episode: number; confirmed: boolean }> = [];
+      for (const ep of plan) {
+        const confirmed = await probeEpisodeConfirmed(meta, input.anilistId, input.malId, ep);
+        results.push({ episode: ep, confirmed });
+        if (!confirmed) break;
+      }
+      return foldProbeResults(base, results);
+    })();
+    _episodeProbeFlights.set(input.anilistId, flight);
+    try {
+      const released = await Promise.race([
+        flight,
+        new Promise<number>((resolve) => setTimeout(() => resolve(base), EPISODE_PROBE_DEADLINE_MS)),
+      ]);
+      // Cache only once the probe settles; a deadline fallback returns the
+      // schedule floor now without pinning it for the negative TTL.
+      flight.then((settled) => {
+        _episodeProbeCache.set(input.anilistId, { ts: Date.now(), base, released: settled });
+      }).catch(() => {});
+      return released;
+    } finally {
+      flight.finally(() => {
+        if (_episodeProbeFlights.get(input.anilistId) === flight) {
+          _episodeProbeFlights.delete(input.anilistId);
+        }
+      }).catch(() => {});
+    }
+  } catch {
+    return base0;
+  }
 }
 
 const _aniZipMappingsCache = new Map<string, { ts: number; data: any }>();
@@ -22959,7 +23187,7 @@ router.get("/anime/episode-titles", async (req, res) => {
     return;
   }
 
-  const key = `v8:${malId || 0}:${anilistId || 0}:${page}`;
+  const key = `v9:${malId || 0}:${anilistId || 0}:${page}`;
   const cached = _jikanEpisodeCache.get(key);
   if (cached && Date.now() - cached.ts < JIKAN_EPISODE_CACHE_TTL) {
     // Re-apply arc ranges on cache hits so a transient AniList failure during
@@ -23056,12 +23284,19 @@ router.get("/anime/episode-titles", async (req, res) => {
           resolvedAniListId > 0 ? getAnsLayerLatestEpisode(resolvedAniListId) : Promise.resolve(0),
           resolvedAniListId > 0 ? getAniListAiredEpisode(resolvedAniListId) : Promise.resolve(0),
         ]);
-        const releasedTotal = Math.max(airedEpisode, latestEpisode, anilistAiredEpisode);
+        const catalogReleasedTotal = Math.max(airedEpisode, latestEpisode, anilistAiredEpisode);
+        const releasedTotal = await probeReleasedBeyondSchedule({
+          anilistId: resolvedAniListId,
+          malId,
+          baseReleased: catalogReleasedTotal,
+          page,
+        });
         const total = Math.max(
           Number(aniZip?.episodeCount || 0),
           episodeFloor,
           latestEpisode,
           anilistAiredEpisode,
+          releasedTotal,
         );
         payload = { episodes, total, releasedTotal, latestEpisode, anilistAiredEpisode, page };
       }
@@ -23126,13 +23361,20 @@ router.get("/anime/episode-titles", async (req, res) => {
           const airedAt = airedValue ? Date.parse(String(airedValue)) : NaN;
           return n > 0 && Number.isFinite(airedAt) && airedAt <= now ? Math.max(max, n) : max;
         }, 0);
-        const releasedTotal = Math.max(airedEpisode, latestEpisode, anilistAiredEpisode);
+        const catalogReleasedTotal = Math.max(airedEpisode, latestEpisode, anilistAiredEpisode);
+        const releasedTotal = await probeReleasedBeyondSchedule({
+          anilistId,
+          malId,
+          baseReleased: catalogReleasedTotal,
+          page,
+        });
         const total = Math.max(
           paginationTotal,
           pageFloor,
           episodeFloor,
           latestEpisode,
           anilistAiredEpisode,
+          releasedTotal,
         );
         payload = { episodes, total, releasedTotal, latestEpisode, anilistAiredEpisode, page };
         break;
@@ -23140,8 +23382,34 @@ router.get("/anime/episode-titles", async (req, res) => {
     } catch {}
   }
 
+  if (!payload && anilistId > 0) {
+    try {
+      const meta = await getAniListEpisodeMeta(anilistId);
+      if (meta) {
+        const latestEpisode = await getAnsLayerLatestEpisode(anilistId).catch(() => 0);
+        const catalogReleasedTotal = Math.max(meta.aired, latestEpisode);
+        const releasedTotal = await probeReleasedBeyondSchedule({
+          anilistId,
+          malId,
+          baseReleased: catalogReleasedTotal,
+          page,
+        });
+        if (releasedTotal > 0) {
+          payload = {
+            episodes: [],
+            total: Math.max(meta.listedEpisodes, releasedTotal),
+            releasedTotal,
+            latestEpisode,
+            anilistAiredEpisode: meta.aired,
+            page,
+          };
+        }
+      }
+    } catch { /* fall through to the empty payload below */ }
+  }
+
   const result = payload || { episodes: [], total: 0, latestEpisode: 0, page };
-  if (payload && payload.episodes?.length) {
+  if (payload && (payload.episodes?.length || Number(payload.releasedTotal || 0) > 0)) {
     _jikanEpisodeCache.set(key, { ts: Date.now(), payload });
   }
   res.json(result);

@@ -2199,7 +2199,7 @@ function ExpoRiftPlayer({
     }
 
     /* مفتاح الكاش خاص بكل لغة لتجنب إرجاع cues الإنجليزية حين يطلب المستخدم العربية */
-    const cacheKey = (anilistId && episode && subLang === "ar") ? `sub-ar-${anilistId}-${episode}` : null;
+    const cacheKey = (anilistId && episode && subLang === "ar") ? `sub-ar-v2-${anilistId}-${episode}` : null;
     const isTranslated = !isDirectArabic
       && (url.includes("translate-vtt") || url.includes("proxy-text"));
 
@@ -3824,7 +3824,7 @@ function ExpoRiftPlayer({
       setWhisperLang(d.language_ar || d.language || "");
       /* Cache transcription so server-switches don't re-fetch */
       if (anilistId && episode) {
-        AsyncStorage.setItem(`sub-ar-${anilistId}-${episode}`, JSON.stringify(d.cues)).catch(() => {});
+        AsyncStorage.setItem(`sub-ar-v2-${anilistId}-${episode}`, JSON.stringify(d.cues)).catch(() => {});
       }
     } catch {
       if (aliveRef.current && !ctrl.signal.aborted) setWhisperStatus("error");

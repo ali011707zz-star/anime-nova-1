@@ -1254,10 +1254,10 @@ function scoreProvider(provider: string): { supportsNative: boolean; priority: n
   return { supportsNative: false, priority: 20 };
 }
 
-async function createPlaybackSessionOnce(vid: string): Promise<CachedSession> {
-  const existing = sessionCache.get(vid);
-  if (existing && existing.expiresAt > Date.now()) {
-    return existing;
+async function createPlaybackSessionOnce(vid: string, cacheSession = true): Promise<CachedSession> {
+  if (cacheSession) {
+    const existing = sessionCache.get(vid);
+    if (existing && existing.expiresAt > Date.now()) return existing;
   }
 
   const playUrl = `${ANIMEZID_ORIGIN}/play.php?vid=${encodeURIComponent(vid)}`;
@@ -1355,11 +1355,12 @@ async function createPlaybackSessionOnce(vid: string): Promise<CachedSession> {
     sources,
     expiresAt: Date.now() + 8 * 60_000,
   };
-  sessionCache.set(vid, session);
+  if (cacheSession) sessionCache.set(vid, session);
   return session;
 }
 
-async function createPlaybackSession(vid: string): Promise<CachedSession> {
+async function createPlaybackSession(vid: string, fresh = false): Promise<CachedSession> {
+  if (fresh) return createPlaybackSessionOnce(vid, false);
   const existing = sessionCache.get(vid);
   if (existing && existing.expiresAt > Date.now()) return existing;
   const premiere = premiereCache.get(vid);
@@ -1999,15 +2000,15 @@ export function parseAnimeZidSourceTier(sourceId: string): {
 
 export function shouldRetryAnimeZidSessionError(err: unknown): boolean {
   const msg = String((err as any)?.message || err || "");
-  return msg === "animezid_resolve_http_403" || msg === "animezid_resolve_http_404";
+  return msg === "animezid_resolve_http_403" || msg === "animezid_resolve_http_404" || msg === "animezid_resolve_http_429";
 }
 
 export async function resolveAnimeZidWatchSrc(
   vid: string,
   sourceId?: string,
 ): Promise<AnimeZidResolvedStream> {
-  const hadCachedSession = sessionCache.has(vid);
-  let session = await createPlaybackSession(vid);
+  const hadCachedSession = true;
+  let session = await createPlaybackSession(vid, true);
   const watchSources = session.sources.filter((s) => s.type === "embedded_web");
   if (!watchSources.length) {
     throw new Error("animezid_no_sources");
@@ -2022,8 +2023,7 @@ export async function resolveAnimeZidWatchSrc(
       resolved = await resolveSingleSource(session, { ...target, id: sourceId });
     } catch (err) {
       if (hadCachedSession && shouldRetryAnimeZidSessionError(err)) {
-        sessionCache.delete(vid);
-        session = await createPlaybackSession(vid);
+        session = await createPlaybackSession(vid, true);
         const retrySources = session.sources.filter((s) => s.type === "embedded_web");
         const retryTarget = retrySources.find((s) => s.id === sourceId || s.id === baseId);
         if (!retryTarget) throw new Error("animezid_source_not_found");
@@ -2059,7 +2059,7 @@ export async function resolveAnimeZidWatchSrc(
         const bq = b.quality === wantedQuality ? 0 : 1;
         return aq - bq || b.priority - a.priority;
       })
-      .slice(0, 4);
+      .slice(0, 3);
     for (const candidate of fallbacks) {
       try {
         const alt = await resolveSingleSource(session, candidate);
