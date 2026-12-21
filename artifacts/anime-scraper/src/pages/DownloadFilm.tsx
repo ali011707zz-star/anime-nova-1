@@ -5,7 +5,7 @@ import {
   Clapperboard, Drama, Globe, Sparkles, Play, Server, History, ShieldCheck, Copy, Check,
 } from "lucide-react";
 
-const FILM_VERSION = "1.1.1";
+const FILM_VERSION = "1.1.2";
 const FILM_APK_URL = `/nova-film.apk?v=${FILM_VERSION}`;
 // كود Downloader الخاص بنوفا فيلم، أنشأه المالك ويوجّه إلى nova-film.apk
 const FILM_DOWNLOADER_CODE = "8820433";
@@ -47,7 +47,7 @@ export default function DownloadFilm() {
     <div dir="rtl" className="min-h-screen overflow-x-hidden bg-[#0A0906] font-['Cairo'] text-white">
       <SEO
         title="تحميل تطبيق نوفا فيلم APK للأندرويد و TV | Nova Film"
-        description="حمّل تطبيق نوفا فيلم الرسمي (Nova Film APK v1.1.1) للأندرويد وAndroid TV لمشاهدة الأفلام والدراما الكورية والتركية والعربية والأنيميشن بترجمة عربية."
+        description="حمّل تطبيق نوفا فيلم الرسمي (Nova Film APK v1.1.2) للأندرويد وAndroid TV لمشاهدة الأفلام والدراما الكورية والتركية والعربية والأنيميشن بترجمة عربية."
         imageAlt="تحميل تطبيق نوفا فيلم Nova Film APK الرسمي للأندرويد و Android TV"
         path="/film"
       />
