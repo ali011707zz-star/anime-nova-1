@@ -238,10 +238,12 @@ test("skip press is only confirmed once the real position reaches the end", () =
   assert.equal(decideSkipConfirmation({ rawPosition: Number.NaN, end: 113, attempt: 1 }), "retry");
 });
 
-test("remote OK skips only when chrome is hidden and the pill is in range", () => {
+test("remote OK skips when chrome is hidden or the pill itself is focused", () => {
   const { shouldRemoteOkSkip, isDuplicateSkipPress } = requireSkipHelpers();
   assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: true, isSelect: true }), true);
   assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true }), false);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, skipFocused: true }), true);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: false, isSelect: true, skipFocused: true }), false);
   assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: false, isSelect: true }), false);
   assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: true, isSelect: false }), false);
   const press = { key: "ep1", segment: "intro", end: 113, at: 1000 };
