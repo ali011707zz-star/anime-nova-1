@@ -59,8 +59,19 @@ export function setCurrentCrashScreen(pathname: string | null | undefined): void
   } catch {}
 }
 
+/**
+ * Expo fetch stream bridge closes the JS ReadableStream after a cancel/abort
+ * already errored it; the polyfill throws this exact TypeError globally.
+ * It is benign (playback/subtitles already moved on) but was ~87% of all
+ * crash reports and rate-limited real ones away, so never report it.
+ */
+export function isBenignStreamCloseError(message: unknown): boolean {
+  return String(message ?? "").includes("The stream is not in a state that permits close");
+}
+
 /* ─── حفظ محلي ─── */
 export async function logCrash(entry: Omit<CrashEntry, "ts">): Promise<void> {
+  if (!entry.isFatal && isBenignStreamCloseError(entry.message)) return;
   const screenContext = _currentScreen ? `screen:${_currentScreen}` : "";
   const context = entry.context
     ? screenContext && !entry.context.includes(screenContext)
@@ -150,6 +161,10 @@ export function installGlobalCrashHandlers(): void {
     if (ErrorUtils?.setGlobalHandler) {
       const prev = ErrorUtils.getGlobalHandler?.();
       ErrorUtils.setGlobalHandler((error: Error, isFatal?: boolean) => {
+        if (!isFatal && isBenignStreamCloseError(error?.message ?? String(error))) {
+          if (prev) prev(error, isFatal);
+          return;
+        }
         logCrash({
           type: "js",
           isFatal: !!isFatal,
@@ -170,6 +185,7 @@ export function installGlobalCrashHandlers(): void {
         const reason = event?.reason;
         // تجاهل AbortError — هذه طبيعية عند إلغاء الطلبات
         if (reason?.name === "AbortError" || reason?.message?.includes("aborted")) return;
+        if (isBenignStreamCloseError(reason?.message ?? String(reason))) return;
         logCrash({
           type: "promise",
           message: reason?.message ?? String(reason),
