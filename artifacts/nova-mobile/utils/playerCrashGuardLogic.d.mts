@@ -40,6 +40,21 @@ export declare function resolveForwardBufferSeconds(input: {
   isTablet?: boolean;
   tvMode?: boolean;
 }): number;
+export declare const MAX_BUFFER_BYTES_PHONE: number;
+export declare const MAX_BUFFER_BYTES_TABLET: number;
+export declare const MAX_BUFFER_BYTES_TV: number;
+export declare function resolveMaxBufferBytes(input?: {
+  isTablet?: boolean;
+  tvMode?: boolean;
+}): number;
+export declare const MAX_AUTO_SOURCE_SWITCHES: number;
+export declare const AUTO_SOURCE_SWITCH_WINDOW_MS: number;
+export declare function shouldAllowAutoSourceSwitch(input?: {
+  switchTimestamps?: number[];
+  nowMs?: number;
+  maxSwitches?: number;
+  windowMs?: number;
+}): boolean;
 export declare function shouldReplaceNativeSource(input: {
   nativeIndex: number;
   sourceIndex: number;

@@ -5,6 +5,11 @@ import {
   capSubtitleCues,
   isOpenSubtitlesDirectUrl,
   resolveForwardBufferSeconds,
+  resolveMaxBufferBytes,
+  shouldAllowAutoSourceSwitch,
+  MAX_BUFFER_BYTES_PHONE,
+  MAX_BUFFER_BYTES_TABLET,
+  MAX_BUFFER_BYTES_TV,
   resolvePlayerSurfaceType,
   resolveSubtitleFetchUrl,
   shouldFetchSubtitleTracks,
@@ -146,4 +151,22 @@ test("bufferOptions applies before initial replace only on Android", () => {
   assert.equal(shouldApplyBufferOptionsBeforeReplace({ platformOS: "android", hasLoadedOnce: false }), true);
   assert.equal(shouldApplyBufferOptionsBeforeReplace({ platformOS: "android", hasLoadedOnce: true }), false);
   assert.equal(shouldApplyBufferOptionsBeforeReplace({ platformOS: "ios", hasLoadedOnce: true }), true);
+});
+
+test("buffer bytes are capped per device class (low-RAM silent-kill guard)", () => {
+  assert.equal(resolveMaxBufferBytes({}), MAX_BUFFER_BYTES_PHONE);
+  assert.equal(resolveMaxBufferBytes({ isTablet: false, tvMode: false }), MAX_BUFFER_BYTES_PHONE);
+  assert.equal(resolveMaxBufferBytes({ isTablet: true, tvMode: false }), MAX_BUFFER_BYTES_TABLET);
+  assert.equal(resolveMaxBufferBytes({ isTablet: true, tvMode: true }), MAX_BUFFER_BYTES_TV);
+  assert.ok(MAX_BUFFER_BYTES_TABLET < MAX_BUFFER_BYTES_PHONE);
+});
+
+test("auto source-switch rescue budget stops the stall/switch loop", () => {
+  const now = 1_000_000;
+  assert.equal(shouldAllowAutoSourceSwitch({ switchTimestamps: [], nowMs: now }), true);
+  assert.equal(shouldAllowAutoSourceSwitch({ switchTimestamps: [now-1000, now-2000, now-3000], nowMs: now }), true);
+  // 4 rescues inside the window: next one is refused (picker, not replace)
+  assert.equal(shouldAllowAutoSourceSwitch({ switchTimestamps: [now-1000, now-2000, now-3000, now-4000], nowMs: now }), false);
+  // old rescues expire
+  assert.equal(shouldAllowAutoSourceSwitch({ switchTimestamps: [now-200_000, now-210_000, now-220_000, now-230_000], nowMs: now }), true);
 });

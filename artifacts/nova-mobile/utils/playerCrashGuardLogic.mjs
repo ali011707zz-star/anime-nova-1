@@ -126,6 +126,48 @@ export function resolveForwardBufferSeconds({ isTablet, tvMode } = {}) {
 }
 
 /**
+ * A forward-buffer duration alone is unbounded memory at high bitrates:
+ * 45s of a 20Mbps source is ~112MB of native buffer, which can kill the
+ * process silently on low-RAM phones (Galaxy A51 class: play, stall,
+ * auto-switch, repeat, exit with no JS crash report). Cap bytes as well;
+ * ordinary anime bitrates never reach the cap, so healthy devices keep
+ * the same deep time buffer.
+ */
+export const MAX_BUFFER_BYTES_PHONE = 48 * 1024 * 1024;
+export const MAX_BUFFER_BYTES_TABLET = 40 * 1024 * 1024;
+export const MAX_BUFFER_BYTES_TV = 96 * 1024 * 1024;
+
+export function resolveMaxBufferBytes({ isTablet, tvMode } = {}) {
+  if (tvMode) return MAX_BUFFER_BYTES_TV;
+  return isTablet ? MAX_BUFFER_BYTES_TABLET : MAX_BUFFER_BYTES_PHONE;
+}
+
+/**
+ * Auto source-switching is a rescue, not a loop. Each switch tears down
+ * and recreates native decoding/buffering; on a weak device a
+ * stall -> switch -> brief play -> stall cycle can repeat until the
+ * process dies. Allow a few rescues per window, then stop at the
+ * server picker instead of replacing again. Brief readyToPlay must not
+ * reset this budget.
+ */
+export const MAX_AUTO_SOURCE_SWITCHES = 4;
+export const AUTO_SOURCE_SWITCH_WINDOW_MS = 180_000;
+
+export function shouldAllowAutoSourceSwitch({
+  switchTimestamps,
+  nowMs,
+  maxSwitches = MAX_AUTO_SOURCE_SWITCHES,
+  windowMs = AUTO_SOURCE_SWITCH_WINDOW_MS,
+} = {}) {
+  const now = Number(nowMs);
+  if (!Number.isFinite(now) || !Array.isArray(switchTimestamps)) return true;
+  const recent = switchTimestamps.filter(
+    (t) => Number.isFinite(t) && now - t >= 0 && now - t <= windowMs,
+  );
+  return recent.length < maxSwitches;
+}
+
+/**
  * Source identity for the serialized player.replace() effect. Index alone
  * is not identity: an alternative candidate can replace the source at the
  * same srcIdx (watch.tsx keeps a single-element playerSources array), and

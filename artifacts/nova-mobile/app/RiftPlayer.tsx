@@ -207,7 +207,7 @@ async function _fetchStreamedSubtitles(
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    if (signal?.aborted) { reader.cancel(); break; }
+    if (signal?.aborted) { reader.cancel().catch(() => {}); break; }
     buffer += decoder.decode(value, { stream: true });
 
     // Parse complete SSE events (delimited by \n\n)
