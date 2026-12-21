@@ -815,7 +815,7 @@ export function RiftPlayer({
     const streamAbort = new AbortController(); // هوست هنا حتى نتمكن من إلغائه في cleanup
 
     /* مفتاح الكاش خاص بكل لغة لتجنب إرجاع cues الإنجليزية حين يطلب المستخدم العربية */
-    const cacheKey = (anilistId && episode && subLang === "ar") ? `sub-ar-${anilistId}-${episode}` : null;
+    const cacheKey = (anilistId && episode && subLang === "ar") ? `sub-ar-v2-${anilistId}-${episode}` : null;
     const isTranslated = isLocalSubtitle || url.includes("translate-vtt") || url.includes("proxy-text");
 
     (async () => {
@@ -1272,7 +1272,7 @@ export function RiftPlayer({
       setWhisperLang(d.language_ar || d.language || "");
       /* Cache transcription so server-switches don't re-fetch */
       if (anilistId && episode) {
-        AsyncStorage.setItem(`sub-ar-${anilistId}-${episode}`, JSON.stringify(d.cues)).catch(() => {});
+        AsyncStorage.setItem(`sub-ar-v2-${anilistId}-${episode}`, JSON.stringify(d.cues)).catch(() => {});
       }
     } catch {
       setWhisperStatus("error");

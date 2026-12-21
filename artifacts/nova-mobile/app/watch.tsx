@@ -2724,7 +2724,7 @@ export default function WatchScreen() {
     }
     const subtitleUrl = subtitlesDisabledForSite(src.site)
       ? undefined
-      : normalizeProviderSubtitleUrl(src.site || "", (globalSubUrl && globalSubUrl.includes("dl.opensubtitles.org") ? globalSubUrl : (src.subtitleUrl || globalSubUrl)), getBaseUrl());
+      : normalizeProviderSubtitleUrl(src.site || "", (src.subtitleUrl || globalSubUrl), getBaseUrl());
     if (src.skipIntro || src.skipOutro) {
       setEpisodeSkipTimes((prev) => ({
         intro: src.skipIntro || prev.intro,
@@ -3527,7 +3527,7 @@ export default function WatchScreen() {
       /* الترجمة الجانبية اختيارية: لا نمنع تنزيل الفيديو إذا لم تتوفر. */
       const subRaw     = (isAwDubbed || subtitlesDisabledForSite(site))
         ? undefined
-        : ((globalSubUrl && globalSubUrl.includes("dl.opensubtitles.org")) ? globalSubUrl : (best.subtitleUrl || globalSubUrl));
+        : (best.subtitleUrl || globalSubUrl);
       const subtitleCandidate = subRaw;
       const subtitleUrl = normalizeProviderSubtitleUrl(site, subtitleCandidate, base);
 
@@ -3999,7 +3999,7 @@ export default function WatchScreen() {
 
       const rawUrl    = getPlayUrl(best);
       const hdrs      = best.headers || extractProxyHeaders(rawUrl);
-      const subRaw    = subtitlesDisabledForSite(site) ? undefined : ((globalSubUrl && globalSubUrl.includes("dl.opensubtitles.org")) ? globalSubUrl : (best.subtitleUrl || globalSubUrl));
+      const subRaw    = subtitlesDisabledForSite(site) ? undefined : (best.subtitleUrl || globalSubUrl);
       const subtitleCandidate = subRaw;
       const subtitleUrl = normalizeProviderSubtitleUrl(site, subtitleCandidate, base);
       if (downloadMode === "adm") {

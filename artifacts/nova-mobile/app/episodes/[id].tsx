@@ -16,6 +16,7 @@ import { fetchWithTimeout } from "@/utils/fetchTimeout";
 import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
 import { extractExplicitMangaChapters, formatMangaChapterLabel, formatMangaArcChapterLabel } from "@/utils/episodeMangaChaptersLogic.mjs";
+import { catalogTotalFromEpisodeTitles, releasedEpisodeTotal } from "@/utils/episodeReleaseLogic.mjs";
 const Pressable = TvPressable;
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { useColors } from "@/hooks/useColors";
@@ -665,10 +666,10 @@ export default function EpisodeListScreen() {
             setEpisodeTitlesAr(prev => ({ ...prev, ...arMap }));
           }
         }
-        /* Keep the same aired/total rule as the web episode list. */
-        const catalogTotal = selectedAnime?.status === "RELEASING"
-          ? Math.max(Number(d.releasedTotal || 0), Number(d.latestEpisode || 0), Number(d.anilistAiredEpisode || 0))
-          : Number(d.total || 0);
+        /* Released counts while airing (the server probes episodes that are
+           watchable ahead of the AniList schedule); planned totals of a
+           not-yet-released series never count as released. */
+        const catalogTotal = catalogTotalFromEpisodeTitles(selectedAnime?.status, d);
         if (catalogTotal > 0) setEpisodeCatalogTotal(prev => Math.max(prev, catalogTotal));
         episodePagesFetchedRef.current.add(page);
       })
@@ -786,17 +787,16 @@ export default function EpisodeListScreen() {
 
   const total = useMemo(() => {
     if (!selectedAnime) return 0;
-    const airedBySchedule = selectedAnime.nextAiringEpisode?.episode
-      ? Math.max(0, selectedAnime.nextAiringEpisode.episode - 1)
-      : 0;
-    if (selectedAnime.status === "NOT_YET_RELEASED") return 0;
-    if (selectedAnime.status === "RELEASING") {
-      /* Do not let a stale Jikan/source catalog hide episodes that AniList
-         already scheduled as aired. `nextAiringEpisode` is the boundary:
-         episode N+1 is upcoming, so only N episodes are watchable now. */
-      return Math.max(episodeCatalogTotal, airedBySchedule);
-    }
-    return Math.max(0, Number(selectedAnime.episodes || 0), episodeCatalogTotal);
+    /* AniList's schedule is a floor, not a ceiling: episodes the server
+       corroborated against real Arabic sources may already be watchable
+       ahead of the schedule boundary (episodeCatalogTotal), and they must
+       not be hidden behind nextAiringEpisode. */
+    return releasedEpisodeTotal({
+      status: selectedAnime.status,
+      nextAiringEpisode: selectedAnime.nextAiringEpisode?.episode,
+      episodeCatalogTotal,
+      listedEpisodes: selectedAnime.episodes,
+    });
   }, [selectedAnime, episodeCatalogTotal]);
 
   const rangeOptions = useMemo(() => {

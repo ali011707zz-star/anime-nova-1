@@ -517,7 +517,7 @@ export function selectBestOpenSubtitleMatch(results, { title = "", episode = 0, 
       }
       const ratio = matched / titleWords.length;
       score += Math.round(ratio * 60);
-      if (ratio === 0) score -= 90;
+      if (ratio === 0) continue;
     }
 
     // Exact episode number matching
@@ -526,16 +526,23 @@ export function selectBestOpenSubtitleMatch(results, { title = "", episode = 0, 
       const itemSeason = Number(item.SeriesSeason || 0);
       const pad2 = String(epNum).padStart(2, "0");
       const epRegex = new RegExp(`(?:s0?${seasonNum}e0?${epNum}|\\bep(?:isode)?\\s*0?${epNum}\\b|\\be0?${epNum}\\b|-\\s*0?${epNum}\\b|\\b${pad2}\\.srt)`, "i");
-      if (itemEp === epNum) {
+      // Strict identity: a wrong-season file is a different episode's
+      // dialogue, however human/trusted it is. Long-running shows use
+      // absolute episode numbers, so season metadata is only decisive
+      // for ordinary seasonal numbering.
+      if (epNum < 100 && itemSeason > 0 && itemSeason !== seasonNum) continue;
+      const exactSeasonEpisode = new RegExp(`s0?${seasonNum}e0?${epNum}\\b`, 'i').test(hay);
+      if (itemEp === epNum && (itemSeason === seasonNum || epNum >= 100)) {
         score += 90;
         if (itemSeason === seasonNum) score += 25;
-      } else if (epRegex.test(hay)) {
+      } else if (exactSeasonEpisode) {
+        score += 85;
+      } else if (epNum >= 100 && epRegex.test(hay)) {
         score += 75;
-      } else if (itemEp > 0 && itemEp !== epNum) {
-        // Wrong episode — skip!
-        continue;
       } else {
-        score -= 40;
+        // No explicit episode evidence (movies, packs, broad-search
+        // leftovers) — never guess dialogue for an episode.
+        continue;
       }
     }
 
