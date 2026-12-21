@@ -2924,10 +2924,11 @@ function ExpoRiftPlayer({
 
   const skipBtnRef = useRef<View | null>(null);
   const skipBtnFocusedRef = useRef(false);
+  const skipFocusedSegmentRef = useRef<"intro" | "outro" | null>(null);
   /* Remote OK with hidden chrome must reach the skip pill even when native
      focus was lost to the reveal target; the action is refreshed each render
      once the skip handlers exist below. */
-  const skipRemoteActionRef = useRef<(() => void) | null>(null);
+  const skipRemoteActionRef = useRef<((segment?: "intro" | "outro") => void) | null>(null);
   const skipPressGuardRef = useRef<{ key: string; segment: string; end: number; at: number } | null>(null);
   const skipConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeSkipRef = useRef<{
@@ -3570,15 +3571,23 @@ function ExpoRiftPlayer({
         return;
       }
       const isSelectKey = keyCode === 23 || keyCode === 66 || eventType === "select";
+      const skipHandle = findNodeHandle(skipBtnRef.current);
+      const nativeFocusTag = lastNativeFocusTagRef.current ?? getLastNativeTvFocusTag();
+      const skipFocused = skipBtnFocusedRef.current
+        || (skipHandle != null && nativeFocusTag === skipHandle);
       if (shouldRemoteOkSkip({
         showControls,
         inSkipRange: Boolean(skipRemoteActionRef.current),
         isSelect: isSelectKey,
+        skipFocused,
       })) {
-        /* The pill is the only visible action while chrome is hidden. Do not
+        /* Hidden chrome: the pill is the only visible action, so do not
            rely on Pressable focus surviving the reveal target becoming
-           non-focusable; a duplicate onPress is deduped in performSkip. */
-        skipRemoteActionRef.current?.();
+           non-focusable. Visible chrome: only when the pill itself holds
+           focus, because the native key bridge can deliver OK to JS
+           while the Pressable onPress never arrives on TV. Either way a
+           duplicate onPress is deduped in performSkip. */
+        skipRemoteActionRef.current?.(skipFocusedSegmentRef.current ?? undefined);
         return;
       }
       if (!showControls && (keyCode === 19 || keyCode === 20 || isSelectKey || eventType === "up" || eventType === "down")) {
@@ -4227,18 +4236,23 @@ function ExpoRiftPlayer({
     performSkip("outro", skipOutro);
   }, [performSkip, skipOutro]);
 
-  skipRemoteActionRef.current = inIntroRange
-    ? doSkipIntro
-    : inOutroRange
-      ? doSkipOutro
-      : null;
+  skipRemoteActionRef.current = (inIntroRange || inOutroRange)
+    ? (segment?: "intro" | "outro") => {
+        if (segment === "outro" && inOutroRange) doSkipOutro();
+        else if (segment === "intro" && inIntroRange) doSkipIntro();
+        else if (inIntroRange) doSkipIntro();
+        else doSkipOutro();
+      }
+    : null;
 
   useEffect(() => {
     if (!tvMode || isLocked || error || isEnded) return;
     if (!inIntroRange && !inOutroRange) {
       skipBtnFocusedRef.current = false;
+      skipFocusedSegmentRef.current = null;
       return;
     }
+    if (showEpisodePanel || showSubPanel || showSpeedMenu || showFitMenu) return;
     const focusSkipBtn = () => {
       try {
         (skipBtnRef.current as any)?.focus?.();
@@ -4252,7 +4266,7 @@ function ExpoRiftPlayer({
       clearTimeout(t1);
       clearTimeout(t2);
     };
-  }, [tvMode, inIntroRange, inOutroRange, isLocked, error, isEnded]);
+  }, [tvMode, inIntroRange, inOutroRange, isLocked, error, isEnded, showControls, showEpisodePanel, showSubPanel, showSpeedMenu, showFitMenu]);
 
   useEffect(() => {
     if (showControls && !showSpeedMenu && !showFitMenu && !showSubPanel && !showEpisodePanel && !isLocked && !error && !isEnded) {
@@ -6286,9 +6300,11 @@ function ExpoRiftPlayer({
               skipControlsWake={true}
               onFocus={() => {
                 skipBtnFocusedRef.current = true;
+                skipFocusedSegmentRef.current = "intro";
               }}
               onBlur={() => {
                 skipBtnFocusedRef.current = false;
+                if (skipFocusedSegmentRef.current === "intro") skipFocusedSegmentRef.current = null;
               }}
               onPress={doSkipIntro}
               style={({ focused }) => [
@@ -6323,9 +6339,11 @@ function ExpoRiftPlayer({
               skipControlsWake={true}
               onFocus={() => {
                 skipBtnFocusedRef.current = true;
+                skipFocusedSegmentRef.current = "outro";
               }}
               onBlur={() => {
                 skipBtnFocusedRef.current = false;
+                if (skipFocusedSegmentRef.current === "outro") skipFocusedSegmentRef.current = null;
               }}
               onPress={doSkipOutro}
               style={({ focused }) => [

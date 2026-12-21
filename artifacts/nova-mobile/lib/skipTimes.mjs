@@ -196,8 +196,12 @@ export function isDuplicateSkipPress(last, next, windowMs = 900) {
  * With the chrome hidden the skip pill is the only visible action, so a
  * remote OK must skip even if native focus was lost to the (now
  * non-focusable) reveal target. With the chrome visible OK belongs to
- * whichever control actually holds focus.
+ * whichever control actually holds focus: when that control IS the skip
+ * pill, the explicit remote path must still fire, because on TV the
+ * native key bridge can deliver OK to JS while the Pressable onPress
+ * never arrives, leaving the pill pressed-looking but unmoved. A
+ * duplicate onPress is deduped in performSkip.
  */
-export function shouldRemoteOkSkip({ showControls, inSkipRange, isSelect } = {}) {
-  return Boolean(isSelect && inSkipRange && !showControls);
+export function shouldRemoteOkSkip({ showControls, inSkipRange, isSelect, skipFocused } = {}) {
+  return Boolean(isSelect && inSkipRange && (!showControls || skipFocused));
 }
