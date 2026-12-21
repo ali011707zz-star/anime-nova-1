@@ -26,12 +26,13 @@ import { getWatchContentId, useApp } from "@/context/AppContext";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
 import { DubbedRichDetailsView } from "@/components/DubbedRichDetailsView";
 import { setDubbedEpisodesSession, type UnifiedDubbedEpisode } from "@/utils/dubbedEpisodesStore";
+import { sortDubbedEpisodesAscending } from "@/utils/nextEpisodeLogic.mjs";
 import { EpisodeAlertBell } from "@/components/EpisodeAlertBell";
 import { getWatchlistStatusMeta, WatchlistStatus } from "@/utils/watchlistStatus";
 const Pressable = TvPressable;
 
 interface Season { label: string; arabicToonsId: string; episodes?: Episode[]; }
-interface Episode { number: number; epId: string; url: string; thumbnail?: string; videoId?: string; pref?: string; watchUrl?: string; }
+interface Episode { season?: number; number: number; epId: string; url: string; thumbnail?: string; videoId?: string; pref?: string; watchUrl?: string; }
 type CarateenProvider = "sp" | "carateen" | "sd2" | "laroza";
 
 function apiBase(): string {
@@ -201,7 +202,7 @@ export default function DubbedDetailScreen() {
     setEpError(null);
     setEpUpcoming(false);
     if (cached?.episodes?.length) {
-      setEpisodes(cached.episodes);
+      setEpisodes(sortDubbedEpisodesAscending(cached.episodes));
       setEpLoading(false);
       return () => ctrl.abort();
     }
@@ -220,7 +221,7 @@ export default function DubbedDetailScreen() {
         if (mappedEps.length > 0) {
           _dubbedEpMemCache.set(cacheKey, { episodes: mappedEps });
         }
-        setEpisodes(mappedEps);
+        setEpisodes(sortDubbedEpisodesAscending(mappedEps));
         setEpLoading(false);
       })
       .catch((e) => {
@@ -242,7 +243,7 @@ export default function DubbedDetailScreen() {
     setEpUpcoming(false);
     if (cached?.seasons?.length) {
       setSd2Seasons(cached.seasons);
-      setEpisodes(cached.seasons[0].episodes || []);
+      setEpisodes(sortDubbedEpisodesAscending(cached.seasons[0].episodes || []));
       setEpLoading(false);
     } else {
       setEpLoading(true);
@@ -281,7 +282,7 @@ export default function DubbedDetailScreen() {
         if (mappedSeasons.length > 0) {
           _dubbedEpMemCache.set(cacheKey, { seasons: mappedSeasons, episodes: mappedSeasons[0].episodes || [] });
           setSd2Seasons(mappedSeasons);
-          setEpisodes(mappedSeasons[0].episodes || []);
+          setEpisodes(sortDubbedEpisodesAscending(mappedSeasons[0].episodes || []));
           setEpUpcoming(false);
           setEpError(null);
         } else {
@@ -305,7 +306,7 @@ export default function DubbedDetailScreen() {
     if (isLarozaEntry) return;
     if (isSd2Entry) {
       if (sd2Seasons[selSeason]?.episodes) {
-        setEpisodes(sd2Seasons[selSeason].episodes || []);
+        setEpisodes(sortDubbedEpisodesAscending(sd2Seasons[selSeason].episodes || []));
       }
       return;
     }
@@ -317,7 +318,7 @@ export default function DubbedDetailScreen() {
     setEpError(null);
     setEpUpcoming(false);
     if (cached?.episodes?.length) {
-      setEpisodes(cached.episodes);
+      setEpisodes(sortDubbedEpisodesAscending(cached.episodes));
       setEpLoading(false);
     } else {
       setEpLoading(true);
@@ -338,12 +339,12 @@ export default function DubbedDetailScreen() {
             const thumbnail = raw.thumbnail || raw.cover_full_path || raw.cover || "";
             const videoId = raw.video_id ? String(raw.video_id) : undefined;
             const pref = String(raw.pref || raw.title || "").trim();
-            return { number, epId, url, thumbnail, videoId, pref };
+            return { number, epId, url, thumbnail, videoId, pref, season: Number(raw.season) || undefined };
           });
           if (normalized.length > 0) {
             _dubbedEpMemCache.set(cacheKey, { episodes: normalized });
           }
-          setEpisodes(normalized);
+          setEpisodes(sortDubbedEpisodesAscending(normalized));
           setEpUpcoming(Boolean(d?.upcoming));
           setEpError(null);
           setEpLoading(false);
@@ -358,7 +359,7 @@ export default function DubbedDetailScreen() {
     return () => ctrl.abort();
   }, [curSeason?.arabicToonsId, isCarateenEntry, isSd2Entry, sd2Seasons, selSeason, carateenProvider, showId, epRetryTick]);
 
-  const displayedEpisodes = epDescOrder ? [...episodes].reverse() : episodes;
+  const displayedEpisodes = epDescOrder ? [...sortDubbedEpisodesAscending(episodes)].reverse() : sortDubbedEpisodesAscending(episodes);
 
   const watchedStorageKey = `watched-dubbed:${isLarozaEntry ? `laroza:${larozaVid}` : isSd2Entry ? `sd2:${sd2Slug}` : isCarateenEntry ? `${carateenProvider}:${showId}` : String(id || title)}:s${selSeason}`;
   const [watchedSet, setWatchedSet] = useState<Set<number>>(new Set());
@@ -591,9 +592,10 @@ export default function DubbedDetailScreen() {
   }, [seasons, curSeason, router, isSd2Entry, sd2Slug, isCarateenEntry, carateenProvider, showId, title, episodes.length, imgSrc, isExternalProvider, isMovie]);
 
   const toUnifiedEps = useCallback((list: Episode[]): UnifiedDubbedEpisode[] => {
-    return list.map((ep) => ({
+    return sortDubbedEpisodesAscending(list).map((ep) => ({
       id: ep.epId || String(ep.number),
       number: ep.number,
+      season: ep.season,
       title: (ep as any).title || `الحلقة ${ep.number}`,
       thumbnail: thumbSrc(ep.thumbnail, tvMode) || posterSrc,
       raw: ep,

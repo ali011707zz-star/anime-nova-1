@@ -116,7 +116,7 @@ export default function AnimationEpisodesScreen() {
       .then(r => r.json())
       .then(d => {
         if (ctrl.signal.aborted) return;
-        setEpisodes(d.episodes || []);
+        setEpisodes([...(d.episodes || [])].sort((a: any, b: any) => (Number(a?.episode_number) || 0) - (Number(b?.episode_number) || 0)));
         setEpLoading(false);
       })
       .catch((e) => { if (e?.name !== "AbortError") setEpLoading(false); });

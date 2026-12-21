@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { sortDubbedEpisodesAscending } from "@/utils/nextEpisodeLogic.mjs";
 import {
   View,
   Text,
@@ -187,7 +188,7 @@ export default function DubbedAnimeEpisodesScreen() {
   const rawScore = anilist?.meanScore || anilist?.averageScore || null;
   const score = rawScore ? (rawScore / 10).toFixed(1) : null;
   const seasons = detail?.seasons || [];
-  const episodes = detail?.episodes || [];
+  const episodes = sortDubbedEpisodesAscending(detail?.episodes || []);
   const total = episodes.length;
   const watchedSet = useMemo(() => new Set(watchedEps), [watchedEps]);
   const watchedCount = useMemo(

@@ -634,6 +634,7 @@ export default function StardimaTitleScreen() {
       return {
         id: String(ep.id || ep.episode_number),
         number: Number(ep.episode_number) || 1,
+        season: Number(ep.season_number) || undefined,
         title: ep.title || `الحلقة ${ep.episode_number || 1}`,
         thumbnail: (ep as any).thumbnail_url || title?.poster_url || null,
         progressPercent: pct,

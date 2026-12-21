@@ -31,6 +31,7 @@ import {
   getDubbedEpisodesSession,
   type UnifiedDubbedEpisode,
 } from "@/utils/dubbedEpisodesStore";
+import { sortDubbedEpisodesAscending } from "@/utils/nextEpisodeLogic.mjs";
 
 const ROW_RTL = (I18nManager.isRTL ? "row" : "row-reverse") as "row" | "row-reverse";
 
@@ -55,7 +56,7 @@ export default function DubbedEpisodesScreen() {
 
   const session = useMemo(() => getDubbedEpisodesSession(sid), [sid]);
   const [selectedSeason, setSelectedSeason] = useState<number>(session?.initialSeasonIndex ?? 0);
-  const [episodes, setEpisodes] = useState<UnifiedDubbedEpisode[]>(session?.initialEpisodes ?? []);
+  const [episodes, setEpisodes] = useState<UnifiedDubbedEpisode[]>(() => sortDubbedEpisodesAscending(session?.initialEpisodes ?? []));
   const [seasonLoading, setSeasonLoading] = useState(false);
   const [watchedSet, setWatchedSet] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
@@ -92,7 +93,7 @@ export default function DubbedEpisodesScreen() {
         setSeasonLoading(true);
         try {
           const nextEps = await session.loadSeasonEpisodes(idx);
-          setEpisodes(Array.isArray(nextEps) ? nextEps : []);
+          setEpisodes(Array.isArray(nextEps) ? sortDubbedEpisodesAscending(nextEps) : []);
         } catch {
           setEpisodes([]);
         } finally {

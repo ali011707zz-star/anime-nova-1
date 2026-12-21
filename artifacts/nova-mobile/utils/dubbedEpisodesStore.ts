@@ -1,6 +1,7 @@
 export interface UnifiedDubbedEpisode {
   id: string;
   number: number;
+  season?: number;
   title?: string;
   thumbnail?: string | null;
   progressPercent?: number;
