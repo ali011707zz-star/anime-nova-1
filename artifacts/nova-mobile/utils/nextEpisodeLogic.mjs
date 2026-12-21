@@ -17,9 +17,13 @@ function dubbedEpisodeSeasonValue(item) {
   const raw = item?.seasonNumber ?? item?.season_number ?? item?.season;
   const direct = Number(raw);
   if (Number.isFinite(direct) && direct > 0) return direct;
-  const label = String(item?.seasonLabel ?? raw ?? "");
+  const label = String(item?.seasonLabel ?? raw ?? "")
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
   const match = label.match(/(\d+)/);
-  return match ? Number(match[1]) || 0 : 0;
+  if (match) return Number(match[1]) || 0;
+  const ordinals = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن", "التاسع", "العاشر"];
+  const idx = ordinals.findIndex((word) => label.includes(word));
+  return idx >= 0 ? idx + 1 : 0;
 }
 
 export function sortDubbedEpisodesAscending(items) {

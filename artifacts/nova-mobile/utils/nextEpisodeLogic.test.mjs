@@ -71,10 +71,11 @@ test("sortDubbedEpisodesAscending orders by season before episode number", () =>
     { season: 2, number: 2 },
     { season: 1, number: 2 },
     { seasonLabel: "الموسم 3", number: 1 },
+    { season: "الجزء الأول", number: 1 },
   ]);
   assert.deepEqual(
-    sorted.map((x) => `${x.season ?? 3}:${x.number}`),
-    ["1:2", "1:10", "2:1", "2:2", "3:1"],
+    sorted.map((x) => `${typeof x.season === "number" ? x.season : x.season ? 1 : 3}:${x.number}`),
+    ["1:1", "1:2", "1:10", "2:1", "2:2", "3:1"],
   );
 });
 
