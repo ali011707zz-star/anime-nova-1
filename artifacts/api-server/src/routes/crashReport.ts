@@ -75,8 +75,12 @@ router.post("/", (req, res) => {
 
     // طباعة في سجلات السيرفر للرؤية الفورية
     const prefix = bounded.isFatal ? "🔴 FATAL" : "🟡";
+    const clean = (v: unknown, n: number) => String(v ?? "?").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, n);
     logger.warn(
-      `[crash-report] ${prefix} [${bounded.platform ?? "?"}] [${bounded.type}] ${bounded.message.slice(0, 200)}`
+      `[crash-report] ${prefix} [app=${clean(bounded.app, 20)}] [v=${clean(bounded.appVersion, 32)}] ` +
+      `[ota=${bounded.otaUpdateId ? bounded.otaUpdateId.slice(0, 8) : "embedded/none"}] ` +
+      `[device=${clean(bounded.deviceModel, 80)}] [${clean(bounded.platform, 32)}/${clean(bounded.version, 32)}] ` +
+      `[${bounded.type}] [ctx=${clean(bounded.context, 120)}] ${bounded.message.slice(0, 200)}`
     );
 
     // تنبيه Telegram فوري عند الأعطال القاتلة (محدود المعدل ومنقى من حقن Markdown)
