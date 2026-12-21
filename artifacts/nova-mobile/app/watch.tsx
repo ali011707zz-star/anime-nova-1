@@ -1645,6 +1645,11 @@ export default function WatchScreen() {
     hasStartedPlayback: boolean;
   };
   const progressivePlaybackRef = useRef<ProgressivePlayback | null>(null);
+  /* Rescue budget: timestamps of automatic fallback candidates started
+     after playback actually progressed. A stall -> fallback -> brief
+     play -> stall cycle recreates native decoding each time and can
+     kill low-RAM phones silently; stop at the picker instead. */
+  const autoFallbackTimestampsRef = useRef<number[]>([]);
   const awFailedKeysRef = useRef<Set<string>>(new Set());
   const handlePickSiteRef = useRef<(site: string, quality?: QualityKey, excludeKeys?: string[], skipQualityParam?: boolean) => Promise<void>>(async () => {});
 
@@ -4291,6 +4296,17 @@ export default function WatchScreen() {
     setScreen("picker");
 
     if (progressive && progressive.site === failedSite) {
+      const playedSeconds = Number(lastTimeRef.current || 0);
+      const recentAutoFallbacks = autoFallbackTimestampsRef.current.filter(
+        (ts) => Date.now() - ts <= 180_000,
+      );
+      autoFallbackTimestampsRef.current = recentAutoFallbacks;
+      if (playedSeconds > 3 && recentAutoFallbacks.length >= 3) {
+        console.warn(
+          "[Anime Watch] auto-fallback budget exhausted after real playback — staying on picker",
+        );
+        return;
+      }
       const failedKey = playingSrc?.candidateKey;
       if (failedKey && !progressive.attemptedKeys.includes(failedKey)) {
         progressive.attemptedKeys.push(failedKey);
@@ -4303,6 +4319,7 @@ export default function WatchScreen() {
         console.info(
           `[playback-trace] id=${playbackTraceId} component=player stage=backup_start site=${traceSite} quality=${getSrcQuality(fallback)} remaining=${progressive.fallbackSources.length}`,
         );
+        if (playedSeconds > 3) autoFallbackTimestampsRef.current.push(Date.now());
         playSrc(fallback);
         return;
       }
@@ -4319,6 +4336,7 @@ export default function WatchScreen() {
         console.info(
           `[playback-trace] id=${playbackTraceId} component=player stage=expanded_retry site=${traceSite} attempted=${excluded.length}`,
         );
+        if (playedSeconds > 3) autoFallbackTimestampsRef.current.push(Date.now());
         setTimeout(() => {
           if (progressivePlaybackRef.current === progressive) {
             void handlePickSiteRef.current(progressive.site, quality, excluded);
