@@ -23187,7 +23187,7 @@ router.get("/anime/episode-titles", async (req, res) => {
     return;
   }
 
-  const key = `v9:${malId || 0}:${anilistId || 0}:${page}`;
+  const key = `v10:${malId || 0}:${anilistId || 0}:${page}`;
   const cached = _jikanEpisodeCache.get(key);
   if (cached && Date.now() - cached.ts < JIKAN_EPISODE_CACHE_TTL) {
     // Re-apply arc ranges on cache hits so a transient AniList failure during
