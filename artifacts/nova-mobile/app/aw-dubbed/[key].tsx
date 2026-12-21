@@ -25,6 +25,7 @@ import { getWatchContentId, useApp } from "@/context/AppContext";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
 import { DubbedRichDetailsView } from "@/components/DubbedRichDetailsView";
 import { setDubbedEpisodesSession, type UnifiedDubbedEpisode } from "@/utils/dubbedEpisodesStore";
+import { sortDubbedEpisodesAscending } from "@/utils/nextEpisodeLogic.mjs";
 import { EpisodeAlertBell } from "@/components/EpisodeAlertBell";
 import { getWatchlistStatusMeta, WatchlistStatus } from "@/utils/watchlistStatus";
 const Pressable = TvPressable;
@@ -134,7 +135,7 @@ export default function AwDubbedDetailScreen() {
       .then(r => { if (!r.ok) throw new Error(`aw_episodes_${r.status}`); return r.json(); })
       .then(d => {
         if (ctrl.signal.aborted) return;
-        setEpisodes(Array.isArray(d.episodes) ? d.episodes : []);
+        setEpisodes(Array.isArray(d.episodes) ? sortDubbedEpisodesAscending(d.episodes) : []);
         setEpLoading(false);
       })
       .catch((e) => {
@@ -302,7 +303,7 @@ export default function AwDubbedDetailScreen() {
   }, [seasons, curSeason, router, title, titleAr, poster, keyParam]);
 
   const toUnifiedEps = useCallback((list: Episode[]): UnifiedDubbedEpisode[] => {
-    return list.map((ep) => ({
+    return sortDubbedEpisodesAscending(list).map((ep) => ({
       id: String(ep.number),
       number: ep.number,
       title: (ep as any).title || `الحلقة ${ep.number}`,

@@ -64,6 +64,20 @@ test("sortDubbedEpisodesAscending normalizes descending provider episode lists",
   assert.deepEqual(sorted.map((x) => x.number), [1, 2, 10]);
 });
 
+test("sortDubbedEpisodesAscending orders by season before episode number", () => {
+  const sorted = sortDubbedEpisodesAscending([
+    { season: 2, number: 1 },
+    { season: 1, number: 10 },
+    { season: 2, number: 2 },
+    { season: 1, number: 2 },
+    { seasonLabel: "الموسم 3", number: 1 },
+  ]);
+  assert.deepEqual(
+    sorted.map((x) => `${x.season ?? 3}:${x.number}`),
+    ["1:2", "1:10", "2:1", "2:2", "3:1"],
+  );
+});
+
 import {
   pickAutoNextDubbedSlot,
   pickAutoNextStardimaServer,

@@ -13,9 +13,21 @@ export function canAdvanceToNextEpisode({ onNextEpisode, episode, totalEps }) {
   return true;
 }
 
+function dubbedEpisodeSeasonValue(item) {
+  const raw = item?.seasonNumber ?? item?.season_number ?? item?.season;
+  const direct = Number(raw);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  const label = String(item?.seasonLabel ?? raw ?? "");
+  const match = label.match(/(\d+)/);
+  return match ? Number(match[1]) || 0 : 0;
+}
+
 export function sortDubbedEpisodesAscending(items) {
-  if (!Array.isArray(items) || items.length <= 1) return Array.isArray(items) ? items : [];
-  return [...items].sort((a, b) => (Number(a?.number) || 0) - (Number(b?.number) || 0));
+  if (!Array.isArray(items) || items.length <= 1) return Array.isArray(items) ? [...items] : [];
+  return [...items].sort((a, b) =>
+    dubbedEpisodeSeasonValue(a) - dubbedEpisodeSeasonValue(b) ||
+    (Number(a?.number ?? a?.episode_number) || 0) - (Number(b?.number ?? b?.episode_number) || 0),
+  );
 }
 
 export function resolveDubbedAdjacentEpisodes(

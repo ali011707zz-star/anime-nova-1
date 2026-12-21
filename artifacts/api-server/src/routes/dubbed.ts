@@ -757,7 +757,8 @@ router.get("/dubbed/carateen/episodes", async (req, res) => {
     return;
   }
   if (showId > TG_SPACETOON_ID_BASE) {
-    const episodes = await getTelegramSpacetoonEpisodes(showId);
+    const episodes = [...(await getTelegramSpacetoonEpisodes(showId))]
+      .sort((a: any, b: any) => (Number(a?.season) || 0) - (Number(b?.season) || 0) || (Number(a?.number) || 0) - (Number(b?.number) || 0));
     res.setHeader("Cache-Control", "no-store");
     res.json({ episodes });
     return;
@@ -798,7 +799,7 @@ router.get("/dubbed/carateen/episodes", async (req, res) => {
         };
       })
       .filter((episode): episode is NonNullable<typeof episode> => episode !== null)
-      .sort((a, b) => a.number - b.number);
+      .sort((a, b) => (Number(a.season) || 0) - (Number(b.season) || 0) || a.number - b.number);
 
     res.setHeader("Cache-Control", req.query.refresh === "1" ? "no-store" : "public, max-age=900");
     res.json({ episodes });
@@ -945,10 +946,14 @@ router.get("/dubbed/sd2/episodes", async (req, res) => {
   try {
     const detail = await getStardimaV2Episodes(slugParam, mediaTypeHint, req.query.refresh === "1");
     const known = findStardimaV2ByIdOrSlug(slugParam);
-    const seasons = detail.seasons.map((season) => ({
+    const seasons = [...detail.seasons]
+      .sort((a, b) => (Number(a.seasonNumber) || 0) - (Number(b.seasonNumber) || 0))
+      .map((season) => ({
       label: season.label,
       seasonNumber: season.seasonNumber,
-      episodes: season.episodes.map((ep) => ({
+      episodes: [...season.episodes]
+        .sort((a, b) => (Number(a.number) || 0) - (Number(b.number) || 0))
+        .map((ep) => ({
         number: ep.number,
         epId: ep.epId,
         url: "carateen://sd2/" + detail.slug + "/" + ep.epId,
@@ -1237,11 +1242,14 @@ router.get("/dubbed/search", async (req, res) => {
 // ── GET /api/dubbed/episodes?series= ──
 router.get("/dubbed/episodes", async (req, res) => {
   const series = (req.query.series as string || "").trim();
-  const order = req.query.order === "asc" ? "asc" : "desc";
+  // Default ascending: every client list assumes episode 1 first and only
+  // reverses for its explicit "newest" toggle. Descending stays opt-in.
+  const order = req.query.order === "desc" ? "desc" : "asc";
   const sortEps = (list: any[]) => [...list].sort((a, b) => {
-    const an = Number(a?.number) || 0;
-    const bn = Number(b?.number) || 0;
-    return order === "asc" ? an - bn : bn - an;
+    const seasonDiff = (Number(a?.season ?? a?.seasonNumber) || 0) - (Number(b?.season ?? b?.seasonNumber) || 0);
+    const numberDiff = (Number(a?.number) || 0) - (Number(b?.number) || 0);
+    const diff = seasonDiff || numberDiff;
+    return order === "asc" ? diff : -diff;
   });
   if (!series) { res.json({ episodes: [] }); return; }
   if (series.startsWith("tg://series/")) {
@@ -1283,7 +1291,7 @@ router.get("/dubbed/episodes", async (req, res) => {
 
   if (hit && Date.now() - hit.ts < CATALOG_TTL && !arabicToonsSeriesUrl) {
     res.setHeader("Cache-Control", "public, max-age=1800");
-    res.json({ episodes: hit.data });
+    res.json({ episodes: sortEps(hit.data) });
     return;
   }
 
@@ -2493,7 +2501,7 @@ router.get("/aw-dubbed/episodes", async (req, res) => {
   const series = String(req.query.series || "");
   if (!series.trim()) { res.json({ episodes: [] }); return; }
   if (series.startsWith("tg://aw/")) {
-    const order = req.query.order === "asc" ? "asc" : "desc";
+    const order = req.query.order === "desc" ? "desc" : "asc";
     const episodes = await getTelegramAwDubbedEpisodes(series, order);
     res.setHeader("Cache-Control", "public, max-age=60");
     res.json({ episodes });
@@ -2543,7 +2551,7 @@ router.get("/aw-dubbed/episodes", async (req, res) => {
         }
       }
     }
-    const order = req.query.order === "asc" ? "asc" : "desc";
+    const order = req.query.order === "desc" ? "desc" : "asc";
     episodes.sort((a, b) => order === "asc" ? a.number - b.number : b.number - a.number);
     res.setHeader("Cache-Control", "public, max-age=1800");
     res.json({ episodes });
