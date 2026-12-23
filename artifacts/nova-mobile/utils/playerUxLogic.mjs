@@ -248,6 +248,25 @@ export function shouldAcceptTvSeekEvent({
   return true;
 }
 
+/** Android key codes for the remote's volume keys (up / down / mute). */
+export function isRemoteVolumeKeyCode(keyCode) {
+  const code = Number(keyCode);
+  return code === 24 || code === 25 || code === 164;
+}
+
+/**
+ * Whether a system volume change should be mirrored into the player UI.
+ * On TV the system already shows its own volume indicator, and mirroring
+ * every remote volume press into JS state re-renders the whole player,
+ * mounts/unmounts our duplicate HUD (layout churn through the TV focus
+ * engine) and re-sets player.volume on each press — on weak TV SoCs with a
+ * TextureView that stalls the picture. Leave TV volume entirely to the
+ * system; phones keep the in-player HUD for the physical buttons/gesture.
+ */
+export function shouldSyncVolumeChangeInPlayer({ tvMode } = {}) {
+  return !tvMode;
+}
+
 /**
  * Choose when to commit the accumulated preview seek position to ExoPlayer.
  * - On key release (ACTION_UP): commit almost immediately (25ms) for snappy feel.

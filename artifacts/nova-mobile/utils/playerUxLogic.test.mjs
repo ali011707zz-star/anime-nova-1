@@ -249,3 +249,29 @@ test("getTvSeekCommitDelayMs commits immediately on key-up and avoids mid-hold s
   assert.equal(getTvSeekCommitDelayMs({ hasKeyUpEvent: false, isKeyHeld: false, isRapid: false }), 230);
   assert.equal(getTvSeekCommitDelayMs({ hasKeyUpEvent: false, isKeyHeld: false, isRapid: true }), 340);
 });
+
+import {
+  isRemoteVolumeKeyCode,
+  shouldSyncVolumeChangeInPlayer,
+} from "./playerUxLogic.mjs";
+
+test("remote volume keys are recognised and never treated as navigation", () => {
+  assert.equal(isRemoteVolumeKeyCode(24), true); // VOLUME_UP
+  assert.equal(isRemoteVolumeKeyCode(25), true); // VOLUME_DOWN
+  assert.equal(isRemoteVolumeKeyCode(164), true); // VOLUME_MUTE
+  assert.equal(isRemoteVolumeKeyCode(19), false); // DPAD_UP
+  assert.equal(isRemoteVolumeKeyCode(20), false); // DPAD_DOWN
+  assert.equal(isRemoteVolumeKeyCode(21), false); // DPAD_LEFT
+  assert.equal(isRemoteVolumeKeyCode(22), false); // DPAD_RIGHT
+  assert.equal(isRemoteVolumeKeyCode(23), false); // DPAD_CENTER / OK
+  assert.equal(isRemoteVolumeKeyCode(85), false); // MEDIA_PLAY_PAUSE
+  assert.equal(isRemoteVolumeKeyCode(0), false);
+  assert.equal(isRemoteVolumeKeyCode(undefined), false);
+});
+
+test("TV volume changes stay with the system; phone keeps the player HUD", () => {
+  assert.equal(shouldSyncVolumeChangeInPlayer({ tvMode: true }), false);
+  assert.equal(shouldSyncVolumeChangeInPlayer({ tvMode: false }), true);
+  assert.equal(shouldSyncVolumeChangeInPlayer({}), true);
+  assert.equal(shouldSyncVolumeChangeInPlayer(), true);
+});

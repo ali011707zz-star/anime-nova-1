@@ -108,6 +108,12 @@ export function shouldAcceptTvSeekEvent(params: {
   crossSourceDedupMs?: number;
 }): boolean;
 
+export function isRemoteVolumeKeyCode(keyCode: number): boolean;
+
+export function shouldSyncVolumeChangeInPlayer(params?: {
+  tvMode?: boolean;
+}): boolean;
+
 export function getTvSeekCommitDelayMs(params: {
   hasKeyUpEvent?: boolean;
   isKeyHeld?: boolean;
