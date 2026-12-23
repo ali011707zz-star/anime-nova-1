@@ -1473,6 +1473,13 @@ export default function WatchScreen() {
     intro?: { start: number; end: number };
     outro?: { start: number; end: number };
   }>({});
+  /* بيانات لوحة الحلقات للمترجم/الدونغهوا: عناوين + فلر/فلر جزئي من نفس
+     مسار episode-titles الذي تستعمله قائمة الحلقات. تُجلب خلفياً مرة
+     واحدة وتُسلَّم دفعة واحدة حتى لا تتبدل القائمة أثناء فتح اللوحة. */
+  const [panelEpisodeMeta, setPanelEpisodeMeta] = useState<Record<number, {
+    title?: string; filler?: boolean; mixedFiller?: boolean; posterUrl?: string;
+  }> | null>(null);
+  const panelMetaFetchedForRef = useRef<string>("");
   /* slotStatus: حالة كل مصدر في المنتقي (idle → fetching → ready/failed) */
   const [slotStatus,  setSlotStatus]  = useState<Record<string, "idle" | "fetching" | "ready" | "failed">>({});
   const [pendingAdmSlot, setPendingAdmSlot] = useState<{ site: string; quality: QualityKey; tag: string } | null>(null);
@@ -1790,6 +1797,68 @@ export default function WatchScreen() {
       .catch(() => {});
     return () => ctrl.abort();
   }, [isAwDubbed, sourceAnimeId, epNum, titleStr, englishStr]);
+
+  /* ── بيانات فلر/عناوين لوحة الحلقات (خلفي، لا يعيق التشغيل) ── */
+  useEffect(() => {
+    const anilistNum = Number(sourceAnimeId);
+    if (isAwDubbed || !Number.isInteger(anilistNum) || anilistNum <= 0 || anilistNum >= 1000000000) return;
+    const fetchKey = String(anilistNum);
+    if (panelMetaFetchedForRef.current === fetchKey) return;
+    panelMetaFetchedForRef.current = fetchKey;
+    const ctrl = new AbortController();
+    const base = getBaseUrl();
+    const titleQs = (englishStr || titleStr)
+      ? `&title=${encodeURIComponent(englishStr || titleStr)}`
+      : "";
+    const fetchPage = async (page: number) => {
+      const r = await fetch(
+        `${base}/api/anime/episode-titles?malId=0&anilistId=${anilistNum}&page=${page}${titleQs}`,
+        { signal: ctrl.signal },
+      ).catch(() => null);
+      if (!r?.ok) return null;
+      return r.json().catch(() => null);
+    };
+    void (async () => {
+      const first = await fetchPage(1);
+      if (ctrl.signal.aborted || !first || !Array.isArray(first.episodes)) return;
+      const pages: any[] = [first];
+      const totalKnown = Math.max(
+        Number(first.total || 0),
+        Number(playerTotalEps || 0),
+        first.episodes.length,
+      );
+      const pageCount = Math.min(20, Math.max(1, Math.ceil(totalKnown / 100)));
+      for (let start = 2; start <= pageCount; start += 3) {
+        const batch = await Promise.all(
+          [start, start + 1, start + 2]
+            .filter((page) => page <= pageCount)
+            .map((page) => fetchPage(page)),
+        );
+        if (ctrl.signal.aborted) return;
+        for (const item of batch) if (item) pages.push(item);
+      }
+      const meta: Record<number, { title?: string; filler?: boolean; mixedFiller?: boolean; posterUrl?: string }> = {};
+      for (const payload of pages) {
+        for (const item of Array.isArray(payload?.episodes) ? payload.episodes : []) {
+          const n = Number(item?.episode || item?.mal_id || item?.episode_id || 0);
+          if (!Number.isInteger(n) || n <= 0) continue;
+          const rawTitle = String(item?.title_ar || item?.title_en || item?.title || "").trim();
+          meta[n] = {
+            title: rawTitle && !/^(?:Episode|Ep\.?)\s*\d+$/i.test(rawTitle) ? rawTitle : undefined,
+            filler: item?.filler === true,
+            mixedFiller: item?.filler !== true && item?.mixedFiller === true,
+            posterUrl: typeof item?.images?.jpg?.image_url === "string"
+              ? item.images.jpg.image_url
+              : undefined,
+          };
+        }
+      }
+      if (!ctrl.signal.aborted && isMountedRef.current && Object.keys(meta).length > 0) {
+        setPanelEpisodeMeta(meta);
+      }
+    })();
+    return () => ctrl.abort();
+  }, [isAwDubbed, sourceAnimeId, englishStr, titleStr]); // playerTotalEps مقصود خارج التبعيات: تغيّره كان سيجهض الجلب ولا يعيده
 
   /* ── Kawaii Arabic subtitle for every raw-audio source ──
      Anivexa streams are deliberately returned without provider subtitles so
@@ -4779,8 +4848,22 @@ export default function WatchScreen() {
               posterUrl: coverUrl || undefined,
               selectIndex: index,
             }))
-          : undefined}
-        currentEpisodeItemId={isAwDubbed ? `aw-${awSeasonIndex}-${epNum}` : undefined}
+          : (!isAwDubbed && panelEpisodeMeta && Number(playerTotalEps || 0) > 1
+            ? Array.from({ length: Number(playerTotalEps) }, (_, index) => {
+                const n = index + 1;
+                const meta = panelEpisodeMeta[n];
+                return {
+                  id: `ep-${n}`,
+                  episode: n,
+                  title: meta?.title || `الحلقة ${n}`,
+                  posterUrl: meta?.posterUrl || coverUrl || undefined,
+                  filler: meta?.filler === true,
+                  mixedFiller: meta?.mixedFiller === true,
+                  selectIndex: index,
+                };
+              })
+            : undefined)}
+        currentEpisodeItemId={isAwDubbed ? `aw-${awSeasonIndex}-${epNum}` : `ep-${epNum}`}
         onBack={onRiftBack}
         onToggleOrientation={onToggleOrientation}
         onError={onRiftError}

@@ -295,6 +295,7 @@ const EpisodeRow = React.memo(function EpisodeRow({
 }) {
   const ep = epByNumber.get(n);
   const isFiller = ep?.filler === true;
+  const isMixedFiller = !isFiller && ep?.mixedFiller === true;
   const thumb = ep?.images?.jpg?.image_url || anime?.bannerImage || anime?.coverImage?.large;
   const originalTitle = ep?.title || ep?.title_romanji || `Episode ${n}`;
   const arabicTitle = ep?.title_ar || episodeTitlesAr[n] || (originalTitle && !originalTitle.startsWith("Episode ") ? originalTitle : `الحلقة ${n}`);
@@ -358,6 +359,7 @@ const EpisodeRow = React.memo(function EpisodeRow({
               </View>
             ) : null}
             {isFiller ? <Text style={[ep_s.fillerBadge, tvMode && ep_s.tvFillerBadge]}>فلر</Text> : null}
+            {isMixedFiller ? <Text style={[ep_s.mixedFillerBadge, tvMode && ep_s.tvFillerBadge]}>فلر جزئي</Text> : null}
             {mangaChapterLabel ? (
               <View style={[ep_s.mangaChapterBadge, tvMode && ep_s.tvMangaChapterBadge]}>
                 <Text style={[ep_s.mangaChapterBadgeText, tvMode && ep_s.tvMangaChapterBadgeText]}>{mangaChapterLabel}</Text>
@@ -637,7 +639,9 @@ export default function EpisodeListScreen() {
 
     const pageCtrl = new AbortController();
     episodePageControllersRef.current.set(page, pageCtrl);
-    fetch(`${getBaseUrl()}/api/anime/episode-titles?malId=${malId}&anilistId=${anilistId}&page=${page}`, {
+    const fillerTitle = String(selectedAnime?.title?.english || selectedAnime?.title?.romaji || "").trim();
+    const titleQs = fillerTitle ? `&title=${encodeURIComponent(fillerTitle)}` : "";
+    fetch(`${getBaseUrl()}/api/anime/episode-titles?malId=${malId}&anilistId=${anilistId}&page=${page}${titleQs}`, {
       signal: pageCtrl.signal,
       cache: "no-store",
     })
@@ -677,7 +681,7 @@ export default function EpisodeListScreen() {
       .finally(() => {
         episodePageControllersRef.current.delete(page);
       });
-  }, [selectedAnime?.id, selectedAnime?.idMal, selectedAnime?.idSource, selectedAnime?.status, routeSource]);
+  }, [selectedAnime?.id, selectedAnime?.idMal, selectedAnime?.idSource, selectedAnime?.status, selectedAnime?.title?.english, selectedAnime?.title?.romaji, routeSource]);
 
   fetchEpisodePageRef.current = fetchEpisodePage;
 
@@ -1396,6 +1400,7 @@ return StyleSheet.create({
   watchedBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(16,185,129,0.16)", borderWidth: 1, borderColor: "rgba(16,185,129,0.35)" },
   watchedBadgeText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: "#10B981" },
   fillerBadge: { backgroundColor: "#df2f39", color: "#fff", fontSize: 9, lineHeight: 16, paddingHorizontal: 7, borderRadius: 5, fontFamily: "Cairo_700Bold", overflow: "hidden" },
+  mixedFillerBadge: { backgroundColor: "#d97706", color: "#fff", fontSize: 9, lineHeight: 16, paddingHorizontal: 7, borderRadius: 5, fontFamily: "Cairo_700Bold", overflow: "hidden" },
   mangaChapterBadge: { backgroundColor: "rgba(245,158,11,0.16)", borderWidth: 1, borderColor: "rgba(245,158,11,0.42)", borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 },
   mangaChapterBadgeText: { fontSize: 10, lineHeight: 15, color: "#FBBF24", fontFamily: "Cairo_800ExtraBold" },
   tvMangaChapterBadge: { paddingHorizontal: 9, paddingVertical: 3 },

@@ -10,7 +10,8 @@ interface FillerData {
   mixedEpisodes: Set<number>;
 }
 
-const _fillerCache = new Map<string, { ts: number; data: FillerData }>();
+const _fillerCache = new Map<string, { ts: number; ttl?: number; data: FillerData }>();
+const FILLER_EMPTY_CACHE_TTL = 10 * 60 * 1000; // empty/partial results retry soon, never poison for a week
 const FILLER_CACHE_TTL = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 interface ShowItem {
@@ -115,11 +116,12 @@ export function matchAnimeFillerShow(candidateTitles: string[]): ShowItem | null
   return null;
 }
 
-export async function getAnimeFillerData(candidateTitles: string[], malId?: number): Promise<FillerData> {
+export async function getAnimeFillerData(candidateTitles: string[], malId?: number, page = 1): Promise<FillerData> {
+  const safePage = Math.max(1, Math.trunc(Number(page) || 1));
   const show = matchAnimeFillerShow(candidateTitles);
   if (show) {
     const cached = _fillerCache.get(show.slug);
-    if (cached && Date.now() - cached.ts < FILLER_CACHE_TTL) {
+    if (cached && Date.now() - cached.ts < (cached.ttl ?? FILLER_CACHE_TTL)) {
       return cached.data;
     }
 
@@ -142,22 +144,26 @@ export async function getAnimeFillerData(candidateTitles: string[], malId?: numb
         const mixedEpisodes = parseRangeString(mixedMatch ? mixedMatch[1] : "");
 
         const data: FillerData = { fillerEpisodes, mixedEpisodes };
-        _fillerCache.set(show.slug, { ts: Date.now(), data });
-        return data;
+        if (fillerEpisodes.size > 0 || mixedEpisodes.size > 0) {
+          _fillerCache.set(show.slug, { ts: Date.now(), data });
+          return data;
+        }
+        // Matched show but empty parse: do not cache/return empty for a
+        // week; fall through to the Jikan fallback below.
       }
     } catch {}
   }
 
   // Fallback to Jikan if MAL ID is available and show was not found or failed
   if (malId && malId > 0) {
-    const jikanKey = `mal:${malId}`;
+    const jikanKey = `mal:${malId}:${safePage}`;
     const cached = _fillerCache.get(jikanKey);
-    if (cached && Date.now() - cached.ts < FILLER_CACHE_TTL) {
+    if (cached && Date.now() - cached.ts < (cached.ttl ?? FILLER_CACHE_TTL)) {
       return cached.data;
     }
 
     try {
-      const jikanRes = await fetch(`https://api.jikan.moe/v4/anime/${malId}/episodes?page=1`, {
+      const jikanRes = await fetch(`https://api.jikan.moe/v4/anime/${malId}/episodes?page=${safePage}`, {
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(3000),
       });
@@ -174,7 +180,11 @@ export async function getAnimeFillerData(candidateTitles: string[], malId?: numb
           }
         }
         const data: FillerData = { fillerEpisodes, mixedEpisodes };
-        _fillerCache.set(jikanKey, { ts: Date.now(), data });
+        _fillerCache.set(jikanKey, {
+          ts: Date.now(),
+          ttl: fillerEpisodes.size > 0 ? FILLER_CACHE_TTL : FILLER_EMPTY_CACHE_TTL,
+          data,
+        });
         return data;
       }
     } catch {}

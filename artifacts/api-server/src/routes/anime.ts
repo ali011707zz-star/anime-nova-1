@@ -23217,7 +23217,7 @@ router.get("/anime/episode-titles", async (req, res) => {
     return;
   }
 
-  const key = `v10:${malId || 0}:${anilistId || 0}:${page}`;
+  const key = `v11:${malId || 0}:${anilistId || 0}:${page}`;
   const cached = _jikanEpisodeCache.get(key);
   if (cached && Date.now() - cached.ts < JIKAN_EPISODE_CACHE_TTL) {
     // Re-apply arc ranges on cache hits so a transient AniList failure during
@@ -23262,7 +23262,7 @@ router.get("/anime/episode-titles", async (req, res) => {
         if (aniZip?.mappings?.animeplanet_id) {
           candidateTitles.push(String(aniZip.mappings.animeplanet_id).replace(/-/g, " "));
         }
-        const fillerData = await getAnimeFillerData(candidateTitles, malId).catch(() => null);
+        const fillerData = await getAnimeFillerData(candidateTitles, malId, page).catch(() => null);
 
         const episodes = pageSlice.map(({ epNum, raw }) => {
           const tObj = (raw?.title && typeof raw.title === "object") ? raw.title : {};
@@ -23275,6 +23275,7 @@ router.get("/anime/episode-titles", async (req, res) => {
           const cleanRomaji = isGenericPlaceholderEpisodeTitle(rawRomaji) ? "" : rawRomaji;
           const img = typeof raw?.image === "string" && raw.image.startsWith("http") ? raw.image : undefined;
           const isFiller = Boolean(fillerData?.fillerEpisodes?.has(epNum) || raw?.filler);
+          const isMixedFiller = Boolean(!isFiller && fillerData?.mixedEpisodes?.has(epNum));
           return {
             mal_id: epNum,
             episode_id: epNum,
@@ -23286,6 +23287,8 @@ router.get("/anime/episode-titles", async (req, res) => {
             mangaChapters: extractExplicitMangaChapters(cleanEn, cleanRomaji, rawAr),
             aired: raw?.airDateUtc || raw?.airDate || null,
             filler: isFiller,
+            mixedFiller: isMixedFiller,
+            fillerType: isFiller ? "filler" : isMixedFiller ? "mixed" : "canon",
             recap: Boolean(raw?.recap),
             images: img ? { jpg: { image_url: img } } : undefined,
           };
@@ -23344,15 +23347,28 @@ router.get("/anime/episode-titles", async (req, res) => {
         const body = await upstream.json() as any;
         const candidateTitles: string[] = [];
         if (titleParam) candidateTitles.push(titleParam);
-        const fillerData = await getAnimeFillerData(candidateTitles, malId).catch(() => null);
+        if (!candidateTitles.length) {
+          // Old clients send no title; recover candidate titles server-side
+          // so AnimeFillerList matching still works in the Jikan branch.
+          const aniZipTitles = await fetchAniZipMappings(malId, anilistId).catch(() => null);
+          if (aniZipTitles?.titles?.en) candidateTitles.push(aniZipTitles.titles.en);
+          if (aniZipTitles?.titles?.["x-jat"]) candidateTitles.push(aniZipTitles.titles["x-jat"]);
+          if (aniZipTitles?.mappings?.animeplanet_id) {
+            candidateTitles.push(String(aniZipTitles.mappings.animeplanet_id).replace(/-/g, " "));
+          }
+        }
+        const fillerData = await getAnimeFillerData(candidateTitles, malId, page).catch(() => null);
 
         const episodes = (Array.isArray(body?.data) ? body.data : []).map((item: any) => {
           const epNum = Number(item?.mal_id || item?.episode || 0);
           const isFiller = Boolean(fillerData?.fillerEpisodes?.has(epNum) || item?.filler === true);
+          const isMixedFiller = Boolean(!isFiller && fillerData?.mixedEpisodes?.has(epNum));
           return {
             ...item,
             mangaChapters: extractExplicitMangaChapters(item?.title, item?.title_romanji, item?.title_japanese),
             filler: isFiller,
+            mixedFiller: isMixedFiller,
+            fillerType: isFiller ? "filler" : isMixedFiller ? "mixed" : "canon",
           };
         });
         if (page > 1 && episodes.length === 0 && attempt === 0) {

@@ -84,7 +84,7 @@ const EpisodeRow = memo(function EpisodeRow({
         pressed && styles.rowPressed,
       ]}
       accessibilityRole="button"
-      accessibilityLabel={`الحلقة ${item.episode}${current ? " الحالية" : ""}`}
+      accessibilityLabel={`الحلقة ${item.episode}${item.filler ? " فلر" : item.mixedFiller ? " فلر جزئي" : ""}${current ? " الحالية" : ""}`}
     >
       <View style={[styles.posterWrap, tvMode && styles.posterWrapTv]}>
         {imageUri ? (
@@ -116,6 +116,11 @@ const EpisodeRow = memo(function EpisodeRow({
             <Text style={[styles.metaText, tvMode && styles.metaTextTv]} numberOfLines={1}>
               {item.subtitle}
             </Text>
+          ) : null}
+          {item.filler ? (
+            <Text style={[styles.fillerBadge, tvMode && styles.fillerBadgeTv]}>فلر</Text>
+          ) : item.mixedFiller ? (
+            <Text style={[styles.mixedFillerBadge, tvMode && styles.fillerBadgeTv]}>فلر جزئي</Text>
           ) : null}
           {duration ? (
             <View style={styles.durationPill}>
@@ -521,6 +526,27 @@ const styles = StyleSheet.create({
   },
   durationText: { color: "#f5c542", fontSize: 11, fontFamily: "Cairo_700Bold" },
   durationTextTv: { fontSize: 14 },
+  fillerBadge: {
+    backgroundColor: "#df2f39",
+    color: "#fff",
+    fontSize: 10,
+    lineHeight: 16,
+    paddingHorizontal: 7,
+    borderRadius: 5,
+    fontFamily: "Cairo_800ExtraBold",
+    overflow: "hidden",
+  },
+  mixedFillerBadge: {
+    backgroundColor: "#d97706",
+    color: "#fff",
+    fontSize: 10,
+    lineHeight: 16,
+    paddingHorizontal: 7,
+    borderRadius: 5,
+    fontFamily: "Cairo_800ExtraBold",
+    overflow: "hidden",
+  },
+  fillerBadgeTv: { fontSize: 13, lineHeight: 21, paddingHorizontal: 9 },
   nowText: { color: "#f5c542", fontSize: 11, fontFamily: "Cairo_800ExtraBold" },
   nowTextTv: { fontSize: 15 },
 });
