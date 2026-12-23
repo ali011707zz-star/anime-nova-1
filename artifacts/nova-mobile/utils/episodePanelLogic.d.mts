@@ -6,6 +6,8 @@ export type EpisodePanelItem = {
   posterUrl?: string;
   durationMinutes?: number;
   durationLabel?: string;
+  filler?: boolean;
+  mixedFiller?: boolean;
   selectIndex?: number;
 };
 

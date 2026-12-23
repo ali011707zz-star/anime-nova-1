@@ -30,6 +30,8 @@ function normalizeItem(item, index, fallbackPosterUrl) {
     posterUrl: cleanText(item?.posterUrl ?? item?.poster ?? item?.thumbnail) || fallbackPosterUrl,
     durationMinutes: Number(item?.durationMinutes) > 0 ? Number(item.durationMinutes) : undefined,
     durationLabel: cleanText(item?.durationLabel),
+    filler: item?.filler === true,
+    mixedFiller: item?.filler !== true && item?.mixedFiller === true,
     selectIndex: Number.isFinite(Number(item?.selectIndex)) ? Number(item.selectIndex) : index,
   };
 }

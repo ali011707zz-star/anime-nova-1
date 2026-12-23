@@ -40,6 +40,22 @@ assert.deepEqual(seasons.map((x) => x.id), ["s1e1", "s2e1"]);
 assert.equal(seasons[0].durationMinutes, 24);
 assert.equal(seasons[1].selectIndex, 1);
 
+// Filler / mixed-filler flags pass through strictly as booleans; filler wins.
+const fillerItems = buildEpisodePanelItems({
+  items: [
+    { id: "e26", episode: 26, filler: true, mixedFiller: true },
+    { id: "e7", episode: 7, mixedFiller: true },
+    { id: "e1", episode: 1, filler: "yes", mixedFiller: 1 },
+  ],
+});
+assert.equal(fillerItems[0].filler, true);
+assert.equal(fillerItems[0].mixedFiller, false);
+assert.equal(fillerItems[1].filler, false);
+assert.equal(fillerItems[1].mixedFiller, true);
+assert.equal(fillerItems[2].filler, false);
+assert.equal(fillerItems[2].mixedFiller, false);
+assert.ok(generated.every((x) => x.filler === undefined && x.mixedFiller === undefined));
+
 assert.equal(canShowEpisodePanel({ totalEpisodes: 12, hasSelectHandler: true }), true);
 assert.equal(canShowEpisodePanel({ totalEpisodes: 1, hasSelectHandler: true }), false);
 assert.equal(canShowEpisodePanel({ items: seasons, hasSelectHandler: false }), false);
