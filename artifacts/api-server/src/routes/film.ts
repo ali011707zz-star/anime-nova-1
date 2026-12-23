@@ -1282,6 +1282,7 @@ router.get("/config", (_req: Request, res: Response) => {
     latestVersionCode: 14,
     minVersion,
     versionName: `NOVA FILM v${latestVersion}`,
+    apkUrl: `https://anime-nova.top/nova-film.apk?v=${latestVersion}`,
     forceUpdate: false,
     maintenanceMode: false,
     catalogSource: "moviztime-vault",
