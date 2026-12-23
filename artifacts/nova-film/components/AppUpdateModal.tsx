@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  AppState,
   BackHandler,
   Linking,
   Modal,
@@ -9,29 +8,18 @@ import {
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
-import * as FileSystem from "expo-file-system";
 import * as Updates from "expo-updates";
 import { Ionicons } from "@expo/vector-icons";
-import {
-  canInstallPackagesNative,
-  enqueueNativeDownload,
-  installApkNative,
-  isNativeDownloadAvailable,
-  listNativeDownloads,
-  openInstallPermissionSettingsNative,
-} from "expo-nova-download";
 import { useApp } from "@/context/AppContext";
 import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 
 const DISMISSED_VERSION_KEY = "nova-dismissed-update-version";
-const UPDATE_JOB_ID = "nova-self-update-apk";
 
-export const CURRENT_APP_VERSION: string = Constants.expoConfig?.version || "1.1.0";
-export const CURRENT_VERSION_CODE: number = Number(Constants.expoConfig?.android?.versionCode || 11);
+export const CURRENT_APP_VERSION: string = Constants.expoConfig?.version || "1.1.2";
+export const CURRENT_VERSION_CODE: number = Number(Constants.expoConfig?.android?.versionCode || 14);
 
 export function compareAppVersions(a: string, b: string): number {
   const pa = String(a || "0.0.0")
@@ -51,11 +39,6 @@ export function compareAppVersions(a: string, b: string): number {
   return 0;
 }
 
-function formatMb(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0.0";
-  return (bytes / (1024 * 1024)).toFixed(1);
-}
-
 type ManualOpenListener = () => void;
 const manualOpenListeners = new Set<ManualOpenListener>();
 
@@ -67,32 +50,23 @@ export function openAppUpdateModal(): void {
   }
 }
 
-type UpdateStep = "prompt" | "permission" | "downloading" | "ready_to_install" | "ota_updating" | "up_to_date";
+type UpdateStep = "prompt" | "ota_updating" | "up_to_date" | "error";
 
 const DEFAULT_CHANGELOG = [
   "تشغيل فوري وسيرفرات متعددة الجودات للأفلام والمسلسلات",
-  "تحديث وتثبيت مباشر من داخل التطبيق مع متابعة التقدم",
+  "تنزيل التحديث من المتصفح بملف APK واضح الاسم",
   "تحسينات سرعة التمرير وواجهة تفاصيل العمل والترجمات",
 ];
 
 export function AppUpdateModal() {
   const { remoteConfig, refreshConfig } = useApp();
-  const { width, height } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
 
   const [visible, setVisible] = useState(false);
   const [manualCheckMode, setManualCheckMode] = useState(false);
   const [step, setStep] = useState<UpdateStep>("prompt");
-  const [progressPct, setProgressPct] = useState(0);
-  const [bytesWritten, setBytesWritten] = useState(0);
-  const [totalBytes, setTotalBytes] = useState(78.3 * 1024 * 1024);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
-  const [downloadedPath, setDownloadedPath] = useState<string | null>(null);
-
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const waitingPermissionRef = useRef(false);
-  const startDownloadRef = useRef<() => Promise<void>>(async () => {});
 
   const rawRemoteVersion = remoteConfig.latestVersion || remoteConfig.version || CURRENT_APP_VERSION;
   const latestVersionCode = Number(remoteConfig.latestVersionCode || CURRENT_VERSION_CODE);
@@ -101,13 +75,21 @@ export function AppUpdateModal() {
     (latestVersionCode > CURRENT_VERSION_CODE && compareAppVersions(CURRENT_APP_VERSION, rawRemoteVersion) <= 0);
 
   const displayVersion = hasNewerVersion ? rawRemoteVersion : CURRENT_APP_VERSION;
-  const apkUrl = remoteConfig.apkUrl || `https://animenovaa.duckdns.org/nova.apk?v=${displayVersion}`;
+  // The update button opens the external browser on the direct Nova Film
+  // APK link (clear .apk filename), never an in-app download and never
+  // another app's file. Only trust our own domain + the film APK path;
+  // anything else (missing apkUrl, legacy duckdns nova.apk, ...) falls
+  // back to the official direct link.
+  const rawApkUrl = String(remoteConfig.apkUrl || "").trim();
+  const officialUpdateUrl = /^https:\/\/anime-nova\.top\/nova-film\.apk(\?|$)/i.test(rawApkUrl)
+    ? rawApkUrl
+    : `https://anime-nova.top/nova-film.apk?v=${displayVersion}`;
   const rawChangelog =
     hasNewerVersion && Array.isArray(remoteConfig.updateChangelog) && remoteConfig.updateChangelog.length > 0
       ? remoteConfig.updateChangelog
       : DEFAULT_CHANGELOG;
   const changelog = rawChangelog.slice(0, 3);
-  const isMandatory = Boolean(hasNewerVersion && (remoteConfig.forceUpdate !== false));
+  const isMandatory = Boolean(hasNewerVersion && remoteConfig.forceUpdate === true);
 
   useEffect(() => {
     const handleManualOpen = () => {
@@ -155,50 +137,28 @@ export function AppUpdateModal() {
     return () => sub.remove();
   }, [visible, isMandatory]);
 
-  useEffect(() => {
-    return () => {
-      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-    };
-  }, []);
+  const handlePrimaryPress = useCallback(async () => {
+    if (step === "up_to_date") {
+      setVisible(false);
+      return;
+    }
+    if (step === "ota_updating") return;
 
-  const triggerInstall = useCallback(async (localUri: string) => {
-    setErrorMessage(null);
-    try {
-      if (isNativeDownloadAvailable()) {
-        const res = await installApkNative(localUri);
-        if (res === "permission_required") {
-          waitingPermissionRef.current = true;
-          setStep("permission");
-          return;
-        }
-        setStep("ready_to_install");
-        return;
+    if (hasNewerVersion) {
+      // Download stays in the browser: open the direct .apk link externally.
+      try {
+        setErrorMessage(null);
+        await Linking.openURL(officialUpdateUrl);
+      } catch {
+        setStep("error");
+        setErrorMessage(
+          "تعذّر فتح رابط تنزيل التحديث في المتصفح. تحقق من الاتصال ثم حاول مجدداً، أو حمّله من anime-nova.top/nova-film.apk",
+        );
       }
-    } catch {}
-
-    // Fallback using FileSystem content:// URI directly inside Android without opening remote HTTP URL in browser
-    try {
-      const contentUri = await FileSystem.getContentUriAsync(localUri);
-      if (contentUri) {
-        await Linking.openURL(contentUri);
-        setStep("ready_to_install");
-        return;
-      }
-    } catch {}
-
-    setStep("ready_to_install");
-    setErrorMessage("تم حفظ ملف التحديث داخل جهازك. افتح ملفات الجهاز لتثبيته.");
-  }, []);
-
-  const beginDownload = useCallback(async () => {
-    if (Platform.OS !== "android") return;
-    if (downloadedPath) {
-      await triggerInstall(downloadedPath);
       return;
     }
 
-    // If user is already on the latest APK version (e.g. 1.0.10), check and apply in-app OTA update first!
-    if (!hasNewerVersion && Updates.isEnabled) {
+    if (Platform.OS === "android" && Updates.isEnabled) {
       setStep("ota_updating");
       setErrorMessage(null);
       setStatusNote("جارٍ فحص وتثبيت التحديث الداخلي الفوري...");
@@ -211,152 +171,20 @@ export function AppUpdateModal() {
           return;
         }
         setStep("up_to_date");
-        setStatusNote("أنت على أحدث نسخة والتحديث الداخلي مطبّق بالكامل ✓");
-        return;
+        setStatusNote("تم الفحص: لا يوجد تحديث داخلي جديد، ونسختك الحالية محدّثة ✓");
       } catch {
-        setStep("up_to_date");
-        setStatusNote("أنت تستخدم أحدث إصدار من التطبيق حالياً ✓");
-        return;
+        // Honest error: a failed check does NOT mean "latest version".
+        setStep("error");
+        setStatusNote(null);
+        setErrorMessage("تعذّر فحص التحديث الداخلي الآن. تحقق من الاتصال بالإنترنت ثم اضغط للمحاولة مجدداً.");
       }
+      return;
     }
 
-    setStep("downloading");
-    setProgressPct(1);
-    setBytesWritten(0);
-    setErrorMessage(null);
+    setStep("error");
     setStatusNote(null);
-
-    const fileName = `Nova-Film-v${displayVersion}.apk`;
-
-    try {
-      if (isNativeDownloadAvailable()) {
-        const job = await enqueueNativeDownload({
-          appId: UPDATE_JOB_ID,
-          url: apkUrl,
-          fileName,
-          title: `تحديث NOVA FILM v${displayVersion}`,
-          description: "جارٍ تنزيل الإصدار الجديد…",
-          headers: {},
-          metadata: { version: displayVersion },
-        });
-
-        if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-        pollTimerRef.current = setInterval(async () => {
-          try {
-            const list = await listNativeDownloads();
-            const record = list.find((r) => r.appId === UPDATE_JOB_ID);
-            if (!record) return;
-            if (record.bytesWritten > 0) {
-              setBytesWritten(record.bytesWritten);
-            }
-            if (record.totalBytes > 0) {
-              setTotalBytes(record.totalBytes);
-              const pct = Math.min(99, Math.max(1, Math.round((record.bytesWritten / record.totalBytes) * 100)));
-              setProgressPct(pct);
-            }
-            if (record.status === "successful") {
-              if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-              pollTimerRef.current = null;
-              setProgressPct(100);
-              const finalPath = record.localPath || job.localPath;
-              setDownloadedPath(finalPath);
-              setStep("ready_to_install");
-              await triggerInstall(finalPath);
-            } else if (record.status === "failed") {
-              if (pollTimerRef.current) clearInterval(pollTimerRef.current);
-              pollTimerRef.current = null;
-              setStep("prompt");
-              setErrorMessage(record.reasonMessage || "تعذر إكمال التنزيل الداخلي — أعد المحاولة");
-            }
-          } catch {}
-        }, 500);
-        return;
-      }
-
-      const targetUri = `${FileSystem.cacheDirectory || FileSystem.documentDirectory}${fileName}`;
-      const resumable = FileSystem.createDownloadResumable(
-        apkUrl,
-        targetUri,
-        {},
-        (prog) => {
-          if (prog.totalBytesWritten > 0) {
-            setBytesWritten(prog.totalBytesWritten);
-          }
-          if (prog.totalBytesExpectedToWrite > 0) {
-            setTotalBytes(prog.totalBytesExpectedToWrite);
-            const pct = Math.min(
-              99,
-              Math.max(1, Math.round((prog.totalBytesWritten / prog.totalBytesExpectedToWrite) * 100)),
-            );
-            setProgressPct(pct);
-          }
-        },
-      );
-      const res = await resumable.downloadAsync();
-      if (res?.uri) {
-        setProgressPct(100);
-        setDownloadedPath(res.uri);
-        setStep("ready_to_install");
-        await triggerInstall(res.uri);
-      } else {
-        setStep("prompt");
-        setErrorMessage("تعذر حفظ ملف التحديث — أعد المحاولة");
-      }
-    } catch {
-      setStep("prompt");
-      setErrorMessage("حدث خطأ أثناء التنزيل الداخلي — أعد المحاولة");
-    }
-  }, [apkUrl, displayVersion, downloadedPath, hasNewerVersion, triggerInstall]);
-
-  useEffect(() => {
-    startDownloadRef.current = beginDownload;
-  }, [beginDownload]);
-
-  useEffect(() => {
-    if (!visible || Platform.OS !== "android") return;
-    const sub = AppState.addEventListener("change", async (nextState) => {
-      if (nextState === "active" && (waitingPermissionRef.current || step === "permission")) {
-        try {
-          const allowed = await canInstallPackagesNative();
-          if (allowed) {
-            waitingPermissionRef.current = false;
-            if (downloadedPath) {
-              await triggerInstall(downloadedPath);
-            } else {
-              await startDownloadRef.current();
-            }
-          }
-        } catch {}
-      }
-    });
-    return () => sub.remove();
-  }, [visible, step, downloadedPath, triggerInstall]);
-
-  const handlePrimaryPress = useCallback(async () => {
-    if (step === "up_to_date") {
-      setVisible(false);
-      return;
-    }
-    if (step === "permission") {
-      waitingPermissionRef.current = true;
-      await openInstallPermissionSettingsNative();
-      return;
-    }
-    if (step === "downloading" || step === "ota_updating") return;
-
-    if (hasNewerVersion && isNativeDownloadAvailable()) {
-      try {
-        const allowed = await canInstallPackagesNative();
-        if (!allowed) {
-          waitingPermissionRef.current = true;
-          setStep("permission");
-          return;
-        }
-      } catch {}
-    }
-
-    await beginDownload();
-  }, [beginDownload, hasNewerVersion, step]);
+    setErrorMessage("فحص التحديث الداخلي غير متاح على هذه النسخة. يمكنك تنزيل أحدث إصدار من anime-nova.top/nova-film.apk");
+  }, [hasNewerVersion, officialUpdateUrl, step]);
 
   const handleClose = useCallback(() => {
     if (isMandatory) return;
@@ -391,27 +219,16 @@ export function AppUpdateModal() {
           </View>
 
           <Text style={[styles.title, tvMode && styles.tvTitle]}>
-            {hasNewerVersion ? "التحديث مطلوب" : "تحديث التطبيق"}
+            {hasNewerVersion ? "يتوفر تحديث جديد" : "تحديث التطبيق"}
           </Text>
 
-          {step === "permission" ? (
+          {step === "ota_updating" || statusNote ? (
             <Text style={[styles.subtitle, tvMode && styles.tvSubtitle]}>
-              لتثبيت التحديث داخل التطبيق، فعّل «السماح من هذا المصدر» لـ NOVA FILM ثم ارجع.
-            </Text>
-          ) : step === "downloading" ? (
-            <View style={styles.downloadingSubWrap}>
-              <Text style={[styles.subtitle, tvMode && styles.tvSubtitle]}>جارٍ تنزيل التحديث داخل التطبيق...</Text>
-              <Text style={styles.mbCounterText}>
-                {formatMb(bytesWritten)} / {formatMb(totalBytes)} MB ({progressPct}%)
-              </Text>
-            </View>
-          ) : step === "ota_updating" || statusNote ? (
-            <Text style={[styles.subtitle, tvMode && styles.tvSubtitle]}>
-              {statusNote || "جارٍ فحص وتثبيت التحديث الداخلي..."}
+              {statusNote || "جارٍ فحص وتطبيق التحديث الداخلي..."}
             </Text>
           ) : hasNewerVersion ? (
             <Text style={[styles.subtitle, tvMode && styles.tvSubtitle]}>
-              {`يتوفر الإصدار ${displayVersion} الجديد — سيتم التنزيل والتثبيت مباشرة داخل التطبيق.`}
+              {`يتوفر الإصدار ${displayVersion} الجديد — سيُفتح المتصفح لتنزيل ملف التحديث (nova-film.apk) ثم ثبّته.`}
             </Text>
           ) : (
             <Text style={[styles.subtitle, tvMode && styles.tvSubtitle]}>
@@ -442,7 +259,7 @@ export function AppUpdateModal() {
 
           <Pressable
             onPress={handlePrimaryPress}
-            disabled={step === "downloading" || step === "ota_updating"}
+            disabled={step === "ota_updating"}
             focusable={tvMode}
             hasTVPreferredFocus={tvMode}
             testID="nova-tv-preferred-focus"
@@ -451,36 +268,26 @@ export function AppUpdateModal() {
               tvMode && tvFocusStyle(focused),
             ]}
           >
-            {step === "permission" ? (
-              <>
-                <Text style={styles.primaryPillBtnText}>فتح الإعدادات</Text>
-                <Ionicons name="settings-outline" size={16} color="#FFFFFF" />
-              </>
-            ) : step === "downloading" ? (
-              <>
-                <Text style={styles.primaryPillBtnText}>{progressPct}%</Text>
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              </>
-            ) : step === "ota_updating" ? (
+            {step === "ota_updating" ? (
               <>
                 <Text style={styles.primaryPillBtnText}>جارٍ التحديث...</Text>
                 <ActivityIndicator size="small" color="#FFFFFF" />
               </>
             ) : step === "up_to_date" ? (
+              <Text style={styles.primaryPillBtnText}>تم الفحص ✓</Text>
+            ) : step === "error" ? (
               <>
-                <Text style={styles.primaryPillBtnText}>تم التحديث ✓</Text>
-              </>
-            ) : downloadedPath ? (
-              <>
-                <Text style={styles.primaryPillBtnText}>تثبيت التحديث الآن</Text>
-                <Ionicons name="checkmark-circle-outline" size={17} color="#FFFFFF" />
+                <Text style={styles.primaryPillBtnText}>
+                  {hasNewerVersion ? "إعادة محاولة التنزيل" : "إعادة فحص التحديث"}
+                </Text>
+                <Ionicons name="refresh-outline" size={17} color="#FFFFFF" />
               </>
             ) : (
               <>
                 <Text style={styles.primaryPillBtnText}>
-                  {hasNewerVersion ? "تنزيل وتثبيت الآن" : "فحص وتحديث داخلي"}
+                  {hasNewerVersion ? "تنزيل التحديث من المتصفح" : "فحص وتحديث داخلي"}
                 </Text>
-                <Ionicons name="download-outline" size={17} color="#FFFFFF" />
+                <Ionicons name={hasNewerVersion ? "open-outline" : "download-outline"} size={17} color="#FFFFFF" />
               </>
             )}
           </Pressable>
@@ -569,17 +376,6 @@ const styles = StyleSheet.create({
   tvSubtitle: {
     fontSize: 13,
     lineHeight: 20,
-  },
-  downloadingSubWrap: {
-    alignItems: "center",
-    gap: 2,
-  },
-  mbCounterText: {
-    color: "#E5E7EB",
-    fontSize: 12,
-    fontFamily: "Cairo_700Bold",
-    textAlign: "center",
-    writingDirection: "ltr",
   },
   whatsNewBox: {
     width: "100%",
