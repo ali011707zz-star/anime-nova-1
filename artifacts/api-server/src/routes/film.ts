@@ -3003,7 +3003,15 @@ router.get("/subtitle-tracks", async (req: Request, res: Response) => {
       }
     }
 
-    // Deduplicate by URL and keep Arabic tracks first
+    // Deduplicate by URL and keep Arabic tracks first.
+    // Arabic priority (measured 2026-12-23 on Avengers: Age of Ultron +
+    // Infinity War + Fight Club controls): the HEAD-verified ar-cdn-v2
+    // track matches the reference English timing at start/middle/end,
+    // while ar-vdrk-* files can belong to a shorter cut (Ultron: cues
+    // 9.5-11.5s off with growing drift) and some are mojibake-encoded.
+    // The client auto-selects the FIRST Arabic track and passes only one
+    // track per language to the player, so this order IS the default
+    // subtitle. No track is removed; only the default choice changes.
     const seenUrls = new Set<string>();
     const deduped = tracks.filter((t) => {
       const u = String(t?.url || "").trim();
@@ -3011,7 +3019,23 @@ router.get("/subtitle-tracks", async (req: Request, res: Response) => {
       seenUrls.add(u);
       return true;
     });
-    deduped.sort((a, b) => (a.lang === "ar" && b.lang !== "ar" ? -1 : a.lang !== "ar" && b.lang === "ar" ? 1 : 0));
+    const arPriority = (t: SubTrack): number => {
+      const id = String(t?.id || "");
+      // Source captions (MovieBox/Vault) are timed to their own stream.
+      if (id.startsWith("mb-sub") || id.startsWith("vh-sub")) return 0;
+      if (id === "ar-cdn-v2") return 1;
+      if (id.startsWith("ar-opensubs")) return 2;
+      if (id.startsWith("ar-cdn")) return 3;
+      if (id.startsWith("ar-vdrk")) return 4;
+      return 5;
+    };
+    deduped.sort((a, b) => {
+      const aAr = a.lang === "ar";
+      const bAr = b.lang === "ar";
+      if (aAr && bAr) return arPriority(a) - arPriority(b);
+      if (aAr !== bAr) return aAr ? -1 : 1;
+      return 0;
+    });
 
     res.json({ tracks: deduped });
   } catch (err: any) {
