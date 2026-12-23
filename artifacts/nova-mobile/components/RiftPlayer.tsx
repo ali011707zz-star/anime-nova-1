@@ -44,6 +44,8 @@ import {
   computeTvSeekStep,
   shouldAcceptTvSeekEvent,
   getTvSeekCommitDelayMs,
+  isRemoteVolumeKeyCode,
+  shouldSyncVolumeChangeInPlayer,
 } from "@/utils/playerUxLogic.mjs";
 import {
   getHybridBufferProfile,
@@ -901,6 +903,8 @@ function RiftPlayerInner({
   const insets = useSafeAreaInsets();
   const { tv: tvMode, isTablet, hasNativeKeyBridge, width: winWidth, height: winHeight } = useTvMetrics();
   const useNativeKeyBridge = tvMode && (hasNativeKeyBridge || hasNativeTvKeyBridge());
+  const tvModeRef = useRef(tvMode);
+  tvModeRef.current = tvMode;
   const winSizeRef = useRef({ width: winWidth || W, height: winHeight || H });
   winSizeRef.current = { width: winWidth || W, height: winHeight || H };
   const [nativeSurfaceReady, setNativeSurfaceReady] = useState(() =>
@@ -1548,6 +1552,9 @@ function RiftPlayerInner({
     /* استمع لأزرار الصوت الفيزيائية — يُحدّث الـ UI عند الضغط */
     const volSub = VolumeManager.addVolumeListener((result: any) => {
       if (!aliveRef.current) return;
+      /* TV: remote volume belongs to the system (its own indicator shows);
+         mirroring each press into state/HUD/player.volume froze the picture. */
+      if (!shouldSyncVolumeChangeInPlayer({ tvMode: tvModeRef.current })) return;
       const v = typeof result === "number" ? result : (result?.volume ?? result?.value ?? 1);
       setVolume(v);
       volumeRef.current = v;
@@ -3949,6 +3956,9 @@ function RiftPlayerInner({
       const keyCode = Number(evt?.keyCode ?? evt?.keycode ?? 0);
       const repeatCount = Number(evt?.repeatCount ?? 0);
       const eventType = String(evt?.eventType ?? evt?.key ?? "").toLowerCase();
+      /* Remote volume keys are the system's alone: never a navigation,
+         seek or play/pause command, even if a bridge ever delivers them. */
+      if (isRemoteVolumeKeyCode(keyCode)) return;
       const isRight = keyCode === 22 || keyCode === 90 || eventType === "right" || eventType === "fastforward";
       const isLeft = keyCode === 21 || keyCode === 89 || eventType === "left" || eventType === "rewind";
       if (isRight || isLeft) {
@@ -4930,11 +4940,12 @@ function RiftPlayerInner({
 
   /* ─── Volume sync: player يعمل دائماً بـ 100% — النظام يتحكم بالصوت الفعلي ─── */
   useEffect(() => {
+    if (!shouldSyncVolumeChangeInPlayer({ tvMode })) return;
     volumeRef.current = volume;
     /* player.volume=1 دائماً: VolumeManager.setVolume يضبط صوت الوسائط في النظام
        فلا نحتاج ضرب المشغّل بعامل إضافي */
     try { player.volume = 1; } catch {}
-  }, [volume, player]);
+  }, [volume, player, tvMode]);
 
   const markerPctIntro = duration > 0 && skipIntro && position < skipIntro.end
     ? { start: (skipIntro.start / duration) * 100, end: (skipIntro.end / duration) * 100 }
@@ -5193,7 +5204,7 @@ function RiftPlayerInner({
       )}
 
       {/* ── Volume feedback (physical right) ── */}
-      {feedback?.type === "volume" && (
+      {!tvMode && feedback?.type === "volume" && (
         <View style={[s.feedbackRight, { [timelineEndEdge]: 18, [timelineStartEdge]: undefined }]} pointerEvents="none">
           <View style={s.feedbackBarWrap}>
             <View style={[
