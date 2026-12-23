@@ -53,6 +53,7 @@ import {
 import { getAuthToken, getDownloadToken } from "@/utils/secureApi";
 import { startMobileWatchAnalytics } from "@/utils/analytics";
 import { isNovaVipDownloadSource } from "@/utils/downloadRoutingLogic.mjs";
+import { orderSessionSources, sessionStartIndex } from "@/utils/playbackRoutingLogic.mjs";
 import { TvFocusGuideView, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { tvFocusStyle, useTvFocusMemory } from "@/utils/tvFocus";
 import { getWatchContentId, useApp } from "@/context/AppContext";
@@ -705,14 +706,17 @@ export default function FilmWatchScreen() {
     (index: number) => {
       const list = playerSources;
       const picked = list[index];
-      const ordered = picked
-        ? [picked, ...list.filter((_, i) => i !== index)]
-        : list;
-      const pickedSrc = sources[index];
+      // Internal routing only: if the tapped server is proven dead
+      // (probe fetched its bytes and failed) and another server is
+      // proven alive, the session starts with the alive one and the
+      // tapped server stays next for failover. The visible list order
+      // and membership never change.
+      const ordered = picked ? orderSessionSources(list, index) : list;
+      const pickedSrc = sources[sessionStartIndex(sources, index)];
       if (pickedSrc) {
         lastPlayedSourceRef.current = {
           site: String(pickedSrc.site || ""),
-          tag: serverShortTag(pickedSrc, index),
+          tag: serverShortTag(pickedSrc, sessionStartIndex(sources, index)),
           quality: normalizeQualityBucket(pickedSrc),
         };
       }

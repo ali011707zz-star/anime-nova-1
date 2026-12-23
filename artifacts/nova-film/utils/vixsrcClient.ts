@@ -178,6 +178,55 @@ async function resolveVixSrcClientInner(params: {
     }
     if (!playlistUrl || !m3u8Text) return null;
 
+    // A master playlist alone does not prove a picture: segment CDNs can
+    // 403 every segment while the playlist itself answers 200 (measured
+    // 2026-12-23, Avengers: Age of Ultron CB: master/key/audio 200,
+    // video segments 403 -> black screen with advancing subtitles).
+    // Probe one real video segment with the exact playback headers.
+    // Only an explicit HTTP error demotes the server; a network timeout
+    // stays inconclusive and keeps the previous behaviour. The server
+    // is never removed from the list either way.
+    let segmentVerified: boolean | undefined = undefined;
+    try {
+      const variantLine = m3u8Text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l.startsWith("http"));
+      if (variantLine) {
+        const variantRes = await fetchWithTimeout(
+          variantLine,
+          { ...playHeaders, Accept: "application/vnd.apple.mpegurl, application/x-mpegURL, */*" },
+          4500,
+          params.signal,
+        );
+        if (!variantRes.ok) {
+          segmentVerified = false;
+        } else {
+          const variantText = await readBoundedText(variantRes, { maxBytes: 32768, timeoutMs: 4000, truncate: true });
+          const segmentLine = variantText
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => l.startsWith("http"));
+          if (segmentLine) {
+            const segRes = await fetchWithTimeout(
+              segmentLine,
+              { ...playHeaders, Range: "bytes=0-16383" },
+              4500,
+              params.signal,
+            );
+            if (segRes.ok || segRes.status === 206) {
+              segmentVerified = true;
+              try { await (segRes as any).body?.cancel?.(); } catch {}
+            } else {
+              segmentVerified = false;
+            }
+          }
+        }
+      }
+    } catch {
+      segmentVerified = undefined;
+    }
+
     const link: FilmServerLink = {
       id: `cb-vixsrc-${cacheKey}`,
       name: "السيرفر CB",
@@ -193,7 +242,10 @@ async function resolveVixSrcClientInner(params: {
       isEmbed: false,
       headers: playHeaders,
       note: "بث مباشر HLS فائق السرعة",
-      recommended: true,
+      // Recommended (front of list) only when segment bytes proved
+      // reachable, or when the probe was inconclusive.
+      recommended: segmentVerified !== false,
+      verified: segmentVerified,
       clientSideOnly: true,
     };
 

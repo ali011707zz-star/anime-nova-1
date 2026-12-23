@@ -283,7 +283,7 @@ async function extractOnPhone(
   srv: ClassifiedEgyWatchServer,
   signal?: AbortSignal,
   skipVerify = false,
-): Promise<Array<{ url: string; quality: string; kind: "hls" | "direct"; headers: Record<string, string> }>> {
+): Promise<Array<{ url: string; quality: string; kind: "hls" | "direct"; headers: Record<string, string>; verified?: boolean }>> {
   if (signal?.aborted) return [];
   // CRITICAL: Use the EXACT same Chrome/124 UA for embed fetch, verify, AND expo-video playback,
   // and NEVER send Referer to XFileSharing CDNs (sending Referer or mismatched Chrome/141 returns 403!).
@@ -337,12 +337,19 @@ async function extractOnPhone(
 
   // Verify sequentially: with up to 8 servers extracting at once this was
   // 16 simultaneous verify fetches on top of the embed fetches.
-  const verified: Array<{ url: string; kind: "hls" | "direct"; quality: string; headers: Record<string, string> }> = [];
+  const verified: Array<{ url: string; kind: "hls" | "direct"; quality: string; headers: Record<string, string>; verified?: boolean }> = [];
   for (const c of candidates.slice(0, 2)) {
     if (signal?.aborted) break;
     const check = await verifyPlayableOnPhone(c.url, c.kind, c.quality, consistentHeaders, signal);
     if (check.ok) {
-      verified.push({ url: c.url, kind: c.kind, quality: check.quality, headers: consistentHeaders });
+      verified.push({ url: c.url, kind: c.kind, quality: check.quality, headers: consistentHeaders, verified: true });
+    } else if (srv.code === "VS") {
+      // VS segment CDNs can 403 every segment even with the exact
+      // extraction headers (measured 2026-12-23, Age of Ultron: both
+      // VS hosts 403). Keep the server in the list (never delete or
+      // reorder) but mark it proven-dead so playback routing starts
+      // with a proven-alive server instead of a black screen.
+      verified.push({ url: c.url, kind: c.kind, quality: c.quality, headers: consistentHeaders, verified: false });
     }
   }
   return verified;
@@ -597,7 +604,14 @@ async function resolveEgyWatchOnPhoneInner(params: EgyWatchPhoneParams): Promise
     // with its own verify fetch). Start order = classified order; every
     // server still runs, none is dropped or reordered in the list.
     await mapWithConcurrency(classified, 3, async (srv) => {
-        const extracted = await extractOnPhone(srv, undefined, Boolean(params.hasOtherServers?.()));
+        // VS is always byte-verified: skipping verification when other
+        // servers exist is exactly how a 403-segment VS reached the
+        // list unmarked and played as a black screen.
+        const extracted = await extractOnPhone(
+          srv,
+          undefined,
+          Boolean(params.hasOtherServers?.()) && srv.code !== "VS",
+        );
         for (const media of extracted.slice(0, 2)) {
           const key = media.url.includes(".m3u8") ? media.url.split("?")[0] : media.url;
           if (seenUrls.has(key)) continue;
@@ -622,6 +636,7 @@ async function resolveEgyWatchOnPhoneInner(params: EgyWatchPhoneParams): Promise
             isArabic: true,
             isEmbed: false,
             hardsubbed: true,
+            verified: media.verified,
             recommended: srv.code === "TK" || srv.code === "EG" || (srv.code === "EB" && !isSd),
             clientSideOnly: true,
           };
