@@ -241,7 +241,11 @@ test("skip press is only confirmed once the real position reaches the end", () =
 test("remote OK skips when chrome is hidden or the pill itself is focused", () => {
   const { shouldRemoteOkSkip, isDuplicateSkipPress } = requireSkipHelpers();
   assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: true, isSelect: true }), true);
-  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true }), false);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true }), true);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, otherControlFocused: true }), false);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, skipFocused: true, otherControlFocused: true }), true);
+  assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: true, isSelect: true, menuOpen: true }), false);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, menuOpen: true }), false);
   assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, skipFocused: true }), true);
   assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: false, isSelect: true, skipFocused: true }), false);
   assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: false, isSelect: true }), false);

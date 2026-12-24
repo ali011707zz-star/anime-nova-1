@@ -3337,6 +3337,7 @@ function RiftPlayerInner({
   keepTvControlsVisibleRef.current = keepTvControlsVisible;
 
   const skipBtnRef = useRef<View | null>(null);
+  const skipOutroBtnRef = useRef<View | null>(null);
   const skipBtnFocusedRef = useRef(false);
   const skipFocusedSegmentRef = useRef<"intro" | "outro" | null>(null);
   /* Remote OK with hidden chrome must reach the skip pill even when native
@@ -3414,7 +3415,8 @@ function RiftPlayerInner({
   }, [player, fadeIn, schedHide, animePlayback]);
 
   const applySeek = useCallback((secs: number) => {
-    const maxDuration = durationRef.current;
+    const maxDuration = durationRef.current || Number((player as any)?.duration) || 0;
+    if (maxDuration > 0 && durationRef.current <= 0) durationRef.current = maxDuration;
     if (!Number.isFinite(secs) || !Number.isFinite(maxDuration) || maxDuration <= 0) return;
     const target = Math.min(Math.max(secs, 0), maxDuration);
     if (!Number.isFinite(target)) return;
@@ -3864,6 +3866,19 @@ function RiftPlayerInner({
       if (progressTag && nextTag === progressTag) {
         markTvProgressFocused();
       } else if (nextTag != null && progressTag && nextTag !== progressTag) {
+        const skipTags = [
+          findNodeHandle(skipBtnRef.current),
+          findNodeHandle(skipOutroBtnRef.current),
+        ];
+        if (nextTag != null && skipTags.includes(nextTag)) {
+          /* Native focus is the truth: JS onFocus can be lost when the
+             focus engine moves focus by requestFocus, which left OK
+             doing nothing on the pill. */
+          skipBtnFocusedRef.current = true;
+        } else if (nextTag != null) {
+          skipBtnFocusedRef.current = false;
+          skipFocusedSegmentRef.current = null;
+        }
         const otherTags = [
           findNodeHandle(tvBackBtnRef.current),
           findNodeHandle(tvCcBtnRef.current),
@@ -3874,7 +3889,8 @@ function RiftPlayerInner({
           findNodeHandle(tvMuteBtnRef.current),
           findNodeHandle(tvFitBtnRef.current),
           findNodeHandle(tvSpeedBtnRef.current),
-          findNodeHandle(skipBtnRef.current),
+          findNodeHandle(tvEpisodesBtnRef.current),
+          ...skipTags,
         ];
         if (otherTags.includes(nextTag)) {
           lastFocusedOtherAtRef.current = Date.now();
@@ -3910,7 +3926,9 @@ function RiftPlayerInner({
       findNodeHandle(tvMuteBtnRef.current),
       findNodeHandle(tvFitBtnRef.current),
       findNodeHandle(tvSpeedBtnRef.current),
+      findNodeHandle(tvEpisodesBtnRef.current),
       findNodeHandle(skipBtnRef.current),
+      findNodeHandle(skipOutroBtnRef.current),
     ];
     return isTvProgressBarFocused({
       progressFocused: progressFocusedRef.current,
@@ -3987,16 +4005,38 @@ function RiftPlayerInner({
         togglePlay();
         return;
       }
-      const isSelectKey = keyCode === 23 || keyCode === 66 || eventType === "select";
-      const skipHandle = findNodeHandle(skipBtnRef.current);
+      const isSelectKey = keyCode === 23 || keyCode === 66 || keyCode === 160
+        || keyCode === 96 || eventType === "select";
+      const skipHandles = [
+        findNodeHandle(skipBtnRef.current),
+        findNodeHandle(skipOutroBtnRef.current),
+      ];
       const nativeFocusTag = lastNativeFocusTagRef.current ?? getLastNativeTvFocusTag();
       const skipFocused = skipBtnFocusedRef.current
-        || (skipHandle != null && nativeFocusTag === skipHandle);
+        || (nativeFocusTag != null && skipHandles.includes(nativeFocusTag));
+      const otherControlTags = [
+        findNodeHandle(tvProgressRef.current),
+        findNodeHandle(tvBackBtnRef.current),
+        findNodeHandle(tvCcBtnRef.current),
+        findNodeHandle(tvSeekBackBtnRef.current),
+        findNodeHandle(tvPlayBtnRef.current),
+        findNodeHandle(tvSeekFwdBtnRef.current),
+        findNodeHandle(tvLockBtnRef.current),
+        findNodeHandle(tvMuteBtnRef.current),
+        findNodeHandle(tvFitBtnRef.current),
+        findNodeHandle(tvSpeedBtnRef.current),
+        findNodeHandle(tvEpisodesBtnRef.current),
+      ];
+      const otherControlFocused = !skipFocused
+        && nativeFocusTag != null
+        && otherControlTags.includes(nativeFocusTag);
       if (shouldRemoteOkSkip({
         showControls,
         inSkipRange: Boolean(skipRemoteActionRef.current),
         isSelect: isSelectKey,
         skipFocused,
+        otherControlFocused,
+        menuOpen: menuOpenRef.current,
       })) {
         /* Hidden chrome: the pill is the only visible action, so do not
            rely on Pressable focus surviving the reveal target becoming
@@ -4690,8 +4730,10 @@ function RiftPlayerInner({
     if (showEpisodePanel || showSubPanel || showSpeedMenu || showFitMenu) return;
     const focusSkipBtn = () => {
       try {
-        (skipBtnRef.current as any)?.focus?.();
-        (skipBtnRef.current as any)?.setNativeProps?.({ hasTVPreferredFocus: true });
+        const target = (inIntroRange ? skipBtnRef.current : skipOutroBtnRef.current)
+          ?? skipBtnRef.current ?? skipOutroBtnRef.current;
+        (target as any)?.focus?.();
+        (target as any)?.setNativeProps?.({ hasTVPreferredFocus: true });
       } catch {}
     };
     focusSkipBtn();
@@ -6759,6 +6801,7 @@ function RiftPlayerInner({
                 if (skipFocusedSegmentRef.current === "intro") skipFocusedSegmentRef.current = null;
               }}
               onPress={doSkipIntro}
+              onPressIn={tvMode ? doSkipIntro : undefined}
               style={({ focused }) => [
                 s.skipPillIntro,
                 tvMode && s.tvSkipPill,
@@ -6784,7 +6827,7 @@ function RiftPlayerInner({
           )}
           {inOutroRange && (
             <Pressable
-              ref={!inIntroRange ? skipBtnRef : undefined}
+              ref={skipOutroBtnRef}
               testID={tvMode && !inIntroRange ? "nova-tv-preferred-focus" : undefined}
               hasTVPreferredFocus={tvMode && !inIntroRange}
               focusable={tvMode}
@@ -6798,6 +6841,7 @@ function RiftPlayerInner({
                 if (skipFocusedSegmentRef.current === "outro") skipFocusedSegmentRef.current = null;
               }}
               onPress={doSkipOutro}
+              onPressIn={tvMode ? doSkipOutro : undefined}
               style={({ focused }) => [
                 s.skipPillOutro,
                 tvMode && s.tvSkipPill,
