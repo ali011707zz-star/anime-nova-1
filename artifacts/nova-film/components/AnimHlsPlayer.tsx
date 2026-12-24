@@ -519,10 +519,17 @@ function loadSrc(idx, seekTo) {
     if (!hasLoadedMeta && !hasStarted) {
       handleErr('timeout loading source');
     }
-  }, 25000);
+  }, 12000);
 
   function doLoad() {
-    if (/\\.mp4(\\?|$|#)/i.test(url) || (url.indexOf('.mp4') !== -1 && url.indexOf('.m3u8') === -1)) {
+    var decodedUrl = url;
+    try { decodedUrl = decodeURIComponent(url); } catch (e) {}
+    if (/\\.mkv(?:[?#&]|$)/i.test(decodedUrl)) {
+      // MKV is not HLS and WebView cannot play it — fail fast and honestly
+      // instead of feeding it to hls.js and hanging until the load timeout.
+      // The native RiftPlayer path handles MKV (animation watch routes it).
+      handleErr('mkv_native_required');
+    } else if (/\.mp4(\?|$|#)/i.test(url) || (url.indexOf('.mp4') !== -1 && url.indexOf('.m3u8') === -1)) {
       // MP4
       v.src = url;
       v.load();
@@ -594,7 +601,7 @@ function handleErr(msg) {
     console.warn('[Nova] trying next source:', next);
     loadSrc(next);
   } else {
-    showErr('فشلت جميع المصادر');
+    showErr('تعذّر تشغيل هذه السيرفرات. جرّب سيرفراً آخر.');
   }
 }
 

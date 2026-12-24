@@ -37,7 +37,7 @@ import { DownloadMethodModal } from "@/components/DownloadMethodModal";
 const { width: W, height: H } = Dimensions.get("window");
 
 /* ── Types ── */
-type Quality = "1080p FHD" | "720p HD" | "360p SD";
+type Quality = "2160p 4K" | "1080p FHD" | "720p HD" | "360p SD";
 type Screen = "loading" | "picker" | "native" | "external" | "embed" | "resolving" | "webplayer";
 
 interface AnimSrc {
@@ -48,6 +48,7 @@ interface AnimSrc {
   subtitleUrl?: string;
   status?: string;
   tier?: string;
+  quality?: string;
   isEmbed?: boolean;
   site?: string;
   directType?: string;  // "hls" | "mp4" — used to filter on web
@@ -67,12 +68,13 @@ function needsHiddenResolve(s: AnimSrc): boolean {
 }
 
 const QUALITY_STYLE: Record<Quality, { dot: string; badge: string; border: string; text: string; label: string }> = {
+  "2160p 4K":  { dot: "#f472b6", badge: "rgba(244,114,182,0.10)", border: "rgba(244,114,182,0.28)", text: "rgba(249,168,212,0.95)", label: "جودة فائقة · 4K 2160" },
   "1080p FHD": { dot: "#fbbf24", badge: "rgba(251,191,36,0.10)", border: "rgba(251,191,36,0.26)", text: "rgba(253,224,71,0.95)", label: "جودة عالية جداً · FHD 1080" },
   "720p HD":   { dot: "#34d399", badge: "rgba(52,211,153,0.09)", border: "rgba(52,211,153,0.24)", text: "rgba(110,231,183,0.92)", label: "جودة عالية · HD 720" },
   "360p SD":   { dot: "#94a3b8", badge: "rgba(148,163,184,0.07)", border: "rgba(148,163,184,0.16)", text: "rgba(148,163,184,0.70)", label: "جودة متوسطة · SD 360" },
 };
-const Q_SHORT: Record<Quality, string> = { "1080p FHD": "FHD", "720p HD": "HD", "360p SD": "SD" };
-const TIER_RANK: Record<Quality, number> = { "1080p FHD": 3, "720p HD": 2, "360p SD": 1 };
+const Q_SHORT: Record<Quality, string> = { "2160p 4K": "4K", "1080p FHD": "FHD", "720p HD": "HD", "360p SD": "SD" };
+const TIER_RANK: Record<Quality, number> = { "2160p 4K": 4, "1080p FHD": 3, "720p HD": 2, "360p SD": 1 };
 
 /** استخراج Referer/Origin من رابط proxy (ref= param) — fallback إذا لم تُرسَل headers من الخادم */
 /**
@@ -166,23 +168,47 @@ function isValidAnimUrl(url: string | undefined): boolean {
   }
 }
 
+function decodedSrcUrlText(src: AnimSrc): string {
+  const raw = (src.directUrl || src.url || src.proxyUrl || "").toLowerCase();
+  try { return decodeURIComponent(raw); } catch { return raw; }
+}
+
+/** MKV container (incl. Dahmer bulk URLs hiding .mkv in an encoded param).
+ *  MKV must play in the native RiftPlayer/ExoPlayer — the WebView HLS player
+ *  treats it as an HLS manifest and hangs. */
+function isMkvSrc(src: AnimSrc): boolean {
+  return (src.directType || "").toLowerCase() === "mkv"
+    || /\.mkv(?:[?#&]|$)/.test(decodedSrcUrlText(src));
+}
+
+/** Stable identity of one server card: site + quality + label + url. A resolve
+ *  result is applied only to the exact card it was requested for — never
+ *  copied over every card of the same site/quality. */
+function srcIdentity(src: AnimSrc): string {
+  return [src.site || "", getSrcQuality(src), src.label || "",
+    src.proxyUrl || src.directUrl || src.url || ""].join("|");
+}
+
 function getSrcQuality(src: AnimSrc): Quality {
   const tierStr = (src.tier || "").toLowerCase();
   const lbl = (src.label || "").toLowerCase();
   const url = (src.proxyUrl || src.directUrl || src.url || "").toLowerCase();
+  const explicit = `${tierStr} ${(src.quality || "").toLowerCase()} ${lbl} ${decodedSrcUrlText(src)}`;
 
+  // 2160/4K is its own tier, checked before 1080/720 ("uhd"/"fhd" contain "hd").
+  if (/(?:^|[^0-9])2160(?:p|[^0-9]|$)|\b4k\b|\buhd\b/.test(explicit)) return "2160p 4K";
   if (tierStr.includes("1080") || tierStr.includes("fhd")) return "1080p FHD";
   if (tierStr.includes("720") || tierStr.includes("hd")) return "720p HD";
   if (tierStr.includes("360") || tierStr.includes("sd")) return "360p SD";
 
-  if (lbl.includes("1080") || lbl.includes("fhd") || lbl.includes("4k")) return "1080p FHD";
+  if (lbl.includes("1080") || lbl.includes("fhd")) return "1080p FHD";
   if (lbl.startsWith("vyla") || lbl.startsWith("starcima") || lbl.startsWith("videasy") ||
       lbl.startsWith("vidlink") || lbl.startsWith("aflaam") || lbl.startsWith("arabseed") ||
       lbl.startsWith("seepanel") || lbl.startsWith("lordflix") || lbl.startsWith("topcinem") ||
       lbl.startsWith("stardima") || lbl.startsWith("nflixmovies") || lbl.startsWith("vidbolt")) return "1080p FHD";
 
   if (url.includes("hls-proxy")) return "720p HD";
-  if (url.includes(".mp4") || url.includes("video-proxy")) return "720p HD";
+  if (url.includes(".mp4") || url.includes(".mkv") || url.includes("video-proxy")) return "720p HD";
   return "360p SD";
 }
 
@@ -585,9 +611,9 @@ export default function AnimationWatchScreen() {
       freshSrcs.push(src);
       setSources(prev => prev.length >= 20 ? prev : [...prev, src]);
     }, myAbort.signal, (src, result, score) => {
-      const key = src.proxyUrl || src.directUrl || src.url || "";
+      const identity = srcIdentity(src);
       const annotate = (x: AnimSrc) =>
-        (x.proxyUrl || x.directUrl || x.url || "") === key
+        srcIdentity(x) === identity
           ? { ...x, verified: result.ok, verifiedMs: result.ms, healthScore: score } : x;
       for (let i = 0; i < freshSrcs.length; i++) freshSrcs[i] = annotate(freshSrcs[i]);
       setSources(prev => prev.map(annotate));
@@ -631,12 +657,12 @@ export default function AnimationWatchScreen() {
               headers: next.headers, kind: next.directType, isEmbed: next.isEmbed,
             }, myAbort.signal);
             const annotated = { ...next, verified: r.ok, verifiedMs: r.ms };
-            const key = src.proxyUrl || src.directUrl || src.url || "";
+            const identity = srcIdentity(src);
             for (let i = 0; i < freshSrcs.length; i++) {
-              if ((freshSrcs[i].proxyUrl || freshSrcs[i].directUrl || freshSrcs[i].url || "") === key) freshSrcs[i] = annotated;
+              if (srcIdentity(freshSrcs[i]) === identity) freshSrcs[i] = annotated;
             }
             setSources(prev => prev.map(x =>
-              (x.proxyUrl || x.directUrl || x.url || "") === key ? annotated : x));
+              srcIdentity(x) === identity ? annotated : x));
           }
         } catch {} finally {
           resolveRunning -= 1;
@@ -755,10 +781,13 @@ export default function AnimationWatchScreen() {
     if (!(await ensureWatchAccess())) return;
     let next = src;
     if (src.site && !src.isEmbed) {
+      const resolveController = new AbortController();
+      const resolveTimer = setTimeout(() => resolveController.abort(), 15_000);
       try {
         const response = await secureFetch(`${getBaseUrl()}/api/animation/source-resolve`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-nova-client": "mobile" },
+          signal: resolveController.signal as any,
           body: JSON.stringify({
             sourceId: src.site,
             title: titleStr,
@@ -781,18 +810,23 @@ export default function AnimationWatchScreen() {
           site: src.site,
         };
         if (!isValidAnimUrl(getPlayUrl(next))) throw new Error("resolve_invalid_url");
-        setSources(prev => prev.map(item => item.site === src.site ? { ...item, ...next } : item));
+        const identity = srcIdentity(src);
+        setSources(prev => prev.map(item => srcIdentity(item) === identity ? { ...item, ...next } : item));
       } catch {
-        setSources(prev => prev.map(item => item.site === src.site ? { ...item, status: "fail" } : item));
+        const identity = srcIdentity(src);
+        setSources(prev => prev.map(item => srcIdentity(item) === identity ? { ...item, status: "fail" } : item));
         setScreen("picker");
         return;
+      } finally {
+        clearTimeout(resolveTimer);
       }
     }
 
     setPlayingSrc(next);
     if (isDirectPlayable(next)) {
-      /* WebView+hls.js: الجهاز يجلب segments مباشرةً بـ IP سكني → لا حجب CDN */
-      setScreen("webplayer");
+      /* MKV → المشغّل الأصلي RiftPlayer/ExoPlayer مباشرة؛ WebView+hls.js يعامله
+         كقائمة HLS فيعلّق. بقية المصادر: WebView يجلب segments بـ IP سكني. */
+      setScreen(isMkvSrc(next) ? "native" : "webplayer");
       return;
     }
     if (needsHiddenResolve(next)) { setScreen("resolving"); return; }
@@ -847,6 +881,7 @@ export default function AnimationWatchScreen() {
   }, [sources]);
 
   const grouped = useMemo<Record<Quality, AnimSrc[]>>(() => ({
+    "2160p 4K":  directSrcs.filter(s => getSrcQuality(s) === "2160p 4K"),
     "1080p FHD": directSrcs.filter(s => getSrcQuality(s) === "1080p FHD"),
     "720p HD":   directSrcs.filter(s => getSrcQuality(s) === "720p HD"),
     "360p SD":   directSrcs.filter(s => getSrcQuality(s) === "360p SD"),
@@ -860,8 +895,10 @@ export default function AnimationWatchScreen() {
     if (screen !== "picker" && screen !== "loading") return;
     if (!directSrcs.length) return;
     const autoSite = params.autoSite ? decodeURIComponent(params.autoSite) : "";
+    const autoQuality = params.autoQuality ? decodeURIComponent(params.autoQuality) : "";
     const sameServer = autoSite
-      ? directSrcs.find((s) => s.site === autoSite)
+      ? (directSrcs.find((s) => s.site === autoSite && (!autoQuality || getSrcQuality(s) === autoQuality))
+        || directSrcs.find((s) => s.site === autoSite))
       : undefined;
     if (sameServer) {
       autoPlayFiredRef.current = true;
@@ -886,7 +923,7 @@ export default function AnimationWatchScreen() {
   const animDownloadId = (Number.parseInt(tmdbId, 10) || 0) + 1_700_000_000;
   const dlKeyFor = useCallback((src: AnimSrc) => {
     const tag = getAnimTag(src.label || "").toLowerCase();
-    const bucket = getSrcQuality(src) === "1080p FHD" ? "1080p" : getSrcQuality(src) === "720p HD" ? "720p" : "360p";
+    const bucket = getSrcQuality(src) === "2160p 4K" ? "2160p" : getSrcQuality(src) === "1080p FHD" ? "1080p" : getSrcQuality(src) === "720p HD" ? "720p" : "360p";
     return { key: `anim_${tag}:${bucket}`, site: `anim_${tag}`, bucket };
   }, []);
   useEffect(() => {
@@ -1012,7 +1049,7 @@ export default function AnimationWatchScreen() {
   const animHlsSourcesForWebPlayer = useMemo((): AnimHlsSource[] => {
     const base = getBaseUrl();
     const activeSubUrl = subLang === "ar" ? globalArSubUrl : subLang === "en" ? globalEnSubUrl : undefined;
-    return directSrcs.map(s => {
+    return directSrcs.filter(s => !isMkvSrc(s)).map(s => {
       /* نفضّل directUrl (CDN خام) — proxyUrl مشفَّر ولا يمكن فك تشفيره على الموبايل.
          إذا لم يوجد directUrl نستخدم url الذي قد يكون proxyUrl — سيفشل من VPS IP
          لكن قد ينجح من IP الجهاز (residential). */
@@ -1048,15 +1085,19 @@ export default function AnimationWatchScreen() {
       const directResolved = rawDirect ? resolveUrl(rawDirect, base) : null;
       const hasFallback = directResolved && directResolved !== proxyResolved;
       const cdnHeaders = s.headers && Object.keys(s.headers).length > 0 ? s.headers : undefined;
+      const mkv = isMkvSrc(s);
       return {
-        url: proxyResolved,
+        /* MKV: رابط مباشر خام + progressive حتى يتعرف ExoPlayer على الحاوية،
+           مع headers لأن الطلب يذهب من الجهاز مباشرةً إلى CDN */
+        url: mkv && directResolved ? directResolved : proxyResolved,
         label: lbl || "مصدر",
         quality: getSrcQuality(s) as PlayerSource["quality"],
         subtitleUrl: resolvedSubUrl,
         verified: s.verified,
+        ...(mkv ? { contentType: "progressive" as const, ...(cdnHeaders ? { headers: cdnHeaders } : {}) } : {}),
         /* لا نمرّر headers للـ proxy — VPS يُضيفها server-side للـ CDN */
         /* directFallback يحمل headers لأن ExoPlayer يُرسلها مع كل طلب segment */
-        ...(hasFallback ? { directFallback: { url: directResolved!, ...(cdnHeaders ? { headers: cdnHeaders } : {}) } } : {}),
+        ...(!mkv && hasFallback ? { directFallback: { url: directResolved!, ...(cdnHeaders ? { headers: cdnHeaders } : {}) } } : {}),
       };
     }).filter(s => !!s.url);
   }, [directSrcs, globalArSubUrl, globalEnSubUrl, subLang]);
@@ -1215,7 +1256,9 @@ export default function AnimationWatchScreen() {
   if (screen === "native" && playerSources.length > 0) {
     const base = getBaseUrl();
     const _playUrlRaw = playingSrc
-      ? (playingSrc.proxyUrl || playingSrc.directUrl || playingSrc.url || "")
+      ? (isMkvSrc(playingSrc)
+        ? (playingSrc.directUrl || playingSrc.url || playingSrc.proxyUrl || "")
+        : (playingSrc.proxyUrl || playingSrc.directUrl || playingSrc.url || ""))
       : "";
     const _playUrl = _playUrlRaw.startsWith("/") ? base + _playUrlRaw : _playUrlRaw;
     const startIdx = Math.max(0, playerSources.findIndex(
@@ -1471,7 +1514,7 @@ export default function AnimationWatchScreen() {
 
 
         {/* Sources — grouped by quality */}
-        {(["1080p FHD", "720p HD", "360p SD"] as Quality[]).map(tier => {
+        {(["2160p 4K", "1080p FHD", "720p HD", "360p SD"] as Quality[]).map(tier => {
           const srcs = grouped[tier];
           if (!srcs.length) return null;
           const qs = QUALITY_STYLE[tier];
