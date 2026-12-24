@@ -5351,17 +5351,13 @@ router.post("/animation/source-resolve", async (req: Request, res: Response) => 
   const candidates: any[] = [];
 
   try {
-    const upstreamHeaders: Record<string, string> = {};
-    for (const header of [
-      "x-app-token",
-      "x-nova-client",
-      "x-nova-version",
-      "x-nova-package",
-      "user-agent",
-    ] as const) {
-      const value = req.headers[header];
-      if (typeof value === "string" && value) upstreamHeaders[header] = value;
-    }
+    // Internal server-to-server call: x-internal only (trusted from
+    // localhost). Forwarding the Nova Film client identity made the mobile
+    // release gate reject the upstream animation stream, so every resolve
+    // from the film app failed with a silent 403 — same failure class as
+    // the Multi-CDN fix. The client request already passed the gates to
+    // reach this handler, and the stream's site allowlist still applies.
+    const upstreamHeaders: Record<string, string> = { "x-internal": "1" };
     const upstream = await fetch(`http://127.0.0.1:${port}/api/animation/sources-stream?${params}`, {
       headers: upstreamHeaders,
       signal: controller.signal,
