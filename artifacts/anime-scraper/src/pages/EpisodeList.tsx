@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { ChevronRight, ChevronLeft, Loader2, Search, Eye, EyeOff, Play, Star, MessageCircle, Send, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "@/lib/auth-context";
+import { animeHref, isExternalIdSource, watchHref } from "@/lib/animeLink";
 
 interface EpComment {
   id: string;
@@ -25,6 +26,12 @@ query ($id: Int) {
     averageScore genres
   }
 }`;
+
+// anslayer: الرقم ليس AniList id، فيُحلّ بالاسم فقط.
+const ANIME_BY_SEARCH_QUERY = ANIME_QUERY.replace(
+  "query ($id: Int) {\n  Media(id: $id, type: ANIME)",
+  "query ($search: String) {\n  Media(search: $search, type: ANIME)"
+);
 
 function getWatched(animeId: string): Set<number> {
   try { return new Set(JSON.parse(localStorage.getItem(`watched-${animeId}`) || "[]")); }
@@ -285,6 +292,12 @@ function EpCommentSheet({ epNum, animeId, onClose, animeTitle }: {
 export default function EpisodeListPage() {
   const params = useParams<{ id: string }>();
   const [, navigate] = useLocation();
+  const linkParams = new URLSearchParams(window.location.search);
+  const idSource = linkParams.get("src");
+  const sourceTitle = linkParams.get("title") || linkParams.get("english") || "";
+  const sourceEnglish = linkParams.get("english") || "";
+  const sourceCover = linkParams.get("cover") || "";
+  const sourceEpisodes = parseInt(linkParams.get("episodes") || "0", 10) || 0;
   const [anime, setAnime]     = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [epData, setEpData]   = useState<any[]>([]);
@@ -309,14 +322,54 @@ export default function EpisodeListPage() {
     setActiveCommentEp(null);
     setArEpTitles({});
 
-    fetch(API_BASE + "/api/anilist", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: ANIME_QUERY, variables: { id: parseInt(params.id) } }),
-      cache: "no-store",
-    }).then(r => r.json()).then(d => {
-      const a = d.data?.Media;
+    // mal/kitsu يُحلّان من مصدرهما عبر meta-by-id، وanslayer بالاسم؛
+    // الرقم الخارجي لا يذهب أبداً إلى Media(id) في AniList.
+    const load: Promise<any> = (idSource === "mal" || idSource === "kitsu")
+      ? fetch(`${API_BASE}/api/anime/meta-by-id?id=${encodeURIComponent(params.id)}&source=${idSource}`, { cache: "no-store" })
+          .then(r => r.json())
+      : idSource === "anslayer" && sourceTitle
+      ? fetch(API_BASE + "/api/anilist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: ANIME_BY_SEARCH_QUERY, variables: { search: sourceTitle } }),
+          cache: "no-store",
+        }).then(r => r.json())
+      : fetch(API_BASE + "/api/anilist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: ANIME_QUERY, variables: { id: parseInt(params.id) } }),
+          cache: "no-store",
+        }).then(r => r.json());
+    load.then(d => {
+      let a = d.data?.Media;
+      if (!a && sourceTitle) {
+        // احتفظ ببيانات البطاقة نفسها حتى تبقى الحلقات قابلة للوصول
+        // بدل «لم يتم العثور على الأنمي» لعمل موجود فعلاً عند مصدره.
+        a = {
+          id: parseInt(params.id, 10), idMal: null,
+          idSource: isExternalIdSource(idSource) ? idSource : undefined,
+          title: { romaji: sourceTitle, english: sourceEnglish || sourceTitle },
+          coverImage: { large: sourceCover, extraLarge: sourceCover },
+          bannerImage: sourceCover || null,
+          episodes: sourceEpisodes || null, duration: 0,
+          status: sourceEpisodes > 0 ? "FINISHED" : "RELEASING",
+          nextAiringEpisode: null, averageScore: 0, genres: [],
+        };
+      }
       setAnime(a);
+    }).catch(() => {
+      if (sourceTitle) {
+        setAnime({
+          id: parseInt(params.id, 10), idMal: null,
+          idSource: isExternalIdSource(idSource) ? idSource : undefined,
+          title: { romaji: sourceTitle, english: sourceEnglish || sourceTitle },
+          coverImage: { large: sourceCover, extraLarge: sourceCover },
+          bannerImage: sourceCover || null,
+          episodes: sourceEpisodes || null, duration: 0,
+          status: sourceEpisodes > 0 ? "FINISHED" : "RELEASING",
+          nextAiringEpisode: null, averageScore: 0, genres: [],
+        });
+      }
     }).finally(() => setLoading(false));
   }, [params.id]);
 
@@ -326,7 +379,7 @@ export default function EpisodeListPage() {
     const malId = Number(anime?.idMal || 0);
     if (!malId || search.trim()) return;
     const ctrl = new AbortController();
-    fetch(`${API_BASE}/api/anime/episode-titles?malId=${malId}&anilistId=${Number(anime?.id || 0)}&page=${Math.max(1, page)}`, {
+    fetch(`${API_BASE}/api/anime/episode-titles?malId=${malId}&anilistId=${(anime?.idSource === "mal" || anime?.idSource === "kitsu") ? 0 : Number(anime?.id || 0)}&page=${Math.max(1, page)}`, {
       signal: ctrl.signal,
       cache: "no-store",
     })
@@ -395,25 +448,36 @@ export default function EpisodeListPage() {
       localStorage.setItem(`watched-${params.id}`, JSON.stringify([...next]));
       return next;
     });
-    const t = encodeURIComponent(anime?.title?.romaji || "");
-    const eng = encodeURIComponent(anime?.title?.english || "");
-    const cvr = encodeURIComponent(anime?.coverImage?.large || anime?.coverImage?.medium || "");
-    navigate(`/watch?anime=${params.id}&ep=${n}${t ? `&title=${t}` : ""}${eng ? `&english=${eng}` : ""}${cvr ? `&cover=${cvr}` : ""}${total > 0 && total < 990 ? `&totalEps=${total}` : ""}`);
+    const resolvedId = anime?.id || params.id;
+    const resolvedSrc = anime?.idSource ||
+      (String(resolvedId) === String(params.id) ? idSource : undefined);
+    navigate(watchHref({
+      id: resolvedId, idSource: resolvedSrc, title: anime?.title,
+      coverImage: anime?.coverImage,
+      episodes: total > 0 && total < 990 ? total : undefined,
+      format: anime?.format,
+    }, n));
   }
 
   const total = anime
     ? anime.status === "NOT_YET_RELEASED"
       ? 0
-      : anime.status === "RELEASING"
-        ? Math.max(
-            0,
-            jikanEpisodeTotal,
-            Number(anime.nextAiringEpisode?.episode || 0) - 1,
-          )
-        : Math.max(
-            Number(anime.episodes || 0),
-            jikanEpisodeTotal,
-          )
+      : Math.max(
+          anime.status === "RELEASING"
+            ? Math.max(
+                0,
+                jikanEpisodeTotal,
+                Number(anime.nextAiringEpisode?.episode || 0) - 1,
+              )
+            : Math.max(
+                Number(anime.episodes || 0),
+                jikanEpisodeTotal,
+              ),
+          // عدد حلقات البطاقة الخارجية حدّ أدنى موثوق (Mazica: 51)
+          isExternalIdSource(idSource) || anime.status === "FINISHED"
+            ? sourceEpisodes
+            : 0,
+        )
     : 0;
   const allEps = useMemo(() => Array.from({ length: total }, (_, i) => i + 1), [total]);
   const watchedCount = useMemo(() => [...watched].filter(n => n >= 1 && n <= total).length, [watched, total]);
@@ -549,7 +613,7 @@ export default function EpisodeListPage() {
         <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-[#09090B]/60 to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-r from-[#09090B]/20 to-transparent" />
 
-        <button onClick={() => { navigate(params.id ? `/anime/${params.id}` : "/"); }}
+        <button onClick={() => { navigate(params.id ? animeHref({ id: params.id, idSource, title: anime?.title, coverImage: anime?.coverImage, episodes: total || anime?.episodes }) : "/"); }}
           className="absolute top-4 right-4 w-9 h-9 bg-black/50 backdrop-blur-md rounded-2xl flex items-center justify-center border border-white/10 active:scale-90 transition-transform">
           <ChevronRight className="w-4 h-4 text-white" />
         </button>

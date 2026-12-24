@@ -14461,6 +14461,10 @@ router.get("/anime/sources-stream", scraperQueueMiddleware, async (req, res) => 
   // forwarding it as `anilistId`. Treat that equal pair as unresolved rather
   // than sending an AnimeSlayer id to AniList-based providers.
   if (anilistId && anslayerId && anilistId === anslayerId) anilistId = undefined;
+  // src=mal/kitsu/anslayer: الرقم الخارجي في anime ليس AniList id أبداً
+  const idSourceParam = String(req.query.src || "").trim().toLowerCase();
+  if (["mal", "kitsu", "anslayer"].includes(idSourceParam) && anilistId &&
+      anilistId === parseInt((req.query.anime as string) || "0")) anilistId = undefined;
   const format    = ((req.query.format  as string) || "").trim().toUpperCase();
   const isMovie   = format === "MOVIE" || format === "MOVIE_SHORT";
   const checkOnly = String(req.query.mode || "").toLowerCase() === "check";
@@ -15609,6 +15613,10 @@ router.get("/anime/fetch-source", scraperQueueMiddleware, async (req, res) => {
   // Same guard as sources-stream: an AnimeSlayer id forwarded as anilistId
   // is a catalog id, not an AniList id — treat it as unresolved.
   if (anilistId && anslayerId && anilistId === anslayerId) anilistId = undefined;
+  // src=mal/kitsu/anslayer: الرقم الخارجي في anime ليس AniList id أبداً
+  const idSourceParam = String(req.query.src || "").trim().toLowerCase();
+  if (["mal", "kitsu", "anslayer"].includes(idSourceParam) && anilistId &&
+      anilistId === parseInt((req.query.anime as string) || "0")) anilistId = undefined;
   const awAnimeId = String(req.query.awAnimeId || "").trim() || undefined;
   const anifoxId = String(req.query.anifoxId || "").trim() || undefined;
   const titleAr    = ((req.query.titleAr as string) || "").trim() || null;

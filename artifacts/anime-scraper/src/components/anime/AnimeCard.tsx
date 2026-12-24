@@ -1,9 +1,11 @@
 import { Link } from 'wouter';
 import { motion } from 'framer-motion';
 import { Star } from 'lucide-react';
+import { watchHref } from '@/lib/animeLink';
 
 type AniListAnime = {
   id: number;
+  idSource?: string;
   title: { romaji: string; english?: string };
   title_ar?: string;
   coverImage: { large: string };
@@ -13,7 +15,7 @@ type AniListAnime = {
 
 export default function AnimeCard({ anime }: { anime: AniListAnime }) {
   return (
-    <Link href={`/watch?anime=${anime.id}&ep=1&title=${encodeURIComponent(anime.title.romaji)}&english=${encodeURIComponent(anime.title.english ?? "")}`}>
+    <Link href={watchHref(anime, 1)}>
       <motion.div whileTap={{ scale: 0.93 }} className="group cursor-pointer">
         <div className="relative aspect-[2/3] w-full rounded-2xl overflow-hidden bg-[#18181B] border border-white/[0.07]">
           {anime.coverImage?.large ? (

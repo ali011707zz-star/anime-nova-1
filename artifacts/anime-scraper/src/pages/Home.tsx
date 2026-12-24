@@ -1,5 +1,5 @@
 import { API_BASE } from "@/lib/apiBase";
-import { animeHref } from "@/lib/animeLink";
+import { animeHref, episodesHref } from "@/lib/animeLink";
 import { useEffect, useState, useMemo, useRef } from "react";
 import { Link } from "wouter";
 import {
@@ -116,7 +116,7 @@ function loadMergedContinue(): MergedContinueItem[] {
       const t =
         parseFloat(localStorage.getItem(`wp-${item.id}-${item.ep}`) || "0") ||
         0;
-      const href = `/watch?anime=${item.id}&ep=${item.ep}&title=${encodeURIComponent(item.title)}&cover=${encodeURIComponent(item.cover || "")}`;
+      const href = `/watch?anime=${item.id}&ep=${item.ep}&title=${encodeURIComponent(item.title)}&cover=${encodeURIComponent(item.cover || "")}${item.src ? `&src=${encodeURIComponent(item.src)}` : ""}${item.totalEps ? `&totalEps=${item.totalEps}&episodes=${item.totalEps}` : ""}`;
       out.push({
         key: `anime-${item.id}-${item.ep}`,
         id: item.id,
@@ -609,7 +609,7 @@ export default function Home() {
 
                 {/* Action Buttons */}
                 <div className="flex items-center gap-2.5 w-full" dir="ltr">
-                  <Link href={`/anime/${currentHero.id}`}>
+                  <Link href={animeHref(currentHero)}>
                     <button
                       className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-[12px] border text-white text-[13px] font-semibold font-['Cairo'] active:scale-95 transition-transform"
                       style={{
@@ -622,7 +622,7 @@ export default function Home() {
                     </button>
                   </Link>
 
-                  <Link href={`/episodes/${currentHero.id}`} className="flex-1">
+                  <Link href={episodesHref(currentHero)} className="flex-1">
                     <button
                       className="w-full flex items-center justify-center gap-2 py-2.5 px-5 rounded-[12px] text-white text-[14px] font-bold font-['Cairo'] active:scale-[0.98] transition-transform"
                       style={{ backgroundColor: "#06b6d4" }}

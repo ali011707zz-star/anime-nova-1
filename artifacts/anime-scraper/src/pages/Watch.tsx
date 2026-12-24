@@ -42,6 +42,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import RiftPlayer from "@/components/player/RiftPlayer";
 import { AnimeMascot } from "@/components/AnimeMascot";
+import { animeHref, isExternalIdSource } from "@/lib/animeLink";
 
 /* ══════════════════════════════════ ANILIST ══════════════════ */
 const ANILIST_Q = `query ($id: Int) {
@@ -55,6 +56,10 @@ const ANILIST_Q = `query ($id: Int) {
     streamingEpisodes { title episode }
   }
 }`;
+const ANILIST_BY_SEARCH_Q = ANILIST_Q.replace(
+  "query ($id: Int) {\n  Media(id: $id, type: ANIME)",
+  "query ($search: String) {\n  Media(search: $search, type: ANIME)"
+);
 // NOTE: description is fetched above but intentionally NOT rendered on the Watch screen.
 // Removed per explicit user complaint — the synopsis section cluttered the watch UI
 // and distracted from the player. It remains in the query for future SEO/meta use only.
@@ -277,6 +282,7 @@ function saveHistory(
   ep: number,
   totalEps = 0,
   userId?: string | null,
+  idSource?: string | null,
 ) {
   if (localStorage.getItem("pref-automark") === "false") return;
   try {
@@ -296,6 +302,7 @@ function saveHistory(
             ep,
             date: new Date().toISOString(),
             totalEps: finalTotalEps,
+            ...(idSource || existing?.src ? { src: idSource || existing.src } : {}),
           },
           ...h.filter((x: any) => !(x.id === id && x.ep === ep)),
         ].slice(0, 60),
@@ -2418,6 +2425,26 @@ function ScraperPicker({
           </div>
         )}
 
+        {availabilityDone && !VISIBLE_DEFS.some((def) =>
+          (slotSources[def.site] || []).some((src) => shouldShowSrc(src)),
+        ) && (
+          <div
+            role="status"
+            className="mx-4 mt-4 rounded-2xl px-4 py-3 text-center"
+            style={{
+              background: "rgba(255,255,255,0.025)",
+              border: "1px solid rgba(255,255,255,0.07)",
+            }}
+          >
+            <p className="text-white/80 text-[13px] font-bold font-['Cairo']">
+              لا توجد مصادر متاحة لهذه الحلقة حالياً
+            </p>
+            <p className="text-white/40 text-[11px] font-['Cairo'] mt-1 leading-relaxed">
+              بيانات العمل وحلقاته موجودة، لكن لم يؤكد أي مصدر توفر التشغيل بعد.
+            </p>
+          </div>
+        )}
+
         {/* ── Static picker: جودات مكدّسة + صفوف (تصميم Aniyomi) ── */}
         <div className="px-4 mt-4 mb-3">
           {WEB_Q_KEYS.map((qk) => {
@@ -2923,6 +2950,7 @@ function EpisodePlayer({
   totalEps,
   animeTitle,
   animeId,
+  anilistId: playerAnilistId,
   userId,
   initialServer,
   downloadUrl,
@@ -2951,6 +2979,7 @@ function EpisodePlayer({
   totalEps: number;
   animeTitle: string;
   animeId: number;
+  anilistId?: number;
   userId?: string | null;
   initialServer?: number;
   downloadUrl?: string;
@@ -3393,7 +3422,7 @@ function EpisodePlayer({
     setSubStatus("discovering");
     try {
       const params = new URLSearchParams({
-        anilistId: String(animeId),
+        anilistId: String(playerAnilistId ?? animeId),
         ep: String(ep),
         title: animeTitle,
         english: animeTitle,
@@ -3496,7 +3525,7 @@ function EpisodePlayer({
     setSubStatus("discovering");
 
     const params = new URLSearchParams({
-      anilistId: String(animeId || 0),
+      anilistId: String(playerAnilistId ?? animeId ?? 0),
       ep: String(ep),
       title: animeTitle,
       english: animeTitle,
@@ -4910,8 +4939,22 @@ export default function WatchPage() {
 
   const sp = useRef(new URLSearchParams(window.location.search)).current;
   /* Latest-episode links carry both namespaces explicitly. Prefer the
-     AniList field so an AnimeSlayer id can never be sent to KW/MP. */
-  const animeId = parseInt(sp.get("anilistId") || sp.get("anime") || "0");
+     AniList field so an AnimeSlayer id can never be sent to KW/MP.
+     روابط mal/kitsu/anslayer تحمل src: رقمها الخارجي هوية محلية فقط
+     ولا يصبح anilistId أبداً (Mazica Party Kitsu 44218 ليس AniList). */
+  const externalIdSource = isExternalIdSource(sp.get("src"))
+    ? (sp.get("src") as "mal" | "kitsu" | "anslayer")
+    : null;
+  const rawAnimeId = parseInt(sp.get("anime") || "0");
+  const explicitAnilistId = parseInt(sp.get("anilistId") || "0");
+  const animeId = externalIdSource
+    ? rawAnimeId
+    : explicitAnilistId || rawAnimeId;
+  const anilistId = externalIdSource
+    ? explicitAnilistId && explicitAnilistId !== rawAnimeId
+      ? explicitAnilistId
+      : 0
+    : animeId;
   const ep = parseInt(sp.get("ep") || "1");
   const titleParam = sp.get("title") || "";
   const englishParam = sp.get("english") || "";
@@ -5063,11 +5106,20 @@ export default function WatchPage() {
     anime?.coverImage?.large ||
     coverParam ||
     coverFromHistory ||
-    (animeId ? `https://img.anili.st/media/${animeId}` : "");
+    (anilistId ? `https://img.anili.st/media/${anilistId}` : "");
 
   /* Preserve AnimeSlayer metadata when leaving the latest-episodes flow. */
   const detailHref = (() => {
     if (!animeId) return "/";
+    if (externalIdSource) {
+      return animeHref({
+        id: animeId,
+        idSource: externalIdSource,
+        title: { romaji: titleParam, english: englishParam },
+        cover: coverParam,
+        episodes: totalEpsParam || undefined,
+      });
+    }
     const fromAnimeSlayer =
       sp.get("site") === "anslayer" || anslayerIdParam === animeId;
     if (!fromAnimeSlayer || !titleParam) return `/anime/${animeId}`;
@@ -5077,6 +5129,7 @@ export default function WatchPage() {
       ...(englishParam ? { english: englishParam } : {}),
       ...(coverParam ? { cover: coverParam } : {}),
       ...(anslayerIdParam ? { anslayerId: String(anslayerIdParam) } : {}),
+      ...(totalEpsParam > 0 ? { episodes: String(totalEpsParam) } : {}),
       ...(ep > 0 ? { ep: String(ep) } : {}),
     });
     return `/anime/${animeId}?${q.toString()}`;
@@ -5121,7 +5174,7 @@ export default function WatchPage() {
       translateAndSet(epTitle);
     } else {
       // AniList streamingEpisodes is empty — try Jikan (MAL) for episode title
-      const malId = anime?.idMal || localStorage.getItem(`malid-${animeId}`);
+      const malId = anime?.idMal || (externalIdSource ? null : localStorage.getItem(`malid-${animeId}`));
       if (malId && Number(malId) > 0) {
         fetch(`${API_BASE}/api/anime/ep-title?malId=${malId}&ep=${ep}`, {
           signal: ctrl.signal,
@@ -5141,7 +5194,7 @@ export default function WatchPage() {
   /* ── Early history save using URL params — before AniList data loads ── */
   useEffect(() => {
     if (animeId && titleParam)
-      saveHistory(animeId, titleParam, coverParam, ep, 0, userId);
+      saveHistory(animeId, titleParam, coverParam, ep, totalEpsParam, userId, externalIdSource);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
@@ -5170,7 +5223,7 @@ export default function WatchPage() {
     setKawaiiSubUrl(undefined);
     const ctrl = new AbortController();
     const metaParams = new URLSearchParams({
-      anilistId: String(animeId),
+      anilistId: String(anilistId),
       ep: String(ep),
       title: titleParam || anime?.title?.userPreferred || "",
       english: anime?.title?.english || "",
@@ -5245,7 +5298,7 @@ export default function WatchPage() {
     } catch {}
 
     // ── 2. Immediate aniskip fetch using cached MAL ID (no AniList wait) ──
-    const _cachedMal = localStorage.getItem(`malid-${animeId}`);
+    const _cachedMal = externalIdSource === "mal" ? String(animeId) : externalIdSource ? null : localStorage.getItem(`malid-${animeId}`);
     if (_cachedMal && _cachedMal !== "null" && Number(_cachedMal) > 0) {
       fetch(`${API_BASE}/api/anime/aniskip?malId=${_cachedMal}&ep=${ep}`, {
         signal: AbortSignal.timeout(10000),
@@ -5275,14 +5328,23 @@ export default function WatchPage() {
         .catch(() => {});
     }
 
-    // ── 3. AniList metadata fetch ──
-    const body = JSON.stringify({
-      query: ANILIST_Q,
-      variables: { id: animeId },
-    });
+    // ── 3. Metadata fetch: mal/kitsu من مصدرهما، anslayer بالاسم،
+    // والباقي AniList بالرقم الحقيقي فقط ──
     const headers = { "Content-Type": "application/json" };
-    const fetchAniList = () =>
-      fetch(API_BASE + "/api/anime/anilist", {
+    const fetchAniList = () => {
+      if (externalIdSource === "mal" || externalIdSource === "kitsu") {
+        return fetch(
+          `${API_BASE}/api/anime/meta-by-id?id=${encodeURIComponent(String(animeId))}&source=${externalIdSource}`,
+          { signal: AbortSignal.timeout(10000) },
+        ).then((r) => r.json());
+      }
+      const bySearch = externalIdSource === "anslayer" && !anilistId && !!titleParam;
+      const body = JSON.stringify(
+        bySearch
+          ? { query: ANILIST_BY_SEARCH_Q, variables: { search: titleParam } }
+          : { query: ANILIST_Q, variables: { id: anilistId || animeId } },
+      );
+      return fetch(API_BASE + "/api/anime/anilist", {
         method: "POST",
         headers,
         body,
@@ -5300,6 +5362,7 @@ export default function WatchPage() {
             signal: AbortSignal.timeout(10000),
           }).then((r) => r.json()),
         );
+    };
     fetchAniList()
       .then((j) => {
         const d = j.data?.Media;
@@ -5314,13 +5377,14 @@ export default function WatchPage() {
               coverParam ||
               "",
             ep,
-            d.episodes || 0,
+            d.episodes || totalEpsParam || 0,
             userId,
+            externalIdSource,
           );
           /* ── cache MAL ID for next visit (instant aniskip) ── */
-          if (d.idMal) {
+          if (d.idMal && anilistId) {
             try {
-              localStorage.setItem(`malid-${animeId}`, String(d.idMal));
+              localStorage.setItem(`malid-${anilistId}`, String(d.idMal));
             } catch {}
           }
 
@@ -5404,7 +5468,7 @@ export default function WatchPage() {
           }
 
           // AniZip — بيانات الحلقات من anizip.moe (تُكمل ما فات aniskip/baha)
-          fetch(`${API_BASE}/api/anime/anizip?anilistId=${animeId}&ep=${ep}`, {
+          if (anilistId) fetch(`${API_BASE}/api/anime/anizip?anilistId=${anilistId}&ep=${ep}`, {
             signal: AbortSignal.timeout(10000),
           })
             .then((r) => (r.ok ? r.json() : null))
@@ -5419,8 +5483,8 @@ export default function WatchPage() {
 
           // Anime-Skip (AniList ID مباشرة — لا يحتاج MAL ID)
           // من: surajklmn/animepahe-aniskip userscript
-          fetch(
-            `${API_BASE}/api/anime/anime-skip?anilistId=${animeId}&ep=${ep}`,
+          if (anilistId) fetch(
+            `${API_BASE}/api/anime/anime-skip?anilistId=${anilistId}&ep=${ep}`,
             {
               signal: AbortSignal.timeout(9000),
             },
@@ -5444,12 +5508,13 @@ export default function WatchPage() {
     /* Navigate via wouter — WatchWrapper adds key={search} so Watch remounts with fresh params */
     const goParams: Record<string, string> = {
       anime: String(animeId),
-      anilistId: String(animeId),
       ep: String(n),
       title: titleParam,
       english: englishParam,
       cover,
     };
+    if (anilistId) goParams.anilistId = String(anilistId);
+    if (externalIdSource) goParams.src = externalIdSource;
     if (totalEps > 0) goParams.totalEps = String(totalEps);
     if (anime?.format) goParams.format = anime.format;
     if (titleArParam) goParams.titleAr = titleArParam;
@@ -5622,11 +5687,12 @@ export default function WatchPage() {
         title: resolvedTitle,
         english: resolvedEnglish,
         ep: String(ep),
-        anime: String(animeId || 0),
-        anilistId: String(animeId || 0),
+        anime: String(anilistId || 0),
+        anilistId: String(anilistId || 0),
         format: anime?.format || sp.get("format") || "",
       });
       params.set("titles", JSON.stringify(titleVariants));
+      if (externalIdSource) params.set("src", externalIdSource);
       if (seasonParam) params.set("season", seasonParam);
       params.set(
         "quality",
@@ -5868,10 +5934,10 @@ export default function WatchPage() {
     params.set("title", resolvedTitle);
     if (anime?.title?.english || englishParam)
       params.set("english", anime?.title?.english || englishParam);
-    if (animeId) {
-      params.set("anime", String(animeId));
-      params.set("anilistId", String(animeId));
-    }
+    // صفر صريح للخارجي حتى لا يرجع الخادم لمعامل anime كـ AniList id
+    params.set("anime", String(anilistId || 0));
+    params.set("anilistId", String(anilistId || 0));
+    if (externalIdSource) params.set("src", externalIdSource);
     if (sp.get("anslayerId")) params.set("anslayerId", sp.get("anslayerId")!);
     if (sp.get("awAnimeId")) params.set("awAnimeId", sp.get("awAnimeId")!);
     if (sp.get("anifoxId")) params.set("anifoxId", sp.get("anifoxId")!);
@@ -6373,6 +6439,7 @@ export default function WatchPage() {
         epTitle={arEpTitle || epTitle}
         animeTitle={animeTitle}
         animeId={animeId}
+        anilistId={anilistId}
         cover={cover}
         ep={ep}
         totalEps={totalEps}

@@ -407,7 +407,7 @@ export default function Library() {
                   const cover = isAnim ? item.poster : item.cover;
                   const watchUrl = isAnim
                     ? `/animation/${item.type ?? "movie"}/${item.tmdbId}?ep=${item.ep ?? 1}&season=${item.season ?? 1}`
-                    : `/watch?anime=${item.id}&ep=${item.ep}${item.cover ? `&cover=${encodeURIComponent(item.cover)}` : ""}${item.title ? `&title=${encodeURIComponent(item.title)}` : ""}`;
+                    : `/watch?anime=${item.id}&ep=${item.ep}${item.cover ? `&cover=${encodeURIComponent(item.cover)}` : ""}${item.title ? `&title=${encodeURIComponent(item.title)}` : ""}${item.src ? `&src=${encodeURIComponent(item.src)}` : ""}${item.totalEps ? `&totalEps=${item.totalEps}&episodes=${item.totalEps}` : ""}`;
                   const epLabel = isAnim
                     ? (item.type === "tv" ? `ج${item.season ?? 1} ح${item.ep ?? 1}` : "فيلم")
                     : `ح ${item.ep}`;
@@ -531,7 +531,7 @@ export default function Library() {
                         : cover;
                       const watchUrl = isAnim
                         ? `/animation/watch?id=${item.tmdbId}&type=${item.type ?? "movie"}&ep=${item.ep ?? 1}&season=${item.season ?? 1}&title=${encodeURIComponent(item.title)}&poster=${encodeURIComponent(cover ?? "")}`
-                        : `/watch?anime=${item.id}&ep=${item.ep}${item.cover ? `&cover=${encodeURIComponent(item.cover)}` : ""}${item.title ? `&title=${encodeURIComponent(item.title)}` : ""}`;
+                        : `/watch?anime=${item.id}&ep=${item.ep}${item.cover ? `&cover=${encodeURIComponent(item.cover)}` : ""}${item.title ? `&title=${encodeURIComponent(item.title)}` : ""}${item.src ? `&src=${encodeURIComponent(item.src)}` : ""}${item.totalEps ? `&totalEps=${item.totalEps}&episodes=${item.totalEps}` : ""}`;
                       const epLabel = isAnim
                         ? (item.type === "tv" ? `ج${item.season ?? 1} · ح${item.ep ?? 1}` : "فيلم")
                         : `الحلقة ${item.ep}`;

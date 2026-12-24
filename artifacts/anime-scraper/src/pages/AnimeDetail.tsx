@@ -12,6 +12,7 @@ import SEO from "@/components/SEO";
 import { getSavedStatus, saveAnime, unsaveAnime } from "@/lib/db";
 import { WatchlistStatusSheet } from "@/components/WatchlistStatusSheet";
 import { getWatchlistStatusMeta, WatchlistStatus } from "@/lib/watchlistStatus";
+import { episodesHref, watchHref } from "@/lib/animeLink";
 
 const ADULT_WARN = "قد يحتوي هذا الأنمي على مشاهد جنسية أو عنف أو مشاهد للبالغين فقط وغير مناسبة للأطفال أو المشاهدة العائلية.\n\nينصح بمراعاة المشاهدين";
 
@@ -274,7 +275,7 @@ export default function AnimeDetail() {
              different fallback anime; keep its title/cover so episodes remain
              reachable. */
           const fallbackCover = searchParams.get("cover") || "";
-          const fallbackEp = parseInt(searchParams.get("ep") || "0", 10) || 0;
+          const fallbackEp = parseInt(searchParams.get("episodes") || searchParams.get("ep") || "0", 10) || 0;
           a = {
             id: parseInt(params.id!, 10),
             idMal: null,
@@ -348,7 +349,7 @@ export default function AnimeDetail() {
               bannerImage: fallbackCover || null,
               coverImage: { large: fallbackCover, extraLarge: fallbackCover },
               averageScore: 0, popularity: 0, favourites: 0,
-              status: "RELEASING", episodes: parseInt(searchParams.get("ep") || "0", 10) || 0,
+              status: "RELEASING", episodes: parseInt(searchParams.get("episodes") || searchParams.get("ep") || "0", 10) || 0,
               duration: 0, seasonYear: null, season: null, format: "TV", source: null,
               startDate: { year: null, month: null, day: null },
               endDate: { year: null, month: null, day: null },
@@ -650,13 +651,24 @@ export default function AnimeDetail() {
           whileTap={{ scale: 0.97 }}
           onClick={() => {
             const isMovie = anime?.format === "MOVIE" || anime?.format === "MOVIE_SHORT";
+            // anslayer المحلول بالاسم يعطي AniList id حقيقياً مختلفاً عن رقم
+            // الرابط؛ mal/kitsu يبقيان برقمهما الخارجي مع src حتى لا يُعاملا
+            // كـ AniList في الحلقات/المشاهدة (Mazica Party Kitsu 44218).
+            const resolvedId = anime?.id || params.id;
+            const resolvedSrc = anime?.idSource ||
+              (String(resolvedId) === String(params.id) ? idSource : undefined);
+            const linkAnime = {
+              id: resolvedId, idSource: resolvedSrc, title: anime?.title,
+              coverImage: anime?.coverImage, episodes: anime?.episodes,
+              format: anime?.format,
+            };
             if (isMovie) {
-              navigate(`/watch?anime=${params.id}&ep=1&title=${encodeURIComponent(anime?.title?.romaji ?? "")}&english=${encodeURIComponent(anime?.title?.english ?? "")}`);
+              navigate(watchHref(linkAnime, 1));
             } else {
               // المسلسلات تفتح صفحة الحلقات دائماً. حتى لو جاءت صفحة التفاصيل
               // من بطاقة "أحدث الحلقات" التابعة لمصدر خارجي، لا ننقل المستخدم
               // مباشرةً إلى الحلقة الحالية من زر "مشاهدة الأنمي".
-              navigate(`/episodes/${params.id}`);
+              navigate(episodesHref(linkAnime));
             }
           }}
           className="w-full h-[52px] rounded-2xl font-black flex items-center justify-center gap-3 text-[15px] font-['Cairo'] text-white"
