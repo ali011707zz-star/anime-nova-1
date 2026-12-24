@@ -668,22 +668,6 @@ export function RiftPlayer(props: Props) {
     setGuardState({ ready: true, useIsolated: false });
   }, []);
 
-  if (!guardState.ready) {
-    return (
-      <View style={s.root}>
-        <StatusBar hidden />
-        <View style={s.entryLoadingOverlay} pointerEvents="none">
-          <SpinRing size={42} />
-          <Text style={s.entryLoadingText}>جارٍ فتح الحلقة…</Text>
-        </View>
-      </View>
-    );
-  }
-
-  if (guardState.useIsolated && isolatedAvailable) {
-    return <IsolatedPlayerHost {...props} onFallbackInProcess={handleFallbackInProcess} />;
-  }
-
   // Black-screen special: SurfaceView inside the full original player
   // (same design/buttons/features) for Android phone/tablet; TV unchanged.
   const blackScreenSurfaceDevice = isBlackScreenSurfaceDevice({
@@ -702,6 +686,22 @@ export function RiftPlayer(props: Props) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  if (!guardState.ready) {
+    return (
+      <View style={s.root}>
+        <StatusBar hidden />
+        <View style={s.entryLoadingOverlay} pointerEvents="none">
+          <SpinRing size={42} />
+          <Text style={s.entryLoadingText}>جارٍ فتح الحلقة…</Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (guardState.useIsolated && isolatedAvailable) {
+    return <IsolatedPlayerHost {...props} onFallbackInProcess={handleFallbackInProcess} />;
+  }
 
   const engine = resolvePlayerEngine({
     platformOS: Platform.OS,
