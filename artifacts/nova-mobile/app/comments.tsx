@@ -76,9 +76,12 @@ export default function CommentsPage() {
   const colors = useColors();
   const s = useMemo(() => createCommentStyles(colors), [colors]);
   const { tv: tvMode } = useTvMetrics();
-  const params = useLocalSearchParams<{ animeId?: string; tmdbId?: string; ep?: string; title?: string; type?: string; highlightId?: string; commentId?: string }>();
+  const params = useLocalSearchParams<{ animeId?: string; src?: string; tmdbId?: string; ep?: string; title?: string; type?: string; highlightId?: string; commentId?: string }>();
 
   const animeId = params.animeId ? parseInt(params.animeId) : undefined;
+  /* Unlinked MAL/Kitsu id: forward src so the server guard never treats
+     it as an AniList id belonging to a different work. */
+  const animeIdSource = params.src === "mal" || params.src === "kitsu" ? params.src : "";
   const tmdbId  = params.tmdbId || undefined;
   const epNum   = params.ep ? parseInt(params.ep) : undefined;
   const pageTitle = params.title
@@ -164,6 +167,7 @@ export default function CommentsPage() {
       const base = getBaseUrl();
       const ps = new URLSearchParams();
       if (animeId) ps.set("animeId", String(animeId));
+      if (animeId && animeIdSource) ps.set("src", animeIdSource);
       if (tmdbId)  ps.set("tmdbId", tmdbId);
       if (epNum != null) ps.set("ep", String(epNum));
       const r = await secureFetch(`${base}/api/comments?${ps}`);
@@ -202,6 +206,7 @@ export default function CommentsPage() {
         animeTitle: params.title || undefined,
       };
       if (animeId) body.animeId = animeId;
+      if (animeId && animeIdSource) body.src = animeIdSource;
       if (tmdbId)  body.tmdbId = tmdbId;
       if (epNum != null) body.episodeNumber = epNum;
       if (replyTo) {

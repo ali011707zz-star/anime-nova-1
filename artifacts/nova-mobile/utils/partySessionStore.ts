@@ -41,6 +41,7 @@ export interface PartyNavParams {
   anslayerId?: string;
   awAnimeId?: string;
   awSeries?: string;
+  src?: string;
   source?: string;
   mangaId?: string;
 }
@@ -180,6 +181,7 @@ export function buildPartyNavigationTarget(
     q.set("ep", String(ep));
   }
   if (nav.anilistId) q.set("anilistId", nav.anilistId);
+  if (nav.src) q.set("src", nav.src);
   if (nav.title || room.title) q.set("title", nav.title || room.title);
   if (nav.english) q.set("english", nav.english);
   if (nav.titleAr) q.set("titleAr", nav.titleAr);
