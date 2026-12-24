@@ -1562,24 +1562,6 @@ router.get("/dubbed/watch-src", async (req, res) => {
 // يدعم Range requests للتقديم والتأخير (seeking).
 const FOUPIX_HOSTS = new Set(["stream.foupix.com"]);
 
-/**
- * Timeout only the connection/headers phase. A timeout attached directly to
- * fetch() also aborts the response body later, truncating open-ended Range
- * requests while a large MP4 is still streaming.
- */
-async function fetchFoupixHeaders(
-  url: string,
-  headers: Record<string, string>,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
-  try {
-    return await fetch(url, { headers, signal: controller.signal });
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 router.get("/dubbed/stream", async (req, res) => {
   const rawUrl = (req.query.url as string || "").trim();
   if (!rawUrl) { res.status(400).json({ error: "missing url" }); return; }
@@ -1605,106 +1587,30 @@ router.get("/dubbed/stream", async (req, res) => {
       "Origin": AT_BASE,
       "Accept": "*/*",
     };
-    // Forward Range header for seeking support
-    const rangeHeader = req.headers["range"];
     const uaHeader = String(req.headers["user-agent"] || "");
-    const isDownloadReq = Boolean(
+    // Explicit download intent keeps the existing download profile; plain
+    // playback (with or without an opening Range) uses parallel ranges
+    // because one foupix connection is throttled below episode bitrate.
+    // The streamer's playback probe retries the transient first-hit 403
+    // this route used to retry by hand, with the same token-bound UA.
+    const isExplicitDownload = Boolean(
       String(req.query.dl || "") === "1" ||
       String(req.query.download || "") === "1" ||
       req.headers["x-download-token"] ||
       req.query.dlToken ||
-      !rangeHeader ||
       /DownloadManager|NovaAnime/i.test(uaHeader)
     );
-    if (isDownloadReq) {
-      await streamMultiRangeMediaVPS({
-        url: rawUrl,
-        upstreamHeaders: fetchHeaders,
-        req,
-        res,
-        isDownload: String(req.query.dl || "") === "1",
-      });
-      return;
-    }
-    if (rangeHeader) fetchHeaders["Range"] = rangeHeader;
-
-    // foupix occasionally returns a transient 403 for the first request
-    // even though the same signed URL works immediately afterwards. Retry
-    // the same token before handing the failure to the mobile player.
-    let upstream: Response | null = null;
-    let networkRetryUsed = false;
-    const retryableNetworkCodes = new Set<string>([
-      "ECONNRESET", "ECONNREFUSED", "EAI_AGAIN", "ETIMEDOUT",
-      "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET",
-    ]);
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        upstream = await fetchFoupixHeaders(rawUrl, fetchHeaders);
-        if (trace) {
-          console.info(
-            `[playback-trace] id=${trace} route=dubbed-stream stage=upstream_headers host=${parsed.hostname} status=${upstream.status} elapsed_ms=${Date.now() - streamStartedAt}`,
-          );
-        }
-      } catch (error) {
-        const errorName = error instanceof Error ? error.name : "UnknownError";
-        const errorCode = (error as any)?.cause?.code;
-        const retryableNetworkFailure =
-          errorName !== "AbortError" &&
-          (errorName === "TypeError" ||
-            retryableNetworkCodes.has(String(errorCode)));
-        if (retryableNetworkFailure && !networkRetryUsed && attempt < 2) {
-          networkRetryUsed = true;
-          await new Promise(resolve => setTimeout(resolve, 300));
-          continue;
-        }
-        logger.warn({ errorName, errorCode }, "dubbed: stream upstream request failed");
-        res.status(502).json({ error: "upstream unavailable" }); return;
-      }
-      const retryableStatus =
-        upstream.status === 401 ||
-        upstream.status === 403 ||
-        ([502, 503, 504].includes(upstream.status) && attempt === 0);
-      if (!retryableStatus || attempt === 2) break;
-      try { await upstream.body?.cancel(); } catch {}
-      await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
-    }
-    if (!upstream) {
-      res.status(502).json({ error: "upstream unavailable" }); return;
-    }
-
-    // Forward status (206 Partial Content for Range, 200 for full)
-    const status = upstream.status;
-    if (status === 403 || status === 401) {
-      res.status(403).json({ error: "foupix token expired or UA mismatch" }); return;
-    }
-    if (!upstream.ok && status !== 206) {
-      res.status(status).json({ error: `upstream ${status}` }); return;
-    }
-
-    // Forward relevant headers
-    const ct = upstream.headers.get("content-type") || "video/mp4";
-    const cl = upstream.headers.get("content-length");
-    const cr = upstream.headers.get("content-range");
-    const ac = upstream.headers.get("accept-ranges");
-    res.status(status);
-    res.setHeader("Content-Type", ct);
     res.setHeader("Cache-Control", "no-store");
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    if (cl) res.setHeader("Content-Length", cl);
-    if (cr) res.setHeader("Content-Range", cr);
-    if (ac) res.setHeader("Accept-Ranges", ac);
-
-    // Pipe body
-    if (upstream.body) {
-      const { Readable } = await import("stream");
-      const readable = Readable.fromWeb(upstream.body as any);
-      readable.pipe(res);
-      readable.on("error", () => res.end());
-    } else {
-      res.end();
-    }
+    await streamMultiRangeMediaVPS({
+      url: rawUrl,
+      upstreamHeaders: fetchHeaders,
+      req,
+      res,
+      mode: isExplicitDownload ? "download" : "playback",
+      isDownload: String(req.query.dl || "") === "1",
+    });
   } catch (e: any) {
-    if (!res.headersSent) res.status(502).json({ error: String(e?.message || e) });
+    if (!res.headersSent && !res.destroyed) res.status(502).json({ error: String(e?.message || e) });
   }
 });
 
@@ -2761,45 +2667,34 @@ router.get("/aw-dubbed/mf-stream", async (req, res) => {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
     "Accept": "video/mp4,video/*,*/*;q=0.8",
   };
-  const range = req.headers.range;
-  if (range) hdrs["Range"] = range;
-
-  // The 30s budget covers reaching upstream headers only. Passing a
-  // whole-request AbortSignal.timeout() here also aborts the response
-  // body mid-playback once 30s elapse, cutting a healthy stream.
-  const upstreamAbort = new AbortController();
-  const headersTimer = setTimeout(() => upstreamAbort.abort(), 30_000);
-  req.on("close", () => upstreamAbort.abort());
+  // AW playback from MediaFire's CDN is throttled per connection, so the
+  // already-chosen server is fetched with parallel ranges and a small
+  // streamed first chunk. Explicit downloads keep the download profile.
+  const uaHeader = String(req.headers["user-agent"] || "");
+  const isExplicitDownload = Boolean(
+    String(req.query.dl || "") === "1" ||
+    String(req.query.download || "") === "1" ||
+    req.headers["x-download-token"] ||
+    req.query.dlToken ||
+    /DownloadManager|NovaAnime/i.test(uaHeader)
+  );
   try {
-    const r = await fetch(cdnUrl, { headers: hdrs, signal: upstreamAbort.signal });
-    clearTimeout(headersTimer);
+    await streamMultiRangeMediaVPS({
+      url: cdnUrl,
+      upstreamHeaders: hdrs,
+      req,
+      res,
+      mode: isExplicitDownload ? "download" : "playback",
+      isDownload: String(req.query.dl || "") === "1",
+    });
     if (trace) {
       let cdnHost = "invalid";
       try { cdnHost = new URL(cdnUrl).hostname; } catch {}
       console.info(
-        `[playback-trace] id=${trace} route=aw-mediafire-stream stage=upstream_headers host=${cdnHost} status=${r.status} elapsed_ms=${Date.now() - streamStartedAt}`,
+        `[playback-trace] id=${trace} route=aw-mediafire-stream stage=stream_done host=${cdnHost} elapsed_ms=${Date.now() - streamStartedAt}`,
       );
     }
-
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Headers", "Range");
-    res.setHeader("Content-Type", r.headers.get("content-type") || "video/mp4");
-    const cl = r.headers.get("content-length"); if (cl) res.setHeader("Content-Length", cl);
-    const cr = r.headers.get("content-range");  if (cr) res.setHeader("Content-Range", cr);
-    const ar = r.headers.get("accept-ranges");  if (ar) res.setHeader("Accept-Ranges", ar);
-    res.status(r.status);
-
-    if (!r.body) { res.end(); return; }
-    const { Readable } = await import("node:stream");
-    const nodeStream = Readable.fromWeb(r.body as any);
-    nodeStream.on("error", () => {
-      if (!res.headersSent) res.status(502).json({ error: "انقطع بث Mediafire" });
-      else if (!res.writableEnded) res.destroy();
-    });
-    nodeStream.pipe(res);
-    req.on("close", () => nodeStream.destroy());
   } catch (e: any) {
-    clearTimeout(headersTimer);
     if (!res.headersSent && !res.destroyed) res.status(502).json({ error: String(e?.message) });
   }
 });

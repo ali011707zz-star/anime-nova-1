@@ -1,4 +1,4 @@
-import { Router, type Request } from "express";
+import { Router, type Request, type Response as ExpressResponse } from "express";
 import { scraperQueueMiddleware } from "../lib/scraperQueue.js";
 import { getTelegramAnimeSources } from "../lib/telegramStorage.js";
 import { getTelegramEpisodeById, getEpisodeFileSizeFallback, getStreamSigningSecret, streamTelegramEpisodeRange } from "../lib/telegramStorage.js";
@@ -45,6 +45,7 @@ import {
 } from "../lib/mediaStreamTools.mjs";
 import { rewriteHlsManifest } from "../lib/hlsManifestRewrite.mjs";
 import { streamMultiRangeMediaVPS } from "../lib/multiRangeStreamer.js";
+import { classifyThrottledPlaybackHost } from "../lib/playbackParallelLogic.mjs";
 import { getAnimeFillerData } from "../services/fillerService.js";
 import { getPersistentArabicTitles, savePersistentArabicTitles, getSavedTranslation } from "../services/episodeTitlesStore.js";
 import { extractExplicitMangaChapters, arcChapterRangeForEpisode } from "../lib/episodeMangaChaptersLogic.mjs";
@@ -19579,25 +19580,54 @@ async function serveMediaVPS(
   const abortUpstream = () => upstreamAbort.abort();
   res.once("close", abortUpstream);
   try {
-    if (isTrustedKawaiiCdnUrl(url) && !kawaiiMediaIsHls(url)) {
-      clearTimeout(connectTimeout);
-      await serveKawaiiMediaVPS(url, hdrs, req, res);
-      return;
-    }
     const uaHeader = String(req.headers["user-agent"] || "");
-    const isThrottledMp4Host = /(?:^|\.)mxcontent\.net$/i.test((() => { try { return new URL(url).hostname; } catch { return ""; } })());
-    const isDownloadReq = Boolean(
-      isThrottledMp4Host ||
+    // Explicit download intent only. A missing Range header alone no longer
+    // forces the download profile on throttled hosts: players may open
+    // without Range, and they need the small-first-chunk playback profile.
+    const isExplicitDownload = Boolean(
       options?.isDownload ||
       String(req.query.dl || "") === "1" ||
       String(req.query.download || "") === "1" ||
       req.headers["x-download-token"] ||
       req.query.dlToken ||
-      !req.headers.range ||
       /DownloadManager|NovaAnime/i.test(uaHeader)
     );
     const isM3u8Target = /\.m3u8(?:[?#]|$)/i.test(url);
-    if (isDownloadReq && !isM3u8Target && !isClientRoutedFlixMedia(url)) {
+    if (isTrustedKawaiiCdnUrl(url) && !kawaiiMediaIsHls(url)) {
+      clearTimeout(connectTimeout);
+      if (isExplicitDownload) {
+        // Kawaii downloads keep the existing resumable single-connection path.
+        await serveKawaiiMediaVPS(url, hdrs, req, res);
+        return;
+      }
+      // Kawaii playback: one connection is throttled below 1080p bitrate,
+      // so fetch the already-chosen server with 4-6 parallel ranges. The
+      // trusted-host check above also covers rotated signed Kawaii hosts
+      // that the static suffix classifier cannot know.
+      res.removeListener("close", abortUpstream);
+      await streamMultiRangeMediaVPS({
+        url,
+        upstreamHeaders: hdrs,
+        req,
+        res,
+        mode: "playback",
+      });
+      return;
+    }
+    const throttledPlaybackKind = classifyThrottledPlaybackHost(url);
+    const isThrottledMp4Host = throttledPlaybackKind === "megamax";
+    const isDownloadReq = Boolean(
+      isThrottledMp4Host ||
+      isExplicitDownload ||
+      !req.headers.range
+    );
+    // MegaMax (mxcontent), AW (pixeldrain/mediafire) and foupix playback
+    // use parallel ranges; every other host and every explicit download
+    // keeps its existing path/profile exactly.
+    const isPlaybackParallel = Boolean(
+      throttledPlaybackKind && !isExplicitDownload && !isM3u8Target && !isClientRoutedFlixMedia(url)
+    );
+    if ((isDownloadReq || isPlaybackParallel) && !isM3u8Target && !isClientRoutedFlixMedia(url)) {
       clearTimeout(connectTimeout);
       res.removeListener("close", abortUpstream);
       await streamMultiRangeMediaVPS({
@@ -19605,6 +19635,7 @@ async function serveMediaVPS(
         upstreamHeaders: hdrs,
         req,
         res,
+        mode: isPlaybackParallel ? "playback" : "download",
         isDownload: Boolean(options?.isDownload || String(req.query.dl || "") === "1"),
         fallbackCfFetch: (rng, sig) => cfProxyStreamFetch(url, ref, rng, sig),
         onUpstreamCheck: async (r0, currentUrl, currentHdrs, sig) => {
@@ -19901,7 +19932,7 @@ async function streamKawaiiMp4(
   const target = proxyTargetFromLocalUrl(sourceUrl);
   res.setHeader("Content-Disposition", `attachment; filename="nova-episode.mp4"`);
   if (target && !target.isHls) {
-    await serveMediaVPS(target.url, target.ref, req, res);
+    await serveMediaVPS(target.url, target.ref, req, res, { isDownload: true });
     return res.headersSent;
   }
 
@@ -21560,6 +21591,13 @@ function metaHash(body: any): string {
 
 interface MetaCacheResult { data: any; stale: boolean; source?: string; }
 
+/** Empty Page (search/list) payload — never cache it: a transient
+ *  upstream failure must not be stored as "no results" for hours. */
+function isEmptyPageData(data: any): boolean {
+  const media = data?.data?.Page?.media;
+  return Array.isArray(media) && media.length === 0 && !data?.data?.Media;
+}
+
 const _anilistMemCache = new Map<string, { data: any; createdAtMs: number; source?: string }>();
 const ANILIST_MEM_MAX = 800;
 
@@ -21856,6 +21894,12 @@ async function jikanFallback(body: any): Promise<any | null> {
       Drama: 8, Psychological: 40, Supernatural: 37, Thriller: 41,
     };
 
+    // A text/ID search that reached here without a usable Latin term
+    // (Arabic not yet translated, id_in list, inline search) must fail
+    // honestly — never answer it with a popular list.
+    if ((rawQ.includes("search:") || rawQ.includes("id_in")) && !vars.search) return null;
+    if (typeof vars.search === "string" && /[\u0600-\u06FF]/.test(vars.search)) return null;
+
     let url = "";
     if (vars.search) {
       url = `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(vars.search)}&sfw=true&limit=20`;
@@ -21889,7 +21933,17 @@ async function jikanFallback(body: any): Promise<any | null> {
     if (!r.ok) return null;
     const d = await r.json();
     // فلترة الدونغوا الصيني: نبقي فقط الأنمي الياباني
-    const media = (d.data || []).filter(isLikelyJapaneseAnime).map(jikanToAniList);
+    let media = (d.data || []).filter(isLikelyJapaneseAnime).map(jikanToAniList);
+    if (vars.search) {
+      const tokens = String(vars.search).toLowerCase().split(/[^a-z0-9]+/).filter((t: string) => t.length >= 3);
+      if (tokens.length) {
+        media = media.filter((m: any) => {
+          const hay = `${m.title?.romaji || ""} ${m.title?.english || ""}`.toLowerCase();
+          return tokens.some((t: string) => hay.includes(t));
+        });
+      }
+      if (!media.length) return null;
+    }
     return {
       data: {
         Page: {
@@ -21960,6 +22014,9 @@ async function kitsuFallback(body: any): Promise<any | null> {
     const kitsuSeasonMap: Record<string, string> = { spring: "spring", summer: "summer", fall: "fall", autumn: "fall", winter: "winter" };
     const kitsuSeason2   = inlineSeason2 ? (kitsuSeasonMap[inlineSeason2] ?? null) : null;
 
+    if ((rawQ.includes("search:") || rawQ.includes("id_in")) && !vars.search) return null;
+    if (typeof vars.search === "string" && /[\u0600-\u06FF]/.test(vars.search)) return null;
+
     let url = "";
     if (vars.search) {
       url = `https://kitsu.io/api/edge/anime?filter[text]=${encodeURIComponent(vars.search)}&page[limit]=20&filter[ageRating]=G,PG,R`;
@@ -21983,7 +22040,17 @@ async function kitsuFallback(body: any): Promise<any | null> {
     });
     if (!r.ok) return null;
     const d     = await r.json();
-    const media = (d.data || []).map(kitsuToAniList);
+    let media = (d.data || []).map(kitsuToAniList);
+    if (vars.search) {
+      const tokens = String(vars.search).toLowerCase().split(/[^a-z0-9]+/).filter((t: string) => t.length >= 3);
+      if (tokens.length) {
+        media = media.filter((m: any) => {
+          const hay = `${m.title?.romaji || ""} ${m.title?.english || ""}`.toLowerCase();
+          return tokens.some((t: string) => hay.includes(t));
+        });
+      }
+      if (!media.length) return null;
+    }
     return {
       data: {
         Page: {
@@ -22119,7 +22186,7 @@ async function anilistFetchAndCache(body: any, cacheKey: string, ttl: number): P
     const isMediaIdMiss = Boolean(body?.variables?.id) && !data?.data?.Media;
     _anilistDown = false;
     _anilistDownSince = 0;
-    if (!isMediaIdMiss) {
+    if (!isMediaIdMiss && !isEmptyPageData(data)) {
       metaCacheSet(cacheKey, data, ttl, "anilist").catch(() => {});
     }
     cacheAnimeSlugsFromAniListResponse(data);
@@ -22152,7 +22219,7 @@ async function attachArabicTitlesBounded(data: any): Promise<any> {
   ]);
 }
 
-async function handleAnilistRequest(req: Request, res: Response) {
+async function handleAnilistRequest(req: Request, res: ExpressResponse) {
   const body        = normalizeAnilistRequest(req.body);
   const cacheKey    = metaHash(body);
   const ttl         = metaTtl(body);
@@ -22167,7 +22234,8 @@ async function handleAnilistRequest(req: Request, res: Response) {
   if (true) {
     const cached = await metaCacheGet(cacheKey);
     const isPoisonedIdNull = (isIdQuery || isSingleMediaQuery) && !cached?.data?.data?.Media;
-    if (cached && !isPoisonedIdNull) {
+    // A previously cached empty Page is poison, not an answer: refetch.
+    if (cached && !isPoisonedIdNull && !isEmptyPageData(cached.data)) {
       // ✅ Stale-While-Revalidate: إذا تجاوز الكاش 30 يوم → أرسله فوراً وحدّث خلفياً
       if (cached.stale && !_anilistDown) {
         anilistFetchAndCache(body, cacheKey, ttl).catch(() => {});
@@ -22212,10 +22280,11 @@ async function handleAnilistRequest(req: Request, res: Response) {
     // ⚠️ استعلامات Media(id): لا نُخزّن في الكاش — IDs ستكون MAL IDs وتُفسد
     // استعلامات الأنمي الفردية بعد عودة AniList للعمل.
     // استعلامات Page: نُخزّن بـ TTL قصير (10 دق) لتجنّب ضرب Jikan في كل طلب.
-    if (!isIdQuery) {
+    if (!isIdQuery && !isEmptyPageData(jikanData)) {
       metaCacheSet(cacheKey, jikanData, 600, "jikan").catch(() => {});
     }
-    res.setHeader("Cache-Control", "public, max-age=60");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Search-Degraded", "1");
     res.setHeader("X-Meta-Source", "jikan");
     return res.json(await attachArabicTitlesBounded(jikanData));
   }
@@ -22225,15 +22294,18 @@ async function handleAnilistRequest(req: Request, res: Response) {
   // cannot use them, and waiting ~10s for one caused detail spinners.
   const kitsuData = isSingleMediaQuery ? null : await kitsuFallback(body);
   if (kitsuData) {
-    if (!isIdQuery) {
+    if (!isIdQuery && !isEmptyPageData(kitsuData)) {
       metaCacheSet(cacheKey, kitsuData, 600, "kitsu").catch(() => {});
     }
-    res.setHeader("Cache-Control", "public, max-age=60");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Search-Degraded", "1");
     res.setHeader("X-Meta-Source", "kitsu");
     return res.json(await attachArabicTitlesBounded(kitsuData));
   }
 
   // 5️⃣ كل المصادر فشلت — هيكل فارغ بدل خطأ
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Search-Degraded", "1");
   if (isSingleMediaQuery) {
     _anilistMemCache.set(cacheKey, { data: { data: { Media: null } }, createdAtMs: Date.now(), source: "media-miss" });
     return res.json({ data: { Media: null } });

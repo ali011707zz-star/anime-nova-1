@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   resolveSearchAlias,
   stripGenericSearchWords,
@@ -46,14 +47,43 @@ function internalBase(): string {
   return `http://127.0.0.1:${port}/api`;
 }
 
+// Per-request health: any loopback source that times out, errors, or
+// answers from a degraded fallback marks the whole payload uncacheable,
+// so a transient failure can never be stored as an empty result.
+interface SearchHealth {
+  degraded: boolean;
+  shared: Map<string, Promise<any>>;
+}
+const healthStore = new AsyncLocalStorage<SearchHealth>();
+function markDegraded(): void {
+  const h = healthStore.getStore();
+  if (h) h.degraded = true;
+}
+function sharedPromise<T>(key: string, make: () => Promise<T>): Promise<T> {
+  const h = healthStore.getStore();
+  if (!h) return make();
+  const hit = h.shared.get(key);
+  if (hit) return hit as Promise<T>;
+  const promise = make();
+  h.shared.set(key, promise);
+  return promise;
+}
+
 async function fetchJson(path: string, timeoutMs: number, init?: RequestInit): Promise<any | null> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(`${internalBase()}${path}`, { ...init, signal: ctrl.signal });
-    if (!res.ok) return null;
+    const res = await fetch(`${internalBase()}${path}`, {
+      ...init,
+      // Loopback aggregation must not drain the public rate-limit bucket.
+      headers: { "x-internal": "1", ...(init?.headers as Record<string, string> | undefined) },
+      signal: ctrl.signal,
+    });
+    if (!res.ok) { markDegraded(); return null; }
+    if (res.headers.get("x-search-degraded") === "1") markDegraded();
     return await res.json();
   } catch {
+    markDegraded();
     return null;
   } finally {
     clearTimeout(timer);
@@ -64,6 +94,11 @@ const hasArabic = (s: string) => /[\u0600-\u06FF]/.test(s);
 
 async function arabicTitleIds(q: string): Promise<number[]> {
   if (!hasArabic(q)) return [];
+  // Anime + donghua share one lookup per request instead of asking twice.
+  return sharedPromise(`title-ar:${q}`, () => arabicTitleIdsOnce(q));
+}
+
+async function arabicTitleIdsOnce(q: string): Promise<number[]> {
   const data = await fetchJson(`/anime/title-ar/search?q=${encodeURIComponent(q)}`, 3000);
   const items = Array.isArray(data?.items) ? data.items : [];
   return items
@@ -74,6 +109,10 @@ async function arabicTitleIds(q: string): Promise<number[]> {
 
 async function translateToEnglish(q: string): Promise<string> {
   if (!hasArabic(q)) return q;
+  return sharedPromise(`translate:${q}`, () => translateToEnglishOnce(q));
+}
+
+async function translateToEnglishOnce(q: string): Promise<string> {
   const data = await fetchJson(
     `/anime/translate?text=${encodeURIComponent(q)}&from=ar&to=en&kind=search`,
     3500,
@@ -100,8 +139,9 @@ function animeItem(m: any, section: Section, badge: Badge): UnifiedItem | null {
   const poster = m?.coverImage?.large || m?.coverImage?.extraLarge || "";
   if (!m?.id || !title || !poster) return null;
   if ((m.genres || []).some((g: string) => g === "Hentai" || g === "Ecchi")) return null;
+  const src = m.idSource === "mal" || m.idSource === "kitsu" ? String(m.idSource) : "";
   return {
-    key: `${badge}:${m.id}`,
+    key: `${badge}:${src ? `${src}:` : ""}${m.id}`,
     section,
     badge,
     title,
@@ -115,6 +155,9 @@ function animeItem(m: any, section: Section, badge: Badge): UnifiedItem | null {
         id: String(m.id),
         title: m.title?.romaji || "",
         english: m.title?.english || "",
+        // MAL/Kitsu fallback IDs live in another namespace; the detail
+        // screen must resolve them via meta-by-id, never as AniList IDs.
+        ...(src ? { src } : {}),
       },
     },
   };
@@ -123,22 +166,26 @@ function animeItem(m: any, section: Section, badge: Badge): UnifiedItem | null {
 async function searchAnime(q: string, limit: number, entry: SearchAliasEntry | null): Promise<UnifiedItem[]> {
   const ids = entry ? [] : await arabicTitleIds(q);
   let media: any[];
+  let term = q;
   if (ids.length) {
     media = await anilistMedia({
       query: `query ($page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(id_in: [${ids.join(",")}], type: ANIME, isAdult: false, genre_not_in: ["Hentai"], sort: [POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
       variables: { page: 1, perPage: limit },
     });
   } else {
-    const term = entry ? String(entry.terms.anime || entry.canonical) : await translateToEnglish(q);
+    term = entry ? String(entry.terms.anime || entry.canonical) : await translateToEnglish(q);
     media = await anilistMedia({
       query: `query ($search: String, $page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(search: $search, type: ANIME, isAdult: false, genre_not_in: ["Hentai"], sort: [SEARCH_MATCH, POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
       variables: { search: term, page: 1, perPage: limit },
     });
   }
   // Donghua has its own tab; keep the anime tab for non-CN works.
+  // Relevance always applies to text search: a fallback that answers an
+  // unmatched query with a popular list must not surface here. Exact
+  // Arabic-title ID matches skip it (the ID itself is the match).
   return media
     .filter((m) => m.countryOfOrigin !== "CN")
-    .filter((m) => !entry || isRelevantSearchResult(q, entry, m.title?.romaji, m.title?.english, m.title?.native, m.title_ar))
+    .filter((m) => ids.length > 0 || isRelevantSearchResult(term, entry, m.title?.romaji, m.title?.english, m.title?.native, m.title_ar))
     .map((m) => animeItem(m, "anime", "subbed"))
     .filter(Boolean) as UnifiedItem[];
 }
@@ -146,20 +193,24 @@ async function searchAnime(q: string, limit: number, entry: SearchAliasEntry | n
 async function searchDonghua(q: string, limit: number, entry: SearchAliasEntry | null): Promise<UnifiedItem[]> {
   const ids = entry ? [] : await arabicTitleIds(q);
   let media: any[];
+  let term = q;
   if (ids.length) {
     media = await anilistMedia({
       query: `query ($page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(id_in: [${ids.join(",")}], type: ANIME, countryOfOrigin: "CN", isAdult: false, genre_not_in: ["Hentai"], sort: [POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
       variables: { page: 1, perPage: limit },
     });
   } else {
-    const term = entry ? String(entry.terms.donghua || entry.canonical) : await translateToEnglish(q);
+    term = entry ? String(entry.terms.donghua || entry.canonical) : await translateToEnglish(q);
     media = await anilistMedia({
       query: `query ($search: String, $page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(search: $search, type: ANIME, countryOfOrigin: "CN", isAdult: false, genre_not_in: ["Hentai"], sort: [SEARCH_MATCH, POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
       variables: { search: term, page: 1, perPage: limit },
     });
   }
   return media
-    .filter((m) => !entry || isRelevantSearchResult(q, entry, m.title?.romaji, m.title?.english, m.title?.native, m.title_ar))
+    // CN only, enforced here too: Jikan/Kitsu fallbacks stamp JP on every
+    // row, so their popular lists can never enter the donghua tab.
+    .filter((m) => m.countryOfOrigin === "CN")
+    .filter((m) => ids.length > 0 || isRelevantSearchResult(term, entry, m.title?.romaji, m.title?.english, m.title?.native, m.title_ar))
     .map((m) => animeItem(m, "donghua", "donghua"))
     .filter(Boolean) as UnifiedItem[];
 }
@@ -339,6 +390,100 @@ async function searchMangaSource(
   }).filter((i: UnifiedItem) => i.title && i.route.params.id);
 }
 
+// ── Laroza animation + cartoon3 index ────────────────────────────────
+// These catalogs were never wired into unified search (134/313 animation
+// titles and all of cartoon3 were unreachable). Keep a memory index of
+// both full catalogs, warmed at startup and refreshed in the background
+// every ~25 minutes; search itself is a local token match, no upstream
+// call per query. Opening uses the exact route the section screens use.
+interface LarozaIndexEntry { item: any; badge: Badge; haystack: string }
+let larozaIndex: LarozaIndexEntry[] = [];
+let larozaIndexTs = 0;
+let larozaRefresh: Promise<void> | null = null;
+const LAROZA_REFRESH_MS = 25 * 60 * 1000;
+
+async function refreshLarozaIndex(): Promise<void> {
+  if (larozaRefresh) return larozaRefresh;
+  // Isolated health store: a background refresh failure must not mark
+  // the request that happened to trigger it as degraded.
+  larozaRefresh = healthStore.run({ degraded: false, shared: new Map() }, async () => {
+    const tabs: [string, Badge][] = [["riyo_animation", "animation"], ["cartoon3", "cartoon"]];
+    const settled = await Promise.allSettled(
+      tabs.map(([tab]) => fetchJson(`/dubbed/laroza/catalog?tab=${tab}&filter=all`, 30000)),
+    );
+    const next: LarozaIndexEntry[] = [];
+    settled.forEach((r, i) => {
+      const items = r.status === "fulfilled" && Array.isArray(r.value?.items) ? r.value.items : [];
+      for (const item of items) {
+        if (!item?.vid) continue;
+        next.push({
+          item,
+          badge: tabs[i][1],
+          haystack: normalizeSearchText(
+            [item.displayTitle, item.seriesTitle, item.title, item.seriesKey].filter(Boolean).join(" "),
+          ),
+        });
+      }
+    });
+    // Never replace a good index with a failed/empty refresh.
+    if (next.length > 0) {
+      larozaIndex = next;
+      larozaIndexTs = Date.now();
+    }
+  }).finally(() => { larozaRefresh = null; });
+  return larozaRefresh;
+}
+
+async function searchLaroza(q: string, limit: number): Promise<UnifiedItem[]> {
+  if (!larozaIndex.length) {
+    // Cold start: one bounded wait for the warm-up, then answer with
+    // whatever arrived; the payload is marked degraded if still empty.
+    await Promise.race([
+      refreshLarozaIndex(),
+      new Promise((r) => setTimeout(r, 10000)),
+    ]);
+    if (!larozaIndex.length) markDegraded();
+  } else if (Date.now() - larozaIndexTs > LAROZA_REFRESH_MS) {
+    void refreshLarozaIndex(); // stale index answers now, refresh behind it
+  }
+  const cleaned = stripGenericSearchWords(q) || q;
+  const tokens = normalizeSearchText(cleaned).split(" ").filter((t) => t.length >= 2);
+  if (!tokens.length) return [];
+  const phrase = normalizeSearchText(cleaned);
+  const scored: { entry: LarozaIndexEntry; score: number }[] = [];
+  for (const entry of larozaIndex) {
+    if (!tokens.every((t) => entry.haystack.includes(t))) continue;
+    let score = tokens.length;
+    if (phrase.length >= 3 && entry.haystack.includes(phrase)) score += 10;
+    scored.push({ entry, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, limit).map(({ entry }): UnifiedItem => {
+    const r = entry.item;
+    const title = r.displayTitle || r.seriesTitle || r.title || "";
+    return {
+      key: `laroza:${entry.badge}:${r.vid}`,
+      section: "dubbed",
+      badge: entry.badge,
+      title,
+      year: r.year ? String(r.year) : undefined,
+      poster: r.poster || "",
+      route: {
+        pathname: "/dubbed/[id]",
+        params: {
+          id: String(r.vid),
+          provider: "laroza",
+          showId: String(r.vid),
+          isMovie: r.isMovie && (r.episodeCount || 1) <= 1 ? "1" : "0",
+          title,
+          img: r.poster || "",
+          languageLabel: r.isDubbed ? "مدبلج عربي" : r.isSubbed ? "مترجم" : entry.badge === "cartoon" ? "كرتون" : "أنميشن",
+        },
+      },
+    };
+  }).filter((i) => i.title);
+}
+
 function rankDubbed(items: UnifiedItem[], q: string, entry: SearchAliasEntry | null): UnifiedItem[] {
   if (!entry) return items;
   const wantsMovie = /فيلم|افلام|movie|film|awakening|بیداری|بيداري/i.test(q);
@@ -360,6 +505,10 @@ function rankDubbed(items: UnifiedItem[], q: string, entry: SearchAliasEntry | n
     .map((x) => x.i);
 }
 
+// Warm the Laroza index shortly after boot, then keep it fresh.
+setTimeout(() => { void refreshLarozaIndex(); }, 5000).unref?.();
+setInterval(() => { void refreshLarozaIndex(); }, LAROZA_REFRESH_MS).unref?.();
+
 function dedupe(items: UnifiedItem[]): UnifiedItem[] {
   const seen = new Set<string>();
   return items.filter((i) => {
@@ -369,7 +518,7 @@ function dedupe(items: UnifiedItem[]): UnifiedItem[] {
   });
 }
 
-router.get("/search/unified", async (req, res) => {
+async function handleUnifiedSearch(req: any, res: any): Promise<void> {
   const q = String(req.query.q || "").trim();
   const tabRaw = String(req.query.tab || "all").toLowerCase();
   const tab = ["all", "anime", "dubbed", "donghua", "manga"].includes(tabRaw) ? tabRaw : "all";
@@ -407,11 +556,21 @@ router.get("/search/unified", async (req, res) => {
               searchSpacetoon(term, perDubbedSource),
               searchCartoon2(term, perDubbedSource),
               searchCartoonLegacy(term, perDubbedSource),
+              searchLaroza(term, perDubbedSource),
             ]),
           ).then((settled) =>
             rankDubbed(
               dedupe(settled.flatMap((s) => (s.status === "fulfilled" ? s.value : [])))
-                .filter((i) => !entry || isRelevantSearchResult(q, entry, i.title, i.titleAr)),
+                // Known work: strict phrase relevance. Arabic free text:
+                // token relevance, so a catalog answering an unmatched
+                // Arabic query with its popular list is filtered out.
+                // Latin free text keeps source matches (dubbed titles
+                // are often Arabic-only).
+                .filter((i) =>
+                  entry
+                    ? isRelevantSearchResult(q, entry, i.title, i.titleAr)
+                    : !hasArabic(cleanedQ) || isRelevantSearchResult(cleanedQ, null, i.title, i.titleAr),
+                ),
               q,
               entry,
             ).slice(0, tab === "all" ? 18 : 40),
@@ -457,15 +616,28 @@ router.get("/search/unified", async (req, res) => {
   const suspiciousEmpty = Boolean(entry) && (Object.keys(groups) as Section[]).some(
     (section) => entry!.sections.includes(section) && (tab === "all" || tab === section) && groups[section].length === 0,
   );
+
+  const degraded = healthStore.getStore()?.degraded ?? false;
+  if (degraded) {
+    // A source timed out/errored: answer with what arrived, but store
+    // nothing anywhere — the next identical query must retry upstream.
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ...payload, degraded: true });
+    return;
+  }
   if (!suspiciousEmpty && cache.size >= CACHE_MAX) {
     const oldest = cache.keys().next().value;
     if (oldest) cache.delete(oldest);
   }
   if (!suspiciousEmpty) cache.set(cacheKey, { ts: Date.now(), payload });
-
   res.setHeader("Cache-Control", "public, max-age=120");
   res.json(payload);
-});
+}
 
+router.get("/search/unified", (req, res) => {
+  void healthStore.run({ degraded: false, shared: new Map() }, () =>
+    handleUnifiedSearch(req, res),
+  );
+});
 
 export default router;

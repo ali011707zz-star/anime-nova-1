@@ -61,6 +61,14 @@ import { PosterZoomModal } from "@/components/PosterZoomModal";
 import { copyTextToClipboard } from "@/utils/clipboard";
 import { getAutoNextSameServer, subscribeAutoNextSameServer } from "@/utils/autoNextSetting";
 import {
+  cancelNextEpisodePrefetch,
+  currentConnection,
+  isMeteredConnection,
+  nextEpisodePrefetcher,
+  probeManifestOnly,
+  shouldPrefetchNextEpisode,
+} from "@/utils/nextEpisodePrefetchLogic.mjs";
+import {
   getDownloadMethodPref,
   isAdmAvailableOnDevice,
   isSiteStaticallyEligibleForAdm,
@@ -1394,6 +1402,7 @@ export default function WatchScreen() {
   const copyToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoNextEnabledRef = useRef(true);
   const lastPlayedSlotRef = useRef<{ site: string; quality: QualityKey } | null>(null);
+  const prefetchPrevPosRef = useRef(0);
   const autoNextTriggeredKeyRef = useRef<string>("");
   const [autoNextState, setAutoNextState] = useState<"idle" | "attempting" | "fallback" | "cancelled">("idle");
   const [autoNextNotice, setAutoNextNotice] = useState<string | null>(null);
@@ -2644,6 +2653,7 @@ export default function WatchScreen() {
   /* حفظ تلقائي مرة واحدة فقط عند انتقال التطبيق للخلفية أو تفكيك الشاشة */
   useEffect(() => {
     const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState !== "active") cancelNextEpisodePrefetch();
       if (nextState !== "active" && (screenRef.current === "native" || screenRef.current === "embed")) {
         void saveProgressRef.current?.();
       }
@@ -2968,6 +2978,17 @@ export default function WatchScreen() {
         let selected = sources.find(source =>
           source.awPickerKey === site && source.awQualityKey === preferredQuality,
         );
+        if (!selected && excludeKeys.length === 0) {
+          const entry = await nextEpisodePrefetcher.take<Src>(
+            `aw:${awSeries}:e${epNum}:${site}:${preferredQuality}`, { waitMs: 8_000 });
+          if (entry) {
+            const check = await probeManifestOnly(getPlayUrl(entry.value), {
+              headers: entry.value.headers, timeoutMs: 2_500,
+              kindHint: entry.value.directType === "hls" ? "hls" : undefined,
+            });
+            if (check.ok) selected = entry.value;
+          }
+        }
         if (!selected && awSeries) {
           const response = await fetch(
             withDirectStreamParams(`${getBaseUrl()}/api/aw-dubbed/watch-src?series=${encodeURIComponent(awSeries)}&ep=${epNum}`),
@@ -3032,6 +3053,31 @@ export default function WatchScreen() {
     }
     /* منع الضغط المزدوج أثناء الجلب — يسمح بإعادة المحاولة بعد الفشل */
     if (inFlightSitesRef.current.has(fetchKey)) return;
+    /* تحضير الحلقة التالية: مصدر نفس السيرفر/الجودة جُلب في آخر 90 ثانية.
+       يُعاد التحقق من صلاحية الرابط الموقّع قبل التشغيل؛ أي فشل = المسار العادي. */
+    if (excludeKeys.length === 0 && preferredQuality) {
+      const entry = await nextEpisodePrefetcher.take<Src>(
+        `anime:${sourceAnimeId || anime}:e${epNum}:${site}:${preferredQuality}`, { waitMs: 8_000 });
+      if (entry && isMobilePlayable(entry.value)) {
+        const check = await probeManifestOnly(getPlayUrl(entry.value), {
+          headers: entry.value.headers, timeoutMs: 2_500,
+          kindHint: entry.value.directType === "hls" ? "hls" : undefined,
+        });
+        if (check.ok) {
+          fetchedSitesRef.current.add(fetchKey);
+          setSlotStatus(prev => ({ ...prev, [pickerSlotKey(site, preferredQuality)]: "ready" }));
+          setSources(prev => prev.some(item => item.candidateKey && item.candidateKey === entry.value.candidateKey)
+            ? prev : [...prev, entry.value]);
+          progressivePlaybackRef.current = {
+            fetchKey, site, quality: preferredQuality, fallbackSources: [],
+            attemptedKeys: entry.value.candidateKey ? [entry.value.candidateKey] : [],
+            retryPending: false, streamOpen: false, hasStartedPlayback: true,
+          };
+          playSrc(entry.value);
+          return;
+        }
+      }
+    }
     /* إذا نجح سابقاً → شغّل أفضل مصدر من نفس الجودة فقط */
     if (fetchedSitesRef.current.has(fetchKey) && excludeKeys.length === 0 && site !== "anslayer") {
       const cached = sources.filter(s => s.site === site);
@@ -4424,7 +4470,130 @@ export default function WatchScreen() {
     }
   }, [isAwDubbed, playingSrc, sources, saveProgress, srcCacheKey, playSrc, playbackTraceId]);
 
+  /* ── تحضير الحلقة التالية فقط: آخر 90 ثانية، نفس السيرفر والجودة،
+     طلب حلّ واحد قابل للإلغاء + قائمة/مانيفست فقط بلا مقاطع.
+     مواقع الاستخراج على الهاتف تُترك لمسارها العادي حتى لا تنافس التشغيل. ── */
+  const maybePrefetchNextEpisode = useCallback((pos: number, dur: number) => {
+    const prevPos = prefetchPrevPosRef.current;
+    prefetchPrevPosRef.current = pos;
+    const slot = lastPlayedSlotRef.current;
+    if (!slot?.site || !canGoNextEpisode || screenRef.current !== "native") return;
+    if (!shouldPrefetchNextEpisode({
+      position: pos, duration: dur, previousPosition: prevPos,
+      hasNextEpisode: true, enabled: autoNextEnabledRef.current,
+      appActive: !AppState.currentState || AppState.currentState === "active",
+      metered: isMeteredConnection(currentConnection()),
+    })) return;
+
+    if (isAwDubbed) {
+      const target = awNextTarget;
+      const season = target ? awSeasons[target.seasonIndex] : null;
+      if (!target || !season?.animeId) return;
+      const key = `aw:${season.animeId}:e${target.episode}:${slot.site}:${slot.quality}`;
+      void nextEpisodePrefetcher.start(key, async (signal) => {
+        const response = await fetch(
+          withDirectStreamParams(`${getBaseUrl()}/api/aw-dubbed/watch-src?series=${encodeURIComponent(season.animeId)}&ep=${target.episode}`),
+          { signal, headers: getDirectRequestHeaders() },
+        );
+        if (!response.ok) return null;
+        const data = await response.json();
+        const entry = normalizeAwWatchSources(data?.allSources, getBaseUrl())
+          .find((e: any) => e.pickerKey === slot.site && e.qualityKey === slot.quality);
+        if (!entry || entry.clientExtract?.embedUrl) return null;
+        const src: Src = {
+          site: "animewitcher", name: `السيرفر ${entry.serverNumber}`,
+          label: `السيرفر ${entry.serverNumber}`, quality: entry.quality,
+          url: entry.url, rawUrl: entry.url, directUrl: entry.url, isEmbed: false,
+          awPickerKey: entry.pickerKey, awQualityKey: entry.qualityKey,
+          deliveryMode: entry.deliveryMode, headers: entry.headers,
+        };
+        const probe = await probeManifestOnly(getPlayUrl(src), { signal, headers: src.headers });
+        return probe.ok ? { value: src, url: getPlayUrl(src) } : null;
+      });
+      return;
+    }
+
+    if (isPhoneOnlySite(slot.site) || BLOCKED_SOURCE_SITES.has(slot.site.toLowerCase())) return;
+    const nextEp = epNum + 1;
+    const key = `anime:${sourceAnimeId || anime}:e${nextEp}:${slot.site}:${slot.quality}`;
+    void nextEpisodePrefetcher.start(key, async (signal) => {
+      const base = getBaseUrl();
+      const qs = new URLSearchParams({
+        anime: sourceAnimeId || "0", ep: String(nextEp), title: titleStr,
+        english: englishStr, format: format || "", year: year || "",
+        episodes: episodes || "", native: native || "",
+      });
+      qs.set("site", slot.site);
+      withDirectStreamParams(qs);
+      qs.set("anilistId", sourceAnimeId || "0");
+      qs.set("titles", JSON.stringify(titleVariants));
+      qs.set("quality", slot.quality);
+      qs.set("progressive", "1");
+      if (titleArStr) qs.set("titleAr", titleArStr);
+      if (slot.site === "anslayer" && anslayerId) qs.set("anslayerId", anslayerId);
+      if (slot.site === "animewitcher" && awAnimeId) qs.set("awAnimeId", awAnimeId);
+      const res = await secureStreamFetch(`${base}/api/anime/fetch-source?${qs.toString()}`, { signal });
+      if (!res.ok || !res.body) return null;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop() || "";
+          for (const block of blocks) {
+            const data = block.split(/\r?\n/).filter(l => l.startsWith("data:"))
+              .map(l => l.slice(5).trim()).join("\n");
+            if (!data) continue;
+            let payload: any;
+            try { payload = JSON.parse(data); } catch { continue; }
+            if (!payload?.source) continue;
+            const raw = payload.source as Src;
+            const mapped = normalizeKawaiiMobileSource({
+              ...raw,
+              candidateKey: String(payload.candidateKey || raw.candidateKey || ""),
+              site: raw.site || slot.site,
+              quality: raw.quality || slot.quality,
+              directUrl: resolveUrl(raw.directUrl, base),
+              url: resolveUrl(raw.url, base),
+              subtitleUrl: normalizeProviderSubtitleUrl(raw.site || slot.site, raw.subtitleUrl, base),
+            }, base);
+            if (mapped.clientExtract?.embedUrl || !isMobilePlayable(mapped)) continue;
+            if (getSrcQuality(mapped) !== PICKER_QUALITY[slot.quality]) continue;
+            const probe = await probeManifestOnly(getPlayUrl(mapped), {
+              signal, headers: mapped.headers,
+              kindHint: mapped.directType === "hls" ? "hls" : undefined,
+            });
+            return probe.ok ? { value: mapped, url: getPlayUrl(mapped) } : null;
+          }
+        }
+      } finally {
+        try { await reader.cancel(); } catch { /* stream already closed */ }
+      }
+      return null;
+    });
+  }, [canGoNextEpisode, isAwDubbed, awNextTarget, awSeasons, epNum, anime, sourceAnimeId,
+      titleStr, englishStr, titleArStr, format, year, episodes, native, titleVariants,
+      anslayerId, awAnimeId]);
+
+  /* إيقاف مؤقت = الموضع لا يتقدم: ألغِ التحضير الجاري ولا تبدأ غيره. */
+  useEffect(() => {
+    let lastSeen = -1;
+    const id = setInterval(() => {
+      if (screenRef.current !== "native") return;
+      const pos = lastTimeRef.current;
+      const dur = lastDurationRef.current;
+      if (pos === lastSeen && dur > 0 && dur - pos > 10) cancelNextEpisodePrefetch();
+      lastSeen = pos;
+    }, 2_500);
+    return () => clearInterval(id);
+  }, []);
+
   const onRiftProgress = useCallback((pos: number, dur: number) => {
+    maybePrefetchNextEpisode(pos, dur);
     if (Number.isFinite(pos) && pos >= 0) {
       lastTimeRef.current = pos;
       if (pos > 0 && startedHistoryKeyRef.current !== progressKey) {
@@ -4449,7 +4618,7 @@ export default function WatchScreen() {
     }
     if (dur > 0) lastDurationRef.current = dur;
     analyticsRef.current?.markProgress?.(pos);
-  }, [progressKey]);
+  }, [progressKey, maybePrefetchNextEpisode]);
 
   /* ── التشغيل التلقائي للحلقة التالية على نفس السيرفر مع العودة الذكية للقائمة ── */
   const autoSiteClean = safeDecodeURIComponent(autoSiteParam).trim();

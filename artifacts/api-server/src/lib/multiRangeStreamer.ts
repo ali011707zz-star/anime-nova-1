@@ -2,6 +2,12 @@ import type { Request as ExpressRequest, Response as ExpressResponse } from "exp
 import { setMaxListeners } from "node:events";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import {
+  PLAYBACK_PARALLEL_PROFILE,
+  clampPlaybackWorkers,
+  playbackHostGate,
+  type HostGate,
+} from "./playbackParallelLogic.mjs";
 
 export interface MultiRangeStreamOptions {
   url: string;
@@ -9,9 +15,20 @@ export interface MultiRangeStreamOptions {
   req: ExpressRequest;
   res: ExpressResponse;
   isDownload?: boolean;
+  /**
+   * "playback" opts into the throttled-host profile: 4-6 workers, a small
+   * first range streamed piece by piece, a per-host upstream gate, and
+   * strict chunk validation. Omitted/"download" keeps the exact existing
+   * download behaviour (host worker table, 512 KB chunks, buffered first
+   * chunk).
+   */
+  mode?: "playback" | "download";
   chunkSize?: number;
+  firstChunkSize?: number;
   workers?: number;
   maxAheadChunks?: number;
+  /** Test seam; production playback uses the shared per-host gate. */
+  hostGate?: HostGate;
   fallbackCfFetch?: (rangeHeader?: string, signal?: AbortSignal) => Promise<Response | null>;
   onUpstreamCheck?: (r: Response, currentUrl: string, headers: Record<string, string>, signal: AbortSignal) => Promise<{ url: string; response: Response } | null>;
 }
@@ -93,31 +110,75 @@ async function waitDrainOrAbort(res: ExpressResponse, signal: AbortSignal): Prom
   });
 }
 
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error("aborted"));
+      return;
+    }
+    const tid = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(tid);
+      reject(new Error("aborted"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): Promise<void> {
-  const {
-    upstreamHeaders,
-    req,
-    res,
-    isDownload = false,
-    chunkSize = 512 * 1024,
-    maxAheadChunks = 24,
-    fallbackCfFetch,
-    onUpstreamCheck,
-  } = opts;
+  const { upstreamHeaders, req, res, isDownload = false, fallbackCfFetch, onUpstreamCheck } = opts;
+  const isPlayback = opts.mode === "playback" && !isDownload;
+  const chunkSize = opts.chunkSize ?? (isPlayback ? PLAYBACK_PARALLEL_PROFILE.chunkSize : 512 * 1024);
+  const firstChunkSize = isPlayback
+    ? Math.min(opts.firstChunkSize ?? PLAYBACK_PARALLEL_PROFILE.firstChunkSize, chunkSize)
+    : chunkSize;
+  const maxAheadChunks = opts.maxAheadChunks ?? (isPlayback ? PLAYBACK_PARALLEL_PROFILE.maxAheadChunks : 24);
+  const hostGate = isPlayback ? (opts.hostGate ?? playbackHostGate) : null;
   let targetUrl = opts.url;
 
   const clientAbort = new AbortController();
+  // Every upstream request (probe, first chunk, workers, retries, gate
+  // waiters) hangs off this controller: closing the player aborts all of
+  // them, and a fatal chunk error aborts its siblings instead of letting
+  // them keep pulling bytes nobody will receive.
+  const upstreamAbort = new AbortController();
   try { setMaxListeners(64, clientAbort.signal); } catch {}
-  const abortAll = () => clientAbort.abort();
+  try { setMaxListeners(64, upstreamAbort.signal); } catch {}
+  const abortAll = () => {
+    clientAbort.abort();
+    upstreamAbort.abort();
+  };
   res.once("close", abortAll);
   req.once("aborted", abortAll);
+
+  let releaseProbeGate: (() => void) | null = null;
+  const gateHost = () => {
+    try { return new URL(targetUrl).hostname.toLowerCase(); } catch { return "unknown"; }
+  };
+  /** Run one upstream fetch+body unit under the per-host playback gate. */
+  const withHostGate = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    if (!hostGate) return fn();
+    const release = await hostGate.acquire(gateHost(), upstreamAbort.signal);
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  };
 
   try {
     const rawRange = typeof req.headers.range === "string" ? req.headers.range.trim() : "";
     const rangeMatch = rawRange ? /^bytes=(\d+)-(\d*)$/i.exec(rawRange) : null;
     const isUnsupportedRangeSyntax = Boolean(rawRange && !rangeMatch);
 
-    const workers = isUnsupportedRangeSyntax ? 1 : pickHostWorkers(targetUrl, opts.workers);
+    const workers = isUnsupportedRangeSyntax
+      ? 1
+      : isPlayback
+        ? clampPlaybackWorkers(opts.workers)
+        : pickHostWorkers(targetUrl, opts.workers);
 
     const baseHeaders: Record<string, string> = { ...upstreamHeaders };
     delete baseHeaders.Range;
@@ -132,25 +193,25 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
       const attemptDirect = async () =>
         fetchWithConnectTimeout(
           (sig) => fetch(targetUrl, { headers: hdrs, signal: sig, redirect: "follow" }),
-          clientAbort.signal,
+          upstreamAbort.signal,
           timeoutMs,
         );
 
       let resp: Response;
       try {
         resp = await attemptDirect();
-        if ((TRANSIENT_STATUSES.has(resp.status) || resp.status === 403) && !clientAbort.signal.aborted && fallbackCfFetch) {
+        if ((TRANSIENT_STATUSES.has(resp.status) || resp.status === 403) && !upstreamAbort.signal.aborted && fallbackCfFetch) {
           try { await resp.body?.cancel(); } catch {}
-          await new Promise((r) => setTimeout(r, 200));
-          const cfResp = await fallbackCfFetch(rangeStr, clientAbort.signal);
+          await sleepAbortable(200, upstreamAbort.signal);
+          const cfResp = await fallbackCfFetch(rangeStr, upstreamAbort.signal);
           if (cfResp && (cfResp.ok || cfResp.status === 206)) return cfResp;
           try { await cfResp?.body?.cancel(); } catch {}
           resp = await attemptDirect();
         }
       } catch (err) {
-        if (clientAbort.signal.aborted) throw err;
+        if (upstreamAbort.signal.aborted) throw err;
         if (fallbackCfFetch) {
-          const cfResp = await fallbackCfFetch(rangeStr, clientAbort.signal);
+          const cfResp = await fallbackCfFetch(rangeStr, upstreamAbort.signal);
           if (cfResp && (cfResp.ok || cfResp.status === 206)) return cfResp;
           try { await cfResp?.body?.cancel(); } catch {}
         }
@@ -162,9 +223,10 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
     // Single-connection mode (e.g. Sanime or suffix byte-ranges)
     if (workers <= 1) {
       const hdrs = rawRange ? { ...baseHeaders, Range: rawRange } : { ...baseHeaders };
+      if (hostGate) releaseProbeGate = await hostGate.acquire(gateHost(), upstreamAbort.signal);
       let r = await fetchUpstreamRange(rawRange || undefined, 35_000);
       if (onUpstreamCheck) {
-        const checked = await onUpstreamCheck(r, targetUrl, hdrs, clientAbort.signal);
+        const checked = await onUpstreamCheck(r, targetUrl, hdrs, upstreamAbort.signal);
         if (checked) {
           targetUrl = checked.url;
           r = checked.response;
@@ -193,11 +255,29 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
       return;
     }
 
-    // Probe chunk 0 using Range to test partial-content acceleration support
-    const firstRangeEnd = reqEnd !== null ? Math.min(reqEnd, reqStart + chunkSize - 1) : reqStart + chunkSize - 1;
-    let r0 = await fetchUpstreamRange(`bytes=${reqStart}-${firstRangeEnd}`, 30_000);
+    // Probe chunk 0 using Range to test partial-content acceleration support.
+    // Playback probes only firstChunkSize so first byte is not gated on a
+    // full chunk arriving over a throttled connection.
+    const firstRangeEnd = reqEnd !== null ? Math.min(reqEnd, reqStart + firstChunkSize - 1) : reqStart + firstChunkSize - 1;
+    if (hostGate) releaseProbeGate = await hostGate.acquire(gateHost(), upstreamAbort.signal);
+    let r0: Response;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        r0 = await fetchUpstreamRange(`bytes=${reqStart}-${firstRangeEnd}`, 30_000);
+      } catch (err) {
+        if (!isPlayback || upstreamAbort.signal.aborted || attempt >= 2) throw err;
+        await sleepAbortable(250 * (attempt + 1), upstreamAbort.signal);
+        continue;
+      }
+      const retryableProbe =
+        isPlayback && attempt < 2 && !upstreamAbort.signal.aborted &&
+        (r0.status === 401 || r0.status === 403 || TRANSIENT_STATUSES.has(r0.status));
+      if (!retryableProbe) break;
+      try { await r0.body?.cancel(); } catch {}
+      await sleepAbortable(250 * (attempt + 1), upstreamAbort.signal);
+    }
     if (onUpstreamCheck) {
-      const checked = await onUpstreamCheck(r0, targetUrl, { ...baseHeaders, Range: `bytes=${reqStart}-${firstRangeEnd}` }, clientAbort.signal);
+      const checked = await onUpstreamCheck(r0, targetUrl, { ...baseHeaders, Range: `bytes=${reqStart}-${firstRangeEnd}` }, upstreamAbort.signal);
       if (checked) {
         targetUrl = checked.url;
         r0 = checked.response;
@@ -208,6 +288,7 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
     const crHeader = r0.headers.get("content-range") || "";
     const crMatch = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(crHeader.trim());
     const crStart = crMatch ? Number(crMatch[1]) : -1;
+    const crEnd = crMatch ? Number(crMatch[2]) : -1;
     const totalSize = crMatch ? Number(crMatch[3]) : -1;
 
     // Fallback to direct piping if server did not honor Range 206 or it's a playlist/non-range response
@@ -219,14 +300,29 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
       totalSize <= 0 ||
       /m3u8|mpegurl/i.test(ct)
     ) {
+      // Playback probed only a small first range: if the host answered
+      // with a partial body that does not cover the client's whole range
+      // (mismatched Content-Range, playlist, ...), piping it would hand
+      // the player a truncated stream. Re-fetch the client's exact range
+      // on one connection and pipe that instead. A 200 already carries
+      // the full body, and error statuses keep their status/body.
+      const probeIsPartial206 = r0.status === 206 && (!crMatch || crEnd < (reqEnd ?? totalSize - 1));
+      if (isPlayback && probeIsPartial206 && !upstreamAbort.signal.aborted) {
+        try { await r0.body?.cancel(); } catch {}
+        r0 = await fetchUpstreamRange(rawRange || undefined, 35_000);
+      }
+      const fallbackCt = normalizeContentType(r0.headers.get("content-type"), targetUrl);
+      const fallbackCr = r0.headers.get("content-range") || "";
       res.setHeader("Access-Control-Allow-Origin", "*");
       res.setHeader("Access-Control-Expose-Headers", "Content-Length,Content-Range,Content-Type,Content-Disposition");
-      res.setHeader("Content-Type", ct);
+      res.setHeader("Content-Type", isPlayback ? fallbackCt : ct);
       const ar = r0.headers.get("accept-ranges");
       if (ar) res.setHeader("Accept-Ranges", ar);
       const cl = r0.headers.get("content-length");
       if (cl) res.setHeader("Content-Length", cl);
-      if (r0.status === 206 && crHeader) res.setHeader("Content-Range", crHeader);
+      if (r0.status === 206 && (isPlayback ? fallbackCr : crHeader)) {
+        res.setHeader("Content-Range", isPlayback ? fallbackCr : crHeader);
+      }
       if (isDownload) {
         res.setHeader("Content-Disposition", 'attachment; filename="nova-episode.mp4"');
       }
@@ -246,8 +342,20 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
       return;
     }
 
-    const firstBuf = Buffer.from(await r0.arrayBuffer());
     const totalOutBytes = effectiveEnd - reqStart + 1;
+
+    // Download keeps the historical order: buffer the whole first chunk,
+    // then send headers and bytes. Playback sends headers immediately and
+    // streams the small first range piece by piece (below) while workers
+    // already fetch the following chunks in parallel.
+    let firstBuf: Buffer | null = null;
+    let nextByte: number;
+    if (isPlayback) {
+      nextByte = Math.min(crEnd, effectiveEnd) + 1;
+    } else {
+      firstBuf = Buffer.from(await r0.arrayBuffer());
+      nextByte = reqStart + firstBuf.length;
+    }
 
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Expose-Headers", "Content-Length,Content-Range,Content-Type,Content-Disposition");
@@ -264,15 +372,9 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
       res.status(200);
     }
 
-    if (firstBuf.length > 0) {
+    if (firstBuf && firstBuf.length > 0) {
       const ok = res.write(firstBuf);
       if (!ok) await waitDrainOrAbort(res, clientAbort.signal);
-    }
-
-    const nextByte = reqStart + firstBuf.length;
-    if (nextByte > effectiveEnd) {
-      res.end();
-      return;
     }
 
     const chunks: Array<{ start: number; end: number }> = [];
@@ -296,31 +398,40 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
     const wakeData = () => {
       while (dataWaiters.length) dataWaiters.shift()?.();
     };
+    const setFatal = (err: unknown) => {
+      if (fatalError || clientAbort.signal.aborted) return;
+      fatalError = err instanceof Error ? err : new Error(String(err));
+      // Stop sibling workers, gate waiters and the first-chunk reader:
+      // their bytes can no longer be written in order.
+      upstreamAbort.abort();
+      wakeData();
+      wakeSpace();
+    };
 
     const waitForWindowSpace = (idx: number) =>
       new Promise<void>((resolve) => {
-        if (clientAbort.signal.aborted || fatalError || idx < nextWriteIdx + maxAheadChunks) {
+        if (upstreamAbort.signal.aborted || fatalError || idx < nextWriteIdx + maxAheadChunks) {
           resolve();
           return;
         }
         const onAbort = () => resolve();
-        clientAbort.signal.addEventListener("abort", onAbort, { once: true });
+        upstreamAbort.signal.addEventListener("abort", onAbort, { once: true });
         spaceWaiters.push(() => {
-          clientAbort.signal.removeEventListener("abort", onAbort);
+          upstreamAbort.signal.removeEventListener("abort", onAbort);
           resolve();
         });
       });
 
     const waitForReadyChunk = (idx: number) =>
       new Promise<void>((resolve) => {
-        if (clientAbort.signal.aborted || fatalError || ready.has(idx)) {
+        if (upstreamAbort.signal.aborted || fatalError || ready.has(idx)) {
           resolve();
           return;
         }
         const onAbort = () => resolve();
-        clientAbort.signal.addEventListener("abort", onAbort, { once: true });
+        upstreamAbort.signal.addEventListener("abort", onAbort, { once: true });
         dataWaiters.push(() => {
-          clientAbort.signal.removeEventListener("abort", onAbort);
+          upstreamAbort.signal.removeEventListener("abort", onAbort);
           resolve();
         });
       });
@@ -329,47 +440,75 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
       const expectedLen = end - start + 1;
       let lastErr: unknown = null;
       for (let attempt = 0; attempt < 4; attempt++) {
-        if (clientAbort.signal.aborted) throw new Error("aborted");
+        if (upstreamAbort.signal.aborted) throw new Error("aborted");
         if (attempt > 0) {
-          await new Promise((r) => setTimeout(r, 250 * attempt));
+          await sleepAbortable(250 * attempt, upstreamAbort.signal);
         }
         const ac = new AbortController();
         const onParentAbort = () => ac.abort();
-        clientAbort.signal.addEventListener("abort", onParentAbort, { once: true });
-        const tid = setTimeout(() => ac.abort(new Error("chunk_timeout")), 16_000);
+        upstreamAbort.signal.addEventListener("abort", onParentAbort, { once: true });
+        const tid = setTimeout(
+          () => ac.abort(new Error("chunk_timeout")),
+          isPlayback ? 25_000 : 16_000,
+        );
         try {
-          let r = await fetch(targetUrl, {
-            headers: { ...baseHeaders, Range: `bytes=${start}-${end}` },
-            signal: ac.signal,
-            redirect: "follow",
-          });
-          if ((r.status === 403 || TRANSIENT_STATUSES.has(r.status)) && fallbackCfFetch && !clientAbort.signal.aborted) {
-            try { await r.body?.cancel(); } catch {}
-            if (r.status === 429 || r.status === 503) {
+          return await withHostGate(async () => {
+            let r = await fetch(targetUrl, {
+              headers: { ...baseHeaders, Range: `bytes=${start}-${end}` },
+              signal: ac.signal,
+              redirect: "follow",
+            });
+            if ((r.status === 403 || TRANSIENT_STATUSES.has(r.status)) && fallbackCfFetch && !upstreamAbort.signal.aborted) {
+              try { await r.body?.cancel(); } catch {}
+              if (r.status === 429 || r.status === 503) {
+                throttleCount++;
+                if (throttleCount % 3 === 0 && activeWorkersLimit > 4) {
+                  activeWorkersLimit = Math.max(4, Math.floor(activeWorkersLimit * 0.7));
+                }
+              }
+              const cfR = await fallbackCfFetch(`bytes=${start}-${end}`, ac.signal);
+              if (cfR && (cfR.ok || cfR.status === 206)) r = cfR;
+            } else if (isPlayback && (r.status === 429 || r.status === 503)) {
               throttleCount++;
               if (throttleCount % 3 === 0 && activeWorkersLimit > 4) {
                 activeWorkersLimit = Math.max(4, Math.floor(activeWorkersLimit * 0.7));
               }
             }
-            const cfR = await fallbackCfFetch(`bytes=${start}-${end}`, ac.signal);
-            if (cfR && (cfR.ok || cfR.status === 206)) r = cfR;
-          }
-          if (r.status !== 206 && r.status !== 200) {
-            try { await r.body?.cancel(); } catch {}
-            throw new Error(`HTTP ${r.status}`);
-          }
-          const buf = Buffer.from(await r.arrayBuffer());
-          if (buf.length === 0) throw new Error("empty_chunk");
-          // If server returned 200 full body for a range request, slice just our window
-          if (r.status === 200 && buf.length > expectedLen && start + expectedLen <= buf.length) {
-            return buf.subarray(start, start + expectedLen);
-          }
-          return buf;
+            if (r.status !== 206 && r.status !== 200) {
+              try { await r.body?.cancel(); } catch {}
+              throw new Error(`HTTP ${r.status}`);
+            }
+            if (isPlayback && r.status !== 206) {
+              // Probe proved ranges work; a 200 here would mean pulling the
+              // whole file per chunk. Retry instead of slicing a full body.
+              try { await r.body?.cancel(); } catch {}
+              throw new Error("range_not_honored");
+            }
+            if (isPlayback) {
+              const chunkCr = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec((r.headers.get("content-range") || "").trim());
+              if (chunkCr && Number(chunkCr[1]) !== start) {
+                try { await r.body?.cancel(); } catch {}
+                throw new Error("chunk_range_mismatch");
+              }
+            }
+            const buf = Buffer.from(await r.arrayBuffer());
+            if (buf.length === 0) throw new Error("empty_chunk");
+            // If server returned 200 full body for a range request, slice just our window
+            if (r.status === 200 && buf.length > expectedLen && start + expectedLen <= buf.length) {
+              return buf.subarray(start, start + expectedLen);
+            }
+            if (isPlayback && buf.length !== expectedLen) {
+              // A short chunk would silently shift every following byte.
+              throw new Error(`short_chunk ${buf.length}/${expectedLen}`);
+            }
+            return buf;
+          });
         } catch (err) {
           lastErr = err;
+          if (upstreamAbort.signal.aborted) break;
         } finally {
           clearTimeout(tid);
-          clientAbort.signal.removeEventListener("abort", onParentAbort);
+          upstreamAbort.signal.removeEventListener("abort", onParentAbort);
         }
       }
       throw lastErr instanceof Error ? lastErr : new Error(String(lastErr || "chunk_failed"));
@@ -377,33 +516,69 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
 
     const workerPool = Promise.all(
       Array.from({ length: Math.min(workers, chunks.length) }, async (_, workerId) => {
-        while (!clientAbort.signal.aborted && !fatalError) {
+        while (!upstreamAbort.signal.aborted && !fatalError) {
           if (workerId >= activeWorkersLimit) {
-            await new Promise((r) => setTimeout(r, 200));
+            try {
+              await sleepAbortable(200, upstreamAbort.signal);
+            } catch {
+              break;
+            }
             if (workerId >= activeWorkersLimit) continue;
           }
           const idx = nextFetchIdx++;
           if (idx >= chunks.length) break;
-          while (!clientAbort.signal.aborted && !fatalError && idx >= nextWriteIdx + maxAheadChunks) {
+          while (!upstreamAbort.signal.aborted && !fatalError && idx >= nextWriteIdx + maxAheadChunks) {
             await waitForWindowSpace(idx);
           }
-          if (clientAbort.signal.aborted || fatalError) break;
+          if (upstreamAbort.signal.aborted || fatalError) break;
           try {
             const buf = await fetchChunkWithRetry(chunks[idx].start, chunks[idx].end);
-            if (clientAbort.signal.aborted || fatalError) break;
+            if (upstreamAbort.signal.aborted || fatalError) break;
             ready.set(idx, buf);
             wakeData();
           } catch (err) {
-            if (!clientAbort.signal.aborted && !fatalError) {
-              fatalError = err instanceof Error ? err : new Error(String(err));
-              wakeData();
-              wakeSpace();
-            }
+            setFatal(err);
             break;
           }
         }
       }),
     );
+
+    // Playback: stream the small first range as its pieces arrive, in
+    // parallel with the workers above, so first byte reaches the player
+    // after the first upstream slice instead of a whole buffered chunk.
+    if (isPlayback) {
+      const expectedFirst = nextByte - reqStart;
+      let sentFirst = 0;
+      try {
+        if (!r0.body) throw new Error("empty_first_chunk");
+        const reader = r0.body.getReader();
+        try {
+          while (sentFirst < expectedFirst) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value?.byteLength) continue;
+            const piece = value.byteLength > expectedFirst - sentFirst
+              ? value.subarray(0, expectedFirst - sentFirst)
+              : value;
+            sentFirst += piece.byteLength;
+            const ok = res.write(piece);
+            if (!ok) await waitDrainOrAbort(res, clientAbort.signal);
+          }
+        } finally {
+          try { await reader.cancel(); } catch {}
+          try { reader.releaseLock(); } catch {}
+        }
+        if (sentFirst !== expectedFirst && !clientAbort.signal.aborted) {
+          throw new Error(`short_first_chunk ${sentFirst}/${expectedFirst}`);
+        }
+      } catch (err) {
+        if (!clientAbort.signal.aborted) setFatal(err);
+      } finally {
+        releaseProbeGate?.();
+        releaseProbeGate = null;
+      }
+    }
 
     while (nextWriteIdx < chunks.length && !clientAbort.signal.aborted && !fatalError) {
       if (!ready.has(nextWriteIdx)) {
@@ -416,19 +591,25 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
       wakeSpace();
       const ok = res.write(buf);
       if (!ok) {
-        await waitDrainOrAbort(res, clientAbort.signal);
+        try {
+          await waitDrainOrAbort(res, clientAbort.signal);
+        } catch {
+          break;
+        }
       }
     }
 
+    if (clientAbort.signal.aborted || fatalError) upstreamAbort.abort();
     await workerPool;
     if (fatalError && !res.destroyed && !res.writableEnded) {
       res.destroy(fatalError);
       return;
     }
-    if (!res.destroyed && !res.writableEnded) {
+    if (!clientAbort.signal.aborted && !res.destroyed && !res.writableEnded) {
       res.end();
     }
   } finally {
+    releaseProbeGate?.();
     res.removeListener("close", abortAll);
     req.removeListener("aborted", abortAll);
   }

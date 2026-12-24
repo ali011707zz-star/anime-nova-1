@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
-  View, Text, ActivityIndicator, ScrollView, Alert,
+  View, Text, ActivityIndicator, ScrollView, Alert, AppState,
   StyleSheet, Platform, Image, I18nManager,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -37,6 +37,14 @@ import {
 } from "@/utils/larozaClient";
 import type { LarozaClassifiedServer } from "@/utils/larozaLogic.mjs";
 import { pickAutoNextDubbedSlot, resolveDubbedAdjacentEpisodes, sortDubbedEpisodesAscending } from "@/utils/nextEpisodeLogic.mjs";
+import {
+  cancelNextEpisodePrefetch,
+  currentConnection,
+  isMeteredConnection,
+  nextEpisodePrefetcher,
+  probeManifestOnly,
+  shouldPrefetchNextEpisode,
+} from "@/utils/nextEpisodePrefetchLogic.mjs";
 import { getAutoNextSameServer, subscribeAutoNextSameServer } from "@/utils/autoNextSetting";
 import { extractMediaUrlFromHtml } from "@/utils/directStreamModeLogic.mjs";
 import {
@@ -183,6 +191,7 @@ export default function DubbedWatchScreen() {
   const [dlProgress, setDlProgress] = useState<Record<string, number>>({});
   const autoNextEnabledRef = useRef(true);
   const lastPlayedSlotRef = useRef<{ site: string; quality: DubbedSlotQuality; label: string } | null>(null);
+  const prefetchPrevPosRef = useRef(0);
   const autoNextTriggeredKeyRef = useRef<string>("");
   const [autoNextState, setAutoNextState] = useState<"idle" | "attempting" | "cancelled">("idle");
 
@@ -827,10 +836,28 @@ export default function DubbedWatchScreen() {
       const params = new URLSearchParams({ vid });
       if (serverId) params.set("sourceId", serverId);
       withDirectStreamParams(params);
-      const res = await fetch(`${BASE}/api/dubbed/animezid/watch-src?${params}`, { signal, cache: "no-store", headers: { "X-App-Token": (await getAuthToken().catch(() => null)) || "" } });
-      if (signal.aborted) return null;
-      const d = await res.json().catch(() => null);
-      if (!res.ok) {
+      /* تحضير الحلقة التالية: نفس السيرفر جُلب في آخر 90 ثانية؛
+         إعادة تحقق المانيفست قبل استعمال الرابط الموقّع. */
+      let d: any = null;
+      let resOk = false;
+      const prefetched = await nextEpisodePrefetcher.take<any>(
+        `dubbed-az:${vid}:${serverId || ""}`, { waitMs: 8_000 });
+      if (prefetched?.value) {
+        const probeUrl = typeof prefetched.value.hlsUrl === "string"
+          ? (prefetched.value.hlsUrl.startsWith("/") ? `${BASE}${prefetched.value.hlsUrl}` : prefetched.value.hlsUrl)
+          : "";
+        const check = probeUrl
+          ? await probeManifestOnly(probeUrl, { signal, timeoutMs: 2_500 })
+          : { ok: false };
+        if (check.ok) { d = prefetched.value; resOk = true; }
+      }
+      if (!d) {
+        const res = await fetch(`${BASE}/api/dubbed/animezid/watch-src?${params}`, { signal, cache: "no-store", headers: { "X-App-Token": (await getAuthToken().catch(() => null)) || "" } });
+        if (signal.aborted) return null;
+        d = await res.json().catch(() => null);
+        resOk = res.ok;
+      }
+      if (!resOk) {
         if (d?.code === "animezid_app_exclusive") {
           lastAzErrorRef.current = "هذه الحلقة متاحة حالياً على تطبيق المصدر فقط، ولا توجد لها سيرفرات مشاهدة على الويب بعد.";
         } else if (d?.code === "animezid_premiere" && d?.releaseAt) {
@@ -1231,11 +1258,16 @@ export default function DubbedWatchScreen() {
         await carPromise;
       } else if (effectiveEpUrl) {
         const atPromise = (async () => {
-          const sourceUrl = withDirectStreamParams(`${BASE}/api/dubbed/watch-src?epUrl=${encodeURIComponent(effectiveEpUrl)}&trace=${encodeURIComponent(playbackTraceId)}`);
-          const r = await fetch(sourceUrl, { signal: ctrl.signal, cache: "no-store", headers: { "X-App-Token": (await getAuthToken().catch(() => null)) || "" } });
-          if (ctrl.signal.aborted || !mountedRef.current) return null;
-          if (r.ok && (r.headers.get("content-type") || "").includes("json")) {
-            const d = await r.json();
+          const prefetched = await nextEpisodePrefetcher.take<any>(
+            `dubbed-at:${effectiveEpUrl}`, { waitMs: 8_000 });
+          let d: any = prefetched?.value ?? null;
+          if (!d) {
+            const sourceUrl = withDirectStreamParams(`${BASE}/api/dubbed/watch-src?epUrl=${encodeURIComponent(effectiveEpUrl)}&trace=${encodeURIComponent(playbackTraceId)}`);
+            const r = await fetch(sourceUrl, { signal: ctrl.signal, cache: "no-store", headers: { "X-App-Token": (await getAuthToken().catch(() => null)) || "" } });
+            if (ctrl.signal.aborted || !mountedRef.current) return null;
+            if (r.ok && (r.headers.get("content-type") || "").includes("json")) d = await r.json();
+          }
+          if (d) {
             if (Array.isArray(d?.servers) && d.servers.length > 0) {
               setSlots(mapBackendServersToSlots(d.servers));
               return null;
@@ -2134,6 +2166,56 @@ export default function DubbedWatchScreen() {
   const startedHistoryKeyRef = useRef<string>("");
   const lastHistorySaveAtRef = useRef(0);
   const onProgress = useCallback((position: number, duration: number) => {
+    /* تحضير الحلقة التالية فقط (AnimeZid + ArabicToons): آخر 90 ثانية،
+       نفس السيرفر، طلب واحد قابل للإلغاء + مانيفست فقط. */
+    const prevPos = prefetchPrevPosRef.current;
+    prefetchPrevPosRef.current = position;
+    if (nextEpRef && screenRef.current === "player" && shouldPrefetchNextEpisode({
+      position, duration, previousPosition: prevPos, hasNextEpisode: true,
+      enabled: autoNextEnabledRef.current,
+      appActive: !AppState.currentState || AppState.currentState === "active",
+      metered: isMeteredConnection(currentConnection()),
+    })) {
+      const activeSlot = slotsRef.current.find((s) => s.key === selectedSlotKeyRef.current);
+      if (isAzSource && nextEpRef.epId) {
+        const serverId = activeSlot?.serverId || "";
+        void nextEpisodePrefetcher.start(`dubbed-az:${nextEpRef.epId}:${serverId}`, async (signal) => {
+          const params = new URLSearchParams({ vid: nextEpRef.epId! });
+          if (serverId) params.set("sourceId", serverId);
+          withDirectStreamParams(params);
+          const res = await fetch(`${getBaseUrl()}/api/dubbed/animezid/watch-src?${params}`, {
+            signal, cache: "no-store",
+            headers: { "X-App-Token": (await getAuthToken().catch(() => null)) || "" },
+          });
+          if (!res.ok) return null;
+          const d = await res.json().catch(() => null);
+          const probeUrl = typeof d?.hlsUrl === "string" && d.hlsUrl
+            ? (d.hlsUrl.startsWith("/") ? `${getBaseUrl()}${d.hlsUrl}` : d.hlsUrl) : "";
+          if (!probeUrl || d?.clientExtract?.embedUrl) return null;
+          const probe = await probeManifestOnly(probeUrl, { signal });
+          return probe.ok ? { value: d, url: probeUrl } : null;
+        });
+      } else if (!isAzSource && !isSd2Source && !isCarateenSource && !isLarozaSource && nextEpRef.url) {
+        const targetUrl = nextEpRef.url;
+        void nextEpisodePrefetcher.start(`dubbed-at:${targetUrl}`, async (signal) => {
+          const sourceUrl = withDirectStreamParams(
+            `${getBaseUrl()}/api/dubbed/watch-src?epUrl=${encodeURIComponent(targetUrl)}`);
+          const r = await fetch(sourceUrl, {
+            signal, cache: "no-store",
+            headers: { "X-App-Token": (await getAuthToken().catch(() => null)) || "" },
+          });
+          if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) return null;
+          const d = await r.json().catch(() => null);
+          const probeUrl = typeof d?.hlsUrl === "string" && d.hlsUrl
+            ? (d.hlsUrl.startsWith("/") ? `${getBaseUrl()}${d.hlsUrl}` : d.hlsUrl) : "";
+          if (probeUrl) {
+            const probe = await probeManifestOnly(probeUrl, { signal });
+            if (!probe.ok) return null;
+          }
+          return d ? { value: d, url: probeUrl } : null;
+        });
+      }
+    }
     lastTimeRef.current = position;
     if (duration > 0) lastDurationRef.current = duration;
     analyticsRef.current?.markProgress(position);
@@ -2146,7 +2228,24 @@ export default function DubbedWatchScreen() {
       lastHistorySaveAtRef.current = Date.now();
       void saveProgress();
     }
-  }, [contentKey, effectiveEpUrl, effectiveEpisodeId, episodeNumber, saveProgress]);
+  }, [contentKey, effectiveEpUrl, effectiveEpisodeId, episodeNumber, saveProgress,
+      nextEpRef, isAzSource, isSd2Source, isCarateenSource, isLarozaSource]);
+
+  /* خلفية أو إيقاف مؤقت (الموضع لا يتقدم): ألغِ التحضير الجاري. */
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state !== "active") cancelNextEpisodePrefetch();
+    });
+    let lastSeen = -1;
+    const id = setInterval(() => {
+      if (screenRef.current !== "player") return;
+      const pos = lastTimeRef.current;
+      const dur = lastDurationRef.current;
+      if (pos === lastSeen && dur > 0 && dur - pos > 10) cancelNextEpisodePrefetch();
+      lastSeen = pos;
+    }, 2_500);
+    return () => { sub.remove(); clearInterval(id); };
+  }, []);
 
   useEffect(() => {
     savedOnExitRef.current = false;
