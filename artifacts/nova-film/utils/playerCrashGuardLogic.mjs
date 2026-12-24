@@ -312,3 +312,22 @@ export function evaluateLaunchGuardOnEnter(
     detectedCrash: false,
   };
 }
+
+/**
+ * Nova Film black-screen special build only: every Android phone/tablet
+ * (not TV) routes to SurfaceView inside the full RiftPlayer, because this
+ * APK is sent only to owners whose TextureView picture stays black while
+ * audio/subtitles advance. TV keeps its proven surface.
+ */
+export function isBlackScreenSurfaceDevice({ platformOS, tvMode } = {}) {
+  return platformOS === "android" && !tvMode;
+}
+
+export function resolveBlackScreenSurfaceRoute({
+  affected, surfaceViewSupported, isolatedAvailable,
+} = {}) {
+  if (!affected) return "in-process";
+  if (surfaceViewSupported) return "in-process-surface";
+  if (isolatedAvailable) return "isolated";
+  return "in-process";
+}

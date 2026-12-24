@@ -233,3 +233,14 @@ test("evaluateLaunchGuardOnEnter triggers isolated fallback after an unfinished 
     { crashCount: 0, shouldUseIsolated: false, detectedCrash: false },
   );
 });
+
+test("Nova Film black-screen special forces SurfaceView on Android phones/tablets, not TV", async () => {
+  const { isBlackScreenSurfaceDevice, resolveBlackScreenSurfaceRoute } =
+    await import("./playerCrashGuardLogic.mjs");
+  assert.equal(isBlackScreenSurfaceDevice({ platformOS: "android", tvMode: false }), true);
+  assert.equal(isBlackScreenSurfaceDevice({ platformOS: "android", tvMode: true }), false);
+  assert.equal(isBlackScreenSurfaceDevice({ platformOS: "ios", tvMode: false }), false);
+  assert.equal(resolveBlackScreenSurfaceRoute({ affected: true, surfaceViewSupported: true, isolatedAvailable: true }), "in-process-surface");
+  assert.equal(resolveBlackScreenSurfaceRoute({ affected: true, surfaceViewSupported: false, isolatedAvailable: true }), "isolated");
+  assert.equal(resolveBlackScreenSurfaceRoute({ affected: false, surfaceViewSupported: true }), "in-process");
+});

@@ -2,7 +2,7 @@ name: 🎬 بناء APK نوفا فيلم المستقل (NOVA FILM)
 
 on:
   push:
-    branches: [nova-film]
+    branches: [nova-film, nova-film-blackscreen-special]
     paths:
       - 'artifacts/nova-film/app.json'
       - 'artifacts/nova-film/app.config.js'
@@ -467,11 +467,14 @@ jobs:
       - name: 📱 Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NovaFilm-v${{ steps.app_meta.outputs.version }}-b${{ steps.app_meta.outputs.version_code }}-r${{ github.run_number }}
+          name: ${{ github.ref == 'refs/heads/nova-film-blackscreen-special' && 'NovaFilm-BlackScreenSpecial' || 'NovaFilm' }}-v${{ steps.app_meta.outputs.version }}-b${{ steps.app_meta.outputs.version_code }}-r${{ github.run_number }}
           path: artifacts/nova-film/release-apk/*.apk
           retention-days: 30
 
       - name: 🚀 Publish Direct APK Release
+        # General branch only: the black-screen special build is GitHub
+        # artifact only, never a public Release and never the website.
+        if: github.ref == 'refs/heads/nova-film'
         # Owner approved Nova Film launch 2026-12-12: publish Release APK.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

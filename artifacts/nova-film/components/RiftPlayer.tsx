@@ -12,6 +12,7 @@ import { useVideoPlayer, VideoView, type BufferOptions } from "expo-video";
 import {
   NovaMedia3View,
   isNovaMedia3Available,
+  isNovaMedia3SurfaceViewSupported,
   useNovaMedia3Player,
   type NovaMedia3ViewProps,
 } from "@/lib/nova-media3";
@@ -60,6 +61,8 @@ import { canAdvanceToNextEpisode } from "@/utils/nextEpisodeLogic.mjs";
 import {
   capSubtitleCues,
   hasLocalPlaybackSource,
+  isBlackScreenSurfaceDevice,
+  resolveBlackScreenSurfaceRoute,
   isOpenSubtitlesDirectUrl,
   resolveForwardBufferSeconds,
   resolvePlayerEngine,
@@ -620,6 +623,7 @@ type InnerEngineProps = Props & {
   player: any;
   novaViewProps?: NovaMedia3ViewProps;
   novaSurfaceKey?: number;
+  novaSurfaceType?: "surfaceView" | "textureView";
   onOpenIsolated?: () => void;
 };
 
@@ -680,6 +684,25 @@ export function RiftPlayer(props: Props) {
     return <IsolatedPlayerHost {...props} onFallbackInProcess={handleFallbackInProcess} />;
   }
 
+  // Black-screen special: SurfaceView inside the full original player
+  // (same design/buttons/features) for Android phone/tablet; TV unchanged.
+  const blackScreenSurfaceDevice = isBlackScreenSurfaceDevice({
+    platformOS: Platform.OS,
+    tvMode,
+  });
+  const surfaceRoute = resolveBlackScreenSurfaceRoute({
+    affected: blackScreenSurfaceDevice,
+    surfaceViewSupported: isNovaMedia3SurfaceViewSupported(),
+    isolatedAvailable,
+  });
+  const useInProcessSurfaceView = surfaceRoute === "in-process-surface";
+  useEffect(() => {
+    if (useInProcessSurfaceView) {
+      logPlayerError({ message: "film_black_screen_special_surface_inprocess_sv1" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const engine = resolvePlayerEngine({
     platformOS: Platform.OS,
     hasLocalSource,
@@ -690,6 +713,7 @@ export function RiftPlayer(props: Props) {
     return (
       <NovaMedia3RiftPlayer
         {...props}
+        novaSurfaceType={useInProcessSurfaceView ? "surfaceView" : undefined}
         onOpenIsolated={isolatedAvailable ? handleOpenIsolated : undefined}
       />
     );
@@ -703,7 +727,7 @@ export function RiftPlayer(props: Props) {
   );
 }
 
-function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: () => void }) {
+function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: () => void; novaSurfaceType?: "surfaceView" | "textureView" }) {
   const player = useNovaMedia3Player("", undefined, 0);
   return (
     <RiftPlayerInner
@@ -712,6 +736,7 @@ function NovaMedia3RiftPlayer(props: Props & { onOpenIsolated?: () => void }) {
       player={player}
       novaViewProps={player.viewProps}
       novaSurfaceKey={player.surfaceKey}
+      novaSurfaceType={props.novaSurfaceType}
     />
   );
 }
@@ -742,6 +767,7 @@ function RiftPlayerInner({
   engine,
   player,
   novaViewProps,
+  novaSurfaceType,
   novaSurfaceKey,
   onOpenIsolated,
   sources,
@@ -4540,6 +4566,7 @@ function RiftPlayerInner({
           <NovaMedia3View
             key={novaSurfaceKey ?? 0}
             {...novaViewProps}
+            surfaceType={novaSurfaceType}
             style={tvMode ? s.tvVideo : s.video}
             contentFit={contentFit}
           />
@@ -4549,11 +4576,15 @@ function RiftPlayerInner({
             style={tvMode ? s.tvVideo : s.video}
             nativeControls={false}
             contentFit={contentFit}
-            surfaceType={resolvePlayerSurfaceType({
-              platformOS: Platform.OS,
-              isTablet,
-              tvMode,
-            })}
+            surfaceType={
+              Platform.OS === "android" && !tvMode
+                ? "surfaceView"
+                : resolvePlayerSurfaceType({
+                    platformOS: Platform.OS,
+                    isTablet,
+                    tvMode,
+                  })
+            }
           />
         )
       )}

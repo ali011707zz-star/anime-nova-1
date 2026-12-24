@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, View } from "react-native";
-import { requireNativeViewManager } from "expo-modules-core";
+import { requireNativeModule, requireNativeViewManager } from "expo-modules-core";
+import { extrapolatePosition } from "@/utils/novaMedia3ProgressLogic.mjs";
 
 export type NovaMedia3Event =
   | "playingChange"
@@ -16,6 +17,7 @@ type NativePlaybackEvent = {
   isPlaying?: boolean;
   currentTime?: number;
   duration?: number;
+  bufferedPosition?: number;
   message?: string;
 };
 
@@ -45,6 +47,8 @@ export type NovaMedia3ViewProps = {
   onPlayerError?: (event: NativePlaybackEvent) => void;
   style?: unknown;
   contentFit?: "contain" | "cover" | "fill";
+  /** Native NovaMedia3View surface; only honoured by APKs that ship it. */
+  surfaceType?: "surfaceView" | "textureView";
 };
 
 let cachedNativeView: any | null | undefined = undefined;
@@ -62,6 +66,26 @@ function getNativeView(): any | null {
 
 export function isNovaMedia3Available(): boolean {
   return getNativeView() !== null;
+}
+
+let cachedSurfaceViewSupport: boolean | undefined = undefined;
+
+/**
+ * True only when the installed APK's NovaMedia3 native module advertises
+ * the surfaceType prop (SurfaceView inside the in-process player). Older
+ * APKs ignore the prop and would stay black on Pad 6 / Note 10, so OTA
+ * must keep routing those installs to the isolated player until updated.
+ */
+export function isNovaMedia3SurfaceViewSupported(): boolean {
+  if (Platform.OS !== "android") return false;
+  if (cachedSurfaceViewSupport !== undefined) return cachedSurfaceViewSupport;
+  try {
+    const mod: any = requireNativeModule("NovaMedia3");
+    cachedSurfaceViewSupport = Boolean(mod?.supportsSurfaceView);
+  } catch {
+    cachedSurfaceViewSupport = false;
+  }
+  return cachedSurfaceViewSupport;
 }
 
 function encodeCommand(sequence: number, action: string, value?: number) {
@@ -111,6 +135,7 @@ export function useNovaMedia3Player(
     at: Date.now(),
   });
   const durationRef = useRef(0);
+  const bufferedRef = useRef(0);
   const playingRef = useRef(false);
   const statusRef = useRef<NovaMedia3Status>(initialUrl ? "loading" : "idle");
   const playbackRateRef = useRef(1);
@@ -151,6 +176,9 @@ export function useNovaMedia3Player(
       if (typeof event.duration === "number" && Number.isFinite(event.duration)) {
         durationRef.current = event.duration;
       }
+      if (typeof event.bufferedPosition === "number" && Number.isFinite(event.bufferedPosition)) {
+        bufferedRef.current = event.bufferedPosition;
+      }
       if (typeof event.isPlaying === "boolean") {
         playingRef.current = event.isPlaying;
       }
@@ -189,6 +217,15 @@ export function useNovaMedia3Player(
       if (typeof event.duration === "number" && Number.isFinite(event.duration)) {
         durationRef.current = event.duration;
       }
+      if (typeof event.bufferedPosition === "number" && Number.isFinite(event.bufferedPosition)) {
+        bufferedRef.current = event.bufferedPosition;
+      }
+      if (typeof event.isPlaying === "boolean") {
+        playingRef.current = event.isPlaying;
+      }
+      if (event.state === "loading" || event.state === "readyToPlay") {
+        statusRef.current = event.state;
+      }
       emit("progress", event);
     },
     [emit],
@@ -225,18 +262,20 @@ export function useNovaMedia3Player(
     }
   }, []);
 
+  const readExtrapolatedPosition = useCallback(() => extrapolatePosition({
+    anchorPos: progressAnchorRef.current.pos,
+    anchorAt: progressAnchorRef.current.at,
+    now: Date.now(),
+    rate: playbackRateRef.current,
+    playing: playingRef.current,
+    ready: statusRef.current === "readyToPlay",
+    duration: durationRef.current,
+  }), []);
+
   const player = useMemo(() => {
     const api = {
       get currentTime() {
-        const anchor = progressAnchorRef.current;
-        if (playingRef.current && statusRef.current === "readyToPlay") {
-          const elapsed = Math.min(0.65, Math.max(0, (Date.now() - anchor.at) / 1000));
-          const extrapolated = anchor.pos + elapsed * playbackRateRef.current;
-          return durationRef.current > 0
-            ? Math.min(extrapolated, durationRef.current)
-            : extrapolated;
-        }
-        return anchor.pos;
+        return readExtrapolatedPosition();
       },
       set currentTime(value: number) {
         const target = Math.max(0, Number.isFinite(value) ? value : 0);
@@ -248,7 +287,7 @@ export function useNovaMedia3Player(
         return durationRef.current;
       },
       get bufferedPosition() {
-        return currentTimeRef.current;
+        return Math.max(bufferedRef.current, currentTimeRef.current);
       },
       get playing() {
         return playingRef.current;
@@ -269,16 +308,20 @@ export function useNovaMedia3Player(
       },
       set playbackRate(value: number) {
         const next = Math.max(0.25, Math.min(3, value || 1));
+        progressAnchorRef.current = { pos: readExtrapolatedPosition(), at: Date.now() };
         playbackRateRef.current = next;
         send("speed", next);
       },
       preservesPitch: true,
       loop: false,
       play() {
-        progressAnchorRef.current = { pos: progressAnchorRef.current.pos, at: Date.now() };
+        progressAnchorRef.current = { pos: readExtrapolatedPosition(), at: Date.now() };
+        if (statusRef.current === "readyToPlay") playingRef.current = true;
         send("play");
       },
       pause() {
+        progressAnchorRef.current = { pos: readExtrapolatedPosition(), at: Date.now() };
+        currentTimeRef.current = progressAnchorRef.current.pos;
         playingRef.current = false;
         send("pause");
       },
@@ -338,7 +381,7 @@ export function useNovaMedia3Player(
       },
     };
     return api;
-  }, [send]);
+  }, [send, readExtrapolatedPosition]);
 
   const viewProps = useMemo(
     () => ({

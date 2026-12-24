@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "NOVA FILM",
+    "name": "NOVA FILM شاشة سوداء",
     "slug": "nova-film",
     "owner": "ali011707s-team",
-    "version": "1.1.2",
+    "version": "1.1.3-blackscreen",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "com.googleusercontent.apps.513010503740-dgpbds7mpf57jirlgrn289pljimai3p3",
@@ -34,7 +34,7 @@
         "backgroundColor": "#090A0C"
       },
       "package": "com.nova.film",
-      "versionCode": 14,
+      "versionCode": 15,
       "backgroundColor": "#090A0C",
       "usesCleartextTraffic": true,
       "permissions": [
@@ -105,12 +105,15 @@
         "projectId": "07296477-c5e8-4a47-a804-95f28b46ef7b"
       }
     },
-    "runtimeVersion": "1.1.1",
+    "runtimeVersion": "1.1.1-blackscreen-special",
     "updates": {
       "enabled": true,
-      "url": "https://animenovaa.duckdns.org/api/ota-film/manifest",
+      "url": "https://anime-nova.top/api/ota-film-blackscreen/manifest",
       "checkAutomatically": "ON_LOAD",
-      "fallbackToCacheTimeout": 0
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "film-blackscreen-special"
+      }
     }
   }
 }

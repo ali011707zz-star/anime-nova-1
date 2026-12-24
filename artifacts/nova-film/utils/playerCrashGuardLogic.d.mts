@@ -101,3 +101,14 @@ export declare function evaluateLaunchGuardOnEnter(
   shouldUseIsolated: boolean;
   detectedCrash: boolean;
 };
+
+export declare function isBlackScreenSurfaceDevice(input: {
+  platformOS?: string;
+  tvMode?: boolean;
+}): boolean;
+export type BlackScreenSurfaceRoute = "in-process" | "in-process-surface" | "isolated";
+export declare function resolveBlackScreenSurfaceRoute(input: {
+  affected?: boolean;
+  surfaceViewSupported?: boolean;
+  isolatedAvailable?: boolean;
+}): BlackScreenSurfaceRoute;

@@ -70,9 +70,10 @@ export function AppUpdateModal() {
 
   const rawRemoteVersion = remoteConfig.latestVersion || remoteConfig.version || CURRENT_APP_VERSION;
   const latestVersionCode = Number(remoteConfig.latestVersionCode || CURRENT_VERSION_CODE);
-  const hasNewerVersion =
-    compareAppVersions(CURRENT_APP_VERSION, rawRemoteVersion) < 0 ||
-    (latestVersionCode > CURRENT_VERSION_CODE && compareAppVersions(CURRENT_APP_VERSION, rawRemoteVersion) <= 0);
+  // Black-screen special build: the general APK would restore the black
+  // TextureView, so never offer it here. Updates arrive only through this
+  // build's own OTA channel (manual check below) or a new special APK.
+  const hasNewerVersion = false;
 
   const displayVersion = hasNewerVersion ? rawRemoteVersion : CURRENT_APP_VERSION;
   // The update button opens the external browser on the direct Nova Film
@@ -183,7 +184,7 @@ export function AppUpdateModal() {
 
     setStep("error");
     setStatusNote(null);
-    setErrorMessage("فحص التحديث الداخلي غير متاح على هذه النسخة. يمكنك تنزيل أحدث إصدار من anime-nova.top/nova-film.apk");
+    setErrorMessage("فحص التحديث الداخلي غير متاح على هذه النسخة الخاصة.");
   }, [hasNewerVersion, officialUpdateUrl, step]);
 
   const handleClose = useCallback(() => {
