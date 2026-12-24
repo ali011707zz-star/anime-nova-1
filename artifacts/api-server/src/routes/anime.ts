@@ -22518,13 +22518,20 @@ async function fetchAniListCanonicalGraphQL(
       body: JSON.stringify({ query, variables }),
       signal: AbortSignal.timeout(Math.min(4_000, remaining)),
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      console.warn(`[meta-canonical] AniList HTTP ${response.status}`);
+      return null;
+    }
     const data = await response.json() as any;
-    if (data?.errors?.length) return null;
+    if (data?.errors?.length) {
+      console.warn(`[meta-canonical] AniList error: ${String(data.errors[0]?.message || "").slice(0, 160)}`);
+      return null;
+    }
     _anilistDown = false;
     _anilistDownSince = 0;
     return data?.data ?? null;
-  } catch {
+  } catch (error: any) {
+    console.warn(`[meta-canonical] AniList fetch failed: ${error?.name || "Error"}`);
     return null;
   }
 }
@@ -22636,7 +22643,14 @@ router.get("/anime/meta-by-id", async (req, res) => {
 
   try {
     let externalResult: ExternalMetaResult | null = null;
-    const getExternal = async (): Promise<ExternalMetaResult> => {
+    let externalPromise: Promise<ExternalMetaResult> | null = null;
+    const getExternal = (): Promise<ExternalMetaResult> => {
+      // Memoize the promise itself (including failure) so a slow/dead
+      // upstream is never paid for twice in one request.
+      if (!externalPromise) externalPromise = fetchExternal();
+      return externalPromise;
+    };
+    const fetchExternal = async (): Promise<ExternalMetaResult> => {
       if (externalResult) return externalResult;
       if (source === "mal") {
         const response = await fetch(`https://api.jikan.moe/v4/anime/${id}/full`, {
