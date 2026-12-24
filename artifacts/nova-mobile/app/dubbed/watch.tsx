@@ -46,6 +46,12 @@ import {
   shouldPrefetchNextEpisode,
 } from "@/utils/nextEpisodePrefetchLogic.mjs";
 import { getAutoNextSameServer, subscribeAutoNextSameServer } from "@/utils/autoNextSetting";
+import { currentQualityCapHeight } from "@/utils/qualityPolicy";
+import { reportPlaybackTelemetry } from "@/utils/playbackTelemetry";
+import {
+  orderFallbacksDowngradeFirst,
+  parseQualityHeight,
+} from "@/utils/qualityPolicyLogic.mjs";
 import { extractMediaUrlFromHtml } from "@/utils/directStreamModeLogic.mjs";
 import {
   buildDeterministicPlayerSource,
@@ -115,6 +121,23 @@ interface DubbedServerSlot {
   rawDirectUrl?: string;
   headers?: Record<string, string>;
   directType?: string;
+}
+
+/** Next slot to try after a failure: same server one tier lower first,
+ *  then any lower tier, then the original order. Servers are never
+ *  reordered beyond that downgrade preference. */
+function pickDowngradeFirstSlot(
+  slots: DubbedServerSlot[],
+  failedKeys: Set<string>,
+  current: DubbedServerSlot | undefined,
+): DubbedServerSlot | undefined {
+  const candidates = slots.filter((s) => s.state !== "failed" && !failedKeys.has(s.key));
+  return orderFallbacksDowngradeFirst(candidates, {
+    currentSite: current?.site || "",
+    currentHeight: parseQualityHeight(current?.quality || ""),
+    getSite: (item) => item.site,
+    getHeight: (item) => parseQualityHeight(item.quality),
+  })[0];
 }
 
 export default function DubbedWatchScreen() {
@@ -1671,9 +1694,7 @@ export default function DubbedWatchScreen() {
       setSlots((prev) =>
         prev.map((s) => (s.key === slot.key ? { ...s, state: "failed" } : s)),
       );
-      const nextSlot = slotsRef.current.find(
-        (s) => s.key !== slot.key && s.state !== "failed" && !failedSlotKeysRef.current.has(s.key),
-      );
+      const nextSlot = pickDowngradeFirstSlot(slotsRef.current, failedSlotKeysRef.current, slot);
       if (nextSlot && !ctrl.signal.aborted && mountedRef.current) {
         setError("تعذّر استخراج رابط الحلقة من هذا السيرفر — جارٍ تجربة سيرفر آخر تلقائياً...");
         await handlePickSlot(nextSlot, true, true);
@@ -2039,7 +2060,15 @@ export default function DubbedWatchScreen() {
     if (selectedSlotKeyRef.current) {
       failedSlotKeysRef.current.add(selectedSlotKeyRef.current);
     }
-    const nextSlot = slotsRef.current.find((s) => !failedSlotKeysRef.current.has(s.key));
+    const failedSlot = slotsRef.current.find((s) => s.key === selectedSlotKeyRef.current);
+    reportPlaybackTelemetry({
+      event: "switch",
+      section: "dubbed",
+      site: failedSlot?.site,
+      quality: failedSlot?.quality,
+      outcome: "source-fail",
+    });
+    const nextSlot = pickDowngradeFirstSlot(slotsRef.current, failedSlotKeysRef.current, failedSlot);
     if (autoRetryCountRef.current >= 3 || (!nextSlot && autoRetryCountRef.current >= 1)) {
       setSources([]);
       setScreen("picker");
@@ -2268,11 +2297,19 @@ export default function DubbedWatchScreen() {
     if (screen !== "picker" || checkingAvailability || autoNextState === "cancelled") return;
     const runKey = `${provider || "at"}:${showId || series || effectiveEpUrl}:${episodeNumber}:${effectiveEpisodeId}`;
     if (autoNextTriggeredKeyRef.current === runKey) return;
-    const matched = pickAutoNextDubbedSlot(slots, {
+    const autoMatched = pickAutoNextDubbedSlot(slots, {
       autoSite: requestedAutoSite,
       autoQuality: requestedAutoQuality,
       autoLabel: requestedAutoLabel,
     });
+    const qualityCap = currentQualityCapHeight();
+    const matched = autoMatched && qualityCap && (parseQualityHeight(autoMatched.quality) || 0) > qualityCap
+      ? (slots
+          .filter((s) => s.site === autoMatched.site && s.state !== "failed"
+            && (parseQualityHeight(s.quality) || 0) <= qualityCap)
+          .sort((a, b) => (parseQualityHeight(b.quality) || 0) - (parseQualityHeight(a.quality) || 0))[0]
+        || autoMatched)
+      : autoMatched;
     if (!matched) return;
     autoNextTriggeredKeyRef.current = runKey;
     setAutoNextState("attempting");
@@ -2362,10 +2399,12 @@ export default function DubbedWatchScreen() {
     return raw;
   })();
 
+  // 720p first: the default starting quality. Server order inside each
+  // group is untouched; higher tiers stay one tap away below it.
   const tierGroups: Array<{ quality: DubbedSlotQuality; label: string; dotColor: string; items: DubbedServerSlot[] }> = [
-    { quality: "2160p" as const, label: "4K", dotColor: isLightTheme ? "#7C3AED" : "#a78bfa", items: uhdSlots },
-    { quality: "1080p" as const, label: "1080P", dotColor: isLightTheme ? "#D97706" : "#fbbf24", items: fhdSlots },
     { quality: "720p" as const, label: "720P", dotColor: isLightTheme ? "#059669" : "#34d399", items: hdSlots },
+    { quality: "1080p" as const, label: "1080P", dotColor: isLightTheme ? "#D97706" : "#fbbf24", items: fhdSlots },
+    { quality: "2160p" as const, label: "4K", dotColor: isLightTheme ? "#7C3AED" : "#a78bfa", items: uhdSlots },
     { quality: "480p" as const, label: "480P", dotColor: isLightTheme ? "#0284C7" : "#38bdf8", items: sdSlots },
     { quality: "360p" as const, label: "360P", dotColor: isLightTheme ? "#64748B" : "#94a3b8", items: lowSlots },
   ].filter(g => g.items.length > 0);
@@ -2843,9 +2882,7 @@ export default function DubbedWatchScreen() {
             setSlots((prev) =>
               prev.map((s) => (s.key === active.slot.key ? { ...s, state: "failed" } : s)),
             );
-            const nextSlot = slotsRef.current.find(
-              (s) => s.key !== active.slot.key && s.state !== "failed" && !failedSlotKeysRef.current.has(s.key),
-            );
+            const nextSlot = pickDowngradeFirstSlot(slotsRef.current, failedSlotKeysRef.current, active.slot);
             if (nextSlot) {
               setError("تعذّر استخراج رابط الحلقة من هذا السيرفر — جارٍ تجربة سيرفر آخر تلقائياً...");
               void handlePickSlot(nextSlot, true, true);

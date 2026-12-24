@@ -274,7 +274,10 @@ export async function probeDonghuaAvailabilityOnPhone(opts: {
     const source = siteKeyToSource(site);
     const epUrl = await findEpisodeUrlForSource(source, opts).catch(() => null);
     if (epUrl && !opts.signal?.aborted) {
-      out[site] = { "1080p": true, "720p": true, "480p": true };
+      // The probe proves the episode page exists, not any quality tier:
+      // publish only the 720p default entry instead of inventing
+      // 1080p/720p/480p slots the mirrors may not have.
+      out[site] = { "720p": true };
       try {
         opts.onSourceReady?.(site);
       } catch {}
@@ -385,6 +388,12 @@ export async function resolveDonghuaSiteOnPhone(opts: {
     null,
   );
   const epHtml = await fetchEpisodeHtmlCached(epUrl, opts.signal);
+  // Arabic-subtitle cross-fetch runs in parallel with mirror extraction
+  // from here on; playback only waits a short grace for it afterwards.
+  const axSubPromise = fetchDirectAxArabicSubtitle(
+    opts,
+    source === "animexin" ? epHtml : undefined,
+  ).catch(() => ({ arabicSubUrl: null, englishSubUrl: null }));
 
   const mirrors: DonghuaMirror[] = parseDonghuaEpisodeMirrors(epHtml).filter(
     (m) => !m.isIndoOnly && m.host !== "rumble",
@@ -429,7 +438,7 @@ export async function resolveDonghuaSiteOnPhone(opts: {
         if (parsed.mp4Url) {
           candidates.push({
             url: parsed.mp4Url,
-            quality: "1080p",
+            quality: "", // host proves no height; never invent 1080p
             isHls: false,
             headers: { Referer: mirror.embedUrl, "User-Agent": MOBILE_UA },
           });
@@ -437,7 +446,7 @@ export async function resolveDonghuaSiteOnPhone(opts: {
         if (parsed.hlsUrl) {
           candidates.push({
             url: parsed.hlsUrl,
-            quality: "1080p",
+            quality: "", // host proves no height; never invent 1080p
             isHls: true,
             headers: { Referer: mirror.embedUrl, "User-Agent": MOBILE_UA },
           });
@@ -458,7 +467,7 @@ export async function resolveDonghuaSiteOnPhone(opts: {
           })();
           candidates.push({
             url: parsed.m3u8,
-            quality: "1080p",
+            quality: "", // host proves no height; never invent 1080p
             isHls: true,
             headers: { Referer: origin, "User-Agent": MOBILE_UA },
           });
@@ -481,7 +490,7 @@ export async function resolveDonghuaSiteOnPhone(opts: {
         if (meta.hlsUrl) {
           candidates.push({
             url: meta.hlsUrl,
-            quality: "1080p",
+            quality: "", // host proves no height; never invent 1080p
             isHls: true,
             headers: { Referer: "https://geo.dailymotion.com/", "User-Agent": MOBILE_UA },
           });
@@ -495,7 +504,7 @@ export async function resolveDonghuaSiteOnPhone(opts: {
         if (mediaUrl) {
           candidates.push({
             url: mediaUrl,
-            quality: "1080p",
+            quality: "", // host proves no height; never invent 1080p
             isHls: /\.m3u8/i.test(mediaUrl),
             headers: { Referer: "https://odysee.com/", "User-Agent": MOBILE_UA },
           });
@@ -512,7 +521,7 @@ export async function resolveDonghuaSiteOnPhone(opts: {
         if (extracted?.url) {
           candidates.push({
             url: extracted.url,
-            quality: "1080p",
+            quality: "", // host proves no height; never invent 1080p
             isHls: extracted.type === "hls" || /\.m3u8/i.test(extracted.url),
             headers: extracted.headers,
           });
@@ -531,14 +540,32 @@ export async function resolveDonghuaSiteOnPhone(opts: {
     (m) => m.host !== "okru" && m.host !== "streamruby" && m.host !== "gdriveplayer",
   );
 
-  await Promise.allSettled(fastMirrors.map(extractMirror));
+  // Race to the first playable candidate: once one mirror resolves, give
+  // the rest a short grace window (quality choice) instead of waiting for
+  // the slowest fast mirror (up to its 6s timeout) before starting.
+  const fastDone = Promise.allSettled(fastMirrors.map(extractMirror));
+  await Promise.race([
+    fastDone,
+    (async () => {
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline && !opts.signal?.aborted) {
+        if (candidates.length > 0) {
+          await new Promise((r) => setTimeout(r, 700));
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    })(),
+  ]);
 
   // Phase 2: Try fallback hosts (Dailymotion / Odysee / FileLions / StreamWish / Dood) only if Phase 1 yielded nothing
   if (candidates.length === 0 && fallbackMirrors.length > 0 && !opts.signal?.aborted) {
     await Promise.allSettled(fallbackMirrors.slice(0, 4).map(extractMirror));
   }
 
-  const osSub = await osPromise;
+  const osSub = candidates.length > 0
+    ? await withTimeout(osPromise, 800, null)
+    : await osPromise;
   if (osSub?.url && osSub.isHuman) {
     directArabicSub = osSub.url;
     isHumanSub = true;
@@ -547,8 +574,8 @@ export async function resolveDonghuaSiteOnPhone(opts: {
   // Cross-fetch direct Arabic SRT from AX if needed (capped at 2.4s so playback never drags)
   if (!directArabicSub && !opts.signal?.aborted) {
     const axSubRes = await withTimeout(
-      fetchDirectAxArabicSubtitle(opts, source === "animexin" ? epHtml : undefined),
-      2400,
+      axSubPromise,
+      candidates.length > 0 ? 800 : 2400,
       { arabicSubUrl: null, englishSubUrl: null },
     );
     if (axSubRes.arabicSubUrl) directArabicSub = axSubRes.arabicSubUrl;
@@ -566,14 +593,16 @@ export async function resolveDonghuaSiteOnPhone(opts: {
   }
 
   // Sort by preferred quality first, preferring direct MP4 first at equal quality for instant startup & download
-  const wantedQ = String(opts.preferredQuality || "1080p").toLowerCase();
+  const wantedQ = String(opts.preferredQuality || "720p").toLowerCase();
+  // Unknown-quality mirrors order as 720p-equivalent (the default) but
+  // keep their honest empty label; known tiers closest to the wanted
+  // quality come first, preferring not to exceed it.
+  const effectiveRank = (q: string) => qualityRank(q) || qualityRank("720p");
+  const wantedRank = qualityRank(wantedQ) || qualityRank("720p");
   candidates.sort((a, b) => {
-    const aExact = a.quality.toLowerCase() === wantedQ ? 1 : 0;
-    const bExact = b.quality.toLowerCase() === wantedQ ? 1 : 0;
-    if (aExact !== bExact) return bExact - aExact;
-    const qa = qualityRank(a.quality);
-    const qb = qualityRank(b.quality);
-    if (qa !== qb) return qb - qa;
+    const da = Math.abs(effectiveRank(a.quality) - wantedRank) + (effectiveRank(a.quality) > wantedRank ? 0.5 : 0);
+    const db = Math.abs(effectiveRank(b.quality) - wantedRank) + (effectiveRank(b.quality) > wantedRank ? 0.5 : 0);
+    if (da !== db) return da - db;
     return (a.isHls ? 1 : 0) - (b.isHls ? 1 : 0);
   });
 

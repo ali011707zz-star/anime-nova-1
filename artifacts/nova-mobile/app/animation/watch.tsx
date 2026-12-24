@@ -20,6 +20,9 @@ import { ensureWatchAccess } from "@/utils/adPolicy";
 import { RewardedAdPrompt } from "@/components/RewardedAdPrompt";
 import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
 import { buildHybridPlayerSource, buildVpsProxyFallbackUrl, isOwnVpsProxyUrl } from "@/utils/hybridStreamLogic.mjs";
+import { currentQualityCapHeight } from "@/utils/qualityPolicy";
+import { reportPlaybackTelemetry } from "@/utils/playbackTelemetry";
+import { parseQualityHeight, pickDefaultHeight } from "@/utils/qualityPolicyLogic.mjs";
 
 const { width: W, height: H } = Dimensions.get("window");
 
@@ -648,6 +651,7 @@ export default function AnimationWatchScreen() {
 
   /* ── Resolve and play only the selected source ── */
   const playSrc = useCallback(async (src: AnimSrc) => {
+    const playStartedAt = Date.now();
     if (tvMode && Date.now() - pickerOpenedAtRef.current < 750) return;
     const key = getAnimSrcKey(src);
     setResolvingSrc(null);
@@ -686,6 +690,7 @@ export default function AnimationWatchScreen() {
         if (!isValidAnimUrl(getPlayUrl(next))) throw new Error("resolve_invalid_url");
         setSources(prev => prev.map(item => item.site === src.site ? { ...item, ...next } : item));
       } catch {
+        reportPlaybackTelemetry({ event: "fail", section: "animation", site: src.site, quality: getSrcQuality(src), ms: Date.now() - playStartedAt, outcome: "resolve-fail" });
         setBusySrcKey(null);
         setSources(prev => prev.map(item => item.site === src.site ? { ...item, status: "fail" } : item));
         setScreen("picker");
@@ -693,6 +698,7 @@ export default function AnimationWatchScreen() {
       }
     }
     setPlayingSrc(next);
+    reportPlaybackTelemetry({ event: "start", section: "animation", site: next.site, quality: getSrcQuality(next), ms: Date.now() - playStartedAt, outcome: "resolved" });
     if (isDirectPlayable(next)) {
       setBusySrcKey(null);
       /* WebView+hls.js: الجهاز يجلب segments مباشرةً بـ IP سكني → لا حجب CDN */
@@ -726,12 +732,29 @@ export default function AnimationWatchScreen() {
     );
   }, [type, totalEps, titleStr, posterUrl, playingSrc, tmdbId, season, router]);
 
+  const autoPlayWaitStartedRef = useRef(0);
   useEffect(() => {
     if (!autoPlayRequested || autoPlayFiredRef.current || screen !== "picker" || sources.length === 0) return;
+    // Previous server first: sources stream in arrival order, so firing on
+    // the first arrival used to play a random server instead of the one the
+    // user was watching. Wait briefly for autoSite, then fall back.
+    if (autoSite && !sources.some((src) => src.site === autoSite) && loading) {
+      if (!autoPlayWaitStartedRef.current) autoPlayWaitStartedRef.current = Date.now();
+      if (Date.now() - autoPlayWaitStartedRef.current < 6000) {
+        const retry = setTimeout(() => setSources((prev) => [...prev]), 700);
+        return () => clearTimeout(retry);
+      }
+    }
+    const direct = sources.filter((src) => isDirectPlayable(src));
+    const defaultHeight = pickDefaultHeight(
+      direct.map((src) => parseQualityHeight(getSrcQuality(src)) || 0),
+      currentQualityCapHeight(),
+    );
     const matched =
       sources.find((src) => autoSite && src.site === autoSite && (!autoQuality || getSrcQuality(src) === autoQuality)) ||
       sources.find((src) => autoSite && src.site === autoSite) ||
-      sources.find((src) => isDirectPlayable(src)) ||
+      direct.find((src) => parseQualityHeight(getSrcQuality(src)) === defaultHeight) ||
+      direct[0] ||
       sources[0];
     if (!matched) return;
     const timer = setTimeout(() => {
@@ -740,7 +763,7 @@ export default function AnimationWatchScreen() {
       void playSrc(matched);
     }, tvMode ? 850 : 60);
     return () => clearTimeout(timer);
-  }, [autoPlayRequested, autoSite, autoQuality, screen, sources, playSrc, tvMode]);
+  }, [autoPlayRequested, autoSite, autoQuality, screen, sources, playSrc, tvMode, loading]);
 
   /* ── نتيجة استخراج WebView المخفي ── */
   const handleHiddenResolved = useCallback((stream: ResolvedStream) => {
@@ -974,7 +997,9 @@ export default function AnimationWatchScreen() {
         onNextEpisode={canGoNextEpisode ? () => {
           const t = encodeURIComponent(titleStr);
           const p = encodeURIComponent(posterUrl);
-          router.replace(`/animation/watch?id=${tmdbId}&type=${type}&ep=${ep + 1}&season=${season}&totalEps=${totalEps}&title=${t}&poster=${p}${tvMode ? "" : "&autoplay=1"}` as any);
+          const site = playingSrc?.site ? `&autoSite=${encodeURIComponent(playingSrc.site)}` : "";
+          const quality = playingSrc ? `&autoQuality=${encodeURIComponent(getSrcQuality(playingSrc))}` : "";
+          router.replace(`/animation/watch?id=${tmdbId}&type=${type}&ep=${ep + 1}&season=${season}&totalEps=${totalEps}&title=${t}&poster=${p}${tvMode ? "" : "&autoplay=1"}${site}${quality}` as any);
         } : undefined}
         onPrevEpisode={type === "tv" && ep > 1 ? () => {
           const t = encodeURIComponent(titleStr);
@@ -1038,7 +1063,9 @@ export default function AnimationWatchScreen() {
         onNextEpisode={canGoNextEpisode ? () => {
           const t = encodeURIComponent(titleStr);
           const p = encodeURIComponent(posterUrl);
-          router.replace(`/animation/watch?id=${tmdbId}&type=${type}&ep=${ep + 1}&season=${season}&totalEps=${totalEps}&title=${t}&poster=${p}&autoplay=1`);
+          const site = playingSrc?.site ? `&autoSite=${encodeURIComponent(playingSrc.site)}` : "";
+          const quality = playingSrc ? `&autoQuality=${encodeURIComponent(getSrcQuality(playingSrc))}` : "";
+          router.replace(`/animation/watch?id=${tmdbId}&type=${type}&ep=${ep + 1}&season=${season}&totalEps=${totalEps}&title=${t}&poster=${p}&autoplay=1${site}${quality}`);
         } : undefined}
         onPrevEpisode={type === "tv" && ep > 1 ? () => {
           const t = encodeURIComponent(titleStr);
@@ -1209,7 +1236,7 @@ export default function AnimationWatchScreen() {
 
 
         {/* Sources — grouped by quality */}
-        {(["1080p FHD", "720p HD", "360p SD"] as Quality[]).map(tier => {
+        {(["720p HD", "1080p FHD", "360p SD"] as Quality[]).map(tier => {
           const srcs = grouped[tier];
           if (!srcs.length) return null;
           const qs = QUALITY_STYLE[tier];

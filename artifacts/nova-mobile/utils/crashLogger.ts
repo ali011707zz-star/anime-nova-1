@@ -19,7 +19,7 @@ export const CRASH_APP_ID = "anime-nova";
 export interface CrashEntry {
   ts: number;
   app?: string;
-  type: "js" | "promise" | "render" | "player" | "network";
+  type: "js" | "promise" | "render" | "player" | "network" | "telemetry";
   message: string;
   stack?: string;
   context?: string;   // معلومات إضافية: اسم الشاشة / المصدر / URL
@@ -136,7 +136,9 @@ async function uploadCrash(entry: CrashEntry): Promise<void> {
 export async function getCrashLog(): Promise<CrashEntry[]> {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const entries: CrashEntry[] = raw ? JSON.parse(raw) : [];
+    // Sampled playback telemetry is not a crash; keep it out of the log UI.
+    return entries.filter((entry) => entry.type !== "telemetry");
   } catch {
     return [];
   }
