@@ -8,7 +8,7 @@ import {
   DEFAULT_MIN_NOVA_FILM_VERSION,
   LATEST_NOVA_FILM_VERSION,
 } from "../lib/security.js";
-import { issueAnonToken, validateAnonToken, validateDownloadToken, fetchExternalSafely, isSafeExternalUrlResolved } from "../lib/security.js";
+import { validateAnonToken, validateDownloadToken, fetchExternalSafely, isSafeExternalUrlResolved } from "../lib/security.js";
 import { getTelegramFilmSources } from "../lib/telegramStorage.js";
 import { pool } from "../lib/db.js";
 import {
@@ -2676,7 +2676,6 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
         if (!titleForCdn || res.writableEnded) return;
         try {
           const port = Number(process.env.PORT || 5000);
-          const tok = issueAnonToken().token;
           const qs = new URLSearchParams({
             tmdbId: String(realIdForCdn || ""),
             type,
@@ -2686,12 +2685,11 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
             mobile: "1",
           });
           const up = await fetch(`http://127.0.0.1:${port}/api/animation/sources-stream?${qs.toString()}`, {
-            headers: {
-              "x-app-token": tok,
-              "x-nova-client": "nova-anime-mobile-v1",
-              "x-nova-package": "com.nova.anime",
-              "x-nova-version": "1.0.10",
-            },
+            // Internal server-to-server call: x-internal only (trusted from
+            // localhost). Client identity headers made the version gate
+            // reject this as an old Anime app (1.0.10 < 1.0.12) with a
+            // silent 403, so Multi-CDN never contributed any server.
+            headers: { "x-internal": "1" },
             signal: AbortSignal.timeout(3500),
           });
           if (up.ok && up.body) {
@@ -2721,8 +2719,12 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
                 }
               }
             }
+          } else {
+            console.warn(`[film] Multi-CDN upstream not ok: status=${up.status} title="${titleForCdn}" tmdbId=${realIdForCdn ?? ""}`);
           }
-        } catch {}
+        } catch (err) {
+          console.warn(`[film] Multi-CDN failed: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)} title="${titleForCdn}" tmdbId=${realIdForCdn ?? ""}`);
+        }
       };
 
       const hasLatinTitleNow = Boolean(effectiveTitleEn && /[A-Za-z]{2,}/.test(effectiveTitleEn));
