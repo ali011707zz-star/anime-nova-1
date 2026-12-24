@@ -16,7 +16,8 @@ import { fetchWithTimeout } from "@/utils/fetchTimeout";
 import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
 import { extractExplicitMangaChapters, formatMangaChapterLabel, formatMangaArcChapterLabel } from "@/utils/episodeMangaChaptersLogic.mjs";
-import { catalogTotalFromEpisodeTitles, releasedEpisodeTotal } from "@/utils/episodeReleaseLogic.mjs";
+import { catalogTotalFromEpisodeTitles, episodeCatalogFloorTotal, episodePageRetryDelayForResult, isEpisodePageResultAcceptable, releasedEpisodeTotal } from "@/utils/episodeReleaseLogic.mjs";
+import { resolveCanonicalAnimeIdentity } from "@/utils/animeCanonicalIdLogic.mjs";
 const Pressable = TvPressable;
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { useColors } from "@/hooks/useColors";
@@ -449,6 +450,8 @@ export default function EpisodeListScreen() {
   const visibleEpisodeIndicesRef = useRef<Set<number>>(new Set());
   const episodePagesFetchedRef = useRef<Set<number>>(new Set());
   const episodePageControllersRef = useRef<Map<number, AbortController>>(new Map());
+  const episodePageRetryTimersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
+  const episodePageRetryCooldownRef = useRef<Map<number, number>>(new Map());
   const fetchEpisodePageRef = useRef<(page: number) => void>(() => {});
   const routeSource = (Array.isArray(src) ? src[0] : src) || "";
   const selectedAnime = useMemo(
@@ -457,9 +460,25 @@ export default function EpisodeListScreen() {
   );
   const selectedSeasonAnimeKey = String(selectedAnime?.id || selectedSeasonId || "");
   const selectedAnimeIsRouteEntry = String(selectedAnime?.id || "") === String(anime?.id || "");
-  const selectedAnimeId = String(
-    selectedAnimeIsRouteEntry ? (id || selectedAnime?.id || "") : (selectedAnime?.id || id || ""),
-  );
+  /* Watch/comments/watched key on the canonical AniList id when the server
+     linked an external (MAL/Kitsu) entry; the route id stays only as the
+     cache key. Still-external entries keep their source so it can travel
+     to watch/comments and the server guard prevents AniList id collisions. */
+  const selectedAnimeIdentity = resolveCanonicalAnimeIdentity({
+    routeId: id,
+    routeSource: routeSource,
+    media: selectedAnime,
+    mediaIsRouteEntry: selectedAnimeIsRouteEntry,
+  });
+  const selectedAnimeId = selectedAnimeIdentity.id;
+  const selectedAnimeSource = selectedAnimeIdentity.source;
+  const legacyWatchedId =
+    selectedAnimeIsRouteEntry
+    && selectedAnimeIdentity.isCanonical
+    && id
+    && String(id) !== selectedAnimeId
+      ? String(id)
+      : "";
   const selectedSeasonIndex = Math.max(
     0,
     seasons.findIndex(item => String(item?.id) === selectedSeasonAnimeKey),
@@ -580,7 +599,15 @@ export default function EpisodeListScreen() {
       setSeasons(prev => prev.length > 1 ? prev : [rootSeason]);
       setSelectedSeasonId(current => current || String(a.id || id));
       setLoading(false);
-      if (source === "mal" || source === "kitsu" || Number(a.id) <= 0) return;
+      /* Season chain needs a canonical AniList id: linked external entries
+         (canonical id, no idSource) qualify, unlinked ones do not. */
+      const entryIdentity = resolveCanonicalAnimeIdentity({
+        routeId: id,
+        routeSource: source,
+        media: a,
+        mediaIsRouteEntry: true,
+      });
+      if (!entryIdentity.isCanonical || Number(a.id) <= 0) return;
 
       loadAnimeSeries(a, base, ctrl.signal)
         .then(series => {
@@ -612,16 +639,35 @@ export default function EpisodeListScreen() {
     let cancelled = false;
     setWatched(new Set());
     setCommentCounts({});
-    getWatched(selectedAnimeId).then(value => {
-      if (!cancelled) setWatched(value);
-    });
-    getCommentCounts(selectedAnimeId).then(value => {
-      if (!cancelled) setCommentCounts(value);
-    });
+    /* One-time migration: watched/comment-count state saved under the old
+       external route id merges into the canonical id, then the legacy keys
+       are removed so un-watching an episode cannot resurrect it. */
+    Promise.all([
+      getWatched(selectedAnimeId),
+      legacyWatchedId ? getWatched(legacyWatchedId) : Promise.resolve(new Set<number>()),
+    ]).then(([current, legacy]) => {
+      if (cancelled) return;
+      const merged = new Set([...legacy, ...current]);
+      setWatched(merged);
+      if (legacyWatchedId && legacy.size > 0) {
+        saveWatched(selectedAnimeId, merged).catch(() => {});
+        AsyncStorage.removeItem(`watched-${legacyWatchedId}`).catch(() => {});
+      }
+    }).catch(() => {});
+    Promise.all([
+      getCommentCounts(selectedAnimeId),
+      legacyWatchedId ? getCommentCounts(legacyWatchedId) : Promise.resolve({} as Record<number, number>),
+    ]).then(([current, legacy]) => {
+      if (cancelled) return;
+      setCommentCounts({ ...legacy, ...current });
+      if (legacyWatchedId && Object.keys(legacy).length > 0) {
+        AsyncStorage.removeItem(`ep-comment-counts-${legacyWatchedId}`).catch(() => {});
+      }
+    }).catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [selectedAnimeId]);
+  }, [selectedAnimeId, legacyWatchedId]);
 
   /*
    * Jikan returns 100 episode records per page. The web app loads the page
@@ -631,58 +677,110 @@ export default function EpisodeListScreen() {
    * each page, and allow a direct search to request its page immediately.
    */
   const fetchEpisodePage = useCallback((page: number) => {
-    const malId = Number(selectedAnime?.idMal || 0);
-    const sourceUsesExternalId = selectedAnime?.idSource === "mal" || selectedAnime?.idSource === "kitsu" || routeSource === "mal" || routeSource === "kitsu";
-    const anilistId = sourceUsesExternalId ? 0 : Number(selectedAnime?.id || 0);
+    const malId = Number(
+      selectedAnime?.idMal
+      || (selectedAnimeSource === "mal" ? selectedAnimeId : 0)
+      || 0,
+    );
+    /* Canonical id only: an external MAL/Kitsu id must never be sent as
+       anilistId. Unlinked MAL entries still resolve through malId. */
+    const anilistId = selectedAnimeIdentity.isCanonical
+      ? Number(selectedAnimeId || 0)
+      : 0;
     if ((!malId && !anilistId) || !Number.isFinite(page) || page < 1) return;
-    if (episodePagesFetchedRef.current.has(page) || episodePageControllersRef.current.has(page)) return;
+    if (
+      episodePagesFetchedRef.current.has(page)
+      || episodePageControllersRef.current.has(page)
+      || episodePageRetryTimersRef.current.has(page)
+      || Date.now() < (episodePageRetryCooldownRef.current.get(page) || 0)
+    ) return;
 
     const pageCtrl = new AbortController();
     episodePageControllersRef.current.set(page, pageCtrl);
     const fillerTitle = String(selectedAnime?.title?.english || selectedAnime?.title?.romaji || "").trim();
     const titleQs = fillerTitle ? `&title=${encodeURIComponent(fillerTitle)}` : "";
-    fetch(`${getBaseUrl()}/api/anime/episode-titles?malId=${malId}&anilistId=${anilistId}&page=${page}${titleQs}`, {
-      signal: pageCtrl.signal,
-      cache: "no-store",
-    })
-      .then(r => r.ok ? r.json() : null)
-      .then(d => {
-        if (!d || pageCtrl.signal.aborted) return;
-        if (Array.isArray(d.episodes)) {
-          setEpData(prev => {
-            const merged = new Map<number, any>();
-            for (const item of prev) {
-              const n = Number(item?.mal_id || item?.episode_id || item?.episode || 0);
-              if (n > 0) merged.set(n, item);
-            }
+    const status = selectedAnime?.status;
+    const floorTotal = episodeCatalogFloorTotal({
+      status,
+      nextAiringEpisode: selectedAnime?.nextAiringEpisode?.episode,
+      listedEpisodes: selectedAnime?.episodes,
+    });
+
+    const finishCycle = (acceptable: boolean) => {
+      episodePageControllersRef.current.delete(page);
+      if (acceptable) {
+        episodePagesFetchedRef.current.add(page);
+      } else {
+        /* Never mark fetched before an acceptable result. After bounded
+           retries the page stays unfetched so a later trigger can recover,
+           but cools down first so scrolling cannot hammer the endpoint. */
+        episodePageRetryCooldownRef.current.set(page, Date.now() + 30_000);
+      }
+    };
+
+    const attemptFetch = (attempt: number) => {
+      fetch(`${getBaseUrl()}/api/anime/episode-titles?malId=${malId}&anilistId=${anilistId}&page=${page}${titleQs}`, {
+        signal: pageCtrl.signal,
+        cache: "no-store",
+      })
+        .then(r => r.ok ? r.json() : null)
+        .catch(() => null)
+        .then(d => {
+          if (pageCtrl.signal.aborted) return;
+          const hadEpisodes = Array.isArray(d?.episodes) && d.episodes.length > 0;
+          if (hadEpisodes) {
+            setEpData(prev => {
+              const merged = new Map<number, any>();
+              for (const item of prev) {
+                const n = Number(item?.mal_id || item?.episode_id || item?.episode || 0);
+                if (n > 0) merged.set(n, item);
+              }
+              for (const item of d.episodes) {
+                const n = Number(item?.mal_id || item?.episode_id || item?.episode || 0);
+                if (n > 0) merged.set(n, item);
+              }
+              return Array.from(merged.values());
+            });
+            const arMap: Record<number, string> = {};
             for (const item of d.episodes) {
               const n = Number(item?.mal_id || item?.episode_id || item?.episode || 0);
-              if (n > 0) merged.set(n, item);
+              if (n > 0 && item?.title_ar) arMap[n] = item.title_ar;
             }
-            return Array.from(merged.values());
-          });
-          const arMap: Record<number, string> = {};
-          for (const item of d.episodes) {
-            const n = Number(item?.mal_id || item?.episode_id || item?.episode || 0);
-            if (n > 0 && item?.title_ar) arMap[n] = item.title_ar;
+            if (Object.keys(arMap).length > 0) {
+              setEpisodeTitlesAr(prev => ({ ...prev, ...arMap }));
+            }
           }
-          if (Object.keys(arMap).length > 0) {
-            setEpisodeTitlesAr(prev => ({ ...prev, ...arMap }));
+          if (d && typeof d === "object") {
+            /* Released counts while airing (the server probes episodes that
+               are watchable ahead of the AniList schedule); planned totals
+               of a not-yet-released series never count as released. */
+            const catalogTotal = catalogTotalFromEpisodeTitles(status, d);
+            if (catalogTotal > 0) setEpisodeCatalogTotal(prev => Math.max(prev, catalogTotal));
           }
-        }
-        /* Released counts while airing (the server probes episodes that are
-           watchable ahead of the AniList schedule); planned totals of a
-           not-yet-released series never count as released. */
-        const catalogTotal = catalogTotalFromEpisodeTitles(selectedAnime?.status, d);
-        if (catalogTotal > 0) setEpisodeCatalogTotal(prev => Math.max(prev, catalogTotal));
-        episodePagesFetchedRef.current.add(page);
-      })
-      .catch(() => {})
-      .finally(() => {
-        episodePageControllersRef.current.delete(page);
-      });
-  }, [selectedAnime?.id, selectedAnime?.idMal, selectedAnime?.idSource, selectedAnime?.status, selectedAnime?.title?.english, selectedAnime?.title?.romaji, routeSource]);
 
+          const acceptable = isEpisodePageResultAcceptable({
+            page, payload: d, status, floorTotal,
+          });
+          const retryDelay = episodePageRetryDelayForResult({
+            page, attempt, payload: d, status, floorTotal,
+          });
+          if (retryDelay === null) {
+            finishCycle(acceptable);
+            return;
+          }
+          /* Bounded page-1 retry (1.5s, then 4s). The controller stays
+             registered during the wait, so changing work/unmount aborts
+             the cycle and duplicate triggers cannot start a second one. */
+          const timer = setTimeout(() => {
+            episodePageRetryTimersRef.current.delete(page);
+            if (pageCtrl.signal.aborted) return;
+            attemptFetch(attempt + 1);
+          }, retryDelay);
+          episodePageRetryTimersRef.current.set(page, timer);
+        });
+    };
+    attemptFetch(0);
+  }, [selectedAnime?.idMal, selectedAnime?.status, selectedAnime?.nextAiringEpisode?.episode, selectedAnime?.episodes, selectedAnime?.title?.english, selectedAnime?.title?.romaji, selectedAnimeId, selectedAnimeSource, selectedAnimeIdentity.isCanonical]);
   fetchEpisodePageRef.current = fetchEpisodePage;
 
   useEffect(() => {
@@ -694,11 +792,17 @@ export default function EpisodeListScreen() {
     episodePagesFetchedRef.current.clear();
     for (const controller of episodePageControllersRef.current.values()) controller.abort();
     episodePageControllersRef.current.clear();
+    for (const timer of episodePageRetryTimersRef.current.values()) clearTimeout(timer);
+    episodePageRetryTimersRef.current.clear();
+    episodePageRetryCooldownRef.current.clear();
     if (!selectedAnime?.idMal && !selectedAnime?.id) return;
     fetchEpisodePage(1);
     return () => {
       for (const controller of episodePageControllersRef.current.values()) controller.abort();
       episodePageControllersRef.current.clear();
+      for (const timer of episodePageRetryTimersRef.current.values()) clearTimeout(timer);
+      episodePageRetryTimersRef.current.clear();
+      episodePageRetryCooldownRef.current.clear();
       episodePagesFetchedRef.current.clear();
     };
   }, [selectedAnime?.id, selectedAnime?.idMal, fetchEpisodePage]);
@@ -730,7 +834,8 @@ export default function EpisodeListScreen() {
   useEffect(() => {
     if (!selectedAnimeId) return;
     const ctrl = new AbortController();
-    fetch(`${getBaseUrl()}/api/comments/count?animeId=${encodeURIComponent(selectedAnimeId)}`, { signal: ctrl.signal })
+    const srcQs = selectedAnimeSource ? `&src=${selectedAnimeSource}` : "";
+    fetch(`${getBaseUrl()}/api/comments/count?animeId=${encodeURIComponent(selectedAnimeId)}${srcQs}`, { signal: ctrl.signal })
       .then(r => r.json())
       .then(d => {
         if (ctrl.signal.aborted) return;
@@ -746,7 +851,7 @@ export default function EpisodeListScreen() {
       })
       .catch((e) => { if (e?.name !== "AbortError") console.warn("[Episodes] comment count error"); });
     return () => ctrl.abort();
-  }, [selectedAnimeId]);
+  }, [selectedAnimeId, selectedAnimeSource]);
 
   const toggleWatched = useCallback((n: number) => {
     setWatched(prev => {
@@ -776,13 +881,15 @@ export default function EpisodeListScreen() {
     const coverParam = selectedAnime?.coverImage?.large ? `&cover=${encodeURIComponent(selectedAnime.coverImage.extraLarge || selectedAnime.coverImage.large)}` : "";
     const arTitle = extractArabicTitle(selectedAnime?.synonyms);
     const arParam = arTitle ? `&titleAr=${encodeURIComponent(arTitle)}` : "";
-    router.push(`/watch?anime=${selectedAnimeId}&ep=${n}${t ? `&title=${t}` : ""}${eng ? `&english=${eng}` : ""}${fmt ? `&format=${fmt}` : ""}${et}${totalParam}${coverParam}${arParam}`);
+    const srcParam = selectedAnimeSource ? `&src=${selectedAnimeSource}` : "";
+    router.push(`/watch?anime=${selectedAnimeId}&ep=${n}${srcParam}${t ? `&title=${t}` : ""}${eng ? `&english=${eng}` : ""}${fmt ? `&format=${fmt}` : ""}${et}${totalParam}${coverParam}${arParam}`);
   }
 
   const openComments = useCallback((n: number) => {
     const t = encodeURIComponent(selectedAnime?.title?.romaji || "");
-    router.push(`/comments?animeId=${selectedAnimeId}&title=${t}&ep=${n}` as any);
-  }, [router, selectedAnime, selectedAnimeId]);
+    const srcParam = selectedAnimeSource ? `&src=${selectedAnimeSource}` : "";
+    router.push(`/comments?animeId=${selectedAnimeId}${srcParam}&title=${t}&ep=${n}` as any);
+  }, [router, selectedAnime, selectedAnimeId, selectedAnimeSource]);
   const handleFocusEpisode = useCallback((n: number, index: number) => {
     if (!tvMode) return;
     rememberFocus(String(n));
@@ -981,8 +1088,8 @@ export default function EpisodeListScreen() {
                 <EpisodeAlertBell
                   compact
                   contentKind="anime"
-                  contentKey={String(selectedAnime?.id || selectedAnimeId)}
-                  animeId={Number(selectedAnime?.id || selectedAnimeId) || null}
+                  contentKey={String(selectedAnimeId || selectedAnime?.id)}
+                  animeId={selectedAnimeIdentity.isCanonical ? Number(selectedAnimeId) || null : null}
                   title={
                     selectedAnime?.title?.english ||
                     selectedAnime?.title?.romaji ||
@@ -1069,7 +1176,7 @@ export default function EpisodeListScreen() {
                   fallbackUris={[
                     selectedAnime?.coverImage?.large,
                     selectedAnime?.bannerImage,
-                    selectedAnimeId ? `https://img.anili.st/media/${selectedAnimeId}` : undefined,
+                    selectedAnimeIdentity.isCanonical && selectedAnimeId ? `https://img.anili.st/media/${selectedAnimeId}` : undefined,
                   ]}
                   style={[ep_s.heroCover, tvMode && width >= 700 && ep_s.tvHeroCover]}
                   resizeMode="cover"

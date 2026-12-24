@@ -40,6 +40,7 @@ import { probeDonghuaAvailabilityOnPhone, resolveDonghuaSiteOnPhone, type Donghu
 import { probeAnimeRiftAvailabilityOnPhone, resolveAnimeRiftOnPhone, isAnimeRiftSite, type AnimeRiftSiteKey } from "@/utils/animeRiftClient";
 import { isAllowedSlotForDonghua } from "@/utils/donghuaLogic.mjs";
 import { anilistQuery, EPISODE_COUNT_QUERY } from "@/utils/anilist";
+import { normalizeExternalIdSource } from "@/utils/animeCanonicalIdLogic.mjs";
 import { secureFetch, secureStreamFetch, warmAuthToken, getAuthToken, getDownloadToken } from "@/utils/secureApi";
 import {
   isPhoneOnlySite,
@@ -732,6 +733,7 @@ async function fetchArabicSubtitleUrl(
   title: string,
   english: string,
   signal?: AbortSignal,
+  externalSource?: string,
 ): Promise<string | undefined> {
   // 1. Priority: Human-translated Arabic subtitle directly from OpenSubtitles on phone (0% VPS load)
   try {
@@ -750,6 +752,7 @@ async function fetchArabicSubtitleUrl(
   try {
     const response = await secureFetch(
       `${base}/api/anime/kawaii-meta?anilistId=${encodeURIComponent(animeId)}&ep=${ep}` +
+      (externalSource ? `&src=${encodeURIComponent(externalSource)}` : "") +
       `&title=${encodeURIComponent(title)}&english=${encodeURIComponent(english)}`,
       { signal, headers: { Accept: "application/json" } },
     );
@@ -1236,7 +1239,7 @@ export default function WatchScreen() {
   const {
     anime, ep, title, english, format, etitle,
     totalEps: totalEpsParam, year, episodes, native, titleAr,
-    titles: titlesParam, anslayerId, anilistId,
+    titles: titlesParam, anslayerId, anilistId, src: srcParam,
     awAnimeId,
     fromLatest, latestSource: latestSourceParam,
     mode, awSeries: awSeriesParam, awSeasonLabel: awSeasonLabelParam,
@@ -1247,7 +1250,7 @@ export default function WatchScreen() {
     format?: string; etitle?: string; totalEps?: string;
     year?: string; episodes?: string; native?: string; titleAr?: string;
     titles?: string;
-    anslayerId?: string; anilistId?: string;
+    anslayerId?: string; anilistId?: string; src?: string;
     awAnimeId?: string;
     fromLatest?: string; latestSource?: string;
     mode?: string; awSeries?: string; awSeasonLabel?: string;
@@ -1311,9 +1314,15 @@ export default function WatchScreen() {
   const sourceAnimeId =
     (anilistId && anilistId !== "0" ? anilistId : "") ||
     (anime && anime !== "0" ? anime : "");
+  /* Unlinked MAL/Kitsu entry: `anime` is an external id, not AniList.
+     Forward src with every server request that carries the id so the
+     server guard prevents collisions, and never use it as an AniList id
+     in client-side AniList-only lookups. */
+  const externalIdSource = normalizeExternalIdSource(srcParam);
+  const canonicalAnilistId = externalIdSource ? "" : sourceAnimeId;
   const cover      = useLocalSearchParams<{ cover?: string }>().cover;
   const rawCoverUrl = safeDecodeURIComponent(cover);
-  const coverFallbackUri = anime && anime !== "0" ? `https://img.anili.st/media/${anime}` : undefined;
+  const coverFallbackUri = canonicalAnilistId ? `https://img.anili.st/media/${canonicalAnilistId}` : undefined;
   const coverUrl   = rawCoverUrl || coverFallbackUri || "";
   const historyTotalEps = watchHistory.find(
     (item) => item.animeId === Number(anime) && item.ep === epNum,
@@ -1332,7 +1341,7 @@ export default function WatchScreen() {
   /* بطاقات «متابعة المشاهدة» القديمة لا تحتوي دائماً على totalEps. جلب
      العدد من AniList عند الحاجة يعيد تفعيل التالي بدون اختراع حد للحلقات. */
   useEffect(() => {
-    const id = Number(sourceAnimeId);
+    const id = Number(canonicalAnilistId);
     if (!Number.isInteger(id) || id <= 0) return;
     let cancelled = false;
     const explicit = parseInt(totalEpsParam || "", 10);
@@ -1369,7 +1378,7 @@ export default function WatchScreen() {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [anime, sourceAnimeId, episodes, historyTotalEps, totalEpsParam]);
+  }, [anime, canonicalAnilistId, episodes, historyTotalEps, totalEpsParam]);
 
 
   /* لا نسمح بالتالية عندما لا نملك حداً مؤكداً. شاشة الحلقات تمرر العدد
@@ -1447,8 +1456,11 @@ export default function WatchScreen() {
     }
     const targetId = String(sourceAnimeId || anime || "").trim();
     if (!targetId) return;
-    router.push({ pathname: "/anime/[id]", params: { id: targetId } } as any);
-  }, [isAwDubbed, awKey, sourceAnimeId, anime, router]);
+    router.push({
+      pathname: "/anime/[id]",
+      params: { id: targetId, ...(externalIdSource ? { src: externalIdSource } : {}) },
+    } as any);
+  }, [isAwDubbed, awKey, sourceAnimeId, anime, externalIdSource, router]);
 
   const analyticsRef = useRef<ReturnType<typeof startMobileWatchAnalytics> | null>(null);
   const analyticsAnimeKey = anime || awSeries || displayTitle;
@@ -1652,12 +1664,12 @@ export default function WatchScreen() {
   } | null>(null);
 
   useEffect(() => {
-    if (isAwDubbed || !sourceAnimeId || !Number.isFinite(Number(sourceAnimeId))) {
+    if (isAwDubbed || !canonicalAnilistId || !Number.isFinite(Number(canonicalAnilistId))) {
       setMangaBridgeInfo(null);
       return;
     }
     let cancelled = false;
-    secureFetch(`${getBaseUrl()}/api/anime/${encodeURIComponent(sourceAnimeId)}/manga-bridge?episode=${epNum}`)
+    secureFetch(`${getBaseUrl()}/api/anime/${encodeURIComponent(canonicalAnilistId)}/manga-bridge?episode=${epNum}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!cancelled && d?.found && d?.manga?.id) {
@@ -1666,7 +1678,7 @@ export default function WatchScreen() {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [isAwDubbed, sourceAnimeId, epNum]);
+  }, [isAwDubbed, canonicalAnilistId, epNum]);
   const isMountedRef      = useRef(true);
   const fetchEpochRef     = useRef(0);
   const inFlightSitesRef  = useRef<Set<string>>(new Set());
@@ -1759,6 +1771,7 @@ export default function WatchScreen() {
     const base = getBaseUrl();
     const qs = new URLSearchParams({ ep: String(epNum) });
     if (sourceAnimeId) qs.set("anilistId", String(sourceAnimeId));
+    if (externalIdSource) qs.set("src", externalIdSource);
     if (raw && !/^(?:Episode|Ep\.?)\s*\d+$/i.test(raw)) qs.set("title", raw);
 
     fetch(`${base}/api/anime/episode-title?${qs.toString()}`, { signal: ctrl.signal })
@@ -1797,6 +1810,7 @@ export default function WatchScreen() {
       title: titleStr || "",
       english: englishStr || "",
     });
+    if (externalIdSource) qs.set("src", externalIdSource);
     fetch(`${base}/api/anime/skip-times?${qs.toString()}`, { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: any) => {
@@ -1833,7 +1847,7 @@ export default function WatchScreen() {
       : "";
     const fetchPage = async (page: number) => {
       const r = await fetch(
-        `${base}/api/anime/episode-titles?malId=0&anilistId=${anilistNum}&page=${page}${titleQs}`,
+        `${base}/api/anime/episode-titles?malId=${externalIdSource === "mal" ? anilistNum : 0}&anilistId=${externalIdSource ? 0 : anilistNum}&page=${page}${externalIdSource ? `&src=${externalIdSource}` : ""}${titleQs}`,
         { signal: ctrl.signal },
       ).catch(() => null);
       if (!r?.ok) return null;
@@ -1894,7 +1908,7 @@ export default function WatchScreen() {
     setGlobalSubUrl(undefined);
     const ctrl = new AbortController();
     const base = getBaseUrl();
-    fetchArabicSubtitleUrl(sourceAnimeId, epNum, base, titleStr, englishStr, ctrl.signal)
+    fetchArabicSubtitleUrl(sourceAnimeId, epNum, base, titleStr, englishStr, ctrl.signal, externalIdSource || undefined)
       .then(subtitleUrl => {
         if (!ctrl.signal.aborted && subtitleUrl) {
           setGlobalSubUrl(subtitleUrl);
@@ -2222,6 +2236,7 @@ export default function WatchScreen() {
       params.set("anime", sourceAnimeId);
       params.set("anilistId", sourceAnimeId);
     }
+    if (externalIdSource) params.set("src", externalIdSource);
     if (epNum) params.set("ep", String(epNum));
     if (format) params.set("format", format);
     if (year) params.set("year", year);
@@ -2775,14 +2790,15 @@ export default function WatchScreen() {
     const titlesParam = titleVariants.length
       ? `&titles=${encodeURIComponent(JSON.stringify(titleVariants))}`
       : "";
-    const anilistParam = sourceAnimeId
-      ? `&anilistId=${encodeURIComponent(sourceAnimeId)}`
+    const anilistParam = canonicalAnilistId
+      ? `&anilistId=${encodeURIComponent(canonicalAnilistId)}`
       : "";
+    const srcParamQs = externalIdSource ? `&src=${externalIdSource}` : "";
     const autoSlot = auto && autoNextEnabledRef.current ? lastPlayedSlotRef.current : null;
     const autoParams = autoSlot?.site
       ? `&autoPlayNext=1&autoSite=${encodeURIComponent(autoSlot.site)}&autoQuality=${encodeURIComponent(autoSlot.quality || "720p")}`
       : "";
-    router.replace(`/watch?anime=${sourceAnimeId || anime}&ep=${n}&title=${encodeURIComponent(titleStr)}&english=${encodeURIComponent(englishStr)}&format=${encodeURIComponent(format || "")}${totalParam}${coverParam}${arParam}${anslayerParam}${awAnimeParam}${latestParams}${nativeParam}${yearParam}${episodesParam}${titlesParam}${anilistParam}${autoParams}`);
+    router.replace(`/watch?anime=${sourceAnimeId || anime}&ep=${n}&title=${encodeURIComponent(titleStr)}&english=${encodeURIComponent(englishStr)}&format=${encodeURIComponent(format || "")}${totalParam}${coverParam}${arParam}${anslayerParam}${awAnimeParam}${latestParams}${nativeParam}${yearParam}${episodesParam}${titlesParam}${anilistParam}${srcParamQs}${autoParams}`);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     isAwDubbed, goToAwEpisode, awSeasonIndex, saveProgress, coverUrl, titleArStr,
@@ -3165,6 +3181,7 @@ export default function WatchScreen() {
     qs.set("site", site);
     withDirectStreamParams(qs);
     qs.set("anilistId", sourceAnimeId || "0");
+    if (externalIdSource) qs.set("src", externalIdSource);
     qs.set("titles", JSON.stringify(titleVariants));
     if (preferredQuality && !skipQualityParam) qs.set("quality", preferredQuality);
     qs.set("progressive", "1");
@@ -3478,7 +3495,7 @@ export default function WatchScreen() {
         }
       }
       if (!receivedCandidate && isDirectStreamActive() && site === "anime4up2" && !currentSiteCtrl.signal.aborted && isMountedRef.current) {
-        const ad2Phone = await resolveAd2OnPhone(Number(sourceAnimeId || anime || 0), epNum, currentSiteCtrl.signal);
+        const ad2Phone = await resolveAd2OnPhone(externalIdSource ? 0 : Number(sourceAnimeId || anime || 0), epNum, currentSiteCtrl.signal);
         if (ad2Phone?.primary?.url && isMountedRef.current && progressivePlaybackRef.current === playback) {
           const toAd2Src = (item: Ad2PhoneResolvedSource, idx: number): Src => ({
             site: "anime4up2",
@@ -3875,6 +3892,7 @@ export default function WatchScreen() {
         year: year || "", episodes: episodes || "", native: native || "",
       });
       qs.set("anilistId", sourceAnimeId || "0");
+      if (externalIdSource) qs.set("src", externalIdSource);
       qs.set("titles", JSON.stringify(titleVariants));
       if (preferredQuality) qs.set("quality", preferredQuality);
       qs.set("progressive", "1");
@@ -4105,7 +4123,7 @@ export default function WatchScreen() {
         }
       }
       if (!newSrcs.length && Platform.OS !== "web" && site === "anime4up2" && !siteCtrl.signal.aborted) {
-        const ad2Phone = await resolveAd2OnPhone(Number(sourceAnimeId || anime || 0), epNum, siteCtrl.signal);
+        const ad2Phone = await resolveAd2OnPhone(externalIdSource ? 0 : Number(sourceAnimeId || anime || 0), epNum, siteCtrl.signal);
         if (ad2Phone?.primary?.url) {
           for (const item of [ad2Phone.primary, ...ad2Phone.fallbacks]) {
             newSrcs.push({
@@ -4562,6 +4580,7 @@ export default function WatchScreen() {
       qs.set("site", slot.site);
       withDirectStreamParams(qs);
       qs.set("anilistId", sourceAnimeId || "0");
+      if (externalIdSource) qs.set("src", externalIdSource);
       qs.set("titles", JSON.stringify(titleVariants));
       qs.set("quality", slot.quality);
       qs.set("progressive", "1");
@@ -5051,7 +5070,7 @@ export default function WatchScreen() {
         hardsubOverlap={isDonghuaOrigin || playingSrc?.site === "donghua_ax" || playingSrc?.site === "donghua_ak" || playingSrc?.site === "donghua_ds"}
         title={displayTitle}
         episode={epNum}
-        anilistId={!isAwDubbed && sourceAnimeId ? parseInt(sourceAnimeId) : undefined}
+        anilistId={!isAwDubbed && canonicalAnilistId ? parseInt(canonicalAnilistId) : undefined}
         episodeTitle={isAwDubbed
           ? `${awCurrentSeason.label} · الحلقة ${epNum}`
           : (arEpTitle ?? (() => {
@@ -5096,7 +5115,8 @@ export default function WatchScreen() {
         onEpisodeSelect={onRiftEpisodeSelect}
         partyNavParams={{
           anime: String(sourceAnimeId || anime || ""),
-          anilistId: !isAwDubbed && sourceAnimeId ? String(sourceAnimeId) : undefined,
+          anilistId: !isAwDubbed && canonicalAnilistId ? String(canonicalAnilistId) : undefined,
+          src: externalIdSource || undefined,
           title: titleStr || displayTitle,
           english: englishStr || undefined,
           titleAr: titleArStr || undefined,

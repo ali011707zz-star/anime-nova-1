@@ -35,6 +35,7 @@ import { useColors } from "@/hooks/useColors";
 import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import { formatMediaTitleHierarchy } from "@/utils/donghuaLogic.mjs";
 import { normalizeDetailParams, buildDetailFetchPlan, executeDetailFetchPlan } from "@/utils/animeDetailFetchLogic.mjs";
+import { resolveCanonicalAnimeIdentity } from "@/utils/animeCanonicalIdLogic.mjs";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { prewarmAnimeRiftCatalogOnPhone } from "@/utils/animeRiftClient";
 import type { ThemePalette } from "@/constants/colors";
@@ -242,7 +243,6 @@ export default function AnimeDetailScreen() {
   const { tv: tvMode } = useTvMetrics();
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   const { isFavorite, setFavoriteStatus, removeFavorite, getFavoriteStatus, getItemCustomListIds, customLists } = useApp();
-  const watchOrderData = useAnimeWatchOrder(Number(id) || null, Boolean(id));
   const { rememberFocus } = useTvFocusMemory(`detail:${id || "unknown"}`);
   const rememberDetailFocus = useCallback((key: string) => {
     if (tvMode) rememberFocus(key);
@@ -250,6 +250,21 @@ export default function AnimeDetailScreen() {
 
   const [anime, setAnime] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  /* Canonical AniList id when the server linked an external (MAL/Kitsu)
+     entry; otherwise the external id plus its source. Route id stays the
+     cache/rating key, favorites keep anime.id (already canonical when
+     linked) so existing lists are not orphaned. */
+  const animeIdentity = resolveCanonicalAnimeIdentity({
+    routeId: Array.isArray(id) ? id[0] : id,
+    routeSource: Array.isArray(src) ? src[0] : src,
+    media: anime,
+    mediaIsRouteEntry: true,
+  });
+  const canonicalAnimeId = animeIdentity.isCanonical ? Number(animeIdentity.id || 0) : 0;
+  const watchOrderData = useAnimeWatchOrder(
+    canonicalAnimeId || null,
+    Boolean(canonicalAnimeId),
+  );
   const [showFull, setShowFull] = useState(false);
   const [tab, setTab] = useState<"chars" | "order" | "related" | "similar">("chars");
   const [showTrailer, setShowTrailer] = useState(false);
@@ -334,7 +349,7 @@ export default function AnimeDetailScreen() {
   }, [anime?.id, anime?.title?.romaji, anime?.title?.english, anime?.format, anime?.seasonYear, anime?.startDate?.year]);
 
   useEffect(() => {
-    const animeId = Number(anime?.id || 0);
+    const animeId = canonicalAnimeId;
     if (!animeId || anime?.isAdult) {
       setWallpaperItems([]);
       setWallpapersLoading(false);
@@ -362,10 +377,10 @@ export default function AnimeDetailScreen() {
         if (!cancelled) setWallpapersLoading(false);
       });
     return () => { cancelled = true; };
-  }, [anime?.id, anime?.isAdult, wallpapersRetryTick]);
+  }, [canonicalAnimeId, anime?.isAdult, wallpapersRetryTick]);
 
   useEffect(() => {
-    const animeId = Number(anime?.id || 0);
+    const animeId = canonicalAnimeId;
     if (!animeId || anime?.isAdult) {
       setOstItems([]);
       setOstsLoading(false);
@@ -394,7 +409,7 @@ export default function AnimeDetailScreen() {
         if (!cancelled) setOstsLoading(false);
       });
     return () => { cancelled = true; };
-  }, [anime?.id, anime?.isAdult, ostsRetryTick]);
+  }, [canonicalAnimeId, anime?.isAdult, ostsRetryTick]);
 
   const isFav = anime ? isFavorite(anime.id) : false;
   const wallpaperCardItem =
@@ -850,8 +865,8 @@ export default function AnimeDetailScreen() {
           {!tvMode && anime.id ? (
             <EpisodeAlertBell
               contentKind={anime.countryOfOrigin === "CN" ? "donghua" : "anime"}
-              contentKey={String(anime.id)}
-              animeId={Number(anime.id)}
+              contentKey={String(animeIdentity.id || anime.id)}
+              animeId={canonicalAnimeId || null}
               title={anime.title?.english || anime.title?.romaji || arabicTitle || "أنمي"}
               titleAr={arabicTitle || null}
               posterUrl={anime.coverImage?.extraLarge || anime.coverImage?.large || null}
@@ -930,7 +945,7 @@ export default function AnimeDetailScreen() {
               fallbackUris={[
                 anime.coverImage?.large,
                 anime.bannerImage,
-                anime.id ? `https://img.anili.st/media/${anime.id}` : undefined,
+                canonicalAnimeId ? `https://img.anili.st/media/${canonicalAnimeId}` : undefined,
               ]}
               style={[d.cover, tvMode && d.tvCover]}
               resizeMode="cover"
@@ -1006,8 +1021,8 @@ export default function AnimeDetailScreen() {
             onPress={() => router.push({
               pathname: "/episodes/[id]",
               params: {
-                id,
-                ...(src ? { src } : {}),
+                id: animeIdentity.id || id,
+                ...(animeIdentity.source ? { src: animeIdentity.source } : {}),
                 ...(title ? { title } : {}),
                 ...(english ? { english } : {}),
                 ...(cover ? { cover } : {}),
@@ -1077,7 +1092,7 @@ export default function AnimeDetailScreen() {
         {/* ── 3-col action grid ── */}
         <View style={[d.actionGrid, tvMode && d.tvActionGrid]}>
           {[
-            { icon: "chatbubble-outline", activeIcon: "chatbubble", label: "التعليقات", active: false,        activeColor: "#38BDF8", onPress: () => router.push(`/comments?animeId=${anime?.id}&title=${encodeURIComponent(anime?.title?.romaji || "")}` as any) },
+            { icon: "chatbubble-outline", activeIcon: "chatbubble", label: "التعليقات", active: false,        activeColor: "#38BDF8", onPress: () => router.push(`/comments?animeId=${animeIdentity.id || anime?.id}${animeIdentity.source ? `&src=${animeIdentity.source}` : ""}&title=${encodeURIComponent(anime?.title?.romaji || "")}` as any) },
             { icon: watchStatusMeta ? watchStatusMeta.icon : "bookmark-outline", activeIcon: watchStatusMeta ? watchStatusMeta.activeIcon : "bookmark", label: watchStatusMeta ? watchStatusMeta.shortLabel : "قائمتي", active: isFav, activeColor: watchStatusMeta ? watchStatusMeta.color : "#8B5CF6", onPress: () => setShowWatchlist(true) },
             { icon: "star-outline",       activeIcon: "star",       label: "تقييمي",    active: myRating > 0, activeColor: "#FBBF24", onPress: () => setShowRating(true) },
           ].map(({ icon, activeIcon, label, active, activeColor, onPress }) => (
@@ -1211,7 +1226,7 @@ export default function AnimeDetailScreen() {
           </Pressable>
         )}
 
-        <AnimeQuickSmartBars animeId={anime.id} />
+        <AnimeQuickSmartBars animeId={canonicalAnimeId} />
 
         {/* ── Saved Custom Lists Indicator Bar ── */}
         {savedCustomLists.length > 0 ? (
@@ -1715,7 +1730,7 @@ export default function AnimeDetailScreen() {
       />
       <PosterZoomModal
         visible={posterZoomVisible}
-        uri={anime?.coverImage?.extraLarge || anime?.coverImage?.large || (anime?.id ? `https://img.anili.st/media/${anime.id}` : null)}
+        uri={anime?.coverImage?.extraLarge || anime?.coverImage?.large || (canonicalAnimeId ? `https://img.anili.st/media/${canonicalAnimeId}` : null)}
         title={mediaTitles?.primary || anime?.title?.english || anime?.title?.romaji || ""}
         subtitle={mediaTitles?.arabic || undefined}
         onClose={() => setPosterZoomVisible(false)}
@@ -1749,13 +1764,13 @@ export default function AnimeDetailScreen() {
         visible={showCustomLists}
         onClose={() => setShowCustomLists(false)}
         item={anime ? {
-          itemId: String(anime.id),
+          itemId: String(animeIdentity.id || anime.id),
           mediaType: "anime",
           title: anime.title?.english || anime.title?.romaji || "",
           titleAr: arabicTitle || undefined,
           cover: anime.coverImage?.extraLarge || anime.coverImage?.large || "",
           score: score ? Number(score) : null,
-          route: `/anime/${anime.id}`,
+          route: `/anime/${animeIdentity.id || anime.id}${animeIdentity.source ? `?src=${animeIdentity.source}` : ""}`,
         } : null}
       />
     </View>

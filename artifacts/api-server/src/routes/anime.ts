@@ -32,6 +32,20 @@ import {
   inspectHlsAvailability,
 } from "../lib/sourceAvailabilityCheck.mjs";
 import { findExactAniListTitleMatch, normalizeAniListTitle } from "../lib/aniListTitleMatch.mjs";
+import {
+  buildCanonicalMedia,
+  externalMappingCacheTtlMs,
+  parseKitsuMappings,
+  selectCanonicalByTitle,
+  verifyMappedCandidate,
+} from "../lib/externalAnimeMappingLogic.mjs";
+import {
+  EPISODE_TITLES_SHORT_TTL_MS,
+  episodeTitlesCacheTtlMs,
+  isEmptyEpisodeTitlesPayload,
+  isIncompleteEpisodeTitlesPayload,
+  mergeEpisodeTitlesPayload,
+} from "../lib/episodeTitlesLogic.mjs";
 import { markKawaiiRecovered, notifyKawaiiIncident } from "../lib/kawaiiHealthAlert.js";
 import { readExpressDecodedQueryString } from "../lib/proxyUrlPolicy.mjs";
 import { buildMediaRequestHeaders, copyMediaResponse } from "../lib/mediaProxyCore.mjs";
@@ -22428,35 +22442,276 @@ router.post("/anime/anilist", handleAnilistRequest);
 // ── Source-owned metadata ───────────────────────────────────────────────────
 // During an AniList outage the search fallback returns MAL/Kitsu IDs. Those
 // IDs must never be sent back through Media(id), because AniList and the
-// fallback providers do not share an ID namespace.
+// fallback providers do not share an ID namespace. Instead, resolve the
+// external ID to its canonical AniList entry whenever that mapping is
+// confirmed (MAL idMal, Kitsu mappings, or a guarded exact-title match);
+// only an unconfirmed/ambiguous mapping falls back to the external entry
+// as-is, so AniList-keyed source lookups downstream get a real AniList ID.
+const CANONICAL_MEDIA_FIELDS = `
+  id idMal type
+  title { romaji english native userPreferred }
+  synonyms
+  coverImage { extraLarge large medium color }
+  bannerImage
+  description(asHtml: false)
+  episodes duration status format season seasonYear
+  startDate { year month day }
+  endDate { year month day }
+  nextAiringEpisode { episode airingAt timeUntilAiring }
+  genres averageScore meanScore popularity
+  countryOfOrigin isAdult source
+  relations {
+    edges {
+      relationType
+      node {
+        id idMal type format status episodes seasonYear
+        title { romaji english native }
+        coverImage { large extraLarge }
+      }
+    }
+  }
+`;
+
+const _externalMappingCache = new Map<string, { ts: number; ttlMs: number; media: any | null }>();
+const EXTERNAL_MAPPING_CACHE_MAX = 1000;
+const EXTERNAL_MAPPING_DEADLINE_MS = 7_000;
+
+function externalMappingCacheGet(key: string): { hit: boolean; media: any | null } {
+  const cached = _externalMappingCache.get(key);
+  if (!cached) return { hit: false, media: null };
+  if (Date.now() - cached.ts >= cached.ttlMs) {
+    _externalMappingCache.delete(key);
+    return { hit: false, media: null };
+  }
+  // Clone so downstream mutation (Arabic titles etc.) never poisons the cache.
+  return { hit: true, media: cached.media ? JSON.parse(JSON.stringify(cached.media)) : null };
+}
+
+function externalMappingCacheSet(key: string, media: any | null): void {
+  if (_externalMappingCache.size >= EXTERNAL_MAPPING_CACHE_MAX) {
+    const firstKey = _externalMappingCache.keys().next().value;
+    if (firstKey) _externalMappingCache.delete(firstKey);
+  }
+  _externalMappingCache.set(key, {
+    ts: Date.now(),
+    ttlMs: externalMappingCacheTtlMs(Boolean(media)),
+    media: media ? JSON.parse(JSON.stringify(media)) : null,
+  });
+}
+
+/** One bounded AniList GraphQL call; null on any failure (AniList down included). */
+async function fetchAniListCanonicalGraphQL(
+  query: string,
+  variables: Record<string, unknown>,
+  deadlineMs: number,
+): Promise<any | null> {
+  const remaining = deadlineMs - Date.now();
+  if (remaining < 300) return null;
+  try {
+    const response = await fetch("https://graphql.anilist.co", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "User-Agent": "AnimeNova/1.0",
+      },
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(Math.min(4_000, remaining)),
+    });
+    if (!response.ok) return null;
+    const data = await response.json() as any;
+    if (data?.errors?.length) return null;
+    _anilistDown = false;
+    _anilistDownSince = 0;
+    return data?.data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchCanonicalByAniListId(anilistId: number, deadlineMs: number): Promise<any | null> {
+  const data = await fetchAniListCanonicalGraphQL(
+    `query ($id: Int) { Media(id: $id, type: ANIME) { ${CANONICAL_MEDIA_FIELDS} } }`,
+    { id: anilistId },
+    deadlineMs,
+  );
+  const media = data?.Media;
+  return verifyMappedCandidate(media, { anilistId }) ? media : null;
+}
+
+async function fetchCanonicalByMalId(malId: number, deadlineMs: number): Promise<any | null> {
+  const data = await fetchAniListCanonicalGraphQL(
+    `query ($idMal: Int) { Media(idMal: $idMal, type: ANIME) { ${CANONICAL_MEDIA_FIELDS} } }`,
+    { idMal: malId },
+    deadlineMs,
+  );
+  const media = data?.Media;
+  return verifyMappedCandidate(media, { malId }) ? media : null;
+}
+
+/**
+ * Guarded exact-title fallback: search AniList by each external title and
+ * accept only the unique exact match that also agrees on year/format (and
+ * episode count as tiebreak) — see selectCanonicalByTitle. This is what
+ * keeps same-title seasons (Hunter x Hunter 1999 vs 2011) apart.
+ */
+async function fetchCanonicalByExactTitle(external: any, deadlineMs: number): Promise<any | null> {
+  const titles = [...new Set(
+    [external?.title?.romaji, external?.title?.english, external?.title?.native]
+      .map((t: unknown) => (typeof t === "string" ? t.trim() : ""))
+      .filter(Boolean),
+  )].slice(0, 3);
+  for (const search of titles) {
+    const data = await fetchAniListCanonicalGraphQL(
+      `query ($search: String) {
+        Page(perPage: 20) {
+          media(search: $search, type: ANIME, sort: SEARCH_MATCH) { ${CANONICAL_MEDIA_FIELDS} }
+        }
+      }`,
+      { search },
+      deadlineMs,
+    );
+    const candidates = Array.isArray(data?.Page?.media) ? data.Page.media : [];
+    const match = selectCanonicalByTitle(external, candidates);
+    if (match) return match;
+    if (Date.now() >= deadlineMs) break;
+  }
+  return null;
+}
+
+type ExternalMetaResult = { media: any; matchMedia: any; kitsuPayload?: any };
+
+/**
+ * Resolve `source:id` to canonical AniList media, or null when unconfirmed.
+ * `getExternal` is only invoked when the authoritative mapping needs the
+ * external entry (Kitsu mappings / title fallback); for MAL the idMal lookup
+ * runs first, so a Jikan outage cannot block a resolvable entry. Errors from
+ * `getExternal` propagate so the route keeps its 404/502 contract, and no
+ * failure is cached in that case.
+ */
+async function resolveCanonicalMedia(
+  source: string,
+  externalId: number,
+  getExternal: () => Promise<ExternalMetaResult>,
+): Promise<any | null> {
+  const cacheKey = `${source}:${externalId}`;
+  const cached = externalMappingCacheGet(cacheKey);
+  if (cached.hit) return cached.media;
+
+  const deadlineMs = Date.now() + EXTERNAL_MAPPING_DEADLINE_MS;
+  let candidate: any | null = null;
+
+  if (source === "mal") {
+    candidate = await fetchCanonicalByMalId(externalId, deadlineMs);
+  }
+
+  if (!candidate) {
+    const external = await getExternal();
+    if (source === "kitsu") {
+      const mappings = parseKitsuMappings(external.kitsuPayload);
+      if (mappings.anilistId) {
+        candidate = await fetchCanonicalByAniListId(mappings.anilistId, deadlineMs);
+      }
+      if (!candidate && mappings.malId) {
+        candidate = await fetchCanonicalByMalId(mappings.malId, deadlineMs);
+      }
+    }
+    if (!candidate) {
+      candidate = await fetchCanonicalByExactTitle(external.matchMedia, deadlineMs);
+    }
+  }
+
+  const media = candidate ? buildCanonicalMedia(candidate, source, externalId) : null;
+  externalMappingCacheSet(cacheKey, media);
+  return media;
+}
+
 router.get("/anime/meta-by-id", async (req, res) => {
   const id = String(req.query.id || "").trim();
   const source = String(req.query.source || "").trim().toLowerCase();
   if (!id || !/^\d+$/.test(id) || !["mal", "kitsu"].includes(source)) {
     return res.status(400).json({ error: "id/source غير صالحين" });
   }
+  const externalId = Number.parseInt(id, 10);
 
   try {
-    if (source === "mal") {
-      const response = await fetch(`https://api.jikan.moe/v4/anime/${id}/full`, {
-        headers: { Accept: "application/json", "User-Agent": "AnimeNova/1.0" },
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok) return res.status(502).json({ error: `Jikan ${response.status}` });
+    let externalResult: ExternalMetaResult | null = null;
+    const getExternal = async (): Promise<ExternalMetaResult> => {
+      if (externalResult) return externalResult;
+      if (source === "mal") {
+        const response = await fetch(`https://api.jikan.moe/v4/anime/${id}/full`, {
+          headers: { Accept: "application/json", "User-Agent": "AnimeNova/1.0" },
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!response.ok) {
+          throw Object.assign(new Error(`Jikan ${response.status}`), { status: 502 });
+        }
+        const payload = await response.json() as any;
+        if (!payload?.data) {
+          throw Object.assign(new Error("الأنمي غير موجود"), { status: 404 });
+        }
+        const media = jikanToAniList(payload.data);
+        const synonyms = [
+          ...(Array.isArray(payload.data.title_synonyms) ? payload.data.title_synonyms : []),
+          ...(Array.isArray(payload.data.titles)
+            ? payload.data.titles.map((t: any) => t?.title).filter(Boolean)
+            : []),
+        ];
+        externalResult = { media, matchMedia: { ...media, synonyms } };
+        return externalResult;
+      }
+
+      const response = await fetch(
+        `https://kitsu.io/api/edge/anime/${encodeURIComponent(id)}?include=mappings`,
+        {
+          headers: { Accept: "application/vnd.api+json", "User-Agent": "AnimeNova/1.0" },
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (!response.ok) {
+        throw Object.assign(new Error(`Kitsu ${response.status}`), { status: 502 });
+      }
       const payload = await response.json() as any;
-      if (!payload?.data) return res.status(404).json({ error: "الأنمي غير موجود" });
-      return res.json({ data: { Media: jikanToAniList(payload.data) } });
+      if (!payload?.data) {
+        throw Object.assign(new Error("الأنمي غير موجود"), { status: 404 });
+      }
+      const media = kitsuToAniList(payload.data);
+      const attr = payload.data.attributes ?? {};
+      const synonyms = [
+        attr.canonicalTitle,
+        ...Object.values(attr.titles ?? {}),
+        ...(Array.isArray(attr.abbreviatedTitles) ? attr.abbreviatedTitles : []),
+      ].filter((t: unknown) => typeof t === "string" && t.trim());
+      externalResult = { media, matchMedia: { ...media, synonyms }, kitsuPayload: payload };
+      return externalResult;
+    };
+
+    // A cached canonical mapping needs no external fetch at all. Otherwise
+    // Kitsu mappings live on the external payload, so fetch it first there;
+    // MAL resolves through idMal before Jikan is ever touched.
+    const preCached = externalMappingCacheGet(`${source}:${externalId}`);
+    if (preCached.hit && preCached.media) {
+      res.setHeader("X-Meta-Source", "anilist-canonical");
+      return res.json({ data: { Media: preCached.media } });
+    }
+    if (source === "kitsu") await getExternal();
+    const canonical = await resolveCanonicalMedia(source, externalId, getExternal)
+      .catch((error: any) => {
+        if (error?.status) throw error;
+        return null;
+      });
+    if (canonical) {
+      res.setHeader("X-Meta-Source", "anilist-canonical");
+      return res.json({ data: { Media: canonical } });
     }
 
-    const response = await fetch(`https://kitsu.io/api/edge/anime/${encodeURIComponent(id)}`, {
-      headers: { Accept: "application/vnd.api+json", "User-Agent": "AnimeNova/1.0" },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) return res.status(502).json({ error: `Kitsu ${response.status}` });
-    const payload = await response.json() as any;
-    if (!payload?.data) return res.status(404).json({ error: "الأنمي غير موجود" });
-    return res.json({ data: { Media: kitsuToAniList(payload.data) } });
+    const external = await getExternal();
+    res.setHeader("X-Meta-Source", source);
+    return res.json({ data: { Media: external.media } });
   } catch (error: any) {
+    if (error?.status === 404 || error?.status === 502) {
+      return res.status(error.status).json({ error: error.message });
+    }
     return res.status(502).json({ error: error?.name === "TimeoutError" ? "مصدر البيانات لم يستجب" : "تعذر جلب البيانات" });
   }
 });
@@ -22765,8 +23020,14 @@ setInterval(() => awAutoSync().catch(() => {}), 2 * 60 * 60_000);
 // AniList can lag by one episode while a seasonal show is airing. Keep the
 // page list and the current total from Jikan in a short server-side cache so
 // the episode screen stays current without hammering the upstream API.
-const _jikanEpisodeCache = new Map<string, { ts: number; payload: any }>();
+// Each entry carries its own TTL: complete/finished payloads keep the full
+// ten minutes, incomplete or still-airing ones expire sooner (see
+// episodeTitlesLogic) so a momentarily short first answer — e.g. 2 episodes
+// shown instead of 3 — is re-checked instead of pinned. `baseTs` marks the
+// last complete payload behind the entry and bounds monotonic merging.
+const _jikanEpisodeCache = new Map<string, { ts: number; ttlMs: number; baseTs: number; payload: any }>();
 const JIKAN_EPISODE_CACHE_TTL = 10 * 60_000;
+const JIKAN_EPISODE_CACHE_MAX = 500;
 let _anslayerResolvedLatestCache: any[] | null = null;
 let _anslayerResolvedLatestTs = 0;
 
@@ -23385,7 +23646,7 @@ router.get("/anime/episode-titles", async (req, res) => {
 
   const key = `v11:${malId || 0}:${anilistId || 0}:${page}`;
   const cached = _jikanEpisodeCache.get(key);
-  if (cached && Date.now() - cached.ts < JIKAN_EPISODE_CACHE_TTL) {
+  if (cached && Date.now() - cached.ts < (cached.ttlMs ?? JIKAN_EPISODE_CACHE_TTL)) {
     // Re-apply arc ranges on cache hits so a transient AniList failure during
     // the first fill does not hide the badge for the whole cache TTL.
     if (Array.isArray(cached.payload?.episodes)) {
@@ -23620,9 +23881,38 @@ router.get("/anime/episode-titles", async (req, res) => {
     } catch { /* fall through to the empty payload below */ }
   }
 
-  const result = payload || { episodes: [], total: 0, latestEpisode: 0, page };
-  if (payload && (payload.episodes?.length || Number(payload.releasedTotal || 0) > 0)) {
-    _jikanEpisodeCache.set(key, { ts: Date.now(), payload });
+  // Monotonic merge with the previous (possibly expired) entry: a fresh
+  // payload that momentarily comes back short — AniList/ani.zip lag on a
+  // just-aired episode — must not move released/total/latest/aired counts
+  // backwards or drop episode rows the screen already showed.
+  const now = Date.now();
+  const merged = mergeEpisodeTitlesPayload(cached?.payload, payload, {
+    page,
+    previousAgeMs: cached ? now - (cached.baseTs ?? cached.ts) : undefined,
+  });
+  const result = merged && !isEmptyEpisodeTitlesPayload(merged)
+    ? merged
+    : { episodes: [], total: 0, releasedTotal: 0, latestEpisode: 0, anilistAiredEpisode: 0, page };
+
+  // Never pin an incomplete/empty fresh answer for the full TTL: it gets a
+  // short TTL (or none) so the next open re-checks upstream. A complete
+  // fresh payload resets the merge base; an incomplete one keeps the old
+  // base so stale counts cannot floor fresh data forever.
+  const freshComplete = Boolean(payload) && !isIncompleteEpisodeTitlesPayload(payload, page);
+  const ttlMs = freshComplete
+    ? episodeTitlesCacheTtlMs(result, page)
+    : Math.min(episodeTitlesCacheTtlMs(result, page) || EPISODE_TITLES_SHORT_TTL_MS, EPISODE_TITLES_SHORT_TTL_MS);
+  if (!isEmptyEpisodeTitlesPayload(result) && ttlMs > 0) {
+    if (_jikanEpisodeCache.size >= JIKAN_EPISODE_CACHE_MAX && !_jikanEpisodeCache.has(key)) {
+      const firstKey = _jikanEpisodeCache.keys().next().value;
+      if (firstKey) _jikanEpisodeCache.delete(firstKey);
+    }
+    _jikanEpisodeCache.set(key, {
+      ts: now,
+      ttlMs,
+      baseTs: freshComplete ? now : (cached?.baseTs ?? cached?.ts ?? now),
+      payload: result,
+    });
   }
   res.json(result);
 });
@@ -23700,7 +23990,7 @@ router.get("/anime/episode-title", async (req, res) => {
         }
         if (resolvedMalId > 0) {
           const page = Math.floor((ep - 1) / 100) + 1;
-          const key = `${resolvedMalId}:${anilistId || 0}:${page}`;
+          const key = `v11:${resolvedMalId}:${anilistId || 0}:${page}`;
           let epList = _jikanEpisodeCache.get(key)?.payload?.episodes;
           if (!epList) {
             const up = await fetch(
