@@ -1,4 +1,5 @@
 import { API_BASE } from "@/lib/apiBase";
+import { getAppToken } from "@/lib/appToken";
 import SEO from "@/components/SEO";
 import { useState, useEffect } from "react";
 import { useRoute, useLocation, useSearch } from "wouter";
@@ -54,7 +55,10 @@ export default function MangaDetail() {
     setPages([]);
     setPagesLoading(true);
     try {
-      const chId = ch.id || ch.url || ch.slug || ch.number;
+      // Azorafly chapters: server expects slug/number, numeric id 500s.
+      const chId = mangaId.startsWith("az--")
+        ? ch.slug || ch.number || ch.id || ch.url
+        : ch.id || ch.url || ch.slug || ch.number;
       const r = await fetch(
         `${API_BASE}/api/manga/chapter?id=${encodeURIComponent(String(chId))}&mangaId=${encodeURIComponent(mangaId)}&source=${encodeURIComponent(source)}`,
       );
@@ -64,7 +68,16 @@ export default function MangaDetail() {
         : Array.isArray(d?.images)
           ? d.images
           : [];
-      setPages(imgs.map((p: any) => (typeof p === "string" ? p : p?.url || p?.src || "")).filter(Boolean));
+      const tok = await getAppToken().catch(() => "");
+      const withTok = (u: string) => {
+        if (!tok || !u.includes("/api/manga/image-proxy")) return u;
+        try {
+          const url = new URL(u, window.location.origin);
+          if (!url.searchParams.get("_tok")) url.searchParams.set("_tok", tok);
+          return url.toString();
+        } catch { return u; }
+      };
+      setPages(imgs.map((p: any) => withTok(typeof p === "string" ? p : p?.url || p?.src || "")).filter(Boolean));
     } catch {
       setPages([]);
     } finally {

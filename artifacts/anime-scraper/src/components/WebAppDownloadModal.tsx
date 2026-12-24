@@ -91,7 +91,7 @@ export function WebAppDownloadModal() {
           </span>
           <a
             href={TV_APK_URL}
-            download="Anime-Nova-TV-v1.0.12.apk"
+            download={`Anime-Nova-TV-v${APP_VERSION}.apk`}
             className="shrink-0 rounded-lg bg-cyan-500/20 px-2 py-0.5 text-[10px] font-black text-cyan-200 hover:bg-cyan-500/30"
           >
             TV APK
@@ -113,7 +113,7 @@ export function WebAppDownloadModal() {
           <div className="grid grid-cols-2 gap-2">
             <a
               href={APK_URL}
-              download="Anime-Nova-v1.0.12.apk"
+              download={`Anime-Nova-v${APP_VERSION}.apk`}
               className="flex h-9 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-l from-violet-700 to-violet-500 font-['Cairo'] text-[11px] font-black text-white shadow-md shadow-violet-900/30 transition-transform hover:brightness-110 active:scale-[0.98]"
             >
               <Download className="h-3.5 w-3.5" />

@@ -15,7 +15,9 @@ export default function WatchById() {
       sp.set('anime', params.id);
       if (!sp.get('anilistId')) sp.set('anilistId', params.id);
       sp.set('ep', String(ep));
-      if (!sp.get('totalEps')) sp.set('totalEps', String(ep));
+      // Do not set totalEps=ep: Watch treats it as the series total for
+      // RELEASING titles and disables the next-episode button.
+      sp.delete('totalEps');
       navigate(`/watch?${sp.toString()}`, { replace: true });
     } else {
       navigate('/', { replace: true });

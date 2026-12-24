@@ -66,7 +66,14 @@ export default function Manga() {
           : Array.isArray(data?.results)
             ? data.results
             : [];
-        setItems((prev) => (reset ? rawList : [...prev, ...rawList]));
+        // Some sources ignore the status param; enforce it client-side so
+        // «مكتملة» never shows RELEASING titles (and vice versa).
+        const list = tab === "completed"
+          ? rawList.filter((it: any) => String(it?.status || "").toUpperCase() !== "RELEASING")
+          : tab === "ongoing"
+            ? rawList.filter((it: any) => String(it?.status || "").toUpperCase() !== "FINISHED")
+            : rawList;
+        setItems((prev) => (reset ? list : [...prev, ...list]));
         setHasMore(Boolean(data?.hasNextPage ?? rawList.length >= 18));
         setPage(nextPage);
       } catch (err: any) {

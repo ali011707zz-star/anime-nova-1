@@ -64,7 +64,13 @@ const SORT_OPTIONS = [
   { label: "الأحدث",       value: "START_DATE_DESC" },
   { label: "الأقدم",       value: "START_DATE" },
 ];
-const BLOCKED_GENRES = new Set(["Hentai", "Ecchi"]);
+const BLOCKED_GENRES = new Set(["Hentai"]);
+// AniList: these are Tags, not Genres — genre:"Isekai" always returns 0.
+const TAG_FILTERS = new Set(["Harem", "School", "Isekai"]);
+function genreClause(genre: string): string {
+  if (!genre) return "";
+  return TAG_FILTERS.has(genre) ? `, tag_in: ["${genre}"]` : `, genre: "${genre}"`;
+}
 
 // The VPS is the canonical API for the legacy alias domain shown in older builds.
 // Keep normal relative routing everywhere else so local previews and the main domain
@@ -174,7 +180,7 @@ function buildQuery(sort: string, format: string, status: string, genre: string,
   const sortArr = sort ? `[SEARCH_MATCH, ${sort}]` : "[SEARCH_MATCH, POPULARITY_DESC]";
   const formatFilter = format ? `, format: ${format}` : "";
   const statusFilter = status ? `, status: ${status}` : "";
-  const genreFilter  = genre  ? `, genre: "${genre}"` : "";
+  const genreFilter  = genreClause(genre);
   const seasonFilter = season ? `, season: ${season}` : "";
   return `
 query ($search: String, $page: Int, $perPage: Int) {
@@ -217,7 +223,7 @@ async function findArabicTitleIds(query: string, signal: AbortSignal): Promise<n
 function buildBrowseQuery(sort: string, format: string, status: string, genre: string, season: string) {
   const formatFilter = format ? `, format: ${format}` : "";
   const statusFilter = status ? `, status: ${status}` : "";
-  const genreFilter  = genre  ? `, genre: "${genre}"` : "";
+  const genreFilter  = genreClause(genre);
   const seasonFilter = season ? `, season: ${season}` : "";
   return `
 query ($page: Int, $perPage: Int) {
@@ -316,7 +322,7 @@ function fmtTime(sec: number) {
 
 export default function Search() {
   const [,navigate]      = useLocation();
-  const [query,       setQuery]      = useState('');
+  const [query,       setQuery]      = useState(() => new URLSearchParams(window.location.search).get('q') || '');
   const [results,     setResults]    = useState<AnimeResult[]>([]);
   const [loading,     setLoading]    = useState(false);
   const [searchError, setSearchError] = useState("");
@@ -355,9 +361,11 @@ export default function Search() {
       setSearchError("");
       try {
         let q: object;
+        let usedArabicIds = false;
         if (query.trim()) {
           const arabicIds = await findArabicTitleIds(query, controller.signal);
           if (arabicIds.length) {
+            usedArabicIds = true;
             q = {
               query: buildIdQuery(arabicIds, sort, format, status, genre, season),
               variables: { page: 1, perPage: 30 },
@@ -385,8 +393,24 @@ export default function Search() {
         if (Array.isArray(json?.errors) && json.errors.length > 0) {
           throw new Error(json.errors[0]?.message || "Search failed");
         }
+        let media = json.data?.Page?.media || [];
+        // Arabic id_in has no server fallback when AniList degrades and
+        // returns empty — retry once via translated text search.
+        if (usedArabicIds && media.length === 0 && !controller.signal.aborted) {
+          const searchTerm = await translateQuery(query);
+          const retry = await fetch(SEARCH_API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: buildQuery(sort, format, status, genre, season), variables: { search: searchTerm, page: 1, perPage: 30 } }),
+            signal: controller.signal,
+          });
+          const retryJson = await retry.json().catch(() => ({}));
+          if (retry.ok && Array.isArray(retryJson.data?.Page?.media)) {
+            media = retryJson.data.Page.media;
+          }
+        }
         if (!controller.signal.aborted && requestId === searchRequestRef.current) {
-          setResults(filterSafe(json.data?.Page?.media || []));
+          setResults(filterSafe(media));
         }
       } catch (e: any) {
         if (e?.name !== "AbortError" && requestId === searchRequestRef.current) {
