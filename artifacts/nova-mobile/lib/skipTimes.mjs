@@ -202,6 +202,24 @@ export function isDuplicateSkipPress(last, next, windowMs = 900) {
  * never arrives, leaving the pill pressed-looking but unmoved. A
  * duplicate onPress is deduped in performSkip.
  */
-export function shouldRemoteOkSkip({ showControls, inSkipRange, isSelect, skipFocused } = {}) {
-  return Boolean(isSelect && inSkipRange && (!showControls || skipFocused));
+export function shouldRemoteOkSkip({
+  showControls,
+  inSkipRange,
+  isSelect,
+  skipFocused,
+  otherControlFocused,
+  menuOpen,
+} = {}) {
+  /* The native TV bridge consumes OK (performClick on the focused view
+     never reaches JS onPress), so this handler is the only path. When the
+     chrome is visible but focus tracking was lost (no known control holds
+     native focus) OK would otherwise do nothing at all while the skip
+     pill is the preferred-focus target in range: skip then too. Only a
+     known other control holding focus, or an open menu/panel, keeps OK. */
+  return Boolean(
+    isSelect
+    && inSkipRange
+    && !menuOpen
+    && (!showControls || skipFocused || !otherControlFocused),
+  );
 }
