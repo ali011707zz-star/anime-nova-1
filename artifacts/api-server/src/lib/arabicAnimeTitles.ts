@@ -925,6 +925,30 @@ function resolveFromMemorySync(input: ResolveArabicInput, cache: DbCacheState): 
   return null;
 }
 
+/**
+ * Known-source Arabic title only: curated IDs/titles, Wikidata, the
+ * pattern map, and (async variant) the anime_meta_ar DB cache. No
+ * external call and no phonetic transliteration — for catalogs like AW
+ * dubbed animation, an invented Arabic name is worse than none, and
+ * 500+ external lookups must never block a catalog build.
+ */
+export function getKnownArabicTitleSync(input: ResolveArabicInput): string | null {
+  return resolveFromMemorySync(input, {
+    expiresAt: 0,
+    anilist: new Map(),
+    mal: new Map(),
+    englishById: new Map(),
+  });
+}
+
+export async function resolveKnownArabicAnimeTitle(
+  input: ResolveArabicInput,
+): Promise<string | null> {
+  const cache = await loadDatabaseCache().catch(() => null);
+  if (!cache) return getKnownArabicTitleSync(input);
+  return resolveFromMemorySync(input, cache);
+}
+
 export async function resolveArabicAnimeTitle(
   input: ResolveArabicInput,
   options: { allowExternal?: boolean } = {},

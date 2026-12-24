@@ -816,7 +816,7 @@ export async function resolveAd1OnPhone(opts: {
           label: `AD 1 (${server.label})`,
           url: embedUrl,
           directType: "hls",
-          quality: preferredQuality || "1080p",
+          quality: preferredQuality || "720p",
           headers: {
             "User-Agent": MOBILE_DIRECT_UA,
             Referer: epUrl,

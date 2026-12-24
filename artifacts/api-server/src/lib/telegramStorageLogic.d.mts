@@ -133,6 +133,12 @@ export function buildPendingInlineKeyboard(
   meta?: { kind?: TgUploadKind }
 ): { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> };
 export function parseHttpByteRange(rangeHeader: string | undefined, fileSize: number): ParsedByteRange | null;
+export interface TelegramChunkPlan {
+  offset: number;
+  skip: number;
+  length: number;
+}
+export function planTelegramChunks(range: ParsedByteRange, requestSize?: number): TelegramChunkPlan[];
 export function signTgStreamToken(episodeId: number | string, secret: string, ttlSec?: number): { exp: number; sig: string };
 export function verifyTgStreamToken(
   episodeId: number | string,

@@ -9,6 +9,9 @@ import { getTelegramDubbedCatalogItems, getTelegramDubbedEpisodes, getTelegramSd
 import { streamMultiRangeMediaVPS } from "../lib/multiRangeStreamer.js";
 import { mergeAwSourceRows } from "../lib/awSourceRows.mjs";
 import { parseCarateenEpisodeUrl } from "../lib/carateenEpisodeRef.mjs";
+import { matchesSearchQuery, scoreSearchMatch } from "../lib/searchAliases.mjs";
+import { getKnownArabicTitleSync, resolveKnownArabicAnimeTitle } from "../lib/arabicAnimeTitles.js";
+import { pickTmdbArabicTitle } from "../lib/awArabicTitleLogic.mjs";
 import { findStardimaV2ByIdOrSlug,
   getStardimaV2Catalog,
   getStardimaV2Episodes,
@@ -659,19 +662,16 @@ function parsePositiveId(value: unknown): number | null {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-function normalizeCarateenText(value: string): string {
-  return value
-    .normalize("NFKD")
-    .replace(/[\u064B-\u065F\u0670]/g, "")
-    .toLocaleLowerCase("ar")
-    .trim();
-}
+// Search matching is unified across every local catalog (Legacy model):
+// normalized Arabic (ة/ه, hamza, ى/ي) + every significant token, instead
+// of the old literal whole-phrase includes() that zeroed results on a
+// ة/ه difference or a different word order.
 
 // ── Carateen + Spacetoon catalogs ──
 router.get("/dubbed/carateen/catalog", async (req, res) => {
   const page = Math.max(1, Number.parseInt(String(req.query.page || "1"), 10) || 1);
   const limit = Math.min(60, Math.max(12, Number.parseInt(String(req.query.limit || "36"), 10) || 36));
-  const query = normalizeCarateenText(String(req.query.q || ""));
+  const query = String(req.query.q || "").trim();
   const provider = req.query.provider === undefined
     ? null
     : parseCarateenProvider(req.query.provider);
@@ -701,11 +701,9 @@ router.get("/dubbed/carateen/catalog", async (req, res) => {
       ? orderedAll.filter((entry) => entry.provider === provider)
       : orderedAll;
     const filtered = query
-      ? providerRows.filter((entry) =>
-          normalizeCarateenText(
-            `${entry.title} ${entry.category} ${entry.providerLabel}`,
-          ).includes(query),
-        )
+      ? providerRows
+          .filter((entry) => matchesSearchQuery(query, entry.title, entry.category, entry.providerLabel))
+          .sort((a, b) => scoreSearchMatch(query, null, b.title) - scoreSearchMatch(query, null, a.title))
       : providerRows;
     const SPACETOON_POSTER_FIXES: Record<number, string> = {
       1148159749: "https://anime-nova.top/api/source-catalog/tmdb-poster/w342/1rqrypnOq4cuwzobGW9gQgarkSr.jpg",
@@ -900,15 +898,16 @@ router.get("/dubbed/carateen/watch-src", async (req, res) => {
 router.get("/dubbed/sd2/catalog", async (req, res) => {
   const page = Math.max(1, Number.parseInt(String(req.query.page || "1"), 10) || 1);
   const limit = Math.min(60, Math.max(12, Number.parseInt(String(req.query.limit || "36"), 10) || 36));
-  const query = normalizeCarateenText(String(req.query.q || ""));
+  const query = String(req.query.q || "").trim();
   const typeFilter = String(req.query.type || "all").toLowerCase();
   const order = req.query.order === "oldest" ? "oldest" : req.query.order === "title" ? "title" : "newest";
   try {
     const allRaw = await getStardimaV2Catalog(req.query.refresh === "1");
     const all = allRaw.filter((e) => !isStardimaV2SlugKnownUnplayable(e.slug));
     const byType = typeFilter === "series" ? all.filter((e) => e.mediaType === "series") : typeFilter === "movie" ? all.filter((e) => e.mediaType === "movie") : all;
-    const filtered = query ? byType.filter((e) => normalizeCarateenText(e.title + " " + e.languageLabel + " " + e.category).includes(query)) : byType;
+    const filtered = query ? byType.filter((e) => matchesSearchQuery(query, e.title, e.languageLabel, e.category)) : byType;
     const sorted = [...filtered].sort((a, b) => {
+      if (query) return scoreSearchMatch(query, null, b.title) - scoreSearchMatch(query, null, a.title);
       if (order === "title") return a.title.localeCompare(b.title, "ar");
       const ya = parseInt(a.year || "0", 10) || 0;
       const yb = parseInt(b.year || "0", 10) || 0;
@@ -1168,27 +1167,11 @@ router.get("/dubbed/catalog", async (req, res) => {
   res.json(responseData);
 });
 
-function normalizeDubbedSearchText(val: string): string {
-  return String(val || "")
-    .normalize("NFKD")
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
-    .replace(/[أإآٱ]/g, "ا")
-    .replace(/ة/g, "ه")
-    .replace(/ى/g, "ي")
-    .replace(/ؤ/g, "و")
-    .replace(/ئ/g, "ي")
-    .toLowerCase()
-    .replace(/[-_.:،,!?()\[\]]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 // ── GET /api/dubbed/search?q= ──
 router.get("/dubbed/search", async (req, res) => {
   const q = (req.query.q as string || "").trim();
   if (!q) { res.json({ results: [] }); return; }
-  const needle = normalizeDubbedSearchText(q);
-  const needleTokens = needle.split(" ").filter(Boolean);
+  const needle = q;
   const publicBase = (process.env.NOVA_PUBLIC_URL || "https://anime-nova.top").replace(/\/$/, "");
   const absoluteImageUrl = (value: any) =>
     typeof value === "string" && value.startsWith("/") ? `${publicBase}${value}` : value;
@@ -1201,10 +1184,7 @@ router.get("/dubbed/search", async (req, res) => {
       if (!item || typeof item !== "object") return;
       const idKey = String(item.key || item.slug || item.title || "").trim();
       if (!idKey || seen.has(idKey)) return;
-      const hay = normalizeDubbedSearchText([item.title, item.key, item.slug].filter(Boolean).join(" "));
-      if (!hay) return;
-      const matches = needleTokens.length > 0 && needleTokens.every(tok => hay.includes(tok));
-      if (!matches) return;
+      if (!matchesSearchQuery(needle, item.title, item.key, item.slug)) return;
       seen.add(idKey);
       results.push({
         ...item,
@@ -1232,6 +1212,8 @@ router.get("/dubbed/search", async (req, res) => {
       }
     }
 
+    results.sort((a, b) =>
+      scoreSearchMatch(q, null, b.title, b.key, b.slug) - scoreSearchMatch(q, null, a.title, a.key, a.slug));
     res.setHeader("Cache-Control", "public, max-age=300");
     res.json({ results });
   } catch {
@@ -1487,7 +1469,10 @@ router.get("/dubbed/watch-src", async (req, res) => {
       }
       // foupix CDN validates ua-hash in token against the User-Agent used at token-generation time.
       // Use /api/dubbed/stream which proxies from server with the same BROWSER_UA — NOT a 307 redirect.
-      const proxied = `/api/dubbed/stream?url=${encodeURIComponent(rawUrl)}`;
+      // epUrl lets the stream route re-extract a fresh token when the
+      // CDN rejects this one with 400/503 instead of failing playback.
+      rememberFoupixEpisode(rawUrl, epUrl);
+      const proxied = `/api/dubbed/stream?url=${encodeURIComponent(rawUrl)}&epUrl=${encodeURIComponent(epUrl)}`;
       return { hlsUrl: proxied, rawUrl, type: "mp4" };
     }
 
@@ -1557,6 +1542,72 @@ router.get("/dubbed/watch-src", async (req, res) => {
   }
 });
 
+// ── Foupix token re-extraction ────────────────────────────────────────────
+// Extracted foupix URLs are token-bound and short-lived; a player that
+// opens one late (or seeks after a pause) gets 400/503 and playback
+// died there. watch-src registers rawUrl → epUrl (and now also passes
+// epUrl in the proxied URL), so the stream route can re-extract a
+// fresh token from the episode page and retry once.
+const FOUPIX_EPISODE_BY_URL = new Map<string, { epUrl: string; expiresAt: number }>();
+const FOUPIX_EPISODE_TTL_MS = 30 * 60_000;
+
+function rememberFoupixEpisode(rawUrl: string, epUrl: string): void {
+  if (FOUPIX_EPISODE_BY_URL.size >= 1024) {
+    const oldest = FOUPIX_EPISODE_BY_URL.keys().next().value;
+    if (oldest) FOUPIX_EPISODE_BY_URL.delete(oldest);
+  }
+  FOUPIX_EPISODE_BY_URL.set(rawUrl, { epUrl, expiresAt: Date.now() + FOUPIX_EPISODE_TTL_MS });
+}
+
+function recallFoupixEpisode(rawUrl: string): string | null {
+  const hit = FOUPIX_EPISODE_BY_URL.get(rawUrl);
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    FOUPIX_EPISODE_BY_URL.delete(rawUrl);
+    return null;
+  }
+  return hit.epUrl;
+}
+
+async function reextractFoupixUrl(epUrl: string): Promise<string | null> {
+  let parsed: URL;
+  try {
+    parsed = new URL(epUrl);
+    if (parsed.protocol !== "https:" || !ALLOWED_DUBBED_HOSTNAMES.has(parsed.hostname)) return null;
+  } catch {
+    return null;
+  }
+  // Direct fetch only, with the same BROWSER_UA the stream uses: the
+  // foupix token is bound to the UA that created it, and a CF-path
+  // page mints tokens the CDN rejects (see watch-src).
+  try {
+    const r = await fetch(epUrl, {
+      headers: {
+        "User-Agent": BROWSER_UA,
+        Referer: AT_BASE + "/",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
+        "Cache-Control": "no-cache",
+      },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!r.ok) return null;
+    const html = await r.text();
+    if (html.length <= 500 || isCfBlock(html)) return null;
+    const videoSrcMatch = html.match(/(?:const\s+)?videoSrc\s*=\s*["']([^"']+(?:\.mp4|\.m3u8)[^"']*)["']/);
+    const rawUrl = videoSrcMatch?.[1]?.split('"')[0]?.split("'")[0]
+      || html.match(/['"](https?:\/\/[^"']+\.mp4[^"']*)['"]/)?.[1]
+      || null;
+    if (!rawUrl) return null;
+    const media = new URL(rawUrl);
+    if (media.protocol !== "https:" || !FOUPIX_HOSTS.has(media.hostname)) return null;
+    rememberFoupixEpisode(rawUrl, epUrl);
+    return rawUrl;
+  } catch {
+    return null;
+  }
+}
+
 // ── GET /api/dubbed/stream → فوبيكس CDN streaming proxy ──────────────────────
 // foupix CDN يتحقق من UA hash في الـ token — يجب الـ stream من السيرفر بنفس UA الذي أنتج الـ token.
 // يدعم Range requests للتقديم والتأخير (seeking).
@@ -1601,6 +1652,7 @@ router.get("/dubbed/stream", async (req, res) => {
       /DownloadManager|NovaAnime/i.test(uaHeader)
     );
     res.setHeader("Cache-Control", "no-store");
+    const epUrlParam = (req.query.epUrl as string || "").trim();
     await streamMultiRangeMediaVPS({
       url: rawUrl,
       upstreamHeaders: fetchHeaders,
@@ -1608,6 +1660,17 @@ router.get("/dubbed/stream", async (req, res) => {
       res,
       mode: isExplicitDownload ? "download" : "playback",
       isDownload: String(req.query.dl || "") === "1",
+      // Expired foupix token (400/503): re-extract from the episode
+      // page once instead of returning the failure to the player.
+      refreshUrl: async (status) => {
+        const epUrl = epUrlParam || recallFoupixEpisode(rawUrl);
+        if (!epUrl) return null;
+        const fresh = await reextractFoupixUrl(epUrl);
+        console.info(
+          `[dubbed-stream] re-extract after upstream ${status}: ${fresh ? "fresh token" : "failed"}`,
+        );
+        return fresh;
+      },
     });
   } catch (e: any) {
     if (!res.headersSent && !res.destroyed) res.status(502).json({ error: String(e?.message || e) });
@@ -1633,17 +1696,65 @@ function detectDubbedImageMime(buffer: Buffer): string | null {
 }
 
 // ── GET /api/dubbed/img?f= → binary-safe Arabic-Toons poster proxy ──
+// Bounded in-memory poster cache: catalog grids request the same posters
+// from every client, and each miss used to cost up to three upstream
+// fetches. Posters are immutable per file name, so they also get a long
+// shared-cache lifetime plus ETag revalidation.
+const DUBBED_IMG_CACHE = new Map<string, { buf: Buffer; mime: string; etag: string }>();
+const DUBBED_IMG_CACHE_MAX_ENTRIES = 512;
+const DUBBED_IMG_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+let dubbedImgCacheBytes = 0;
+
+function dubbedImgCachePut(f: string, buf: Buffer, mime: string): string {
+  const etag = `"${crypto.createHash("sha256").update(buf).digest("hex").slice(0, 32)}"`;
+  if (buf.length > 4 * 1024 * 1024) return etag;
+  const existing = DUBBED_IMG_CACHE.get(f);
+  if (existing) dubbedImgCacheBytes -= existing.buf.length;
+  DUBBED_IMG_CACHE.set(f, { buf, mime, etag });
+  dubbedImgCacheBytes += buf.length;
+  while (
+    DUBBED_IMG_CACHE.size > DUBBED_IMG_CACHE_MAX_ENTRIES ||
+    dubbedImgCacheBytes > DUBBED_IMG_CACHE_MAX_BYTES
+  ) {
+    const oldest = DUBBED_IMG_CACHE.keys().next().value;
+    if (!oldest || oldest === f) break;
+    const entry = DUBBED_IMG_CACHE.get(oldest);
+    if (entry) dubbedImgCacheBytes -= entry.buf.length;
+    DUBBED_IMG_CACHE.delete(oldest);
+  }
+  return etag;
+}
+
 router.get("/dubbed/img", async (req, res) => {
   const f = (req.query.f as string || "").trim();
   if (!f || !/^[\w\-\.]+$/.test(f)) { res.status(400).send("bad"); return; }
+
+  const sendCachedImage = (buf: Buffer, mime: string, etag: string): void => {
+    res.setHeader("Content-Type", mime);
+    res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
+    res.setHeader("ETag", etag);
+    if (req.headers["if-none-match"] === etag) {
+      res.status(304).end();
+      return;
+    }
+    res.send(buf);
+  };
+
+  const cachedImg = DUBBED_IMG_CACHE.get(f);
+  if (cachedImg) {
+    // Refresh LRU position.
+    DUBBED_IMG_CACHE.delete(f);
+    DUBBED_IMG_CACHE.set(f, cachedImg);
+    sendCachedImage(cachedImg.buf, cachedImg.mime, cachedImg.etag);
+    return;
+  }
 
   const atImgUrl = `${AT_BASE}/images/anime/${f}`;
   const sendImage = (buffer: Buffer): boolean => {
     const mime = detectDubbedImageMime(buffer);
     if (!mime) return false;
-    res.setHeader("Content-Type", mime);
-    res.setHeader("Cache-Control", "public, max-age=86400");
-    res.send(buffer);
+    const etag = dubbedImgCachePut(f, buffer, mime);
+    sendCachedImage(buffer, mime, etag);
     return true;
   };
 
@@ -1690,6 +1801,7 @@ interface AwCatalogItem {
   key: string;
   title: string;
   titleAr: string | null;
+  anilistId?: number | null;
   poster: string | null;
   seasons: { label: string; animeId: string }[];
   dubbedConfirmed: boolean;
@@ -1939,6 +2051,12 @@ function readAwDiskCatalog(): AwCatalogItem[] | null {
     for (const item of items) {
       const m = String(item.poster || "").match(/^https?:\/\/img\.anili\.st\/media\/(\d+)$/);
       if (m && Number(m[1]) > 400_000) item.poster = awFallbackPoster(item.title);
+      if (!item.titleAr) {
+        item.titleAr = getKnownArabicTitleSync({
+          id: item.anilistId && item.anilistId <= 400_000 ? item.anilistId : null,
+          english: item.title,
+        });
+      }
     }
     return items;
   } catch {
@@ -1973,6 +2091,57 @@ function hydrateAwPostersInBackground(
     logger.warn({ err }, "[aw-dubbed] background poster hydration failed");
   }).finally(() => {
     _awPosterHydrationPromise = null;
+  });
+}
+
+const _tmdbArabicTitleCache = new Map<string, string | null>();
+let _awArabicTitleHydrationPromise: Promise<void> | null = null;
+
+/** TMDB Arabic localized name, strict original-title match only. */
+async function tmdbArabicTitleByTitle(title: string): Promise<string | null> {
+  const base = awBaseTitle(title);
+  if (_tmdbArabicTitleCache.has(base)) return _tmdbArabicTitleCache.get(base) ?? null;
+  let found: string | null = null;
+  for (const q of buildAwSearchCandidates(title)) {
+    try {
+      const url = `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_KEY}&query=${encodeURIComponent(q)}&language=ar-SA&page=1`;
+      const r = await fetch(url, { signal: AbortSignal.timeout(6000) });
+      if (!r.ok) continue;
+      const data = await r.json();
+      found = pickTmdbArabicTitle(data.results, q);
+      if (found) break;
+    } catch {}
+  }
+  _tmdbArabicTitleCache.set(base, found);
+  return found;
+}
+
+/**
+ * AW source rows carry no Arabic title (titleAr was empty catalog-wide),
+ * so Arabic search/display had nothing to match. Fill in the background
+ * from TMDB's Arabic localization with a strict title match; never block
+ * the catalog, never invent a transliteration.
+ */
+function hydrateAwArabicTitlesInBackground(catalog: AwCatalogItem[]): void {
+  const missing = catalog.filter(item => !item.titleAr);
+  if (!missing.length || _awArabicTitleHydrationPromise) return;
+  _awArabicTitleHydrationPromise = (async () => {
+    logger.info({ count: missing.length }, "[aw-dubbed] background Arabic-title hydration started");
+    let filled = 0;
+    for (let i = 0; i < missing.length; i += 8) {
+      const batch = missing.slice(i, i + 8);
+      const titles = await Promise.all(batch.map(item => tmdbArabicTitleByTitle(item.title)));
+      batch.forEach((item, idx) => {
+        if (titles[idx] && !item.titleAr) { item.titleAr = titles[idx]; filled += 1; }
+      });
+      if (i + 8 < missing.length) await new Promise(r => setTimeout(r, 250));
+    }
+    if (_awCatalog === catalog) writeAwDiskCatalog(catalog);
+    logger.info({ filled, total: missing.length }, "[aw-dubbed] background Arabic-title hydration finished");
+  })().catch(err => {
+    logger.warn({ err }, "[aw-dubbed] background Arabic-title hydration failed");
+  }).finally(() => {
+    _awArabicTitleHydrationPromise = null;
   });
 }
 
@@ -2229,6 +2398,7 @@ async function buildAwCatalog(): Promise<AwCatalogItem[]> {
       key: group.key,
       title: group.title,
       titleAr: group.titleAr,
+      anilistId: group.anilistIds[0] ?? null,
       poster: awPoster(group.anilistIds[0]),
       seasons: group.seasons,
       dubbedConfirmed: group.seasons.some(season => season.dubbedConfirmed),
@@ -2245,8 +2415,17 @@ async function buildAwCatalog(): Promise<AwCatalogItem[]> {
   }
   items.sort((a, b) => (b.year || 2020) - (a.year || 2020) || a.title.localeCompare(b.title, "en-US"));
 
+  // Arabic titles: known sources first (curated/Wikidata/DB, by AniList
+  // id or English title), TMDB Arabic localization behind the response.
+  await Promise.all(items.filter(item => !item.titleAr).map(async item => {
+    item.titleAr = await resolveKnownArabicAnimeTitle({
+      id: item.anilistId && item.anilistId <= 400_000 ? item.anilistId : null,
+      english: item.title,
+    }).catch(() => null);
+  }));
   writeAwDiskCatalog(items);
   hydrateAwPostersInBackground(items, needPosters);
+  hydrateAwArabicTitlesInBackground(items);
   logger.info({ count: items.length }, "[aw-dubbed] catalog built");
   return items;
 }
@@ -2283,18 +2462,12 @@ setTimeout(() => { getAwCatalog().catch(() => {}); }, 6000);
 const AW_PAGE_SIZE = 36;
 
 function awSearchResults(catalog: AwCatalogItem[], query: string): AwCatalogItem[] {
-  const q = query.toLocaleLowerCase("en-US");
   const results: AwCatalogItem[] = [];
 
   for (const item of catalog) {
-    const matchingSeasons = item.seasons.filter(season => {
-      const haystack = [
-        item.title,
-        item.titleAr || "",
-        season.label,
-      ].join(" ").toLocaleLowerCase("en-US");
-      return haystack.includes(q);
-    });
+    const matchingSeasons = item.seasons.filter(season =>
+      matchesSearchQuery(query, item.title, item.titleAr || "", season.label),
+    );
     if (!matchingSeasons.length) continue;
 
     // عند البحث، أعد كل موسم كسجل مستقل حتى لا تظهر بطاقة واحدة باسم عام
@@ -2315,6 +2488,8 @@ function awSearchResults(catalog: AwCatalogItem[], query: string): AwCatalogItem
       results.push(item);
     }
   }
+  results.sort((a, b) =>
+    scoreSearchMatch(query, null, b.title, b.titleAr) - scoreSearchMatch(query, null, a.title, a.titleAr));
   return results;
 }
 
@@ -2815,7 +2990,7 @@ router.get("/dubbed/animezid/catalog", async (req, res) => {
   const sort = String(req.query.sort || "newest").trim();
   const q = String(req.query.q || "").trim();
   try {
-    const data: any = await getAnimeZidCatalog({ page, sort, q });
+    const data: any = await getAnimeZidCatalog({ page, sort, q, upstream: req.query.upstream !== "0" });
     const baseResults = data && Array.isArray(data.results)
       ? data.results.map((item: any) => ({
           ...item,

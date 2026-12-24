@@ -2,8 +2,11 @@
  * Expandable alternate-title dictionary for Anime Nova unified search.
  * Add one entry per work: canonical title, the terms each section should
  * search with, and every spelling users actually type (Arabic, English,
- * Persian, romaji, common typos). Sections omitted from `sections` are
- * skipped for that work so a cartoon never pollutes manga results.
+ * Persian, romaji, common typos). `sections` lists the sections where the
+ * work is expected (used for cache-suspicion checks); it must never block
+ * another section — a dubbed/manga edition can exist even when this
+ * dictionary does not know about it yet, and an explicit user tab always
+ * searches that section. Relevance filtering keeps other sections clean.
  */
 
 const A = (canonical, sections, terms, aliases) => ({ canonical, sections, terms, aliases });
@@ -70,7 +73,9 @@ export const SEARCH_ALIASES = [
   A("One Piece", ["anime", "dubbed", "manga"], { anime: "One Piece", dubbed: ["ون بيس"], manga: "One Piece" },
     ["ون بيس", "وان بيس", "ون بيسي", "one piece", "لوفي"]),
   A("Naruto", ["anime", "dubbed", "manga"], { anime: "Naruto", dubbed: ["ناروتو"], manga: "Naruto" },
-    ["ناروتو", "naruto", "boruto", "بوروتو"]),
+    ["ناروتو", "naruto"]),
+  A("Boruto", ["anime", "dubbed", "manga"], { anime: "Boruto", dubbed: ["بوروتو", "Boruto"], manga: "Boruto" },
+    ["بوروتو", "boruto", "boruto naruto next generations"]),
   A("Dragon Ball", ["anime", "dubbed", "manga"], { anime: "Dragon Ball", dubbed: ["دراغون بول"], manga: "Dragon Ball" },
     ["دراغون بول", "دراجون بول", "dragon ball", "dragonball", "غوكو"]),
   A("Bleach", ["anime", "dubbed", "manga"], { anime: "Bleach", dubbed: ["بليتش"], manga: "Bleach" },
@@ -93,7 +98,7 @@ export const SEARCH_ALIASES = [
     ["ديث نوت", "مذكرة الموت", "death note"]),
   A("Pokemon", ["anime", "dubbed"], { anime: "Pokemon", dubbed: ["بوكيمون"] },
     ["بوكيمون", "pokemon", "pokémon"]),
-  A("Yu-Gi-Oh", ["anime", "dubbed"], { anime: "Yu-Gi-Oh", dubbed: ["يوغي"] },
+  A("Yu-Gi-Oh", ["anime", "dubbed", "manga"], { anime: "Yu-Gi-Oh", dubbed: ["يوغي"], manga: "Yu-Gi-Oh" },
     ["يوغي", "يو غي يو", "yu-gi-oh", "yugioh"]),
   A("Digimon", ["anime", "dubbed"], { anime: "Digimon", dubbed: ["أبطال الديجيتال"] },
     ["أبطال الديجيتال", "ديجيمون", "digimon"]),
@@ -111,11 +116,11 @@ export const SEARCH_ALIASES = [
     ["أفاتار اسطورة انج", "اسطورة انج", "avatar the last airbender", "avatar aang"]),
   A("Yo-kai Watch", ["anime", "dubbed", "manga"], { anime: "Yo-kai Watch", dubbed: ["يوكاي واتش", "Yo-kai Watch"], manga: "Yo-kai Watch" },
     ["يوكاي واتش", "يو كاي واتش", "yo-kai watch", "youkai watch", "yokai watch"]),
-  A("Chainsaw Man", ["anime", "manga"], { anime: "Chainsaw Man", manga: "Chainsaw Man" },
+  A("Chainsaw Man", ["anime", "dubbed", "manga"], { anime: "Chainsaw Man", dubbed: ["تشينسو مان", "رجل المنشار", "Chainsaw Man"], manga: "Chainsaw Man" },
     ["تشينسو مان", "رجل المنشار", "chainsaw man"]),
   A("Spy x Family", ["anime", "dubbed", "manga"], { anime: "Spy x Family", dubbed: ["سباي فاميلي"], manga: "Spy x Family" },
     ["سباي فاميلي", "spy x family", "spy family"]),
-  A("Frieren", ["anime", "manga"], { anime: "Frieren", manga: "Frieren" },
+  A("Frieren", ["anime", "dubbed", "manga"], { anime: "Frieren", dubbed: ["فريرين", "Frieren"], manga: "Frieren" },
     ["فريرين", "frieren", "sousou no frieren"]),
   A("Berserk", ["anime", "manga"], { anime: "Berserk", manga: "Berserk" },
     ["بيرسيرك", "berserk", "غاتس"]),
@@ -125,7 +130,7 @@ export const SEARCH_ALIASES = [
     ["دكتور ستون", "dr stone", "dr. stone"]),
   A("Mushoku Tensei", ["anime", "manga"], { anime: "Mushoku Tensei", manga: "Mushoku Tensei" },
     ["موشوكو تنسي", "تناسخ العاطل", "mushoku tensei"]),
-  A("That Time I Got Reincarnated as a Slime", ["anime", "manga"], { anime: "That Time I Got Reincarnated as a Slime", manga: "Reincarnated as a Slime" },
+  A("That Time I Got Reincarnated as a Slime", ["anime", "dubbed", "manga"], { anime: "That Time I Got Reincarnated as a Slime", dubbed: ["سلايم", "ريمورو", "Reincarnated as a Slime"], manga: "Reincarnated as a Slime" },
     ["سلايم", "ريمورو", "reincarnated as a slime", "tensei shitara slime"]),
   A("Kaiju No 8", ["anime", "manga"], { anime: "Kaiju No. 8", manga: "Kaiju No. 8" },
     ["كايجو 8", "كايجو رقم 8", "kaiju no 8", "kaiju no. 8"]),
@@ -152,6 +157,9 @@ export function normalizeSearchText(value) {
   let s = String(value || "").normalize("NFKC").toLowerCase();
   s = s.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
   s = s.replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)));
+  // Latin diacritics (pokémon -> pokemon) without decomposing Arabic:
+  // NFKD only the Latin-1 range by stripping combining marks after it.
+  s = s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
   s = s
     .replace(/[إأآٱ]/g, "ا")
     .replace(/ة/g, "ه")
@@ -168,6 +176,34 @@ export function normalizeSearchText(value) {
   return s;
 }
 
+const MOVIE_WORDS = new Set(["فيلم", "الفيلم", "افلام", "الأفلام", "movie", "film"]);
+
+/**
+ * Movie intent in a query. The number is identity ("المحقق كونان الفيلم 16"
+ * is not the Conan series), so it must survive generic-word stripping and
+ * be used for ranking instead of being thrown away.
+ */
+export function parseMovieIntent(value) {
+  const normalized = normalizeSearchText(value);
+  const words = normalized.split(" ").filter(Boolean);
+  let movieNumber = null;
+  let wantsMovie = false;
+  for (let i = 0; i < words.length; i++) {
+    if (!MOVIE_WORDS.has(words[i])) continue;
+    wantsMovie = true;
+    const next = words[i + 1];
+    const prev = words[i - 1];
+    if (next && /^\d+$/.test(next)) movieNumber = Number(next);
+    else if (prev && /^\d+$/.test(prev) && movieNumber === null) movieNumber = Number(prev);
+  }
+  // "conan movie16" / "كونان فيلم16" compact forms
+  if (movieNumber === null) {
+    const m = normalized.replace(/\s+/g, "").match(/(?:movie|film|الفيلم|فيلم)(\d+)/);
+    if (m) { wantsMovie = true; movieNumber = Number(m[1]); }
+  }
+  return { wantsMovie, movieNumber };
+}
+
 export function stripGenericSearchWords(value) {
   let s = normalizeSearchText(value);
   // Attached Arabic qualifier: مدبلجakatsuki / مترجمnaruto
@@ -176,13 +212,170 @@ export function stripGenericSearchWords(value) {
   s = s.replace(/\b(?:s|season|الموسم|موسم)\s*\d+\b/g, " ");
   s = s.replace(/\b(?:e|ep|episode|الحلقه|حلقه)\s*\d+\b/g, " ");
   s = s.replace(/\b(?:19|20)\d{2}\b/g, " ");
+  const { movieNumber } = parseMovieIntent(s);
   const words = s.split(" ").filter(Boolean);
   const kept = words.filter((w, i) => {
-    if (!GENERIC_WORDS.has(w)) return true;
+    if (!GENERIC_WORDS.has(w) && !MOVIE_WORDS.has(w)) return true;
     // Keep a generic word only when it is the whole query.
-    return words.length === 1;
+    if (words.length === 1) return true;
+    // "فيلم 16" / "movie 16": the movie word + number are the identity of
+    // that film; stripping them collapsed the query to the parent series.
+    if (MOVIE_WORDS.has(w) && movieNumber !== null) return true;
+    return false;
   });
   return kept.join(" ").replace(/\s+/g, " ").trim() || s;
+}
+
+/**
+ * Significant query tokens for Legacy-style token matching: generic
+ * qualifiers (انمي/مدبلج/كرتون...) are dropped for inclusion, but a movie
+ * word carrying a number stays, and numbers themselves always stay.
+ */
+export function searchQueryTokens(value) {
+  const cleaned = stripGenericSearchWords(value);
+  return cleaned
+    .split(" ")
+    .filter((t) => t.length >= 2 || /^\d+$/.test(t));
+}
+
+/**
+ * Unified catalog matching (the Legacy /dubbed/search model) for every
+ * local source: normalized text (ة/ه, hamza, ى/ي, Persian letters,
+ * Arabic-Indic digits, Latin diacritics) and every significant query
+ * token must appear in the title fields — word order and extra title
+ * words do not matter, unlike the old literal whole-phrase includes()
+ * that zeroed AnimeZid/AW/Spacetoon/SD2 on a ة/ه difference.
+ * An exact raw phrase also matches, so a title that really contains a
+ * generic word ("فيلم ...") is never excluded by generic stripping.
+ */
+export function matchesSearchQuery(query, ...titleFields) {
+  const haystack = normalizeSearchText(titleFields.filter(Boolean).join(" "));
+  if (!haystack) return false;
+  const rawPhrase = normalizeSearchText(query);
+  if (rawPhrase.length >= 3 && haystack.includes(rawPhrase)) return true;
+  const tokens = searchQueryTokens(query);
+  if (!tokens.length) return rawPhrase.length > 0 && haystack.includes(rawPhrase);
+  const hayCompact = haystack.replace(/\s+/g, "");
+  return tokens.every((t) => haystack.includes(t) || hayCompact.includes(t));
+}
+
+/**
+ * Ranking score for one result against the raw user query (and the
+ * resolved alias entry when known). Exact title > exact alias > phrase >
+ * all-tokens; a matching movie number is a large boost and a different
+ * movie number a penalty, so "كونان الفيلم 16" puts film 16 first
+ * without hiding the series or the other films.
+ */
+export function scoreSearchMatch(query, entry, ...titleFields) {
+  const fields = titleFields.filter(Boolean).map((f) => normalizeSearchText(f)).filter(Boolean);
+  if (!fields.length) return 0;
+  const haystack = fields.join(" ");
+  const rawPhrase = normalizeSearchText(query);
+  const cleanedPhrase = stripGenericSearchWords(query);
+  let score = 0;
+  for (const field of fields) {
+    if (field === rawPhrase || field === cleanedPhrase) score = Math.max(score, 100);
+    else if (rawPhrase.length >= 3 && field.startsWith(rawPhrase)) score = Math.max(score, 85);
+    else if (cleanedPhrase.length >= 3 && field.startsWith(cleanedPhrase)) score = Math.max(score, 82);
+    else if (rawPhrase.length >= 3 && field.includes(rawPhrase)) score = Math.max(score, 75);
+    else if (cleanedPhrase.length >= 3 && field.includes(cleanedPhrase)) score = Math.max(score, 72);
+  }
+  if (entry) {
+    const canonical = normalizeSearchText(entry.canonical);
+    for (const field of fields) {
+      if (field === canonical) score = Math.max(score, 96);
+    }
+    for (const alias of entry.aliases) {
+      const a = normalizeSearchText(alias);
+      if (!a) continue;
+      for (const field of fields) {
+        if (field === a) score = Math.max(score, 94);
+        else if (a.length >= 4 && field.includes(a)) score = Math.max(score, 68);
+      }
+    }
+  }
+  const tokens = searchQueryTokens(query);
+  if (tokens.length) {
+    const hit = tokens.filter((t) => haystack.includes(t)).length;
+    score += Math.round((hit / tokens.length) * 30);
+    if (hit === tokens.length) score += 10;
+  }
+  const intent = parseMovieIntent(query);
+  if (intent.wantsMovie) {
+    const titleIntent = parseMovieIntent(haystack);
+    if (intent.movieNumber !== null) {
+      if (titleIntent.movieNumber === intent.movieNumber) score += 60;
+      else if (titleIntent.movieNumber !== null) score -= 25;
+      else if (titleIntent.wantsMovie) score += 10;
+    } else if (titleIntent.wantsMovie) {
+      score += 25;
+    }
+  }
+  return score;
+}
+
+/**
+ * Fair merge of per-source result lists: exact matches first (by score),
+ * then round-robin one item per source so the first source cannot fill
+ * the whole shelf/grid and push the other sources past the cut.
+ * Dedupe is by item key and by exact normalized title within the same
+ * badge (the same card returned by two terms/sources); the same work
+ * under a different badge/source is kept, and nothing else is hidden —
+ * `limit` only caps the merged list after interleaving.
+ * Items are generic: { key, title, titleAr?, badge? }.
+ */
+export function mergeSearchResults(sourceLists, { limit = Infinity, query = "", entry = null } = {}) {
+  const lists = (Array.isArray(sourceLists) ? sourceLists : [])
+    .filter((l) => Array.isArray(l) && l.length > 0)
+    .map((list) =>
+      list
+        .map((item, idx) => ({
+          item,
+          idx,
+          score: scoreSearchMatch(query, entry, item?.title, item?.titleAr),
+        }))
+        .sort((a, b) => b.score - a.score || a.idx - b.idx),
+    );
+  const seenKeys = new Set();
+  const seenTitles = new Set();
+  const out = [];
+  const take = (entryItem) => {
+    const item = entryItem.item;
+    if (!item || out.length >= limit) return false;
+    const key = String(item.key || "");
+    if (key && seenKeys.has(key)) return false;
+    const titleKey = `${item.badge || item.section || ""}:${normalizeSearchText(item.title)}`;
+    if (normalizeSearchText(item.title) && seenTitles.has(titleKey)) return false;
+    if (key) seenKeys.add(key);
+    if (normalizeSearchText(item.title)) seenTitles.add(titleKey);
+    out.push(item);
+    return true;
+  };
+  // Exact/near-exact tier first, across all sources, best score first.
+  const exact = lists
+    .flatMap((list, sourceIdx) => list.map((e) => ({ ...e, sourceIdx })))
+    .filter((e) => e.score >= 90)
+    .sort((a, b) => b.score - a.score || a.sourceIdx - b.sourceIdx || a.idx - b.idx);
+  const exactTaken = new Set();
+  for (const e of exact) {
+    if (take(e)) exactTaken.add(e.item);
+    if (out.length >= limit) return out;
+  }
+  // Round-robin the rest, one per source per round.
+  const queues = lists.map((list) => list.filter((e) => !exactTaken.has(e.item)));
+  let progressed = true;
+  while (progressed && out.length < limit) {
+    progressed = false;
+    for (const queue of queues) {
+      while (queue.length && out.length < limit) {
+        const next = queue.shift();
+        progressed = true;
+        if (take(next)) break;
+        // duplicate: keep pulling from this source in the same round
+      }
+    }
+  }
+  return out;
 }
 
 const compact = (s) => normalizeSearchText(s).replace(/\s+/g, "");

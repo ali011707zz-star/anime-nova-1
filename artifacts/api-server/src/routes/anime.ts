@@ -46,6 +46,12 @@ import {
 import { rewriteHlsManifest } from "../lib/hlsManifestRewrite.mjs";
 import { streamMultiRangeMediaVPS } from "../lib/multiRangeStreamer.js";
 import { classifyThrottledPlaybackHost } from "../lib/playbackParallelLogic.mjs";
+import {
+  isThrottledHlsHost,
+  isThrottledHlsManifest,
+  parseManifestSegmentUrls,
+  predictableSegmentUrls,
+} from "../lib/hlsSegmentPrefetchLogic.mjs";
 import { getAnimeFillerData } from "../services/fillerService.js";
 import { getPersistentArabicTitles, savePersistentArabicTitles, getSavedTranslation } from "../services/episodeTitlesStore.js";
 import { extractExplicitMangaChapters, arcChapterRangeForEpisode } from "../lib/episodeMangaChaptersLogic.mjs";
@@ -185,12 +191,15 @@ const mediaMetrics = {
 
 
 // ── Parallel segment prefetch ─────────────────────────────────────────────
-// Some dubbed-anime CDNs (VOE/Uqload mirrors) throttle each connection to
-// ~45KB/s while parallel connections scale linearly. A player fetching HLS
-// segments sequentially therefore buffers forever even on a fast network.
-// When a predictable seg-N segment is requested through seg-proxy we fetch
-// the next segments in parallel into a bounded memory cache, so the player
-// receives them at full speed when it asks.
+// Some dubbed-anime CDNs (Uqload/Lulu/StarDima mirrors) throttle each
+// connection to ~45KB/s while parallel connections scale linearly. A
+// player fetching HLS segments sequentially therefore buffers forever
+// even on a fast network. The manifest is the authoritative segment
+// list (names may be hashes, signed, or plain .ts), so when a throttled
+// manifest is served we register its segments and warm the first few;
+// each seg-proxy request then prefetches the following segments in
+// parallel into a bounded memory cache. Name prediction is only a
+// fallback for segment requests with no registered manifest.
 type SegPrefetchEntry = {
   promise: Promise<{ buf: Buffer; ct: string } | null>;
   buf?: Buffer;
@@ -201,30 +210,69 @@ const SEG_PREFETCH_CACHE = new Map<string, SegPrefetchEntry>();
 const SEG_PREFETCH_MAX_ENTRIES = 160;
 const SEG_PREFETCH_MAX_BYTES = 256 * 1024 * 1024;
 const SEG_PREFETCH_AHEAD = 6;
+const SEG_PREFETCH_WARM_FIRST = 3;
 let segPrefetchBytes = 0;
+
+// segment URL (and host+path, for rotated signatures) → following URLs
+const SEG_MANIFEST_INDEX = new Map<string, { next: string[]; expiresAt: number }>();
+const SEG_MANIFEST_INDEX_MAX = 4096;
+const SEG_MANIFEST_INDEX_TTL_MS = 15 * 60_000;
 
 function segPrefetchKey(url: string, ref: string): string {
   return `${url}\n${ref}`;
 }
 
-function predictableSegmentUrls(url: string, ahead: number): string[] {
+function segIndexKeys(url: string): string[] {
+  const keys = [url];
   try {
     const u = new URL(url);
-    const host = u.hostname.toLowerCase();
-    if (!/(latencywriter-uplink\.com|uqload\.)/.test(host)) return [];
-    const m = u.pathname.match(/seg-(\d+)(-v\d+\.m4s)$/i);
-    if (!m) return [];
-    const n = Number(m[1]);
-    const out: string[] = [];
-    for (let i = 1; i <= ahead; i++) {
-      const next = new URL(url);
-      next.pathname = u.pathname.replace(/seg-\d+(-v\d+\.m4s)$/i, `seg-${n + i}$1`);
-      out.push(next.toString());
+    keys.push(`${u.hostname.toLowerCase()}${u.pathname}`);
+  } catch {}
+  return keys;
+}
+
+function registerManifestSegments(
+  manifestUrl: string,
+  ref: string,
+  body: string,
+  hdrs: Record<string, string>,
+): void {
+  if (!isThrottledHlsManifest(manifestUrl, ref)) return;
+  const segments = parseManifestSegmentUrls(body, manifestUrl);
+  if (!segments.length) return;
+  const expiresAt = Date.now() + SEG_MANIFEST_INDEX_TTL_MS;
+  for (let i = 0; i < segments.length; i++) {
+    const entry = { next: segments.slice(i + 1, i + 1 + SEG_PREFETCH_AHEAD), expiresAt };
+    for (const key of segIndexKeys(segments[i])) {
+      if (SEG_MANIFEST_INDEX.size >= SEG_MANIFEST_INDEX_MAX) {
+        const oldest = SEG_MANIFEST_INDEX.keys().next().value;
+        if (oldest) SEG_MANIFEST_INDEX.delete(oldest);
+      }
+      SEG_MANIFEST_INDEX.set(key, entry);
     }
-    return out;
-  } catch {
-    return [];
   }
+  // Warm the opening segments while the player parses the playlist, so
+  // first frame is not gated on one throttled connection.
+  for (const segUrl of segments.slice(0, SEG_PREFETCH_WARM_FIRST)) {
+    void fetchSegmentIntoCache(segUrl, ref, hdrs);
+  }
+}
+
+function manifestNextSegments(url: string): string[] | null {
+  for (const key of segIndexKeys(url)) {
+    const entry = SEG_MANIFEST_INDEX.get(key);
+    if (!entry) continue;
+    if (entry.expiresAt <= Date.now()) {
+      SEG_MANIFEST_INDEX.delete(key);
+      continue;
+    }
+    return entry.next;
+  }
+  return null;
+}
+
+function shouldPrefetchSegment(url: string): boolean {
+  return isThrottledHlsHost(url) || manifestNextSegments(url) !== null;
 }
 
 function evictSegPrefetchIfNeeded(): void {
@@ -295,7 +343,8 @@ function prefetchNextSegments(
   ref: string,
   hdrs: Record<string, string>,
 ): void {
-  for (const nextUrl of predictableSegmentUrls(url, SEG_PREFETCH_AHEAD)) {
+  const next = manifestNextSegments(url) ?? predictableSegmentUrls(url, SEG_PREFETCH_AHEAD);
+  for (const nextUrl of next) {
     void fetchSegmentIntoCache(nextUrl, ref, hdrs);
   }
 }
@@ -1441,7 +1490,9 @@ async function saveAnimeSlugRecord(anilistId: number, titles: string[]): Promise
       data: JSON.stringify(record),
       ttl_seconds: 30 * 24 * 60 * 60,
       source: "anilist",
-      updated_at: new Date().toISOString(),
+      // anime_meta_cache has created_at only; sending updated_at made
+      // PostgREST reject every upsert, so this cache never persisted.
+      created_at: new Date().toISOString(),
     },
     "cache_key",
   ).catch(() => {});
@@ -17442,7 +17493,12 @@ router.post("/anime/stardima/resolve", async (req: Request, res) => {
         return await fail("unsupported", "page_host_not_approved");
       }
       try {
-        extracted = await extractVideoDeep(pageUrl, pageUrl, { safeExternal: true });
+        // Bound the extraction tail: a stalled embed must not hold the
+        // resolve (and the user's tap) hostage; another server is faster.
+        extracted = await Promise.race([
+          extractVideoDeep(pageUrl, pageUrl, { safeExternal: true }),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000)),
+        ]);
       } catch {
         extracted = null;
       }
@@ -17463,7 +17519,7 @@ router.post("/anime/stardima/resolve", async (req: Request, res) => {
       referer: pageUrl,
       safeUrl: isSafeExternalUrl,
       maxBytes: 2048,
-      timeoutMs: 4500,
+      timeoutMs: 3000,
     });
     if (!probe.ok || !probe.finalUrl || !probe.type) {
       const state = probe.state === "expired" || probe.state === "dead"
@@ -17484,13 +17540,13 @@ router.post("/anime/stardima/resolve", async (req: Request, res) => {
       content_type: probe.contentType || null,
       final_host: new URL(probe.finalUrl).hostname,
     };
-    if (!await saveStardimaHealth(server, pageUrl, health)) {
-      logger.warn({ serverId }, "verified StarDima link could not persist its health state");
-      return void res.status(503).json({
-        error: "تم العثور على وسيط لكن تعذر حفظ نتيجة فحصه. لم يبدأ التشغيل.",
-        state: "unreachable",
-      });
-    }
+    // Playback must not wait on bookkeeping: the link is already proven
+    // playable by the probe above, so persist health in the background.
+    void saveStardimaHealth(server, pageUrl, health).then((persisted) => {
+      if (!persisted) {
+        logger.warn({ serverId }, "verified StarDima link could not persist its health state");
+      }
+    }).catch(() => {});
 
     res.setHeader("Cache-Control", "no-store");
     return void res.json({
@@ -19202,6 +19258,9 @@ async function serveHlsVPS(
   // مساعد: إرسال manifest مُعاد كتابته للعميل
   function sendManifest(body: string): void {
     if (res.headersSent) return;
+    // Throttled hosts (Uqload/Lulu/StarDima): register the manifest's
+    // segment order and warm the opening segments in parallel.
+    if (!allowDirectSegs) registerManifestSegments(url, effectiveRef, body, hdrs);
     const rewritten = rewriteM3u8ForVPS(body, url, effectiveRef, manifestKey, trace, preferredAudio, allowDirectSegs, noRef, preferredQuality);
     const hasVpsSegs = rewritten.includes("/api/anime/seg-proxy");
     res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
@@ -19747,6 +19806,20 @@ async function serveMediaVPS(
     mediaMetrics.activeMedia--;
     sampleMediaCpu();
   }
+}
+
+// ── Animation proxy aliases ───────────────────────────────────────────────
+// app.ts already treats /api/animation/{hls,video,seg}-proxy as media
+// proxy paths (CORS, rate bucket, media auth) and shipped clients
+// recognise that prefix, but no handler was ever registered for it:
+// every such request fell through to a 403/404 from our own stack.
+// Rewrite to the canonical anime handlers below; auth/rate middleware
+// has already run against the animation path unchanged.
+for (const kind of ["hls-proxy", "video-proxy", "seg-proxy"] as const) {
+  router.get(`/animation/${kind}`, (req, _res, next) => {
+    req.url = req.url.replace(`/animation/${kind}`, `/anime/${kind}`);
+    next();
+  });
 }
 
 // ── hls-proxy: VPS يجلب M3U8 ويُعيد كتابة الـ segments عبر seg-proxy ──────────
@@ -21243,11 +21316,23 @@ router.get("/anime/seg-proxy", async (req, res) => {
 
   // Parallel prefetch path for per-connection-throttled dubbed CDNs.
   // Range requests bypass it so seek/init semantics stay untouched.
-  if (!req.headers.range && predictableSegmentUrls(url, 1).length > 0) {
+  if (!req.headers.range && shouldPrefetchSegment(url)) {
     prefetchNextSegments(url, ref, hdrs);
     const cachedSeg = await fetchSegmentIntoCache(url, ref, hdrs);
-    if (cachedSeg) {
-      res.setHeader("Content-Type", cachedSeg.ct || "video/mp4");
+    // Cached bytes skip serveSegResponse's inspection, so only serve
+    // them when they are plainly media: image-wrapped or HTML/JSON
+    // bodies must fall through to the normal path that unwraps them.
+    const cachedMagic = cachedSeg ? mediaMagic(cachedSeg.buf) : "unknown";
+    const cachedIsPlainMedia = Boolean(
+      cachedSeg &&
+      cachedMagic !== "unknown" &&
+      !isHtmlOrJsonBody(cachedSeg.buf),
+    );
+    if (cachedSeg && cachedIsPlainMedia) {
+      res.setHeader(
+        "Content-Type",
+        cachedMagic === "ts" ? "video/MP2T" : cachedSeg.ct?.startsWith("image/") ? "video/mp4" : cachedSeg.ct || "video/mp4",
+      );
       res.setHeader("Content-Length", String(cachedSeg.buf.length));
       res.setHeader("Accept-Ranges", "bytes");
       res.setHeader("Cache-Control", "public, max-age=60");
@@ -21687,7 +21772,8 @@ async function posterCacheSet(anilistId: number, coverUrl: string | null, synops
         data: JSON.stringify({ coverUrl: coverUrl || null, synopsis: synopsis || null }),
         ttl_seconds: 30 * 24 * 60 * 60,
         source: "anilist-poster",
-        updated_at: new Date().toISOString(),
+        // See saveAnimeSlugRecord: created_at, not updated_at.
+        created_at: new Date().toISOString(),
       },
       "cache_key",
     );

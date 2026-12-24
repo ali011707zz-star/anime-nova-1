@@ -237,6 +237,7 @@ CREATE TABLE IF NOT EXISTS anime_meta_cache (
   ttl_seconds INTEGER DEFAULT 21600,
   created_at  TIMESTAMPTZ DEFAULT NOW()
 );
+ALTER TABLE anime_meta_cache ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
 -- كتالوج عناوين الأنمي وslugs متعددة اللغات لتحسين مطابقة المصادر
 CREATE TABLE IF NOT EXISTS anime (
@@ -420,6 +421,7 @@ CREATE TABLE IF NOT EXISTS anime_meta_cache (
   ttl_seconds INTEGER DEFAULT 21600,
   created_at  TIMESTAMPTZ DEFAULT NOW()
 );
+ALTER TABLE anime_meta_cache ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 CREATE TABLE IF NOT EXISTS anime (
   anilist_id  INTEGER PRIMARY KEY,
   titles      JSONB NOT NULL DEFAULT '[]'::jsonb,

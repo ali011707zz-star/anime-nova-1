@@ -5,8 +5,13 @@ import {
   stripGenericSearchWords,
   normalizeSearchText,
   isRelevantSearchResult,
+  parseMovieIntent,
+  matchesSearchQuery,
+  scoreSearchMatch,
+  mergeSearchResults,
   type SearchAliasEntry,
 } from "../lib/searchAliases.mjs";
+import { logger } from "../lib/logger.js";
 
 /**
  * Unified search aggregation for Anime Nova.
@@ -138,7 +143,7 @@ function animeItem(m: any, section: Section, badge: Badge): UnifiedItem | null {
   const title = m?.title?.english || m?.title?.romaji || m?.title?.native || "";
   const poster = m?.coverImage?.large || m?.coverImage?.extraLarge || "";
   if (!m?.id || !title || !poster) return null;
-  if ((m.genres || []).some((g: string) => g === "Hentai" || g === "Ecchi")) return null;
+  if ((m.genres || []).some((g: string) => g === "Hentai")) return null;
   const src = m.idSource === "mal" || m.idSource === "kitsu" ? String(m.idSource) : "";
   return {
     key: `${badge}:${src ? `${src}:` : ""}${m.id}`,
@@ -163,63 +168,90 @@ function animeItem(m: any, section: Section, badge: Badge): UnifiedItem | null {
   };
 }
 
-async function searchAnime(q: string, limit: number, entry: SearchAliasEntry | null): Promise<UnifiedItem[]> {
-  const ids = entry ? [] : await arabicTitleIds(q);
-  let media: any[];
-  let term = q;
+function withMovieNumber(term: string, rawQ: string): string {
+  const { movieNumber } = parseMovieIntent(rawQ);
+  if (movieNumber === null) return term;
+  if (new RegExp(`\\b${movieNumber}\\b`).test(term)) return term;
+  return hasArabic(term) ? `${term} الفيلم ${movieNumber}` : `${term} Movie ${movieNumber}`;
+}
+
+function sortBySearchScore(items: UnifiedItem[], rawQ: string, entry: SearchAliasEntry | null): UnifiedItem[] {
+  return items
+    .map((item, idx) => ({ item, idx, score: scoreSearchMatch(rawQ, entry, item.title, item.titleAr) }))
+    .sort((a, b) => b.score - a.score || a.idx - b.idx)
+    .map((x) => x.item);
+}
+
+async function searchAniListSection(
+  rawQ: string,
+  limit: number,
+  entry: SearchAliasEntry | null,
+  section: "anime" | "donghua",
+): Promise<UnifiedItem[]> {
+  const cleanedQ = stripGenericSearchWords(rawQ) || rawQ;
+  const badge: Badge = section === "anime" ? "subbed" : "donghua";
+  // Exact Arabic-title IDs first (raw, then cleaned); the ID is the match.
+  let ids = entry ? [] : await arabicTitleIds(rawQ);
+  if (!ids.length && !entry && cleanedQ !== rawQ) ids = await arabicTitleIds(cleanedQ);
+  const countryFilter = section === "donghua" ? ', countryOfOrigin: "CN"' : "";
+  const keepCountry = (m: any) =>
+    section === "donghua" ? m.countryOfOrigin === "CN" : m.countryOfOrigin !== "CN";
   if (ids.length) {
-    media = await anilistMedia({
-      query: `query ($page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(id_in: [${ids.join(",")}], type: ANIME, isAdult: false, genre_not_in: ["Hentai"], sort: [POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
+    const media = await anilistMedia({
+      query: `query ($page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(id_in: [${ids.join(",")}], type: ANIME${countryFilter}, isAdult: false, genre_not_in: ["Hentai"], sort: [POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
       variables: { page: 1, perPage: limit },
     });
-  } else {
-    term = entry ? String(entry.terms.anime || entry.canonical) : await translateToEnglish(q);
-    media = await anilistMedia({
-      query: `query ($search: String, $page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(search: $search, type: ANIME, isAdult: false, genre_not_in: ["Hentai"], sort: [SEARCH_MATCH, POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
+    return sortBySearchScore(
+      media.filter(keepCountry).map((m) => animeItem(m, section, badge)).filter(Boolean) as UnifiedItem[],
+      rawQ, entry,
+    );
+  }
+  const entryTerm = entry
+    ? String((section === "donghua" ? entry.terms.donghua : entry.terms.anime) || entry.canonical)
+    : null;
+  const { movieNumber } = parseMovieIntent(rawQ);
+  // Raw and cleaned together: primary term keeps the movie number (film
+  // identity); if it finds nothing relevant, fall back to the plain
+  // cleaned/canonical term instead of returning an empty section.
+  const primary = entryTerm
+    ? withMovieNumber(entryTerm, rawQ)
+    : await translateToEnglish(movieNumber !== null ? rawQ : cleanedQ);
+  const fallback = entryTerm || (await translateToEnglish(cleanedQ));
+  const terms = [...new Set([primary, fallback].filter(Boolean))];
+  for (const term of terms) {
+    const media = await anilistMedia({
+      query: `query ($search: String, $page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(search: $search, type: ANIME${countryFilter}, isAdult: false, genre_not_in: ["Hentai"], sort: [SEARCH_MATCH, POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
       variables: { search: term, page: 1, perPage: limit },
     });
+    // Donghua is CN-only, enforced here too: Jikan/Kitsu fallbacks stamp
+    // JP on every row, so their popular lists can never enter that tab.
+    // Relevance always applies to text search: a fallback that answers an
+    // unmatched query with a popular list must not surface here.
+    const items = media
+      .filter(keepCountry)
+      .filter((m) => isRelevantSearchResult(term, entry, m.title?.romaji, m.title?.english, m.title?.native, m.title_ar))
+      .map((m) => animeItem(m, section, badge))
+      .filter(Boolean) as UnifiedItem[];
+    if (items.length) return sortBySearchScore(items, rawQ, entry);
   }
-  // Donghua has its own tab; keep the anime tab for non-CN works.
-  // Relevance always applies to text search: a fallback that answers an
-  // unmatched query with a popular list must not surface here. Exact
-  // Arabic-title ID matches skip it (the ID itself is the match).
-  return media
-    .filter((m) => m.countryOfOrigin !== "CN")
-    .filter((m) => ids.length > 0 || isRelevantSearchResult(term, entry, m.title?.romaji, m.title?.english, m.title?.native, m.title_ar))
-    .map((m) => animeItem(m, "anime", "subbed"))
-    .filter(Boolean) as UnifiedItem[];
+  return [];
+}
+
+async function searchAnime(q: string, limit: number, entry: SearchAliasEntry | null): Promise<UnifiedItem[]> {
+  return searchAniListSection(q, limit, entry, "anime");
 }
 
 async function searchDonghua(q: string, limit: number, entry: SearchAliasEntry | null): Promise<UnifiedItem[]> {
-  const ids = entry ? [] : await arabicTitleIds(q);
-  let media: any[];
-  let term = q;
-  if (ids.length) {
-    media = await anilistMedia({
-      query: `query ($page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(id_in: [${ids.join(",")}], type: ANIME, countryOfOrigin: "CN", isAdult: false, genre_not_in: ["Hentai"], sort: [POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
-      variables: { page: 1, perPage: limit },
-    });
-  } else {
-    term = entry ? String(entry.terms.donghua || entry.canonical) : await translateToEnglish(q);
-    media = await anilistMedia({
-      query: `query ($search: String, $page: Int, $perPage: Int) { Page(page: $page, perPage: $perPage) { media(search: $search, type: ANIME, countryOfOrigin: "CN", isAdult: false, genre_not_in: ["Hentai"], sort: [SEARCH_MATCH, POPULARITY_DESC]) { ${ANILIST_FIELDS} } } }`,
-      variables: { search: term, page: 1, perPage: limit },
-    });
-  }
-  return media
-    // CN only, enforced here too: Jikan/Kitsu fallbacks stamp JP on every
-    // row, so their popular lists can never enter the donghua tab.
-    .filter((m) => m.countryOfOrigin === "CN")
-    .filter((m) => ids.length > 0 || isRelevantSearchResult(term, entry, m.title?.romaji, m.title?.english, m.title?.native, m.title_ar))
-    .map((m) => animeItem(m, "donghua", "donghua"))
-    .filter(Boolean) as UnifiedItem[];
+  return searchAniListSection(q, limit, entry, "donghua");
 }
-
 
 const enc = encodeURIComponent;
 
-async function searchDubbedAnime(q: string, limit: number): Promise<UnifiedItem[]> {
-  const data = await fetchJson(`/dubbed/animezid/catalog?page=1&q=${enc(q)}`, 5000);
+async function searchDubbedAnime(q: string, limit: number, upstream = true): Promise<UnifiedItem[]> {
+  // upstream=0: local catalog token match only. Raw+alias terms search
+  // together, but AnimeZid's own search.php runs once per query, not
+  // once per term.
+  const data = await fetchJson(`/dubbed/animezid/catalog?page=1&q=${enc(q)}${upstream ? "" : "&upstream=0"}`, 5000);
   const rows = Array.isArray(data?.results) ? data.results : [];
   return rows.slice(0, limit).map((r: any): UnifiedItem => ({
     key: `dubbed:${r.slug}`,
@@ -351,18 +383,27 @@ async function searchMangaSource(
   limit: number,
   entry: SearchAliasEntry | null,
 ): Promise<UnifiedItem[]> {
-  const term = entry ? String(entry.terms.manga || entry.canonical) : q;
-  const data = await fetchJson(
-    `/manga/catalog?source=${source}&page=1&search=${enc(term)}`,
-    9000,
-  );
-  const allRows = Array.isArray(data?.items) ? data.items : [];
-  // Some catalogs answer an unmatched Arabic search with their popular
-  // list. Never surface rows with no title-token overlap with the query.
-  const rows = allRows.filter((r: any) =>
-    isRelevantSearchResult(q, entry, r.id, r.slug, r.arabicTitle, r.englishTitle, r.title?.romaji, r.title?.english, r.title?.native, typeof r.title === "string" ? r.title : ""),
-  );
-  return rows.slice(0, limit).map((r: any): UnifiedItem => {
+  const cleanedQ = stripGenericSearchWords(q) || q;
+  const primary = entry ? String(entry.terms.manga || entry.canonical) : cleanedQ;
+  // Raw and cleaned together: cleaned/canonical first (upstream search
+  // chokes on generic qualifiers), raw as fallback so an exact title
+  // containing a generic word is still findable.
+  const terms = [...new Set([primary, q].filter(Boolean))];
+  let rows: any[] = [];
+  for (const term of terms) {
+    const data = await fetchJson(
+      `/manga/catalog?source=${source}&page=1&search=${enc(term)}`,
+      9000,
+    );
+    const allRows = Array.isArray(data?.items) ? data.items : [];
+    // Some catalogs answer an unmatched Arabic search with their popular
+    // list. Never surface rows with no title-token overlap with the query.
+    rows = allRows.filter((r: any) =>
+      isRelevantSearchResult(q, entry, r.id, r.slug, r.arabicTitle, r.englishTitle, r.title?.romaji, r.title?.english, r.title?.native, typeof r.title === "string" ? r.title : ""),
+    );
+    if (rows.length) break;
+  }
+  const items = rows.map((r: any): UnifiedItem => {
     const arTitle = r.arabicTitle || r.title?.native || "";
     const enTitle = r.englishTitle || r.title?.english || r.title?.romaji || "";
     const poster = r.poster || r.cover || r.coverImage?.extraLarge || r.coverImage?.large || "";
@@ -388,6 +429,7 @@ async function searchMangaSource(
       },
     };
   }).filter((i: UnifiedItem) => i.title && i.route.params.id);
+  return sortBySearchScore(items, q, entry).slice(0, limit);
 }
 
 // ── Laroza animation + cartoon3 index ────────────────────────────────
@@ -446,16 +488,15 @@ async function searchLaroza(q: string, limit: number): Promise<UnifiedItem[]> {
   } else if (Date.now() - larozaIndexTs > LAROZA_REFRESH_MS) {
     void refreshLarozaIndex(); // stale index answers now, refresh behind it
   }
-  const cleaned = stripGenericSearchWords(q) || q;
-  const tokens = normalizeSearchText(cleaned).split(" ").filter((t) => t.length >= 2);
-  if (!tokens.length) return [];
-  const phrase = normalizeSearchText(cleaned);
+  if (!normalizeSearchText(q)) return [];
   const scored: { entry: LarozaIndexEntry; score: number }[] = [];
   for (const entry of larozaIndex) {
-    if (!tokens.every((t) => entry.haystack.includes(t))) continue;
-    let score = tokens.length;
-    if (phrase.length >= 3 && entry.haystack.includes(phrase)) score += 10;
-    scored.push({ entry, score });
+    const r = entry.item;
+    // Same unified token matching as every other source: generic words
+    // do not zero the result, ة/ه and hamza variants match, and a movie
+    // number ranks its film first.
+    if (!matchesSearchQuery(q, r.displayTitle, r.seriesTitle, r.title, r.seriesKey)) continue;
+    scored.push({ entry, score: scoreSearchMatch(q, null, r.displayTitle, r.seriesTitle, r.title) });
   }
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, limit).map(({ entry }): UnifiedItem => {
@@ -484,39 +525,9 @@ async function searchLaroza(q: string, limit: number): Promise<UnifiedItem[]> {
   }).filter((i) => i.title);
 }
 
-function rankDubbed(items: UnifiedItem[], q: string, entry: SearchAliasEntry | null): UnifiedItem[] {
-  if (!entry) return items;
-  const wantsMovie = /فيلم|افلام|movie|film|awakening|بیداری|بيداري/i.test(q);
-  const score = (i: UnifiedItem): number => {
-    const t = normalizeSearchText(i.title);
-    let sc = 0;
-    if (t === normalizeSearchText(entry.canonical)) sc += 40;
-    for (const alias of entry.aliases) {
-      const a = normalizeSearchText(alias);
-      if (t === a) sc += 35;
-      else if (a.length >= 3 && t.includes(a)) sc += 12;
-    }
-    if (wantsMovie && /فيلم|movie|film/.test(t)) sc += 25;
-    return sc;
-  };
-  return items
-    .map((i, idx) => ({ i, idx, sc: score(i) }))
-    .sort((a, b) => b.sc - a.sc || a.idx - b.idx)
-    .map((x) => x.i);
-}
-
 // Warm the Laroza index shortly after boot, then keep it fresh.
 setTimeout(() => { void refreshLarozaIndex(); }, 5000).unref?.();
 setInterval(() => { void refreshLarozaIndex(); }, LAROZA_REFRESH_MS).unref?.();
-
-function dedupe(items: UnifiedItem[]): UnifiedItem[] {
-  const seen = new Set<string>();
-  return items.filter((i) => {
-    if (seen.has(i.key)) return false;
-    seen.add(i.key);
-    return true;
-  });
-}
 
 async function handleUnifiedSearch(req: any, res: any): Promise<void> {
   const q = String(req.query.q || "").trim();
@@ -529,7 +540,7 @@ async function handleUnifiedSearch(req: any, res: any): Promise<void> {
 
   const entry = resolveSearchAlias(q);
   const cleanedQ = stripGenericSearchWords(q) || q;
-  const cacheKey = `v2:${tab}:${q.toLowerCase()}`;
+  const cacheKey = `v3:${tab}:${q.toLowerCase()}`;
   const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.ts < CACHE_TTL_MS) {
     res.setHeader("Cache-Control", "public, max-age=120");
@@ -538,51 +549,86 @@ async function handleUnifiedSearch(req: any, res: any): Promise<void> {
   }
 
   const perGroup = tab === "all" ? 12 : 30;
-  const perDubbedSource = tab === "all" ? 6 : 15;
+  const perDubbedSource = tab === "all" ? 8 : 15;
 
-  const allowed = (section: Section) => !entry || entry.sections.includes(section);
-  const dubbedTerms: string[] = entry
-    ? (Array.isArray(entry.terms.dubbed) ? entry.terms.dubbed : [String(entry.terms.dubbed || cleanedQ)])
-    : [cleanedQ];
+  // The alias dictionary never blocks a section: an edition can exist in
+  // a section the dictionary does not list (dubbed Frieren/Chainsaw/
+  // Slime, Yu-Gi-Oh manga were hidden this way), and an explicit user
+  // tab must always search that tab. Sections without a dictionary term
+  // fall back to the canonical/raw query; relevance filtering below
+  // keeps unrelated rows out.
+  const entryDubbedTerms: string[] = entry
+    ? (Array.isArray(entry.terms.dubbed) ? entry.terms.dubbed : [String(entry.terms.dubbed || entry.canonical)])
+    : [];
+  const { movieNumber } = parseMovieIntent(q);
+  // Raw and cleaned together: entry/cleaned terms find the work, the raw
+  // term finds the exact edition the user typed (film number, subtitle,
+  // a generic word that is really part of the title).
+  const dubbedTerms = [...new Set(
+    (movieNumber !== null
+      ? [q, ...entryDubbedTerms, cleanedQ]
+      : entryDubbedTerms.length
+        ? [entryDubbedTerms[0], q, cleanedQ, ...entryDubbedTerms.slice(1)]
+        : [cleanedQ, q]
+    ).map((t) => t.trim()).filter(Boolean),
+  )].slice(0, 3);
+  const dubbedSources: ((term: string, limit: number, termIdx: number) => Promise<UnifiedItem[]>)[] = [
+    (term, limit, termIdx) => searchDubbedAnime(term, limit, termIdx === 0),
+    (term, limit) => searchAnimationDubbed(term, limit),
+    (term, limit) => searchSpacetoon(term, limit),
+    (term, limit) => searchCartoon2(term, limit),
+    (term, limit) => searchCartoonLegacy(term, limit),
+    (term, limit) => searchLaroza(term, limit),
+  ];
   const tasks: Record<Section, Promise<UnifiedItem[]> | null> = {
-    anime: (tab === "all" || tab === "anime") && allowed("anime") ? searchAnime(cleanedQ, perGroup, entry) : null,
-    donghua: (tab === "all" || tab === "donghua") && allowed("donghua") ? searchDonghua(cleanedQ, perGroup, entry) : null,
+    anime: tab === "all" || tab === "anime" ? searchAnime(q, perGroup, entry) : null,
+    donghua: tab === "all" || tab === "donghua" ? searchDonghua(q, perGroup, entry) : null,
     dubbed:
-      (tab === "all" || tab === "dubbed") && allowed("dubbed")
+      tab === "all" || tab === "dubbed"
         ? Promise.allSettled(
-            dubbedTerms.flatMap((term) => [
-              searchDubbedAnime(term, perDubbedSource),
-              searchAnimationDubbed(term, perDubbedSource),
-              searchSpacetoon(term, perDubbedSource),
-              searchCartoon2(term, perDubbedSource),
-              searchCartoonLegacy(term, perDubbedSource),
-              searchLaroza(term, perDubbedSource),
-            ]),
-          ).then((settled) =>
-            rankDubbed(
-              dedupe(settled.flatMap((s) => (s.status === "fulfilled" ? s.value : [])))
-                // Known work: strict phrase relevance. Arabic free text:
-                // token relevance, so a catalog answering an unmatched
-                // Arabic query with its popular list is filtered out.
-                // Latin free text keeps source matches (dubbed titles
-                // are often Arabic-only).
-                .filter((i) =>
+            dubbedSources.map((sourceFn) =>
+              Promise.allSettled(
+                dubbedTerms.map((term, termIdx) => sourceFn(term, perDubbedSource, termIdx)),
+              ).then((settled) =>
+                // One list per source: terms merged, duplicates removed,
+                // exact/movie-number matches scored first.
+                mergeSearchResults(
+                  settled.map((x) => (x.status === "fulfilled" ? x.value : [])),
+                  { query: q, entry },
+                ).filter((i) =>
+                  // Known work: strict phrase relevance (title or slug).
+                  // Arabic free text: token relevance, so a catalog
+                  // answering an unmatched Arabic query with its popular
+                  // list is filtered out. Latin free text keeps source
+                  // matches (dubbed titles are often Arabic-only).
                   entry
-                    ? isRelevantSearchResult(q, entry, i.title, i.titleAr)
-                    : !hasArabic(cleanedQ) || isRelevantSearchResult(cleanedQ, null, i.title, i.titleAr),
+                    ? isRelevantSearchResult(q, entry, i.title, i.titleAr, i.key)
+                    : !hasArabic(cleanedQ) || isRelevantSearchResult(cleanedQ, null, i.title, i.titleAr, i.key),
                 ),
-              q,
-              entry,
-            ).slice(0, tab === "all" ? 18 : 40),
+              ),
+            ),
+          ).then((settled) =>
+            // Fair round-robin across sources after the exact tier, so
+            // AnimeZid cannot fill the shelf/grid and push AW/Spacetoon/
+            // SD2/Legacy/Laroza past the cut.
+            mergeSearchResults(
+              settled.map((x) => (x.status === "fulfilled" ? x.value : [])),
+              { limit: tab === "all" ? 24 : 60, query: q, entry },
+            ),
           )
         : null,
     manga:
-      (tab === "all" || tab === "manga") && allowed("manga")
+      tab === "all" || tab === "manga"
         ? Promise.allSettled([
-            searchMangaSource(cleanedQ, "manga", perGroup, entry),
-            searchMangaSource(cleanedQ, "manhwa", perGroup, entry),
+            searchMangaSource(q, "manga", perGroup, entry),
+            searchMangaSource(q, "manhwa", perGroup, entry),
           ]).then((settled) =>
-            dedupe(settled.flatMap((s) => (s.status === "fulfilled" ? s.value : []))),
+            // Manga and manhwa interleave instead of manga filling the
+            // shelf first; exact matches still lead.
+            mergeSearchResults(
+              settled.map((x) => (x.status === "fulfilled" ? x.value : [])),
+              { limit: tab === "all" ? 24 : 60, query: q, entry },
+            ),
           )
         : null,
   };
@@ -618,6 +664,14 @@ async function handleUnifiedSearch(req: any, res: any): Promise<void> {
   );
 
   const degraded = healthStore.getStore()?.degraded ?? false;
+  if (payload.total === 0) {
+    // Zero-result searches are the dictionary/source gap list. Log the
+    // query text and counts only — no user, IP, or device identifiers.
+    logger.info(
+      { q, tab, total: 0, degraded, resolvedAlias: entry ? entry.canonical : undefined },
+      "search: zero results",
+    );
+  }
   if (degraded) {
     // A source timed out/errored: answer with what arrived, but store
     // nothing anywhere — the next identical query must retry upstream.

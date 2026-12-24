@@ -3,6 +3,7 @@ import Constants from "expo-constants";
 import * as Updates from "expo-updates";
 import { openRequestContentModal } from "@/components/RequestContentModal";
 import { getAutoNextSameServer, setAutoNextSameServer } from "@/utils/autoNextSetting";
+import { getDataSaverCap, setDataSaverCap } from "@/utils/qualityPolicy";
 import { Ionicons } from "@expo/vector-icons";
 import * as Google from "expo-auth-session/providers/google";
 import { makeRedirectUri } from "expo-auth-session";
@@ -1936,6 +1937,10 @@ export default function SettingsScreen() {
   useEffect(() => {
     void getAutoNextSameServer().then(setAutoNextSameServerState);
   }, []);
+  const [dataSaverCap, setDataSaverCapState] = useState(false);
+  useEffect(() => {
+    void getDataSaverCap().then(setDataSaverCapState);
+  }, []);
   const [pushRegistered, setPushRegistered] = useState(false);
   const [notifsReady, setNotifsReady] = useState(false);
   const [notifsBusy, setNotifsBusy] = useState(false);
@@ -2729,6 +2734,36 @@ export default function SettingsScreen() {
                 }}
                 trackColor={{ false: colors.border, true: colors.accent }}
                 thumbColor={autoNextSameServer ? colors.accent : colors.surfaceElevated}
+                ios_backgroundColor={colors.border}
+              />
+            </View>
+            <View style={ts.navRow}>
+              <View style={[ts.navIcon, { backgroundColor: "rgba(16,185,129,0.12)" }]}>
+                <Ionicons name="cellular" size={16} color="#10b981" />
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                focusable={tvMode}
+                onPress={() => {
+                  const next = !dataSaverCap;
+                  setDataSaverCapState(next);
+                  void setDataSaverCap(next);
+                }}
+                style={({ focused }) => [ts.navText, { alignItems: "flex-end", borderRadius: 10, paddingHorizontal: 4 }, tvMode && tvFocusStyle(focused)]}
+              >
+                <Text style={[ts.navLabel, { color: colors.textPrimary }]}>توفير بيانات الهاتف (سقف 480p)</Text>
+                <Text style={[ts.navSub, { color: colors.textSecondary }]}>
+                  يبدأ التشغيل التلقائي بجودة 480p كحد أقصى لتقليل استهلاك البيانات؛ يمكنك اختيار جودة أعلى يدوياً
+                </Text>
+              </Pressable>
+              <Switch
+                value={dataSaverCap}
+                onValueChange={(value) => {
+                  setDataSaverCapState(value);
+                  void setDataSaverCap(value);
+                }}
+                trackColor={{ false: colors.border, true: colors.accent }}
+                thumbColor={dataSaverCap ? colors.accent : colors.surfaceElevated}
                 ios_backgroundColor={colors.border}
               />
             </View>

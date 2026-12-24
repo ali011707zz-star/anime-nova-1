@@ -2471,14 +2471,14 @@ router.get("/animation/sources-stream", scraperQueueMiddleware, async (req: Requ
       })(),
     ]);
 
-    // ── Hard 30s deadline — يُجبر DONE حتى لو علّق أحد الـ scrapers ──────────
+    // ── Hard 20s deadline — يُجبر DONE حتى لو علّق أحد الـ scrapers ──────────
     let streamDone = false;
     const forceClose = setTimeout(() => {
       if (!streamDone && !res.writableEnded) {
         streamDone = true;
         send("done", {}); clearInterval(keepAlive); res.end();
       }
-    }, 30_000);
+    }, 20_000);
 
     // ── 0. NOVA TG (Private Telegram Storage Channel) — فوري قبل السكرابرز ────
     if (!siteParam || siteParam === "nova_tg") {

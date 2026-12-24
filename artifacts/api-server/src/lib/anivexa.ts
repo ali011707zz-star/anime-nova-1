@@ -161,9 +161,11 @@ function qualityInfo(stream: AnivexaStream): { label: string; rank: number } {
   const raw = `${stream.quality || ""} ${stream.server || ""}`.toLowerCase();
   if (raw.includes("2160") || raw.includes("4k")) return { label: "4K", rank: 24 };
   if (raw.includes("1080") || raw.includes("fhd")) return { label: "1080p FHD", rank: 18 };
-  if (raw.includes("720") || raw.includes("hd")) return { label: "720p HD", rank: 13 };
+  // Bare "hd"/"sd" in a server name proves no height (RE's 480p was
+  // labelled 720p this way); only explicit numbers are trusted.
+  if (raw.includes("720")) return { label: "720p HD", rank: 13 };
   if (raw.includes("480")) return { label: "480p", rank: 8 };
-  if (raw.includes("360") || raw.includes("sd")) return { label: "360p SD", rank: 5 };
+  if (raw.includes("360")) return { label: "360p SD", rank: 5 };
   return { label: "Auto", rank: 0 };
 }
 

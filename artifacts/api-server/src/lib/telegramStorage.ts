@@ -20,6 +20,7 @@ import {
   formatPendingReminderMessage,
   buildPendingInlineKeyboard,
   type ParsedByteRange,
+  planTelegramChunks,
   type ParsedChannelCaption,
   type TgMediaSection,
   type TgAudioLang,
@@ -39,6 +40,7 @@ import {
   normalizeResolvedPosterUrl,
 } from "./telegramPosterLogic.mjs";
 import { findArabicAnimeTitles } from "./arabicAnimeTitles.js";
+import { matchesSearchQuery } from "./searchAliases.mjs";
 import { getStardimaV2Catalog } from "./stardimaV2Source.js";
 import { getCarateenCatalog } from "./carateenSource.js";
 import { getAnimeZidCatalog } from "./animezidSource.js";
@@ -2799,7 +2801,14 @@ export async function getTelegramChapterPageBuffer(
   return result;
 }
 
+// Short-lived episode-row cache: every Range request of a playing
+// cartoon episode re-ran this join. 30 s keeps soft-deletes effective
+// almost immediately while removing the per-seek DB round trip.
+const _episodeRowCache = new Map<number, { row: TgEpisodeRow; expiresAt: number }>();
+
 export async function getTelegramEpisodeById(episodeId: number): Promise<TgEpisodeRow | null> {
+  const hit = _episodeRowCache.get(episodeId);
+  if (hit && hit.expiresAt > Date.now()) return hit.row;
   await ensureTelegramStorageSchema();
   const r = await pool.query<TgEpisodeRow>(
     `SELECT e.*, s.title AS series_title, s.title_ar AS series_title_ar, s.title_en AS series_title_en,
@@ -2811,7 +2820,17 @@ export async function getTelegramEpisodeById(episodeId: number): Promise<TgEpiso
       LIMIT 1`,
     [episodeId]
   );
-  return r.rows[0] || null;
+  const row = r.rows[0] || null;
+  if (row) {
+    if (_episodeRowCache.size >= 512) {
+      const oldest = _episodeRowCache.keys().next().value;
+      if (oldest !== undefined) _episodeRowCache.delete(oldest);
+    }
+    _episodeRowCache.set(episodeId, { row, expiresAt: Date.now() + 30_000 });
+  } else {
+    _episodeRowCache.delete(episodeId);
+  }
+  return row;
 }
 
 export async function getTelegramSeriesById(seriesId: number): Promise<TgSeriesRow | null> {
@@ -3038,15 +3057,8 @@ export async function getTelegramDubbedCatalogItems(searchQuery?: string): Promi
         ORDER BY MAX(e.updated_at) DESC NULLS LAST, s.updated_at DESC
         LIMIT 100`
     );
-    const needle = searchQuery ? normalizeMediaTitle(searchQuery) : "";
-    const tokens = needle ? needle.split(" ").filter(Boolean) : [];
-
     return r.rows
-      .filter((s) => {
-        if (tokens.length === 0) return true;
-        const hay = normalizeMediaTitle([s.title, s.title_ar, s.title_en, s.slug].filter(Boolean).join(" "));
-        return tokens.every((t) => hay.includes(t));
-      })
+      .filter((s) => !searchQuery || matchesSearchQuery(searchQuery, s.title, s.title_ar, s.title_en, s.slug))
       .map((s) => {
         const poster = buildPosterUrl(s) || `${getPublicApiBase()}/favicon.ico`;
         const maxS = Math.max(1, Number.parseInt(s.max_season || "1", 10) || 1);
@@ -3123,14 +3135,8 @@ export async function getTelegramSd2CatalogItems(searchQuery?: string): Promise<
         ORDER BY MAX(e.updated_at) DESC NULLS LAST, s.updated_at DESC
         LIMIT 100`
     );
-    const needle = searchQuery ? normalizeMediaTitle(searchQuery) : "";
-    const tokens = needle ? needle.split(" ").filter(Boolean) : [];
     return r.rows
-      .filter((s) => {
-        if (tokens.length === 0) return true;
-        const hay = normalizeMediaTitle([s.title, s.title_ar, s.title_en, s.slug].filter(Boolean).join(" "));
-        return tokens.every((t) => hay.includes(t));
-      })
+      .filter((s) => !searchQuery || matchesSearchQuery(searchQuery, s.title, s.title_ar, s.title_en, s.slug))
       .map((s) => ({
         id: 900000 + s.id,
         slug: `tg-sd2-${s.id}`,
@@ -3213,14 +3219,8 @@ export async function getTelegramAnimeZidCatalogItems(searchQuery?: string): Pro
         ORDER BY MAX(e.updated_at) DESC NULLS LAST, s.updated_at DESC
         LIMIT 100`
     );
-    const needle = searchQuery ? normalizeMediaTitle(searchQuery) : "";
-    const tokens = needle ? needle.split(" ").filter(Boolean) : [];
     return r.rows
-      .filter((s) => {
-        if (tokens.length === 0) return true;
-        const hay = normalizeMediaTitle([s.title, s.title_ar, s.title_en, s.slug].filter(Boolean).join(" "));
-        return tokens.every((t) => hay.includes(t));
-      })
+      .filter((s) => !searchQuery || matchesSearchQuery(searchQuery, s.title, s.title_ar, s.title_en, s.slug))
       .map((s) => ({
         id: `tg-az-${s.id}`,
         slug: `tg-az-${s.id}`,
@@ -3415,7 +3415,7 @@ export async function getTelegramAnimationSources(params: {
 export async function getTelegramAwDubbedCatalogItems(searchQuery?: string): Promise<any[]> {
   try {
     await ensureTelegramStorageSchema();
-    const normQ = normalizeMediaTitle(searchQuery || "");
+    const normQ = String(searchQuery || "").trim();
     const r = await pool.query<TgSeriesRow & { seasons_arr: number[] }>(
       `SELECT s.*, ARRAY_AGG(DISTINCT e.season_number ORDER BY e.season_number) AS seasons_arr
          FROM telegram_media_series s
@@ -3428,11 +3428,7 @@ export async function getTelegramAwDubbedCatalogItems(searchQuery?: string): Pro
     return r.rows
       .filter((row) => {
         if (!normQ) return true;
-        return (
-          row.normalized_title.includes(normQ) ||
-          normalizeMediaTitle(row.title_ar || "").includes(normQ) ||
-          normalizeMediaTitle(row.title_en || "").includes(normQ)
-        );
+        return matchesSearchQuery(normQ, row.title, row.title_ar, row.title_en, row.slug, row.normalized_title);
       })
       .map((row) => {
         const seasonsNums = Array.isArray(row.seasons_arr) && row.seasons_arr.length ? row.seasons_arr : [1];
@@ -3501,7 +3497,7 @@ export const TG_SPACETOON_ID_BASE = 9_000_000_000;
 export async function getTelegramSpacetoonCatalogItems(searchQuery?: string): Promise<any[]> {
   try {
     await ensureTelegramStorageSchema();
-    const normQ = normalizeMediaTitle(searchQuery || "");
+    const normQ = String(searchQuery || "").trim();
     const r = await pool.query<TgSeriesRow & { ep_count: number }>(
       `SELECT s.*, COUNT(DISTINCT (e.season_number, e.episode_number))::int AS ep_count
          FROM telegram_media_series s
@@ -3514,11 +3510,7 @@ export async function getTelegramSpacetoonCatalogItems(searchQuery?: string): Pr
     return r.rows
       .filter((row) => {
         if (!normQ) return true;
-        return (
-          row.normalized_title.includes(normQ) ||
-          normalizeMediaTitle(row.title_ar || "").includes(normQ) ||
-          normalizeMediaTitle(row.title_en || "").includes(normQ)
-        );
+        return matchesSearchQuery(normQ, row.title, row.title_ar, row.title_en, row.slug, row.normalized_title);
       })
       .map((row) => {
         let genres: string[] = [];
@@ -3726,7 +3718,7 @@ function formatTgMangaBaseItem(
 export async function getTelegramMangaCatalogItems(section: "manga" | "manhwa", searchQuery?: string): Promise<any[]> {
   try {
     await ensureTelegramStorageSchema();
-    const normQ = normalizeMediaTitle(searchQuery || "");
+    const normQ = String(searchQuery || "").trim();
     const r = await pool.query<any>(
       `SELECT s.*,
               COUNT(c.id)::int AS chapters_count,
@@ -3744,11 +3736,7 @@ export async function getTelegramMangaCatalogItems(section: "manga" | "manhwa", 
     return r.rows
       .filter((row) => {
         if (!normQ) return true;
-        return (
-          String(row.normalized_title || "").includes(normQ) ||
-          normalizeMediaTitle(row.title_ar || "").includes(normQ) ||
-          normalizeMediaTitle(row.title_en || "").includes(normQ)
-        );
+        return matchesSearchQuery(normQ, row.title, row.title_ar, row.title_en, row.slug, row.normalized_title);
       })
       .map(formatTgMangaBaseItem);
   } catch {
@@ -4026,42 +4014,16 @@ export async function streamTelegramEpisodeRange(
   const bigInt = _tgReq("big-integer");
 
   // MTProto upload.getFile requires 4096-byte aligned offsets and power-of-2 chunk sizes <= 512 KB
-  const MIN_ALIGN = 4096;
-  const alignedOffset = Math.floor(range.start / MIN_ALIGN) * MIN_ALIGN;
-  let skipBytes = range.start - alignedOffset;
-  let remaining = range.chunkLength;
-
+  const alignedOffset = Math.floor(range.start / 4096) * 4096;
+  const initialSkip = range.start - alignedOffset;
   // Use smaller requestSize for tiny range probes (e.g., moov atom seeks), 512KB for normal playback
-  const requestSize = remaining <= 65536 ? 65536 : 512 * 1024;
-  const totalChunksNeeded = Math.max(1, Math.ceil((skipBytes + remaining) / requestSize));
+  const requestSize = range.chunkLength <= 65536 ? 65536 : 512 * 1024;
 
   let aborted = false;
   res.on("close", () => { aborted = true; });
 
-  const iter = client.iterDownload({
-    file: msg.media,
-    offset: bigInt(alignedOffset),
-    requestSize,
-    limit: totalChunksNeeded,
-  });
-
-  for await (const rawChunk of iter) {
-    if (aborted || res.destroyed || res.writableEnded) break;
-    let buf: Buffer = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
-    if (skipBytes > 0) {
-      if (buf.length <= skipBytes) {
-        skipBytes -= buf.length;
-        continue;
-      }
-      buf = buf.subarray(skipBytes);
-      skipBytes = 0;
-    }
-    if (buf.length > remaining) {
-      buf = buf.subarray(0, remaining);
-    }
-    if (buf.length === 0) break;
-
-    remaining -= buf.length;
+  const writeBuf = async (buf: Buffer): Promise<void> => {
+    if (!buf.length || aborted || res.destroyed || res.writableEnded) return;
     const canContinue = res.write(buf);
     if (!canContinue && !aborted && !res.destroyed) {
       await new Promise<void>((resolve) => {
@@ -4070,7 +4032,133 @@ export async function streamTelegramEpisodeRange(
         res.once("close", done);
       });
     }
-    if (remaining <= 0) break;
+  };
+
+  const streamSequential = async (): Promise<number> => {
+    let skipBytes = initialSkip;
+    let remaining = range.chunkLength;
+    let written = 0;
+    const totalChunksNeeded = Math.max(1, Math.ceil((skipBytes + remaining) / requestSize));
+    const iter = client.iterDownload({
+      file: msg.media,
+      offset: bigInt(alignedOffset),
+      requestSize,
+      limit: totalChunksNeeded,
+    });
+    for await (const rawChunk of iter) {
+      if (aborted || res.destroyed || res.writableEnded) break;
+      let buf: Buffer = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+      if (skipBytes > 0) {
+        if (buf.length <= skipBytes) {
+          skipBytes -= buf.length;
+          continue;
+        }
+        buf = buf.subarray(skipBytes);
+        skipBytes = 0;
+      }
+      if (buf.length > remaining) buf = buf.subarray(0, remaining);
+      if (buf.length === 0) break;
+      remaining -= buf.length;
+      written += buf.length;
+      await writeBuf(buf);
+      if (remaining <= 0) break;
+    }
+    return written;
+  };
+
+  // Cartoon/VIP playback over one MTProto connection is the bottleneck:
+  // fetch 512 KB chunks with 3 parallel workers and write them in
+  // order, with a bounded look-ahead window so a slow client cannot
+  // make the server buffer the whole episode. Small probes stay
+  // sequential, and a parallel failure before any byte is written
+  // falls back to the sequential path.
+  const chunks = planTelegramChunks(range, requestSize);
+  const useParallel = chunks.length >= 4 && range.chunkLength > 1024 * 1024;
+  if (!useParallel) {
+    await streamSequential();
+  } else {
+    const WORKERS = 3;
+    const MAX_AHEAD = 6;
+    const ready = new Map<number, Buffer>();
+    let nextFetch = 0;
+    let nextWrite = 0;
+    let written = 0;
+    let failure: Error | null = null;
+    const waiters: Array<() => void> = [];
+    const wake = () => { while (waiters.length) waiters.shift()?.(); };
+    res.once("close", wake);
+    const waitTurn = () => new Promise<void>((resolve) => waiters.push(resolve));
+
+    const fetchChunk = async (idx: number): Promise<Buffer> => {
+      const plan = chunks[idx];
+      const parts: Buffer[] = [];
+      let got = 0;
+      const need = plan.skip + plan.length;
+      const iter = client.iterDownload({
+        file: msg.media,
+        offset: bigInt(plan.offset),
+        requestSize,
+        limit: 1,
+      });
+      for await (const rawChunk of iter) {
+        if (aborted) break;
+        const buf: Buffer = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+        parts.push(buf);
+        got += buf.length;
+        if (got >= need) break;
+      }
+      const joined = Buffer.concat(parts);
+      if (joined.length < need) {
+        throw new Error(`telegram chunk ${idx} short: ${joined.length}/${need}`);
+      }
+      return joined.subarray(plan.skip, plan.skip + plan.length);
+    };
+
+    const worker = async (): Promise<void> => {
+      while (!aborted && !failure) {
+        const idx = nextFetch++;
+        if (idx >= chunks.length) return;
+        while (!aborted && !failure && idx >= nextWrite + MAX_AHEAD) {
+          await waitTurn();
+        }
+        if (aborted || failure) return;
+        try {
+          ready.set(idx, await fetchChunk(idx));
+        } catch (err) {
+          failure = err instanceof Error ? err : new Error(String(err));
+        }
+        wake();
+      }
+    };
+
+    const workers = Promise.all(Array.from({ length: WORKERS }, () => worker()));
+    while (nextWrite < chunks.length && !aborted && !res.destroyed) {
+      const buf = ready.get(nextWrite);
+      if (!buf) {
+        if (failure) break;
+        await waitTurn();
+        continue;
+      }
+      ready.delete(nextWrite);
+      nextWrite++;
+      written += buf.length;
+      wake();
+      await writeBuf(buf);
+    }
+    wake();
+    await workers;
+
+    if (failure && !aborted) {
+      if (written === 0 && !res.headersSent) {
+        // Nothing reached the player yet: the old sequential path is
+        // still a clean retry.
+        console.warn("[tg-stream] parallel fetch failed before first byte, sequential fallback:", (failure as Error).message);
+        await streamSequential();
+      } else if (!res.destroyed && !res.writableEnded) {
+        res.destroy(failure);
+        return;
+      }
+    }
   }
 
   if (!aborted && !res.writableEnded) {

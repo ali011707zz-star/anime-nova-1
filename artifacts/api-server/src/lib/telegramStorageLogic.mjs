@@ -1316,6 +1316,35 @@ export function parseHttpByteRange(rangeHeader, fileSize) {
   };
 }
 
+/**
+ * Plan parallel MTProto chunk fetches for one HTTP byte range.
+ * upload.getFile requires 4096-aligned offsets and power-of-two chunk
+ * sizes <= 512 KB, so chunks start at the aligned offset and only the
+ * first chunk carries a skip for the unaligned range start. Chunk
+ * lengths sum exactly to the requested range length.
+ */
+export function planTelegramChunks(range, requestSize = 512 * 1024) {
+  const start = Math.max(0, Math.floor(Number(range?.start) || 0));
+  const total = Math.max(0, Math.floor(Number(range?.chunkLength) || 0));
+  if (!total) return [];
+  const size = Math.min(512 * 1024, Math.max(4096, Math.floor(requestSize) || 512 * 1024));
+  const alignedOffset = Math.floor(start / 4096) * 4096;
+  const skip = start - alignedOffset;
+  const chunks = [];
+  let consumed = 0; // bytes of the requested range already planned
+  let offset = alignedOffset;
+  let first = true;
+  while (consumed < total) {
+    const chunkSkip = first ? skip : 0;
+    const length = Math.min(total - consumed, size - chunkSkip);
+    chunks.push({ offset, skip: chunkSkip, length });
+    consumed += length;
+    offset += size;
+    first = false;
+  }
+  return chunks;
+}
+
 export function signTgStreamToken(episodeId, secret, ttlSec = 6 * 3600) {
   const exp = Math.floor(Date.now() / 1000) + Math.max(60, Number(ttlSec) || 3600);
   const payload = `tg-stream:${episodeId}:${exp}`;

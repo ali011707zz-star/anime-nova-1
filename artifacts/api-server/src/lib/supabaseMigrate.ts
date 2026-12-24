@@ -202,6 +202,7 @@ CREATE TABLE IF NOT EXISTS anime_meta_cache (
   ttl_seconds INTEGER DEFAULT 21600,
   created_at  TIMESTAMPTZ DEFAULT NOW()
 );
+ALTER TABLE anime_meta_cache ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
 -- جدول كاش البوستر والقصة (بحث بـ anilist_id مباشرة)
 CREATE TABLE IF NOT EXISTS anime_poster_cache (
@@ -446,6 +447,7 @@ CREATE TABLE IF NOT EXISTS anime_meta_cache (
   ttl_seconds INTEGER DEFAULT 21600,
   created_at  TIMESTAMPTZ DEFAULT NOW()
 );
+ALTER TABLE anime_meta_cache ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 CREATE TABLE IF NOT EXISTS anime_poster_cache (
   anilist_id  INTEGER PRIMARY KEY,
   cover_url   TEXT,

@@ -38,6 +38,10 @@ interface CrashEntry {
 // حد أقصى 500 خطأ في الذاكرة
 const MAX = 500;
 const crashLog: CrashEntry[] = [];
+/* Sampled playback telemetry (type:"telemetry", 1% of sessions, capped
+   client-side) lives apart from crashes: separate ring, info-level log,
+   never a Telegram alert, read via GET ?type=telemetry. */
+const telemetryLog: CrashEntry[] = [];
 
 /* POST /api/crash-report — استقبال خطأ جديد */
 router.post("/", (req, res) => {
@@ -70,6 +74,19 @@ router.post("/", (req, res) => {
         ? entry.otaUpdateId : undefined,
     };
 
+    const isTelemetry = bounded.type === "telemetry" && !bounded.isFatal;
+    if (isTelemetry) {
+      telemetryLog.unshift(bounded);
+      if (telemetryLog.length > MAX) telemetryLog.splice(MAX);
+      const cleanTel = (v: unknown, n: number) => String(v ?? "?").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, n);
+      logger.info(
+        `[playback-telemetry] [app=${cleanTel(bounded.app, 20)}] [v=${cleanTel(bounded.appVersion, 32)}] ` +
+        `[ota=${bounded.otaUpdateId ? bounded.otaUpdateId.slice(0, 8) : "embedded/none"}] ` +
+        `[device=${cleanTel(bounded.deviceModel, 80)}] ${cleanTel(bounded.message, 160)}`
+      );
+      res.json({ ok: true });
+      return;
+    }
     crashLog.unshift(bounded);
     if (crashLog.length > MAX) crashLog.splice(MAX);
 
@@ -111,6 +128,10 @@ router.get("/", (req, res) => {
   const secret = req.headers["x-admin-secret"] as string | undefined;
   if (!isWebAdmin(req) && !checkAppSecret(secret)) {
     res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  if (req.query.type === "telemetry") {
+    res.json({ count: telemetryLog.length, entries: telemetryLog.slice(0, 200) });
     return;
   }
   res.json({ count: crashLog.length, entries: crashLog.slice(0, 200) });

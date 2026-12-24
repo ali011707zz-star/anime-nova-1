@@ -30,6 +30,13 @@ export interface MultiRangeStreamOptions {
   /** Test seam; production playback uses the shared per-host gate. */
   hostGate?: HostGate;
   fallbackCfFetch?: (rangeHeader?: string, signal?: AbortSignal) => Promise<Response | null>;
+  /**
+   * Called once when the probe is rejected with 400/503 — the signature
+   * of an expired/token-bound upstream URL. Return a freshly extracted
+   * URL for the same media to retry the probe against it, or null to
+   * keep the original failure. Never called after bytes were sent.
+   */
+  refreshUrl?: (status: number) => Promise<string | null>;
   onUpstreamCheck?: (r: Response, currentUrl: string, headers: Record<string, string>, signal: AbortSignal) => Promise<{ url: string; response: Response } | null>;
 }
 
@@ -129,7 +136,7 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): Promise<void> {
-  const { upstreamHeaders, req, res, isDownload = false, fallbackCfFetch, onUpstreamCheck } = opts;
+  const { upstreamHeaders, req, res, isDownload = false, fallbackCfFetch, onUpstreamCheck, refreshUrl } = opts;
   const isPlayback = opts.mode === "playback" && !isDownload;
   const chunkSize = opts.chunkSize ?? (isPlayback ? PLAYBACK_PARALLEL_PROFILE.chunkSize : 512 * 1024);
   const firstChunkSize = isPlayback
@@ -225,6 +232,19 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
       const hdrs = rawRange ? { ...baseHeaders, Range: rawRange } : { ...baseHeaders };
       if (hostGate) releaseProbeGate = await hostGate.acquire(gateHost(), upstreamAbort.signal);
       let r = await fetchUpstreamRange(rawRange || undefined, 35_000);
+      if (
+        refreshUrl && !upstreamAbort.signal.aborted &&
+        (r.status === 400 || r.status === 503)
+      ) {
+        try { await r.body?.cancel(); } catch {}
+        const freshUrl = await refreshUrl(r.status).catch(() => null);
+        if (freshUrl && freshUrl !== targetUrl && !upstreamAbort.signal.aborted) {
+          targetUrl = freshUrl;
+          r = await fetchUpstreamRange(rawRange || undefined, 35_000);
+        } else if (!upstreamAbort.signal.aborted) {
+          r = await fetchUpstreamRange(rawRange || undefined, 35_000);
+        }
+      }
       if (onUpstreamCheck) {
         const checked = await onUpstreamCheck(r, targetUrl, hdrs, upstreamAbort.signal);
         if (checked) {
@@ -261,6 +281,7 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
     const firstRangeEnd = reqEnd !== null ? Math.min(reqEnd, reqStart + firstChunkSize - 1) : reqStart + firstChunkSize - 1;
     if (hostGate) releaseProbeGate = await hostGate.acquire(gateHost(), upstreamAbort.signal);
     let r0: Response;
+    let refreshedUrl = false;
     for (let attempt = 0; ; attempt++) {
       try {
         r0 = await fetchUpstreamRange(`bytes=${reqStart}-${firstRangeEnd}`, 30_000);
@@ -268,6 +289,29 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
         if (!isPlayback || upstreamAbort.signal.aborted || attempt >= 2) throw err;
         await sleepAbortable(250 * (attempt + 1), upstreamAbort.signal);
         continue;
+      }
+      // 400/503 from a token-bound CDN (foupix) means the extracted URL
+      // expired or its token no longer matches: retrying the same URL
+      // cannot succeed, so re-extract once and probe the fresh URL.
+      if (
+        refreshUrl && !refreshedUrl && !upstreamAbort.signal.aborted &&
+        (r0.status === 400 || r0.status === 503)
+      ) {
+        refreshedUrl = true;
+        try { await r0.body?.cancel(); } catch {}
+        const freshUrl = await refreshUrl(r0.status).catch(() => null);
+        if (freshUrl && freshUrl !== targetUrl && !upstreamAbort.signal.aborted) {
+          targetUrl = freshUrl;
+          continue;
+        }
+        // Re-extraction failed: fall through to the normal retry policy
+        // with a fresh probe of the original URL.
+        if (!upstreamAbort.signal.aborted && attempt < 2) {
+          await sleepAbortable(250 * (attempt + 1), upstreamAbort.signal);
+          continue;
+        }
+        r0 = await fetchUpstreamRange(`bytes=${reqStart}-${firstRangeEnd}`, 30_000);
+        break;
       }
       const retryableProbe =
         isPlayback && attempt < 2 && !upstreamAbort.signal.aborted &&

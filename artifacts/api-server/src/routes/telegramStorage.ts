@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { createHash } from "node:crypto";
 import { checkAppSecret, validateDownloadToken, isDirectLoopbackRequest } from "../lib/security.js";
 import { getEmailUser } from "../auth/emailAuth.js";
 import { isWebAdmin } from "./webAdmin.js";
@@ -141,9 +142,31 @@ router.get("/api/tg-media/subtitle/:epId", async (req: Request, res: Response) =
 });
 
 /* ── GET /api/tg-media/poster/:seriesId ───────────────────────────────── */
-const _posterCache = new Map<number, { buf: Buffer; mime: string; ts: number }>();
+const _posterCache = new Map<number, { buf: Buffer; mime: string; ts: number; etag: string }>();
+const POSTER_CACHE_MAX_ENTRIES = 256;
+const POSTER_CACHE_MAX_BYTES = 48 * 1024 * 1024;
+let posterCacheBytes = 0;
+
+function posterCachePut(seriesId: number, buf: Buffer, mime: string): string {
+  const etag = `"${createHash("sha256").update(buf).digest("hex").slice(0, 32)}"`;
+  if (buf.length > 4 * 1024 * 1024) return etag;
+  const existing = _posterCache.get(seriesId);
+  if (existing) posterCacheBytes -= existing.buf.length;
+  _posterCache.set(seriesId, { buf, mime, ts: Date.now(), etag });
+  posterCacheBytes += buf.length;
+  while (_posterCache.size > POSTER_CACHE_MAX_ENTRIES || posterCacheBytes > POSTER_CACHE_MAX_BYTES) {
+    const oldest = _posterCache.keys().next().value;
+    if (oldest === undefined || oldest === seriesId) break;
+    const entry = _posterCache.get(oldest);
+    if (entry) posterCacheBytes -= entry.buf.length;
+    _posterCache.delete(oldest);
+  }
+  return etag;
+}
 
 export function invalidateTelegramPosterCache(seriesId: number): void {
+  const existing = _posterCache.get(seriesId);
+  if (existing) posterCacheBytes -= existing.buf.length;
   _posterCache.delete(seriesId);
 }
 
@@ -154,7 +177,12 @@ router.get("/api/tg-media/poster/:seriesId", async (req: Request, res: Response)
     const cached = _posterCache.get(seriesId);
     if (cached && Date.now() - cached.ts < 6 * 3600 * 1000) {
       res.setHeader("Content-Type", cached.mime);
-      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800");
+      res.setHeader("ETag", cached.etag);
+      if (req.headers["if-none-match"] === cached.etag) {
+        res.status(304).end();
+        return;
+      }
       res.send(cached.buf);
       return;
     }
@@ -164,9 +192,10 @@ router.get("/api/tg-media/poster/:seriesId", async (req: Request, res: Response)
       const dl = await downloadTelegramSmallFile(series.poster_file_id);
       if (dl) {
         const mime = /\.png$/i.test(dl.filePath) ? "image/png" : /\.webp$/i.test(dl.filePath) ? "image/webp" : "image/jpeg";
-        _posterCache.set(seriesId, { buf: dl.buffer, mime, ts: Date.now() });
+        const etag = posterCachePut(seriesId, dl.buffer, mime);
         res.setHeader("Content-Type", mime);
-        res.setHeader("Cache-Control", "public, max-age=86400");
+        res.setHeader("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800");
+        res.setHeader("ETag", etag);
         res.send(dl.buffer);
         return;
       }
@@ -198,6 +227,7 @@ router.post("/api/tg-media/admin/autofill-posters", async (req: Request, res: Re
     const limit = Math.max(1, Math.min(50, Number.parseInt(String(req.query.limit || "20"), 10) || 20));
     const batch = await autoFillMissingPostersBatch(limit);
     _posterCache.clear();
+    posterCacheBytes = 0;
     res.json({
       ok: true,
       updated: batch.updated,

@@ -60,6 +60,13 @@ import { DownloadMethodModal } from "@/components/DownloadMethodModal";
 import { PosterZoomModal } from "@/components/PosterZoomModal";
 import { copyTextToClipboard } from "@/utils/clipboard";
 import { getAutoNextSameServer, subscribeAutoNextSameServer } from "@/utils/autoNextSetting";
+import { currentQualityCapHeight } from "@/utils/qualityPolicy";
+import { reportPlaybackTelemetry } from "@/utils/playbackTelemetry";
+import {
+  downgradeHeight,
+  orderFallbacksDowngradeFirst,
+  parseQualityHeight,
+} from "@/utils/qualityPolicyLogic.mjs";
 import {
   cancelNextEpisodePrefetch,
   currentConnection,
@@ -848,7 +855,9 @@ const STATIC_PICKER: Record<QualityKey, { site: string; name: string; tag: strin
     { site: "megaplay_dub",   name: "MegaPlay (إنجليزي)", tag: "MP DUB" },
   ],
 };
-const Q_KEYS: QualityKey[] = ["1080p", "720p", "480p", "360p"];
+/* 720p first: it is the default starting quality; 1080p stays one tap
+   away. Server order inside each quality group is untouched. */
+const Q_KEYS: QualityKey[] = ["720p", "1080p", "480p", "360p"];
 
 type AvailabilityHintSlot = {
   serverCount: number;
@@ -1402,6 +1411,7 @@ export default function WatchScreen() {
   const copyToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoNextEnabledRef = useRef(true);
   const lastPlayedSlotRef = useRef<{ site: string; quality: QualityKey } | null>(null);
+  const playStartedAtRef = useRef(0);
   const prefetchPrevPosRef = useRef(0);
   const autoNextTriggeredKeyRef = useRef<string>("");
   const [autoNextState, setAutoNextState] = useState<"idle" | "attempting" | "fallback" | "cancelled">("idle");
@@ -1510,6 +1520,8 @@ export default function WatchScreen() {
     qualityRank?: number;
   };
   const [availableSlots, setAvailableSlots] = useState<Record<string, Partial<Record<QualityKey, AvailableSlot>>>>({});
+  const availableSlotsRef = useRef(availableSlots);
+  useEffect(() => { availableSlotsRef.current = availableSlots; }, [availableSlots]);
   const [audioModeTab, setAudioModeTab] = useState<"sub" | "ar_dub" | "dub">("sub");
   useEffect(() => {
     setAudioModeTab("sub");
@@ -1549,15 +1561,15 @@ export default function WatchScreen() {
       const tag = site === "donghua_ax" ? "DX 1" : site === "donghua_ak" ? "DX 2" : "DX 3";
       setAvailableSlots((curr) => ({
         ...curr,
+        // Donghua mirrors prove no quality tier: publish only the 720p
+        // default entry instead of inventing 1080p/480p slots.
         [site]: {
-          "1080p": { serverCount: 1, name: tag, tag, qualityRank: 1080 },
           "720p": { serverCount: 1, name: tag, tag, qualityRank: 720 },
-          "480p": { serverCount: 1, name: tag, tag, qualityRank: 480 },
         },
       }));
       setSlotStatus((curr) => {
         const next = { ...curr };
-        for (const q of ["1080p", "720p", "480p"] as const) {
+        for (const q of ["720p"] as const) {
           const k = pickerSlotKey(site, q);
           next[k] = next[k] || "ready";
         }
@@ -2815,6 +2827,7 @@ export default function WatchScreen() {
     if (trackedSite) {
       lastPlayedSlotRef.current = { site: trackedSite, quality: trackedQuality };
     }
+    playStartedAtRef.current = Date.now();
     const subtitleUrl = subtitlesDisabledForSite(src.site)
       ? undefined
       : normalizeProviderSubtitleUrl(src.site || "", (src.subtitleUrl || globalSubUrl), getBaseUrl());
@@ -3229,7 +3242,7 @@ export default function WatchScreen() {
           const toDonghuaSrc = (item: DonghuaPhoneResolvedSource, idx: number): Src => ({
             site,
             name: siteTag,
-            label: `${siteTag} · ${item.quality}`,
+            label: `${siteTag} · ${item.quality || "تلقائي"}`,
             quality: idx === 0 ? (preferredQuality || item.quality) : item.quality,
             url: item.url,
             directUrl: item.url,
@@ -3898,7 +3911,7 @@ export default function WatchScreen() {
           newSrcs.push({
             site,
             name: siteTag,
-            label: `${siteTag} · ${item.quality}`,
+            label: `${siteTag} · ${item.quality || "تلقائي"}`,
             quality: item.quality,
             url: item.url,
             directUrl: item.url,
@@ -4393,6 +4406,14 @@ export default function WatchScreen() {
       return;
     }
     const failedSite = playingSrc?.site || "";
+    reportPlaybackTelemetry({
+      event: "switch",
+      section: isDonghuaOrigin ? "donghua" : "anime",
+      site: failedSite,
+      quality: playingSrc ? getSrcQuality(playingSrc) : undefined,
+      ms: playStartedAtRef.current ? Date.now() - playStartedAtRef.current : undefined,
+      outcome: "source-fail",
+    });
     const failedUrl = playingSrc?.rawUrl || (playingSrc ? getPlayUrl(playingSrc) : "");
     const progressive = progressivePlaybackRef.current;
     const traceSite = failedSite.replace(/[^a-z0-9_-]/gi, "").slice(0, 12) || "source";
@@ -4435,6 +4456,17 @@ export default function WatchScreen() {
       if (failedKey && !progressive.attemptedKeys.includes(failedKey)) {
         progressive.attemptedKeys.push(failedKey);
       }
+      // Downgrade before switching servers: a lower tier of the same
+      // server (then any lower tier) is tried ahead of same-tier backups.
+      progressive.fallbackSources = orderFallbacksDowngradeFirst(
+        progressive.fallbackSources,
+        {
+          currentSite: failedSite,
+          currentHeight: parseQualityHeight(playingSrc ? getSrcQuality(playingSrc) : ""),
+          getSite: (item) => item.site,
+          getHeight: (item) => parseQualityHeight(getSrcQuality(item)),
+        },
+      );
       const fallback = progressive.fallbackSources.shift();
       if (fallback) {
         if (fallback.candidateKey && !progressive.attemptedKeys.includes(fallback.candidateKey)) {
@@ -4455,7 +4487,11 @@ export default function WatchScreen() {
         return;
       }
       if (progressive.attemptedKeys.length < 12) {
-        const quality = progressive.quality;
+        // No backup in hand: retry the SAME server one tier lower before
+        // giving up on it (1080 -> 720 -> 480 -> 360, then picker).
+        const currentHeight = parseQualityHeight(progressive.quality || "");
+        const lower = currentHeight ? downgradeHeight(currentHeight, [1080, 720, 480, 360]) : null;
+        const quality = (lower ? (`${lower}p` as QualityKey) : progressive.quality);
         const excluded = [...progressive.attemptedKeys];
         console.info(
           `[playback-trace] id=${playbackTraceId} component=player stage=expanded_retry site=${traceSite} attempted=${excluded.length}`,
@@ -4622,7 +4658,13 @@ export default function WatchScreen() {
 
   /* ── التشغيل التلقائي للحلقة التالية على نفس السيرفر مع العودة الذكية للقائمة ── */
   const autoSiteClean = safeDecodeURIComponent(autoSiteParam).trim();
-  const autoQualityClean = (safeDecodeURIComponent(autoQualityParam).trim() || "720p") as QualityKey;
+  const autoQualityRaw = (safeDecodeURIComponent(autoQualityParam).trim() || "720p") as QualityKey;
+  // A proven metered signal / data-saver setting caps auto-next quality;
+  // a manual 1080p choice is otherwise respected across episodes.
+  const qualityCap = currentQualityCapHeight();
+  const autoQualityClean = (qualityCap && (parseQualityHeight(autoQualityRaw) || 0) > qualityCap
+    ? (`${qualityCap}p` as QualityKey)
+    : autoQualityRaw);
 
   useEffect(() => {
     const runKey = `${anime || awSeries || ""}:${epNum}:${autoSiteClean}:${autoQualityClean}`;
@@ -4645,12 +4687,24 @@ export default function WatchScreen() {
 
     const timeoutTimer = setTimeout(() => {
       if (cancelled) return;
+      // Stalled previous server: do not leave the user staring at a notice
+      // when another candidate is already proven ready — switch to it.
+      const ready = Object.entries(availableSlotsRef.current)
+        .filter(([site, tiers]) => site !== autoSiteClean && tiers && Object.keys(tiers).length > 0);
+      const sameQuality = ready.find(([, tiers]) => tiers[autoQualityClean]);
+      const pick = sameQuality || ready[0];
+      if (pick) {
+        const quality = (pick[1][autoQualityClean] ? autoQualityClean : Object.keys(pick[1])[0]) as QualityKey;
+        setAutoNextNotice("السيرفر السابق متعثر — تم التبديل لسيرفر آخر");
+        void handlePickSite(pick[0], quality);
+        return;
+      }
       setAutoNextState((cur) => {
         if (cur !== "attempting") return cur;
         setAutoNextNotice("السيرفر السابق غير متوفر حالياً لهذه الحلقة — اختر سيرفراً آخر");
         return "fallback";
       });
-    }, 14_000);
+    }, 10_000);
 
     return () => {
       cancelled = true;

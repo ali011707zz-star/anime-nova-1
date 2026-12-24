@@ -271,18 +271,23 @@ function hlsVariantQuality(attributes: string): { label: string; rank: number } 
   if (/2160|4k/i.test(namedQuality)) return qualityFromHeight(2160);
   if (/1440/i.test(namedQuality)) return qualityFromHeight(1440);
   if (/1080|fhd/i.test(namedQuality)) return qualityFromHeight(1080);
-  if (/720|hd/i.test(namedQuality)) return qualityFromHeight(720);
+  // Bare "HD"/"SD" names prove no height: RE/FlixCloud marketed its 480p
+  // variant as HD, so only an explicit number in NAME/VIDEO is trusted and
+  // anything else falls through to the (conservative) bandwidth bucket.
+  if (/720/i.test(namedQuality)) return qualityFromHeight(720);
   if (/480/i.test(namedQuality)) return qualityFromHeight(480);
-  if (/360|sd/i.test(namedQuality)) return qualityFromHeight(360);
+  if (/360/i.test(namedQuality)) return qualityFromHeight(360);
   // Some RE/FlixCloud masters omit RESOLUTION and only advertise bitrate.
-  // Treat the bandwidth as a quality hint instead of collapsing every variant
-  // into the generic Auto/360 bucket.
+  // Bandwidth alone cannot prove height, and the old thresholds promoted
+  // RE's ~1-2 Mbps 480p variant to "720p". Buckets are deliberately
+  // conservative: a tier is claimed only at a bitrate that tier's anime
+  // encodes actually reach, so labels err low instead of lying high.
   const bandwidth = Number(attributes.match(/(?:^|,)AVERAGE-BANDWIDTH=(\d+)/i)?.[1]
     || attributes.match(/(?:^|,)BANDWIDTH=(\d+)/i)?.[1]
     || 0);
-  if (bandwidth >= 2_000_000) return qualityFromHeight(1080);
-  if (bandwidth >= 1_000_000) return qualityFromHeight(720);
-  if (bandwidth >= 500_000) return qualityFromHeight(480);
+  if (bandwidth >= 5_000_000) return qualityFromHeight(1080);
+  if (bandwidth >= 2_800_000) return qualityFromHeight(720);
+  if (bandwidth >= 700_000) return qualityFromHeight(480);
   if (bandwidth > 0) return qualityFromHeight(360);
   return { label: "Auto", rank: 0 };
 }

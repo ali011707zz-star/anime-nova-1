@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import crypto from "node:crypto";
 import { load } from "cheerio";
 import { isSafeExternalHttpUrl } from "./stardima-playback.mjs";
+import { matchesSearchQuery, scoreSearchMatch } from "./searchAliases.mjs";
 
 const ANIMEZID_ORIGIN = "https://animezid.org";
 export const ANIMEZID_BROWSER_UA =
@@ -613,13 +614,15 @@ export async function getAnimeZidCatalog(opts: {
   page?: number;
   sort?: string;
   q?: string;
+  upstream?: boolean;
 }): Promise<AnimeZidCatalogResult> {
   const page = Math.max(1, Number(opts.page) || 1);
   const sort = ["newest", "oldest", "name"].includes(String(opts.sort || ""))
     ? String(opts.sort)
     : "newest";
   const q = String(opts.q || "").trim();
-  const cacheKey = `v2|${sort}|${page}|${q.toLowerCase()}`;
+  const upstream = opts.upstream !== false;
+  const cacheKey = `v3|${sort}|${page}|${upstream ? 1 : 0}|${q.toLowerCase()}`;
 
   const cached = catalogCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
@@ -630,24 +633,22 @@ export async function getAnimeZidCatalog(opts: {
   let result: AnimeZidCatalogResult;
 
   if (q.length >= 2) {
-    const qLower = q.toLowerCase();
     const matchedMap = new Map<string, AnimeZidCatalogItem>();
     for (const item of allCatalog) {
-      if (
-        item.title.toLowerCase().includes(qLower) ||
-        item.slug.toLowerCase().includes(qLower)
-      ) {
+      // Unified token matching: ة/ه, hamza, word order and generic
+      // qualifiers no longer zero the dubbed-anime catalog.
+      if (matchesSearchQuery(q, item.title, item.slug)) {
         matchedMap.set(item.slug, item);
       }
     }
 
-    try {
+    if (upstream) try {
       const searchUrl = `${ANIMEZID_ORIGIN}/search.php?keywords=${encodeURIComponent(q)}`;
       const html = await fetchHtml(searchUrl);
       const $ = load(html);
       const allCards = parseCards($, false);
       for (const c of allCards) {
-        if (c.mediaType === "series" && (c.badge.includes("مدبلج") || c.slug.endsWith("-ar"))) {
+        if (c.mediaType === "series" && (c.badge.includes("مدبلج") || c.slug.endsWith("-ar")) && matchesSearchQuery(q, c.title, c.slug)) {
           if (!matchedMap.has(c.slug)) {
             matchedMap.set(c.slug, {
               ...c,
@@ -659,7 +660,8 @@ export async function getAnimeZidCatalog(opts: {
     } catch {}
 
     result = {
-      results: [...matchedMap.values()],
+      results: [...matchedMap.values()].sort((a, b) =>
+        scoreSearchMatch(q, null, b.title, b.slug) - scoreSearchMatch(q, null, a.title, a.slug)),
       page: 1,
       totalPages: 1,
       hasNext: false,
@@ -1110,6 +1112,9 @@ export async function getAnimeZidDetail(
   if (slugCandidate && !englishCandidates.some((c) => c.toLowerCase() === slugCandidate.toLowerCase())) {
     englishCandidates.push(slugCandidate);
   }
+  // Start AniList enrichment NOW, in parallel with season/episode paging
+  // below, instead of serially after it. Episodes must not wait on it.
+  const anilistPromise = fetchAnilistByTitle([...englishCandidates, titleAr], titleAr).catch(() => null);
   const yearMatch = heroText.match(/\b(19\d{2}|20\d{2})\b/);
   const viewsMatch = heroText.match(/([\d,]+)\s*مشاهدة/);
   const counts = parseMetaCounts(heroText);
@@ -1179,7 +1184,13 @@ export async function getAnimeZidDetail(
     episodes = [...mergedByVid.values()].sort((a, b) => a.number - b.number);
   }
 
-  const anilist = await fetchAnilistByTitle([...englishCandidates, titleAr], titleAr);
+  // Return episodes as soon as they are ready: give the parallel AniList
+  // enrichment a short grace window, then answer without it and let it
+  // fill the detail cache in the background for the next open.
+  const anilist = await Promise.race([
+    anilistPromise,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+  ]);
 
   const result: AnimeZidDetailResult = {
     slug,
@@ -1201,6 +1212,18 @@ export async function getAnimeZidDetail(
   };
 
   detailCache.set(cacheKey, { expiresAt: Date.now() + (anilist ? 6 * 3600_000 : 90_000), value: result });
+  if (!anilist) {
+    void anilistPromise.then((late) => {
+      if (!late) return;
+      const enriched: AnimeZidDetailResult = {
+        ...result,
+        englishTitle: late.title?.english || late.title?.romaji || result.englishTitle,
+        year: result.year || (late.startYear ? String(late.startYear) : ""),
+        anilist: late,
+      };
+      detailCache.set(cacheKey, { expiresAt: Date.now() + 6 * 3600_000, value: enriched });
+    }).catch(() => {});
+  }
   if (detailCache.size > 200) {
     const oldest = detailCache.keys().next().value;
     if (oldest) detailCache.delete(oldest);

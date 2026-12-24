@@ -174,7 +174,7 @@ const GENRE_FILTER_OPTIONS: AnimeFilterOption[] = [
 const FORMAT_AR: Record<string,string> = {
   TV:"مسلسل",MOVIE:"فيلم",OVA:"OVA",ONA:"ONA",SPECIAL:"خاص",MUSIC:"موسيقى",
 };
-const BLOCKED_GENRES = new Set<string>(["Hentai", "Ecchi"]);
+const BLOCKED_GENRES = new Set<string>(["Hentai"]);
 
 /* ── Arabic transliteration ── */
 const AR_TO_EN: Record<string,string> = {
@@ -270,7 +270,7 @@ async function findArabicTitleIds(query: string, signal: AbortSignal): Promise<n
 function buildBrowseQuery(sort: string, format: string, status: string, genre: string, season: string, year: string) {
   return `query ($page: Int, $perPage: Int) {
   Page(page: $page, perPage: $perPage) {
-    media(type: ANIME, isAdult: false, genre_not_in: ["Hentai","Ecchi"], sort: [${sort || "POPULARITY_DESC"}]${format ? `, format: ${format}` : ""}${status ? `, status: ${status}` : ""}${genre ? `, genre: "${genre}"` : ""}${season ? `, season: ${season}` : ""}${year ? `, startDate_greater: "${Number(year) - 1}-12-31", startDate_lesser: "${Number(year) + 1}-01-01"` : ""}) {
+    media(type: ANIME, isAdult: false, genre_not_in: ["Hentai"], sort: [${sort || "POPULARITY_DESC"}]${format ? `, format: ${format}` : ""}${status ? `, status: ${status}` : ""}${genre ? `, genre: "${genre}"` : ""}${season ? `, season: ${season}` : ""}${year ? `, startDate_greater: "${Number(year) - 1}-12-31", startDate_lesser: "${Number(year) + 1}-01-01"` : ""}) {
       id title { romaji english native } coverImage { large extraLarge } averageScore episodes format status startDate { year } genres
     }
   }
@@ -799,6 +799,7 @@ export default function SearchScreen() {
           </View>
 
           <View style={s.mobileSearchBar}>
+            {(tab === "all" || tab === "anime") && (
             <Pressable
               accessibilityLabel="فتح فلاتر البحث"
               focusable={tvMode}
@@ -816,6 +817,7 @@ export default function SearchScreen() {
                 </View>
               )}
             </Pressable>
+            )}
             <TextInput
               ref={inputRef}
               value={query}
@@ -1056,7 +1058,7 @@ export default function SearchScreen() {
             <Text style={s.emptyText}>
               {query ? `لا توجد نتائج لـ "${query}"` : "لا توجد نتائج بهذه الفلاتر"}
             </Text>
-            {activeFilterCount > 0 && (
+            {activeFilterCount > 0 && (tab === "all" || tab === "anime") && (
               <Pressable onPress={clearFilters} style={s.emptyBtn}>
                 <Text style={s.emptyBtnText}>إزالة الفلاتر</Text>
               </Pressable>
