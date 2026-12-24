@@ -90,8 +90,7 @@ const DownloadFilm       = lazy(() => import("@/pages/DownloadFilm"));
 const CommentsPage       = lazy(() => import("@/pages/Comments"));
 const Subscription       = lazy(() => import("@/pages/Subscription"));
 const EpisodeList        = lazy(() => import("@/pages/EpisodeList"));
-const Manga              = lazy(() => import("@/pages/Manga"));
-const MangaDetail        = lazy(() => import("@/pages/MangaDetail"));
+const MangaAppOnly       = lazy(() => import("@/pages/MangaAppOnly"));
 const Seasons            = lazy(() => import("@/pages/Seasons"));
 const Stats              = lazy(() => import("@/pages/Stats"));
 const Upcoming           = lazy(() => import("@/pages/Upcoming"));
@@ -277,8 +276,10 @@ function Router({ onMenuClick }: { onMenuClick: () => void }) {
                 <Route path="/seasons"                component={Seasons} />
                 <Route path="/stats"                  component={Stats} />
                 <Route path="/upcoming"               component={Upcoming} />
-                <Route path="/manga/:id"              component={MangaDetail} />
-                <Route path="/manga"                  component={Manga} />
+                {/* المانجا/المانهوا حصرياً في التطبيق — مسارات الويب القديمة تعرض رسالة التحميل فقط */}
+                <Route path="/manga/:id/*rest"        component={MangaAppOnly} />
+                <Route path="/manga/:id"              component={MangaAppOnly} />
+                <Route path="/manga"                  component={MangaAppOnly} />
                 <Route path="/library"                 component={Library} />
                 <Route path="/history"                 component={WatchHistory} />
                 <Route path="/browse"                  component={Browse} />

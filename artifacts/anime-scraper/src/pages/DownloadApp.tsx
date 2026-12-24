@@ -1182,9 +1182,6 @@ export default function DownloadApp({ onBack }: { onBack?: () => void }) {
             <a href="/browse" className="hover:text-[#06b6d4] transition-colors">
               الأنمي المترجم
             </a>
-            <a href="/manga" className="hover:text-[#06b6d4] transition-colors">
-              المانجا والمانهوا
-            </a>
             <a href="/spacetoon" className="hover:text-[#06b6d4] transition-colors">
               سبيستون والمدبلج
             </a>

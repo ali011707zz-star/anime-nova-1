@@ -86,7 +86,6 @@ function buildSitemapXml(trendingAnime: Array<{ id: number; updatedAt?: number }
     ]),
     url(`${BASE}/film`,    "0.9", "daily",  today),
     url(`${BASE}/browse`,    "0.9", "daily",  today),
-    url(`${BASE}/manga`,     "0.9", "daily",  today),
     url(`${BASE}/dubbed`,    "0.9", "daily",  today),
     url(`${BASE}/spacetoon`, "0.9", "daily",  today),
     url(`${BASE}/cartoon`,   "0.8", "daily",  today),

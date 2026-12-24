@@ -29,7 +29,7 @@ export default function SEO({
 
   const desc =
     description ||
-    "شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون واقرأ المانجا بجودة FHD بدون إعلانات على موقع وتطبيق انمي نوفا (Anime Nova) للأندرويد وTV.";
+    "شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون بجودة FHD بدون إعلانات على موقع انمي نوفا (Anime Nova)، والمانجا والمانهوا حصرياً في التطبيق للأندرويد وTV.";
 
   const cleanPath = !path || path === "/" ? "/" : path.replace(/\/+$/, "");
   const url = cleanPath === "/" ? `${SITE_URL}/` : `${SITE_URL}${cleanPath}`;

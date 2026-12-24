@@ -1,11 +1,11 @@
 import { Link, useLocation } from "wouter";
-import { Home, Compass, Tv, BookOpen, Bookmark } from "lucide-react";
+import { Home, Compass, Tv, Search, Bookmark } from "lucide-react";
 
 const navItems = [
   { icon: Home,     label: "الرئيسية",  href: "/" },
   { icon: Compass,  label: "تصفح",      href: "/browse" },
   { icon: Tv,       label: "مدبلج",     href: "/dubbed" },
-  { icon: BookOpen, label: "المانجا",   href: "/manga" },
+  { icon: Search,   label: "البحث",     href: "/search" },
   { icon: Bookmark, label: "قائمتي",    href: "/library" },
 ];
 
