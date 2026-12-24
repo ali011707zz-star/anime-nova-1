@@ -22288,9 +22288,15 @@ async function anilistFetchAndCache(body: any, cacheKey: string, ttl: number): P
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(7000),
     });
-    if (!r.ok) return null;
+    if (!r.ok) {
+      console.warn(`[anilist] HTTP ${r.status} key=${cacheKey}`);
+      return null;
+    }
     const data = await r.json() as any;
-    if (data?.errors?.length) return null;
+    if (data?.errors?.length) {
+      console.warn(`[anilist] error key=${cacheKey}: ${String(data.errors[0]?.message || "").slice(0, 160)}`);
+      return null;
+    }
     const isMediaIdMiss = Boolean(body?.variables?.id) && !data?.data?.Media;
     _anilistDown = false;
     _anilistDownSince = 0;
@@ -23121,7 +23127,15 @@ async function getAniListEpisodeMeta(anilistId: number): Promise<AniListEpisodeM
     `episode-airing:v2:${anilistId}`,
     ANILIST_AIRED_EPISODE_TTL,
   );
-  const media = data?.data?.Media;
+  let media = data?.data?.Media;
+  if (!media) {
+    // AniList rate-limits the shared server IP under load (HTTP 429); the
+    // last good answer is already in the meta cache — serve that instead
+    // of collapsing the episode list to empty.
+    const cachedMeta = await metaCacheGet(`episode-airing:v2:${anilistId}`).catch(() => null);
+    media = cachedMeta?.data?.data?.Media || null;
+    if (media) console.warn(`[episode-titles] AniList meta from cache anilistId=${anilistId}`);
+  }
   if (!media) {
     // Cache the miss briefly so a transient AniList failure does not turn
     // every episode-list open into a fresh upstream query.
@@ -23907,6 +23921,9 @@ router.get("/anime/episode-titles", async (req, res) => {
   const result = merged && !isEmptyEpisodeTitlesPayload(merged)
     ? merged
     : { episodes: [], total: 0, releasedTotal: 0, latestEpisode: 0, anilistAiredEpisode: 0, page };
+  if (isEmptyEpisodeTitlesPayload(result)) {
+    console.warn(`[episode-titles] empty malId=${malId} anilistId=${anilistId} page=${page}`);
+  }
 
   // Never pin an incomplete/empty fresh answer for the full TTL: it gets a
   // short TTL (or none) so the next open re-checks upstream. A complete
