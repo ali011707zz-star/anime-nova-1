@@ -112,3 +112,8 @@ export declare function resolveBlackScreenSurfaceRoute(input: {
   surfaceViewSupported?: boolean;
   isolatedAvailable?: boolean;
 }): BlackScreenSurfaceRoute;
+export declare function shouldUseIsolatedPlayer(input: {
+  surfaceRoute?: BlackScreenSurfaceRoute;
+  guardShouldUseIsolated?: boolean;
+  isolatedAvailable?: boolean;
+}): boolean;

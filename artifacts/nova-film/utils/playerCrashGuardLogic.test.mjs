@@ -244,3 +244,16 @@ test("Nova Film black-screen special forces SurfaceView on Android phones/tablet
   assert.equal(resolveBlackScreenSurfaceRoute({ affected: true, surfaceViewSupported: false, isolatedAvailable: true }), "isolated");
   assert.equal(resolveBlackScreenSurfaceRoute({ affected: false, surfaceViewSupported: true }), "in-process");
 });
+
+test("player-shape unification: SurfaceView route never opens the different-shape isolated player", async () => {
+  const { shouldUseIsolatedPlayer } = await import("./playerCrashGuardLogic.mjs");
+  // Full general-design RiftPlayer on SurfaceView wins over crash-guard.
+  assert.equal(shouldUseIsolatedPlayer({ surfaceRoute: "in-process-surface", guardShouldUseIsolated: true, isolatedAvailable: true }), false);
+  assert.equal(shouldUseIsolatedPlayer({ surfaceRoute: "in-process-surface", guardShouldUseIsolated: false, isolatedAvailable: true }), false);
+  // No SurfaceView in APK: isolated is the only non-black fallback.
+  assert.equal(shouldUseIsolatedPlayer({ surfaceRoute: "isolated", guardShouldUseIsolated: false, isolatedAvailable: true }), true);
+  assert.equal(shouldUseIsolatedPlayer({ surfaceRoute: "isolated", guardShouldUseIsolated: true, isolatedAvailable: false }), false);
+  // Unaffected route keeps the general crash-guard behaviour.
+  assert.equal(shouldUseIsolatedPlayer({ surfaceRoute: "in-process", guardShouldUseIsolated: true, isolatedAvailable: true }), true);
+  assert.equal(shouldUseIsolatedPlayer({ surfaceRoute: "in-process", guardShouldUseIsolated: false, isolatedAvailable: true }), false);
+});

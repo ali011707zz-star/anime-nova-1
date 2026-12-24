@@ -331,3 +331,21 @@ export function resolveBlackScreenSurfaceRoute({
   if (isolatedAvailable) return "isolated";
   return "in-process";
 }
+
+/**
+ * Player-shape unification (black-screen special): when SurfaceView works
+ * inside the full RiftPlayer, that player — identical design/buttons to
+ * the general Nova Film player — is always used. The isolated (:player)
+ * host has a different shape, so neither the launch crash-guard nor the
+ * error-screen button may route to it in that case. Isolated remains only
+ * as the fallback for installs whose APK cannot do SurfaceView at all
+ * (route "isolated"), where the alternative would be a black picture.
+ */
+export function shouldUseIsolatedPlayer({
+  surfaceRoute, guardShouldUseIsolated, isolatedAvailable,
+} = {}) {
+  if (!isolatedAvailable) return false;
+  if (surfaceRoute === "in-process-surface") return false;
+  if (surfaceRoute === "isolated") return true;
+  return Boolean(guardShouldUseIsolated);
+}

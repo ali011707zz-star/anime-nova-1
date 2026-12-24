@@ -63,6 +63,7 @@ import {
   hasLocalPlaybackSource,
   isBlackScreenSurfaceDevice,
   resolveBlackScreenSurfaceRoute,
+  shouldUseIsolatedPlayer,
   isOpenSubtitlesDirectUrl,
   resolveForwardBufferSeconds,
   resolvePlayerEngine,
@@ -633,6 +634,29 @@ export function RiftPlayer(props: Props) {
   const hasLocalSource = useMemo(() => hasLocalPlaybackSource(props.sources), [props.sources]);
   const isolatedAvailable = Platform.OS === "android" && !tvMode && !hasLocalSource && isIsolatedPlayerAvailable();
 
+  // Black-screen special: SurfaceView inside the full original player
+  // (same design/buttons/features as general Nova Film) for Android
+  // phone/tablet; TV unchanged. Computed before every hook below that
+  // depends on it, and all hooks stay before the conditional returns.
+  const blackScreenSurfaceDevice = isBlackScreenSurfaceDevice({
+    platformOS: Platform.OS,
+    tvMode,
+  });
+  const surfaceRoute = resolveBlackScreenSurfaceRoute({
+    affected: blackScreenSurfaceDevice,
+    surfaceViewSupported: isNovaMedia3SurfaceViewSupported(),
+    isolatedAvailable,
+  });
+  const useInProcessSurfaceView = surfaceRoute === "in-process-surface";
+  // Shape unification: with SurfaceView available the full general-design
+  // RiftPlayer is always used; the different-shape isolated host is only
+  // a fallback for APKs without SurfaceView support.
+  const isolatedAllowed = shouldUseIsolatedPlayer({
+    surfaceRoute,
+    guardShouldUseIsolated: true,
+    isolatedAvailable,
+  });
+
   const [guardState, setGuardState] = useState<{ ready: boolean; useIsolated: boolean }>(() => ({
     ready: !(Platform.OS === "android" && !tvMode && !hasLocalSource),
     useIsolated: false,
@@ -646,40 +670,41 @@ export function RiftPlayer(props: Props) {
         if (cancelled) return;
         setGuardState({
           ready: true,
-          useIsolated: Boolean(res.shouldUseIsolated && isolatedAvailable),
+          useIsolated: shouldUseIsolatedPlayer({
+            surfaceRoute,
+            guardShouldUseIsolated: res.shouldUseIsolated,
+            isolatedAvailable,
+          }),
         });
       })
       .catch(() => {
-        if (!cancelled) setGuardState({ ready: true, useIsolated: false });
+        if (!cancelled) {
+          setGuardState({
+            ready: true,
+            useIsolated: shouldUseIsolatedPlayer({
+              surfaceRoute,
+              guardShouldUseIsolated: false,
+              isolatedAvailable,
+            }),
+          });
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [guardState.ready, isolatedAvailable]);
+  }, [guardState.ready, isolatedAvailable, surfaceRoute]);
 
   const handleOpenIsolated = useCallback(() => {
-    if (isolatedAvailable) {
+    if (isolatedAllowed) {
       setGuardState({ ready: true, useIsolated: true });
     }
-  }, [isolatedAvailable]);
+  }, [isolatedAllowed]);
 
   const handleFallbackInProcess = useCallback(() => {
     void markPlayerLaunchOutcome("clean");
     setGuardState({ ready: true, useIsolated: false });
   }, []);
 
-  // Black-screen special: SurfaceView inside the full original player
-  // (same design/buttons/features) for Android phone/tablet; TV unchanged.
-  const blackScreenSurfaceDevice = isBlackScreenSurfaceDevice({
-    platformOS: Platform.OS,
-    tvMode,
-  });
-  const surfaceRoute = resolveBlackScreenSurfaceRoute({
-    affected: blackScreenSurfaceDevice,
-    surfaceViewSupported: isNovaMedia3SurfaceViewSupported(),
-    isolatedAvailable,
-  });
-  const useInProcessSurfaceView = surfaceRoute === "in-process-surface";
   useEffect(() => {
     if (useInProcessSurfaceView) {
       logPlayerError({ message: "film_black_screen_special_surface_inprocess_sv1" });
@@ -714,7 +739,7 @@ export function RiftPlayer(props: Props) {
       <NovaMedia3RiftPlayer
         {...props}
         novaSurfaceType={useInProcessSurfaceView ? "surfaceView" : undefined}
-        onOpenIsolated={isolatedAvailable ? handleOpenIsolated : undefined}
+        onOpenIsolated={isolatedAllowed ? handleOpenIsolated : undefined}
       />
     );
   }
@@ -722,7 +747,7 @@ export function RiftPlayer(props: Props) {
   return (
     <ExpoVideoRiftPlayer
       {...props}
-      onOpenIsolated={isolatedAvailable ? handleOpenIsolated : undefined}
+      onOpenIsolated={isolatedAllowed ? handleOpenIsolated : undefined}
     />
   );
 }
