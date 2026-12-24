@@ -1217,7 +1217,7 @@ async function fetchDahmerMoviesFiles(
   mediaType: "movie" | "tv",
   season: number,
   epNum: number,
-): Promise<Array<{ label: string; rawUrl: string }>> {
+): Promise<Array<{ label: string; rawUrl: string; directType: string; tier?: string }>> {
   const cleanTitle = title.replace(/[:'"]/g, "").replace(/\s+/g, " ").trim();
   const hdrs = { "User-Agent": UA, "Referer": `${DM_BASE}/` };
 
@@ -1270,7 +1270,13 @@ async function fetchDahmerMoviesFiles(
       : `${DM_BASE}${f.href.startsWith("/") ? "" : "/"}${f.href}`;
     const rawUrl  = DM_PROXY + encodeURIComponent(absPath);
     const quality = f.name.match(/\b(2160p|4[Kk]|1080p|720p|480p)\b/i)?.[0] || "HD";
-    return { label: `DahmerMovies · ${quality}`, rawUrl };
+    const ql = quality.toLowerCase();
+    const tier = ql === "2160p" || ql === "4k" ? "2160p 4K"
+      : ql === "1080p" ? "1080p FHD"
+      : ql === "720p" ? "720p HD"
+      : ql === "480p" ? "480p" : undefined;
+    const directType = f.name.toLowerCase().endsWith(".mkv") ? "mkv" : "mp4";
+    return { label: `DahmerMovies · ${quality}`, rawUrl, directType, tier };
   });
 }
 
@@ -2280,12 +2286,30 @@ router.get("/animation/sources-stream", scraperQueueMiddleware, async (req: Requ
     }
 
     const sourceSite = sourceSiteStorage.getStore() || siteParam || undefined;
-    const extra = {
+    const extra: Record<string, any> = {
       ...(adSub ? { subtitleUrl: adSub } : {}),
       ...(sourceSite ? { site: sourceSite } : {}),
       ...(extra2 || {}),
       ...(headers ? { headers } : {}),
     };
+    // MKV must never reach the client unlabelled: Dahmer-style bulk URLs hide
+    // the .mkv extension inside an encoded query param, and an unlabelled MKV
+    // was fed to the WebView HLS player, which hung on it. Infer the container
+    // (and an explicit quality tier) here so every path — fresh scrape, cache
+    // replay, old cached entries — carries them.
+    if (!extra.directType) {
+      let decodedForType = `${url} ${directUrl || ""}`;
+      try { decodedForType = decodeURIComponent(decodedForType); } catch { /* keep raw */ }
+      if (/\.mkv(?:[?#&]|$)/i.test(decodedForType)) extra.directType = "mkv";
+    }
+    if (!extra.tier) {
+      const qm = label.match(/\b(2160p|4k|1080p|720p|480p)\b/i)?.[1]?.toLowerCase();
+      if (qm) {
+        extra.tier = qm === "2160p" || qm === "4k" ? "2160p 4K"
+          : qm === "1080p" ? "1080p FHD"
+          : qm === "720p" ? "720p HD" : "480p";
+      }
+    }
     // تشفير params في روابط الـ proxy قبل إرسالها للعميل — يمنع كشف CDN URLs في devtools
     const mobileHeaders = extra?.headers as Record<string,string> | undefined;
     const isMob = (req.headers?.["x-nova-client"] || "").toString().includes("mobile");
@@ -2349,6 +2373,9 @@ router.get("/animation/sources-stream", scraperQueueMiddleware, async (req: Requ
           ...(s.site || site ? { site: s.site || site } : {}),
           ...(s.subtitleUrl ? { subtitleUrl: s.subtitleUrl } : {}),
           ...(s.headers ? { headers: s.headers } : {}),
+          ...(s.directType ? { directType: s.directType } : {}),
+          ...(s.tier ? { tier: s.tier } : {}),
+          ...(s.quality ? { quality: s.quality } : {}),
         });
       }
       // تجديد خلفي إذا انتهى الكاش (stale) أو اقترب انتهاؤه
@@ -4716,6 +4743,8 @@ router.get("/animation/sources-stream", scraperQueueMiddleware, async (req: Requ
             // rawUrl: browser follows 307 → p.111477.xyz/bulk (residential IP) ✅
             sendSource(f.rawUrl, f.label, f.rawUrl, f.rawUrl, {
               headers: { "Referer": `${DM_BASE}/`, "Origin": DM_BASE },
+              directType: f.directType,
+              ...(f.tier ? { tier: f.tier } : {}),
             });
           }
           console.log(`[dahmermovies] tmdb:${tmdbId} year:${year} ${type} → ${files.length} files`);
@@ -5299,7 +5328,27 @@ router.post("/animation/source-resolve", async (req: Request, res: Response) => 
     title, type, ep, season, tmdbId, site: sourceId,
   });
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 26_000);
+  // Fast honest failure instead of a long hang: a selected provider that has
+  // not produced the requested quality within 15s is reported as such.
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+  // Exact quality bucket for a candidate or for the requested quality string.
+  // 2160/4K is its own bucket — it must never satisfy (or be copied over) a
+  // 1080/720 request, which is what returning the first candidate did.
+  const qualityBucket = (value: any): string => {
+    const text = `${value?.tier || ""} ${value?.quality || ""} ${value?.label || ""}`.toLowerCase();
+    let decoded = String(value?.directUrl || value?.url || "").toLowerCase();
+    try { decoded = decodeURIComponent(decoded); } catch { /* keep raw */ }
+    const all = `${text} ${decoded}`;
+    if (/(?:^|[^0-9])2160(?:p|[^0-9]|$)|\b4k\b|\buhd\b/.test(all)) return "2160";
+    if (/1080|fhd/.test(all)) return "1080";
+    if (/720/.test(all)) return "720";
+    if (/480/.test(all)) return "480";
+    if (/360/.test(all)) return "360";
+    return "";
+  };
+  const requestedBucket = qualityBucket({ label: quality });
+  let selected: any = null;
+  const candidates: any[] = [];
 
   try {
     const upstreamHeaders: Record<string, string> = {};
@@ -5325,15 +5374,17 @@ router.post("/animation/source-resolve", async (req: Request, res: Response) => 
     const reader = upstream.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    let selected: any = null;
 
     const consider = (value: any) => {
       if (!value || typeof value !== "object" || !value.url && !value.directUrl && !value.proxyUrl) return;
-      if (!selected) selected = value;
-      if (quality) {
-        const text = `${value.label || ""} ${value.quality || ""}`.toLowerCase();
-        if (text.includes(quality)) selected = value;
+      candidates.push(value);
+      if (!requestedBucket) {
+        if (!selected) selected = value;
+        return;
       }
+      // Keep reading until the exact requested quality appears; a different
+      // quality (e.g. the first 2160p file) is never substituted silently.
+      if (!selected && qualityBucket(value) === requestedBucket) selected = value;
     };
 
     while (!selected) {
@@ -5357,13 +5408,31 @@ router.post("/animation/source-resolve", async (req: Request, res: Response) => 
     try { await reader.cancel(); } catch {}
 
     if (!selected) {
+      if (candidates.length && requestedBucket) {
+        res.status(404).json({
+          error: "selected source quality not available",
+          sourceId,
+          requestedQuality: quality,
+          availableQualities: [...new Set(candidates.map(qualityBucket).filter(Boolean))],
+        });
+        return;
+      }
       res.status(404).json({ error: "selected source returned no playable stream", sourceId });
       return;
     }
     res.json({ ...selected, sourceId });
   } catch (e: any) {
     if (e?.name === "AbortError") {
-      res.status(504).json({ error: "selected source timed out", sourceId });
+      if (!selected && candidates.length && requestedBucket) {
+        res.status(404).json({
+          error: "selected source quality not available",
+          sourceId,
+          requestedQuality: quality,
+          availableQualities: [...new Set(candidates.map(qualityBucket).filter(Boolean))],
+        });
+      } else {
+        res.status(504).json({ error: "selected source timed out", sourceId });
+      }
     } else {
       res.status(500).json({ error: String(e?.message || e), sourceId });
     }

@@ -2375,7 +2375,7 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
       const presetCode = typeof data.serverCode === "string" && /^[A-Z]{2}$/.test(data.serverCode) ? data.serverCode : null;
       const code = presetCode || SERVER_CODES[_srvCodeSeq % SERVER_CODES.length] || `S${_srvCodeSeq + 1}`;
       if (!presetCode) _srvCodeSeq++;
-      const tier = String(data.tier || (/1080|fhd|4k|2160/i.test(String(data.label || "")) ? "1080p FHD" : "720p HD"));
+      const tier = String(data.tier || (/2160|4k|uhd/i.test(String(data.label || "")) ? "4K UHD" : /1080|fhd/i.test(String(data.label || "")) ? "1080p FHD" : "720p HD"));
       payload = {
         ...data,
         site: presetCode ? String(data.site || code.toLowerCase()) : code.toLowerCase(),
@@ -2428,6 +2428,9 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
           ? "1080p FHD"
           : "720p HD";
       const isHls = sObj.type === "hls" || rawUrl.includes(".m3u8") || rawUrl.includes("/hls/");
+      let decodedRaw = rawUrl;
+      try { decodedRaw = decodeURIComponent(rawUrl); } catch { /* keep raw */ }
+      const isMkv = sObj.directType === "mkv" || sObj.type === "mkv" || /\.mkv(?:[?#&]|$)/i.test(decodedRaw);
       const cleaned: any = {
         ...sObj,
         label: tier,
@@ -2435,7 +2438,8 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
         url: rawUrl,
         directUrl: rawUrl,
         isEmbed: false,
-        type: isHls ? "hls" : sObj.type || "mp4",
+        type: isHls ? "hls" : isMkv ? "mkv" : sObj.type || "mp4",
+        directType: isHls ? "hls" : isMkv ? "mkv" : sObj.directType || sObj.type || "mp4",
         headers: nextHeaders,
       };
       delete cleaned.proxyUrl;
@@ -2674,6 +2678,19 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
     if (!isRegionalEwOnly) {
       const runMultiCdn = async (titleForCdn: string, realIdForCdn: number | null) => {
         if (!titleForCdn || res.writableEnded) return;
+        // Partial acceptance: Multi-CDN providers can take well over the old
+        // 3.5s whole-stream cap, which discarded everything that had not
+        // arrived yet. Allow up to 9s overall, but once at least one source
+        // has been emitted, stop after 2.5s of silence and keep the partial
+        // result instead of holding the done event hostage.
+        const controller = new AbortController();
+        const overallTimer = setTimeout(() => controller.abort(), 9_000);
+        let idleTimer: ReturnType<typeof setTimeout> | null = null;
+        let multiEmitted = 0;
+        const armIdle = () => {
+          if (idleTimer) clearTimeout(idleTimer);
+          if (multiEmitted > 0) idleTimer = setTimeout(() => controller.abort(), 2_500);
+        };
         try {
           const port = Number(process.env.PORT || 5000);
           const qs = new URLSearchParams({
@@ -2690,13 +2707,14 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
             // reject this as an old Anime app (1.0.10 < 1.0.12) with a
             // silent 403, so Multi-CDN never contributed any server.
             headers: { "x-internal": "1" },
-            signal: AbortSignal.timeout(3500),
+            signal: controller.signal,
           });
           if (up.ok && up.body) {
             const reader = up.body.getReader();
             const dec = new TextDecoder();
             let buf = "";
             while (true) {
+              armIdle();
               const { done, value } = await reader.read();
               if (done) break;
               buf += dec.decode(value, { stream: true });
@@ -2713,6 +2731,8 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
                       if (direct && !res.writableEnded) {
                         sendEvent("source", direct);
                         emitted++;
+                        multiEmitted++;
+                        if (multiEmitted >= 12) controller.abort();
                       }
                     }
                   } catch {}
@@ -2723,7 +2743,14 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
             console.warn(`[film] Multi-CDN upstream not ok: status=${up.status} title="${titleForCdn}" tmdbId=${realIdForCdn ?? ""}`);
           }
         } catch (err) {
-          console.warn(`[film] Multi-CDN failed: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)} title="${titleForCdn}" tmdbId=${realIdForCdn ?? ""}`);
+          if (multiEmitted > 0) {
+            console.log(`[film] Multi-CDN partial accepted: ${multiEmitted} sources title="${titleForCdn}" tmdbId=${realIdForCdn ?? ""}`);
+          } else {
+            console.warn(`[film] Multi-CDN failed: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)} title="${titleForCdn}" tmdbId=${realIdForCdn ?? ""}`);
+          }
+        } finally {
+          clearTimeout(overallTimer);
+          if (idleTimer) clearTimeout(idleTimer);
         }
       };
 
