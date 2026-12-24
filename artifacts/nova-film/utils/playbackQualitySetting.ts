@@ -57,9 +57,10 @@ export function subscribePlaybackQualityPref(listener: (pref: PlaybackQualityPre
 }
 
 /** Bucket label ("1080p"...) for any raw quality string. */
-export function qualityBucketOf(raw: unknown): "1080p" | "720p" | "480p" | "360p" {
+export function qualityBucketOf(raw: unknown): "2160p" | "1080p" | "720p" | "480p" | "360p" {
   const s = String(raw || "").toLowerCase();
-  if (/2160|4k|1080|fhd/.test(s)) return "1080p";
+  if (/2160|4k|uhd/.test(s)) return "2160p";
+  if (/1080|fhd/.test(s)) return "1080p";
   if (/480/.test(s)) return "480p";
   if (/360|sd/.test(s)) return "360p";
   return "720p";
@@ -76,7 +77,7 @@ export function pickPreferredQualityIndex(
   pref: PlaybackQualityPref,
 ): number {
   if (pref === "auto" || !qualities.length) return -1;
-  const order: Array<"1080p" | "720p" | "480p" | "360p"> = ["1080p", "720p", "480p", "360p"];
+  const order: Array<"2160p" | "1080p" | "720p" | "480p" | "360p"> = ["2160p", "1080p", "720p", "480p", "360p"];
   const target = order.indexOf(pref);
   const buckets = qualities.map(qualityBucketOf);
   for (let distance = 0; distance < order.length; distance += 1) {

@@ -101,10 +101,11 @@ function SpinRing({ size = 48 }: { size?: number }) {
   );
 }
 
-function normalizeQualityBucket(src: FilmStreamSource): "1080p" | "720p" | "480p" | "360p" {
+function normalizeQualityBucket(src: FilmStreamSource): "2160p" | "1080p" | "720p" | "480p" | "360p" {
   if ((src.site || "").toLowerCase() === "cb") return "1080p";
   const raw = `${src.tier || ""} ${src.quality || ""} ${src.label || ""}`.toLowerCase();
-  if (/2160|4k|1080|fhd/.test(raw)) return "1080p";
+  if (/2160|4k|uhd/.test(raw)) return "2160p";
+  if (/1080|fhd/.test(raw)) return "1080p";
   if (/480/.test(raw)) return "480p";
   if (/360|sd/.test(raw)) return "360p";
   return "720p";
@@ -943,7 +944,8 @@ export default function FilmWatchScreen() {
 
   // Group sources by quality bucket matching Anime NOVA watch.tsx
   const qualityGroups = useMemo(() => {
-    const map: Record<"1080p" | "720p" | "480p" | "360p", Array<{ src: FilmStreamSource; index: number; tag: string }>> = {
+    const map: Record<"2160p" | "1080p" | "720p" | "480p" | "360p", Array<{ src: FilmStreamSource; index: number; tag: string }>> = {
+      "2160p": [],
       "1080p": [],
       "720p": [],
       "480p": [],
@@ -962,7 +964,7 @@ export default function FilmWatchScreen() {
   // single row index so duplicate site+quality rows never both claim
   // hasTVPreferredFocus; the memory key itself stays index-free.
   const preferredPickerIndex = useMemo(() => {
-    const orderedSlots = (["1080p", "720p", "480p", "360p"] as const).flatMap(
+    const orderedSlots = (["2160p", "1080p", "720p", "480p", "360p"] as const).flatMap(
       (qk) => qualityGroups[qk].map((slot) => ({ ...slot, qk })),
     );
     const isAvailable = (slot: (typeof orderedSlots)[number]) => {
@@ -1293,11 +1295,11 @@ export default function FilmWatchScreen() {
           ) : null}
 
           {/* ── Quality Groups (1080P / 720P / 480P matching Anime NOVA) ── */}
-          {(["1080p", "720p", "480p", "360p"] as const).map((qk) => {
+          {(["2160p", "1080p", "720p", "480p", "360p"] as const).map((qk) => {
             const slots = qualityGroups[qk];
             if (!slots || slots.length === 0) return null;
             const dotColor =
-              qk === "1080p" ? "#fbbf24" : qk === "720p" ? "#34d399" : "#94a3b8";
+              qk === "2160p" ? "#f472b6" : qk === "1080p" ? "#fbbf24" : qk === "720p" ? "#34d399" : "#94a3b8";
 
             return (
               <View key={qk} style={{ gap: 6, marginTop: 10 }}>
