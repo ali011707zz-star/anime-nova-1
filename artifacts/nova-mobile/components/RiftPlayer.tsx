@@ -1549,12 +1549,18 @@ function RiftPlayerInner({
       })
       .catch(() => {});
 
-    /* استمع لأزرار الصوت الفيزيائية — يُحدّث الـ UI عند الضغط */
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* استمع لأزرار الصوت الفيزيائية على الهاتف فقط — يُحدّث الـ UI عند الضغط.
+     على التلفاز لا نشترك أصلاً: صوت الريموت للنظام ومؤشره، وعبور كل ضغطة
+     عبر الجسر إلى JS (حتى مع تجاهلها فوراً) كان يجمّد الصورة قليلاً على
+     أجهزة التلفاز الضعيفة. الاعتماد على tvMode يجعل React يلغي الاشتراك
+     فوراً إن تحوّل الوضع إلى تلفاز، ويعيد الاشتراك على الهاتف فقط. */
+  useEffect(() => {
+    if (!shouldSyncVolumeChangeInPlayer({ tvMode })) return;
     const volSub = VolumeManager.addVolumeListener((result: any) => {
-      if (!aliveRef.current) return;
-      /* TV: remote volume belongs to the system (its own indicator shows);
-         mirroring each press into state/HUD/player.volume froze the picture. */
-      if (!shouldSyncVolumeChangeInPlayer({ tvMode: tvModeRef.current })) return;
+      if (!aliveRef.current || tvModeRef.current) return;
       const v = typeof result === "number" ? result : (result?.volume ?? result?.value ?? 1);
       setVolume(v);
       volumeRef.current = v;
@@ -1566,8 +1572,7 @@ function RiftPlayerInner({
     return () => {
       try { volSub?.remove?.(); } catch {}
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [tvMode]);
 
   // Backing player instance is supplied cleanly by NovaMedia3RiftPlayer or ExpoVideoRiftPlayer.
 
