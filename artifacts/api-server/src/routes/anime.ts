@@ -14863,8 +14863,10 @@ router.get("/anime/sources-stream", scraperQueueMiddleware, async (req, res) => 
 
     // corsOk=true (e.g. kawaii CDN): نُرسل directUrl خاماً بدون تشفير حتى يتعرّف عليه RiftPlayer
     // ويُطبّق referrerPolicy="no-referrer" الصحيح — التشفير يُعيق الكشف ويُفشل التشغيل صامتاً
+    const novaCustomSub = !s.subtitleUrl ? customSubtitleUrl(anilistId, ep) : undefined;
     const toSend: UnifiedSource = {
       ...s,
+      ...(novaCustomSub ? { subtitleUrl: novaCustomSub } : {}),
       directUrl: s.directUrl
         ? (s.corsOk ? s.directUrl : encryptProxyUrl(s.directUrl))
         : s.directUrl,
@@ -17774,6 +17776,43 @@ async function kitsuFindEpisode(titles: string[], ep: number, season: number):
   return null;
 }
 
+
+// ── Custom Arabic subtitles produced by Nova (keyed by AniList id + episode) ──
+// Mazica Party ep33: Arabic translation from the Japanese broadcast subtitles,
+// timing matches the full Japanese broadcast cut. Attached automatically to any
+// video source that appears for the episode; dubbed section is untouched.
+const CUSTOM_SUBTITLES: Record<string, { file: string; label: string }> = {
+  "130512:33": { file: "130512-ep33-ar.srt", label: "عربي · ترجمة Nova" },
+};
+function customSubtitleEntry(anilistId: string | number | undefined, ep: number) {
+  if (!anilistId) return undefined;
+  return CUSTOM_SUBTITLES[`${anilistId}:${ep}`];
+}
+function customSubtitleUrl(anilistId: string | number | undefined, ep: number): string | undefined {
+  return customSubtitleEntry(anilistId, ep)
+    ? `/api/anime/custom-subtitle?anilistId=${anilistId}&ep=${ep}`
+    : undefined;
+}
+
+router.get("/anime/custom-subtitle", async (req, res) => {
+  const anilistId = String(plausibleAniListId(req.query.anilistId) || "");
+  const ep = Math.max(1, parseInt(String(req.query.ep || "1"), 10) || 1);
+  const entry = customSubtitleEntry(anilistId, ep);
+  if (!entry) { res.status(404).json({ error: "no custom subtitle" }); return; }
+  const candidates = [
+    pathJoin(process.cwd(), "artifacts/api-server/src/data/custom-subtitles", entry.file),
+    pathJoin(process.cwd(), "src/data/custom-subtitles", entry.file),
+    pathJoin(__dirname, "../data/custom-subtitles", entry.file),
+  ];
+  const filePath = candidates.find(c => existsSync(c));
+  if (!filePath) { res.status(404).json({ error: "subtitle file missing" }); return; }
+  const srt = readFileSync(filePath, "utf8").replace(/\r\n/g, "\n");
+  const vtt = "WEBVTT\n\n" + srt.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2");
+  res.setHeader("Content-Type", "text/vtt; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.send(vtt);
+});
+
 router.get("/anime/subtitle-tracks", async (req, res) => {
   const anilistId = String(plausibleAniListId(req.query.anilistId) || "");
   const ep        = Math.max(1, parseInt(String(req.query.ep     || "1"), 10) || 1);
@@ -17785,8 +17824,17 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
   if (!anilistId && !title) { res.json({ tracks: [] }); return; }
 
   const ck = `anitrack:${anilistId}:${season}:${ep}`;
+  const customSub = customSubtitleEntry(anilistId, ep);
+  const customTrack = customSub
+    ? { id: "ar-nova-custom", lang: "ar", label: customSub.label, url: customSubtitleUrl(anilistId, ep)! }
+    : undefined;
   const hit = animeTracksCache.get(ck);
-  if (hit && Date.now() - hit.ts < ANIME_TRACKS_TTL) { res.json({ tracks: hit.tracks }); return; }
+  if (hit && Date.now() - hit.ts < ANIME_TRACKS_TTL) {
+    const tracks = customTrack
+      ? [customTrack, ...hit.tracks.filter(t => t.id !== customTrack.id)]
+      : hit.tracks;
+    res.json({ tracks }); return;
+  }
 
   type Track = { id: string; lang: string; label: string; url: string };
 
@@ -18055,6 +18103,8 @@ router.get("/anime/subtitle-tracks", async (req, res) => {
       url: `/api/anime/translate-vtt?url=${encodeURIComponent(firstSrc.url)}&from=${encodeURIComponent(firstSrc.lang)}&to=ar`,
     });
   }
+
+  if (customTrack) all.unshift(customTrack);
 
   // Sort Arabic first, then auto-translate, then English
   all.sort((a, b) => {
