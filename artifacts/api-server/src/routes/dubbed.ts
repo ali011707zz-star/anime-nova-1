@@ -350,9 +350,10 @@ function extractMfCdnUrl(html: string): string | null {
   return null;
 }
 
-async function resolveMfUrl(link: string): Promise<string | null> {
+async function resolveMfUrl(link: string, force = false): Promise<string | null> {
   const cached = _mfCdnCache.get(link);
-  if (cached && cached.exp > Date.now()) return cached.url;
+  if (!force && cached && cached.exp > Date.now()) return cached.url;
+  if (force) _mfCdnCache.delete(link);
   // One truncated-UA attempt used to fail every extraction; use a full
   // browser profile and retry once before giving up.
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -2904,6 +2905,8 @@ router.get("/aw-dubbed/mf-stream", async (req, res) => {
       res,
       mode: isExplicitDownload ? "download" : "playback",
       isDownload: String(req.query.dl || "") === "1",
+      // Expired CDN link: re-extract once from the page before any byte.
+      refreshUrl: async () => resolveMfUrl(link, true),
     });
     if (trace) {
       let cdnHost = "invalid";

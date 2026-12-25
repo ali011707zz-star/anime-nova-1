@@ -269,7 +269,7 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
       let r = await fetchUpstreamRange(rawRange || undefined, 35_000);
       if (
         refreshUrl && !upstreamAbort.signal.aborted &&
-        (r.status === 400 || r.status === 503)
+        [400, 401, 403, 410, 503].includes(r.status)
       ) {
         try { await r.body?.cancel(); } catch {}
         const freshUrl = await refreshUrl(r.status).catch(() => null);
@@ -330,7 +330,7 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
       // cannot succeed, so re-extract once and probe the fresh URL.
       if (
         refreshUrl && !refreshedUrl && !upstreamAbort.signal.aborted &&
-        (r0.status === 400 || r0.status === 503)
+        [400, 401, 403, 410, 503].includes(r0.status)
       ) {
         refreshedUrl = true;
         try { await r0.body?.cancel(); } catch {}

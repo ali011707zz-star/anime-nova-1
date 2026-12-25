@@ -20358,9 +20358,9 @@ async function preparePegasusMp4(pegasusUrl: string): Promise<string> {
           if (lastErr) {
             failedSegs++;
             console.warn(`[pegasus-mp4] segment ${i}/${segs.length} failed after 6 attempts:`, (lastErr as any)?.message || lastErr);
-            if (failedSegs > Math.max(3, Math.ceil(segs.length * 0.03))) {
-              throw lastErr;
-            }
+            // Any missing segment makes a silently incomplete MP4; fail
+            // explicitly so the caller can fall back to another server.
+            throw lastErr;
           }
         }
       }),
