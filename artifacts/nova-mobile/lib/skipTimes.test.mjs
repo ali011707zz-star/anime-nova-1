@@ -243,6 +243,11 @@ test("remote OK skips when chrome is hidden or the pill itself is focused", () =
   assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: true, isSelect: true }), true);
   assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true }), true);
   assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, otherControlFocused: true }), false);
+  // Default progress-bar focus at episode start must not veto the intro skip.
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, otherControlFocused: true, progressFocused: true }), true);
+  // But arrows since entering the range are a deliberate choice: OK stays theirs.
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, otherControlFocused: true, progressFocused: true, userNavigated: true }), false);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, otherControlFocused: true, userNavigated: true }), false);
   assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, skipFocused: true, otherControlFocused: true }), true);
   assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: true, isSelect: true, menuOpen: true }), false);
   assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, menuOpen: true }), false);

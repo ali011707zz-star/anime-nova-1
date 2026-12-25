@@ -779,6 +779,7 @@ function ExpoRiftPlayer({
     fit?: number;
     speed?: number;
   }>({});
+  const [tvSkipHandles, setTvSkipHandles] = useState<{ intro?: number; outro?: number }>({});
   const tvFitOptionRefs = useRef<Array<View | null>>([null, null, null]);
   const tvSpeedOptionRefs = useRef<Array<View | null>>([null, null, null, null, null, null]);
   const [tvFitHandles, setTvFitHandles] = useState<Array<number | undefined>>([]);
@@ -2938,6 +2939,13 @@ function ExpoRiftPlayer({
   const skipOutroBtnRef = useRef<View | null>(null);
   const skipBtnFocusedRef = useRef(false);
   const skipFocusedSegmentRef = useRef<"intro" | "outro" | null>(null);
+  /* True while either skip pill is in range (mirrored each render below, for
+     handlers defined before the range is computed). */
+  const inSkipRangeRef = useRef(false);
+  /* An arrow press since entering the skip range is a deliberate navigation
+     choice: auto-focus must stop stealing focus and OK belongs to the
+     control the viewer chose. Reset whenever the range is left. */
+  const skipUserNavRef = useRef(false);
   /* Remote OK with hidden chrome must reach the skip pill even when native
      focus was lost to the reveal target; the action is refreshed each render
      once the skip handlers exist below. */
@@ -3015,7 +3023,33 @@ function ExpoRiftPlayer({
   const applySeek = useCallback((secs: number) => {
     const maxDuration = durationRef.current || Number((player as any)?.duration) || 0;
     if (maxDuration > 0 && durationRef.current <= 0) durationRef.current = maxDuration;
-    if (!Number.isFinite(secs) || !Number.isFinite(maxDuration) || maxDuration <= 0) return;
+    if (!Number.isFinite(secs) || secs < 0) return;
+    if (!Number.isFinite(maxDuration) || maxDuration <= 0) {
+      /* Duration not registered yet (common in the first seconds, exactly
+         when the intro pill is pressed): do not swallow the seek. Set the
+         player position directly and let the skip confirmation loop retry
+         once duration lands. */
+      cancelSeekRecovery();
+      pendingSeekRef.current = { target: secs, expiresAt: Date.now() + 15_000 };
+      setPosition(secs);
+      positionRef.current = secs;
+      setIsEnded(false);
+      isEndedRef.current = false;
+      try {
+        const seekPlayer = player as typeof player & {
+          seekTo?: (seconds: number, toleranceBefore?: number, toleranceAfter?: number) => void;
+        };
+        if (animePlayback && typeof seekPlayer.seekTo === "function") {
+          try { seekPlayer.seekTo(secs, 0.5, 0.5); } catch { player.currentTime = secs; }
+        } else {
+          player.currentTime = secs;
+        }
+      } catch {
+        pendingSeekRef.current = null;
+      }
+      stallRef.current = { lastPos: secs, lastAt: Date.now() + 2500 };
+      return;
+    }
     const target = Math.min(Math.max(secs, 0), maxDuration);
     if (!Number.isFinite(target)) return;
     cancelSeekRecovery();
@@ -3134,6 +3168,19 @@ function ExpoRiftPlayer({
       const episodes = findNodeHandle(tvEpisodesBtnRef.current) ?? undefined;
       const fit = findNodeHandle(tvFitBtnRef.current) ?? undefined;
       const speed = findNodeHandle(tvSpeedBtnRef.current) ?? undefined;
+      const skipIntroHandle = findNodeHandle(skipBtnRef.current) ?? undefined;
+      const skipOutroHandle = findNodeHandle(skipOutroBtnRef.current) ?? undefined;
+      setTvSkipHandles(prev =>
+        prev.intro === skipIntroHandle && prev.outro === skipOutroHandle
+          ? prev
+          : { intro: skipIntroHandle, outro: skipOutroHandle }
+      );
+      /* While a skip pill is in range it sits above the progress bar, so
+         Up from the bar must reach it; outside the range the map returns
+         to play exactly as before. */
+      const skipUpHandle = inSkipRangeRef.current
+        ? (skipIntroHandle ?? skipOutroHandle)
+        : undefined;
       setTvProgressHandles(prev =>
         prev.center === center && prev.left === nextLeft && prev.right === nextRight
           ? prev
@@ -3156,7 +3203,7 @@ function ExpoRiftPlayer({
           (tvProgressRef.current as any)?.setNativeProps?.({
             nextFocusLeft: center,
             nextFocusRight: center,
-            ...(play ? { nextFocusUp: play } : {}),
+            ...((skipUpHandle ?? play) ? { nextFocusUp: skipUpHandle ?? play } : {}),
             ...(lock ? { nextFocusDown: lock } : {}),
           });
         }
@@ -3170,7 +3217,7 @@ function ExpoRiftPlayer({
           node.setNativeProps?.({
             nextFocusLeft: prevId,
             nextFocusRight: nextId,
-            ...(play ? { nextFocusUp: play } : {}),
+            ...((skipUpHandle ?? play) ? { nextFocusUp: skipUpHandle ?? play } : {}),
             ...(lock ? { nextFocusDown: lock } : {}),
           });
         });
@@ -3461,19 +3508,27 @@ function ExpoRiftPlayer({
         return;
       }
       const progressTag = findNodeHandle(tvProgressRef.current);
+      if (nextTag == null) {
+        /* Focus left every known view: never keep a stale skip-focus claim. */
+        skipBtnFocusedRef.current = false;
+        skipFocusedSegmentRef.current = null;
+        return;
+      }
       if (progressTag && nextTag === progressTag) {
+        skipBtnFocusedRef.current = false;
+        skipFocusedSegmentRef.current = null;
         markTvProgressFocused();
-      } else if (nextTag != null && progressTag && nextTag !== progressTag) {
-        const skipTags = [
-          findNodeHandle(skipBtnRef.current),
-          findNodeHandle(skipOutroBtnRef.current),
-        ];
-        if (nextTag != null && skipTags.includes(nextTag)) {
+      } else {
+        const introTag = findNodeHandle(skipBtnRef.current);
+        const outroTag = findNodeHandle(skipOutroBtnRef.current);
+        const skipTags = [introTag, outroTag];
+        if (skipTags.includes(nextTag)) {
           /* Native focus is the truth: JS onFocus can be lost when the
              focus engine moves focus by requestFocus, which left OK
-             doing nothing on the pill. */
+             doing nothing on the pill. Record WHICH pill holds it. */
           skipBtnFocusedRef.current = true;
-        } else if (nextTag != null) {
+          skipFocusedSegmentRef.current = nextTag === introTag ? "intro" : "outro";
+        } else {
           skipBtnFocusedRef.current = false;
           skipFocusedSegmentRef.current = null;
         }
@@ -3575,6 +3630,16 @@ function ExpoRiftPlayer({
       /* Remote volume keys are the system's alone: never a navigation,
          seek or play/pause command, even if a bridge ever delivers them. */
       if (isRemoteVolumeKeyCode(keyCode)) return;
+      /* Any arrow while a skip pill is in range is deliberate navigation:
+         stop auto-focus stealing and let OK belong to the chosen control. */
+      if (
+        actionNum === 0
+        && inSkipRangeRef.current
+        && (keyCode === 19 || keyCode === 20 || keyCode === 21 || keyCode === 22
+          || eventType === "up" || eventType === "down" || eventType === "left" || eventType === "right")
+      ) {
+        skipUserNavRef.current = true;
+      }
       const isRight = keyCode === 22 || keyCode === 90 || eventType === "right" || eventType === "fastforward";
       const isLeft = keyCode === 21 || keyCode === 89 || eventType === "left" || eventType === "rewind";
       if (isRight || isLeft) {
@@ -3609,9 +3674,14 @@ function ExpoRiftPlayer({
         findNodeHandle(skipBtnRef.current),
         findNodeHandle(skipOutroBtnRef.current),
       ];
-      const nativeFocusTag = lastNativeFocusTagRef.current ?? getLastNativeTvFocusTag();
+      /* Only the tag synced since controls were shown: the global fallback
+         can be a pre-show stale tag and must not veto the skip. */
+      const nativeFocusTag = lastNativeFocusTagRef.current;
       const skipFocused = skipBtnFocusedRef.current
         || (nativeFocusTag != null && skipHandles.includes(nativeFocusTag));
+      const progressTag = findNodeHandle(tvProgressRef.current);
+      const progressFocused = progressFocusedRef.current
+        || (nativeFocusTag != null && progressTag != null && nativeFocusTag === progressTag);
       const otherControlTags = [
         findNodeHandle(tvProgressRef.current),
         findNodeHandle(tvBackBtnRef.current),
@@ -3634,6 +3704,8 @@ function ExpoRiftPlayer({
         isSelect: isSelectKey,
         skipFocused,
         otherControlFocused,
+        progressFocused,
+        userNavigated: skipUserNavRef.current,
         menuOpen: menuOpenRef.current,
       })) {
         /* Hidden chrome: the pill is the only visible action, so do not
@@ -4262,7 +4334,10 @@ function ExpoRiftPlayer({
           setPosition(raw);
         }
         if (tvMode) {
-          try { (skipBtnRef.current as any)?.focus?.(); } catch {}
+          try {
+            const pill = segment === "intro" ? skipBtnRef.current : skipOutroBtnRef.current;
+            (pill as any)?.focus?.();
+          } catch {}
         }
       }, attempt === 1 ? 1800 : 2000);
     };
@@ -4291,6 +4366,8 @@ function ExpoRiftPlayer({
     performSkip("outro", skipOutro);
   }, [performSkip, skipOutro]);
 
+  inSkipRangeRef.current = Boolean(inIntroRange || inOutroRange);
+  if (!inSkipRangeRef.current) skipUserNavRef.current = false;
   skipRemoteActionRef.current = (inIntroRange || inOutroRange)
     ? (segment?: "intro" | "outro") => {
         if (segment === "outro" && inOutroRange) doSkipOutro();
@@ -4308,22 +4385,35 @@ function ExpoRiftPlayer({
       return;
     }
     if (showEpisodePanel || showSubPanel || showSpeedMenu || showFitMenu) return;
+    /* Retry until native focus is CONFIRMED on the pill: the old 0/60/220ms
+       attempts could all land before the pill mounted or lose to the
+       progress bar's preferred focus, leaving OK vetoed for the whole
+       range. Stop the moment the viewer arrows anywhere (deliberate nav)
+       so focus is never stolen from a chosen control. */
+    const timers: ReturnType<typeof setTimeout>[] = [];
     const focusSkipBtn = () => {
+      if (skipUserNavRef.current) return;
       try {
         const target = (inIntroRange ? skipBtnRef.current : skipOutroBtnRef.current)
           ?? skipBtnRef.current ?? skipOutroBtnRef.current;
+        if (!target) return;
+        const tag = findNodeHandle(target);
+        const confirmed = skipBtnFocusedRef.current
+          || (tag != null && lastNativeFocusTagRef.current === tag);
+        if (confirmed) return;
         (target as any)?.focus?.();
         (target as any)?.setNativeProps?.({ hasTVPreferredFocus: true });
+        syncTvProgressHandles();
       } catch {}
     };
     focusSkipBtn();
-    const t1 = setTimeout(focusSkipBtn, 60);
-    const t2 = setTimeout(focusSkipBtn, 220);
+    for (const delay of [60, 220, 500, 900, 1500, 2500]) {
+      timers.push(setTimeout(focusSkipBtn, delay));
+    }
     return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
+      timers.forEach(clearTimeout);
     };
-  }, [tvMode, inIntroRange, inOutroRange, isLocked, error, isEnded, showControls, showEpisodePanel, showSubPanel, showSpeedMenu, showFitMenu]);
+  }, [tvMode, inIntroRange, inOutroRange, isLocked, error, isEnded, showControls, showEpisodePanel, showSubPanel, showSpeedMenu, showFitMenu, syncTvProgressHandles]);
 
   useEffect(() => {
     if (showControls && !showSpeedMenu && !showFitMenu && !showSubPanel && !showEpisodePanel && !isLocked && !error && !isEnded) {
@@ -5480,7 +5570,9 @@ function ExpoRiftPlayer({
                                 focusable={tvBgFocusable}
                                 nextFocusLeft={leftHandle}
                                 nextFocusRight={rightHandle}
-                                nextFocusUp={tvNavHandles.play}
+                                nextFocusUp={(inIntroRange || inOutroRange)
+                                  ? (tvSkipHandles.intro ?? tvSkipHandles.outro ?? tvNavHandles.play)
+                                  : tvNavHandles.play}
                                 nextFocusDown={tvNavHandles.lock}
                                 onLayout={syncTvProgressHandles}
                                 onPress={handleTvProgressPress}
@@ -5513,7 +5605,9 @@ function ExpoRiftPlayer({
                               focusable={tvBgFocusable}
                               nextFocusLeft={tvProgressHandles.center}
                               nextFocusRight={tvProgressHandles.center}
-                              nextFocusUp={tvNavHandles.play}
+                              nextFocusUp={(inIntroRange || inOutroRange)
+                                ? (tvSkipHandles.intro ?? tvSkipHandles.outro ?? tvNavHandles.play)
+                                : tvNavHandles.play}
                               nextFocusDown={tvNavHandles.lock}
                               onLayout={() => {
                                 syncTvProgressHandles();
@@ -6353,16 +6447,23 @@ function ExpoRiftPlayer({
             <Pressable
               ref={skipBtnRef}
               testID={tvMode ? "nova-tv-preferred-focus" : undefined}
-              hasTVPreferredFocus={tvMode}
-              focusable={tvMode}
+              hasTVPreferredFocus={tvMode && !showFitMenu && !showSpeedMenu && !showSubPanel && !showEpisodePanel}
+              focusable={tvMode && !showFitMenu && !showSpeedMenu && !showSubPanel && !showEpisodePanel}
               skipControlsWake={true}
+              nextFocusDown={tvMode ? tvProgressHandles.center : undefined}
+              nextFocusUp={tvMode ? tvNavHandles.play : undefined}
+              nextFocusLeft={tvMode ? (tvSkipHandles.outro ?? tvSkipHandles.intro) : undefined}
+              nextFocusRight={tvMode ? (tvSkipHandles.outro ?? tvSkipHandles.intro) : undefined}
+              onLayout={tvMode ? syncTvProgressHandles : undefined}
               onFocus={() => {
                 skipBtnFocusedRef.current = true;
                 skipFocusedSegmentRef.current = "intro";
               }}
               onBlur={() => {
-                skipBtnFocusedRef.current = false;
-                if (skipFocusedSegmentRef.current === "intro") skipFocusedSegmentRef.current = null;
+                if (skipFocusedSegmentRef.current === "intro") {
+                  skipBtnFocusedRef.current = false;
+                  skipFocusedSegmentRef.current = null;
+                }
               }}
               onPress={doSkipIntro}
               onPressIn={tvMode ? doSkipIntro : undefined}
@@ -6393,16 +6494,23 @@ function ExpoRiftPlayer({
             <Pressable
               ref={skipOutroBtnRef}
               testID={tvMode && !inIntroRange ? "nova-tv-preferred-focus" : undefined}
-              hasTVPreferredFocus={tvMode && !inIntroRange}
-              focusable={tvMode}
+              hasTVPreferredFocus={tvMode && !inIntroRange && !showFitMenu && !showSpeedMenu && !showSubPanel && !showEpisodePanel}
+              focusable={tvMode && !showFitMenu && !showSpeedMenu && !showSubPanel && !showEpisodePanel}
               skipControlsWake={true}
+              nextFocusDown={tvMode ? tvProgressHandles.center : undefined}
+              nextFocusUp={tvMode ? tvNavHandles.play : undefined}
+              nextFocusLeft={tvMode ? (tvSkipHandles.intro ?? tvSkipHandles.outro) : undefined}
+              nextFocusRight={tvMode ? (tvSkipHandles.intro ?? tvSkipHandles.outro) : undefined}
+              onLayout={tvMode ? syncTvProgressHandles : undefined}
               onFocus={() => {
                 skipBtnFocusedRef.current = true;
                 skipFocusedSegmentRef.current = "outro";
               }}
               onBlur={() => {
-                skipBtnFocusedRef.current = false;
-                if (skipFocusedSegmentRef.current === "outro") skipFocusedSegmentRef.current = null;
+                if (skipFocusedSegmentRef.current === "outro") {
+                  skipBtnFocusedRef.current = false;
+                  skipFocusedSegmentRef.current = null;
+                }
               }}
               onPress={doSkipOutro}
               onPressIn={tvMode ? doSkipOutro : undefined}
