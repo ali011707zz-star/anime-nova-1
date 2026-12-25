@@ -122,6 +122,11 @@ export interface AnimeZidServerSource {
   quality: string;
   supportsNative: boolean;
   priority: number;
+  // Server-only: ready-made resolve path handed back by the source in the
+  // session response (`jtkop`, since 2026-12-25). Its source segment no
+  // longer matches `id`, so building the legacy path 404s for every
+  // source. Bound to the playback session — never sent to the client.
+  resolvePath?: string;
 }
 
 export interface AnimeZidResolvedStream {
@@ -1248,6 +1253,32 @@ export function buildPlaybackAuthHeader(targetUrl: string, csrf: string, token: 
   return { "X-Playback-Proof": proof };
 }
 
+// The source now returns a ready-made per-source resolve path (`jtkop`) in
+// the session response; its source segment differs from the source `id`.
+// Accept only same-origin web-playback session paths — anything else is
+// dropped and the legacy built path is used instead.
+export function sanitizeAnimeZidResolvePath(raw: unknown): string | undefined {
+  const path = String(raw || "").trim();
+  if (!path.startsWith("/web-playback/sessions/")) return undefined;
+  if (/[\s\\]/.test(path) || path.includes("://") || path.includes("..")) return undefined;
+  return path;
+}
+
+// Pick the resolve path for a source: the source-provided `jtkop` path when
+// present (looked up by base id, so the MegaMax __mm720/__mm1080/__mmalt
+// tiers all resolve through the same base source), else the legacy built
+// path. The playback proof is computed over this exact pathname.
+export function pickAnimeZidResolvePath(
+  session: { sessionId: string; sources: AnimeZidServerSource[] },
+  sourceId: string,
+): string {
+  const baseSourceId = String(sourceId || "").replace(/__(mm720|mm1080|mmalt)$/, "");
+  const source = session.sources.find((src) => src.id === baseSourceId);
+  const provided = sanitizeAnimeZidResolvePath(source?.resolvePath);
+  if (provided) return provided;
+  return `/web-playback/sessions/${encodeURIComponent(session.sessionId)}/sources/${encodeURIComponent(baseSourceId)}/resolve`;
+}
+
 function mergeCookies(existing: Map<string, string>, res: Response): void {
   const rawList: string[] = typeof (res.headers as any).getSetCookie === "function"
     ? (res.headers as any).getSetCookie()
@@ -1355,6 +1386,7 @@ async function createPlaybackSessionOnce(vid: string, cacheSession = true): Prom
       const provider = String(s?.provider || "سيرفر").trim();
       const type: "embedded_web" | "download" = s?.type === "download" ? "download" : "embedded_web";
       const ranked = scoreProvider(provider);
+      const resolvePath = sanitizeAnimeZidResolvePath(s?.jtkop);
       return {
         id: String(s?.id || "").trim(),
         provider,
@@ -1363,6 +1395,7 @@ async function createPlaybackSessionOnce(vid: string, cacheSession = true): Prom
         quality: String(s?.quality || (provider.toLowerCase().includes("uqload") ? "1080p" : "720p")),
         supportsNative: ranked.supportsNative,
         priority: ranked.priority,
+        ...(resolvePath ? { resolvePath } : {}),
       };
     })
     .filter((s) => s.id)
@@ -1456,10 +1489,16 @@ export async function getAnimeZidServers(vid: string): Promise<{
     }
   }
   expandedWatch.sort((a, b) => b.priority - a.priority);
+  // resolvePath is bound to the server-side playback session; the client
+  // only ever picks a source by id, so it never leaves the server.
+  const forClient = (src: AnimeZidServerSource): AnimeZidServerSource => {
+    const { resolvePath: _resolvePath, ...rest } = src;
+    return rest;
+  };
   return {
     vid,
-    watchSources: expandedWatch,
-    downloadSources: session.sources.filter((s) => s.type === "download"),
+    watchSources: expandedWatch.map(forClient),
+    downloadSources: session.sources.filter((src) => src.type === "download").map(forClient),
   };
 }
 
@@ -1760,7 +1799,12 @@ async function extractMegaMaxStream(
 
 async function resolveLaunchRedirect(session: CachedSession, sourceId: string): Promise<string> {
   const baseSourceId = sourceId.replace(/__(mm720|mm1080|mmalt)$/, "");
-  const resolveUrl = `${ANIMEZID_ORIGIN}/web-playback/sessions/${encodeURIComponent(session.sessionId)}/sources/${encodeURIComponent(baseSourceId)}/resolve`;
+  const provider = session.sources.find((src) => src.id === baseSourceId)?.provider || "unknown";
+  // Since 2026-12-25 the source hands back a ready-made resolve path per
+  // source (`jtkop`) whose segment differs from the source id; the legacy
+  // built path 404s for every source. Prefer the provided path (the proof
+  // is computed over its exact pathname), keep the built path as fallback.
+  const resolveUrl = `${ANIMEZID_ORIGIN}${pickAnimeZidResolvePath(session, sourceId)}`;
   const authHdr = buildPlaybackAuthHeader(resolveUrl, session.csrf, session.token);
 
   const res = await fetch(resolveUrl, {
@@ -1783,10 +1827,18 @@ async function resolveLaunchRedirect(session: CachedSession, sourceId: string): 
   if (res.status === 403 || res.status === 404) {
     sessionCache.delete(session.vid);
   }
-  if (!res.ok) throw new Error(`animezid_resolve_http_${res.status}`);
+  if (!res.ok) {
+    // Never swallow a resolve failure silently: a protocol change at the
+    // source (2026-12-25) hid behind generic 502s for hours.
+    console.warn("[animezid] resolve failed", `status=${res.status}`, `provider=${provider}`, `vid=${session.vid}`);
+    throw new Error(`animezid_resolve_http_${res.status}`);
+  }
   const json = (await res.json()) as any;
   const launchUrl = String(json?.launch_url || "").trim();
-  if (!launchUrl) throw new Error("animezid_launch_url_empty");
+  if (!launchUrl) {
+    console.warn("[animezid] resolve failed", `status=${res.status}`, `provider=${provider}`, `vid=${session.vid}`, "launch_url empty");
+    throw new Error("animezid_launch_url_empty");
+  }
 
   const args = [
     "-sS",

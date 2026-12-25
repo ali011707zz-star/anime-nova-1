@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import {
   ANIMEZID_BROWSER_UA,
   EMBED_PROXY_UA,
   buildPlaybackAuthHeader,
+  pickAnimeZidResolvePath,
+  sanitizeAnimeZidResolvePath,
   parseAnimeZidSourceTier,
   shouldRetryAnimeZidSessionError,
   unsealXorToken,
@@ -98,4 +101,86 @@ test("isPlayableProbeResponse rejects dead mirrors so fallback can run", () => {
   assert.equal(isPlayableProbeResponse(200, "application/vnd.apple.mpegurl", "not a manifest", "hls"), false);
   assert.equal(isPlayableProbeResponse(416, "application/vnd.apple.mpegurl", "", "hls"), false);
   assert.equal(isPlayableProbeResponse(200, "application/octet-stream", "#EXT-X-VERSION:3", "hls"), true);
+});
+
+test("sanitizeAnimeZidResolvePath accepts only web-playback session paths", () => {
+  const good = "/web-playback/sessions/sess-1/sources/seg-xyz/resolve";
+  assert.equal(sanitizeAnimeZidResolvePath(good), good);
+  assert.equal(sanitizeAnimeZidResolvePath(`  ${good}  `), good);
+  assert.equal(sanitizeAnimeZidResolvePath("https://evil.example/web-playback/sessions/x"), undefined);
+  assert.equal(sanitizeAnimeZidResolvePath("//evil.example/web-playback/sessions/x"), undefined);
+  assert.equal(sanitizeAnimeZidResolvePath("/other/sessions/x/resolve"), undefined);
+  assert.equal(sanitizeAnimeZidResolvePath("/web-playback/sessions/../../admin"), undefined);
+  assert.equal(sanitizeAnimeZidResolvePath("/web-playback/sessions/a b/resolve"), undefined);
+  assert.equal(sanitizeAnimeZidResolvePath(""), undefined);
+  assert.equal(sanitizeAnimeZidResolvePath(undefined), undefined);
+  assert.equal(sanitizeAnimeZidResolvePath(null), undefined);
+  assert.equal(sanitizeAnimeZidResolvePath(42), undefined);
+});
+
+test("pickAnimeZidResolvePath prefers the source-provided jtkop path for every MegaMax tier", () => {
+  const jtkop = "/web-playback/sessions/sess-1/sources/different-segment/resolve";
+  const mkSource = (id: string, resolvePath?: string) => ({
+    id,
+    provider: "MegaMax",
+    type: "embedded_web" as const,
+    label: "MegaMax",
+    quality: "720p",
+    supportsNative: true,
+    priority: 100,
+    ...(resolvePath ? { resolvePath } : {}),
+  });
+  const session = {
+    sessionId: "sess-1",
+    sources: [mkSource("src_mm", jtkop), mkSource("src_uq")],
+  };
+  // Base id and all three MegaMax tiers resolve through the same jtkop path,
+  // whose segment deliberately differs from the source id.
+  assert.equal(pickAnimeZidResolvePath(session, "src_mm"), jtkop);
+  assert.equal(pickAnimeZidResolvePath(session, "src_mm__mm720"), jtkop);
+  assert.equal(pickAnimeZidResolvePath(session, "src_mm__mm1080"), jtkop);
+  assert.equal(pickAnimeZidResolvePath(session, "src_mm__mmalt"), jtkop);
+  // No jtkop (older protocol) or unknown source: legacy built path.
+  assert.equal(
+    pickAnimeZidResolvePath(session, "src_uq"),
+    "/web-playback/sessions/sess-1/sources/src_uq/resolve",
+  );
+  assert.equal(
+    pickAnimeZidResolvePath(session, "src_missing__mm720"),
+    "/web-playback/sessions/sess-1/sources/src_missing/resolve",
+  );
+  // A hostile/invalid stored path is ignored, never used.
+  const badSession = { sessionId: "sess-1", sources: [mkSource("src_mm", "https://evil.example/x")] };
+  assert.equal(
+    pickAnimeZidResolvePath(badSession, "src_mm__mm720"),
+    "/web-playback/sessions/sess-1/sources/src_mm/resolve",
+  );
+});
+
+test("playback proof is computed over the picked jtkop pathname, not the legacy path", () => {
+  const token = "b".repeat(64);
+  const jtkop = "/web-playback/sessions/sess-1/sources/different-segment/resolve";
+  const session = {
+    sessionId: "sess-1",
+    sources: [{
+      id: "src_mm",
+      provider: "MegaMax",
+      type: "embedded_web" as const,
+      label: "MegaMax",
+      quality: "720p",
+      supportsNative: true,
+      priority: 100,
+      resolvePath: jtkop,
+    }],
+  };
+  const picked = pickAnimeZidResolvePath(session, "src_mm__mm1080");
+  const hdr = buildPlaybackAuthHeader(`https://animezid.org${picked}`, "", token);
+  const expected = crypto.createHash("sha256").update(`${token}|${jtkop}`).digest("hex");
+  assert.equal(hdr["X-Playback-Proof"], expected);
+  const legacy = buildPlaybackAuthHeader(
+    "https://animezid.org/web-playback/sessions/sess-1/sources/src_mm/resolve",
+    "",
+    token,
+  );
+  assert.notEqual(hdr["X-Playback-Proof"], legacy["X-Playback-Proof"]);
 });
