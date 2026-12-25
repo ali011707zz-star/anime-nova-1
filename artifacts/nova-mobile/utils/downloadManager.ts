@@ -1759,8 +1759,14 @@ async function beginNativeHlsDownload(entry: RuntimeDownload): Promise<boolean> 
     metadata: nativeMetadata(entry),
   });
   if (!res?.started) return false;
-  if (!active.has(entry.id) || isPaused(entry)) {
+  if (!active.has(entry.id)) {
     await cancelNativeHlsDownload(entry.id).catch(() => false);
+    return true;
+  }
+  if (isPaused(entry)) {
+    // User paused while the engine was starting: pause keeps every
+    // cached segment/chunk; cancel would delete the progress.
+    await pauseNativeHlsDownload(entry.id).catch(() => false);
     return true;
   }
 
@@ -1946,8 +1952,14 @@ async function beginNativeMp4Download(entry: RuntimeDownload): Promise<boolean> 
     metadata: nativeMetadata(entry),
   });
   if (!res?.started) return false;
-  if (!active.has(entry.id) || isPaused(entry)) {
+  if (!active.has(entry.id)) {
     await cancelNativeMp4Download(entry.id).catch(() => false);
+    return true;
+  }
+  if (isPaused(entry)) {
+    // User paused while the engine was starting: pause keeps every
+    // cached segment/chunk; cancel would delete the progress.
+    await pauseNativeMp4Download(entry.id).catch(() => false);
     return true;
   }
   entry.nativeMp4 = true;
