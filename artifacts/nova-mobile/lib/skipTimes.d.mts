@@ -62,5 +62,7 @@ export function shouldRemoteOkSkip(input?: {
   isSelect?: boolean;
   skipFocused?: boolean;
   otherControlFocused?: boolean;
+  progressFocused?: boolean;
+  userNavigated?: boolean;
   menuOpen?: boolean;
 }): boolean;

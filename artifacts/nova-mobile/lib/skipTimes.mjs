@@ -208,18 +208,22 @@ export function shouldRemoteOkSkip({
   isSelect,
   skipFocused,
   otherControlFocused,
+  progressFocused,
+  userNavigated,
   menuOpen,
 } = {}) {
   /* The native TV bridge consumes OK (performClick on the focused view
      never reaches JS onPress), so this handler is the only path. When the
      chrome is visible but focus tracking was lost (no known control holds
      native focus) OK would otherwise do nothing at all while the skip
-     pill is the preferred-focus target in range: skip then too. Only a
-     known other control holding focus, or an open menu/panel, keeps OK. */
-  return Boolean(
-    isSelect
-    && inSkipRange
-    && !menuOpen
-    && (!showControls || skipFocused || !otherControlFocused),
-  );
+     pill is the preferred-focus target in range: skip then too.
+     The progress bar is the default focus when controls appear at the
+     start of an episode; it is not a deliberate choice, so it must not
+     veto the skip (that veto is exactly why OK on the intro pill did
+     nothing). Only a control the viewer deliberately navigated to with
+     the arrows since entering the range, or an open menu/panel, keeps OK. */
+  if (!isSelect || !inSkipRange || menuOpen) return false;
+  if (!showControls || skipFocused) return true;
+  if (!otherControlFocused) return true;
+  return Boolean(progressFocused && !userNavigated);
 }
