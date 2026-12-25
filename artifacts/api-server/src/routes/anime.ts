@@ -17160,6 +17160,7 @@ router.get("/anime/anifox-latest", async (_req, res) => {
         })
       : [];
     const titlesById = new Map(titleRows.map((title) => [String(title.id), title]));
+    const seenLatest = new Set<string>();
     const items = candidates.flatMap((episode) => {
       const title = titlesById.get(String(episode.title_id));
       if (!title) return [];
@@ -17169,6 +17170,9 @@ router.get("/anime/anifox-latest", async (_req, res) => {
       const name = String(title.title_en || title.title || "").trim();
       const episodeNumber = Number(episode.episode_number);
       if (!providerTitleId || !name || !Number.isFinite(episodeNumber) || episodeNumber <= 0) return [];
+      const dedupeKey = `${name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}|${Number(episode.season_number) || 1}|${episodeNumber}`;
+      if (seenLatest.has(dedupeKey)) return [];
+      seenLatest.add(dedupeKey);
       return [{
         source: "anifox",
         providerTitleId,
@@ -22557,6 +22561,8 @@ const CANONICAL_MEDIA_FIELDS = `
 const _externalMappingCache = new Map<string, { ts: number; ttlMs: number; media: any | null }>();
 const EXTERNAL_MAPPING_CACHE_MAX = 1000;
 const EXTERNAL_MAPPING_DEADLINE_MS = 7_000;
+const _externalMediaCache = new Map<string, { ts: number; media: any }>();
+const EXTERNAL_MEDIA_CACHE_TTL_MS = 6 * 60 * 60_000;
 
 function externalMappingCacheGet(key: string): { hit: boolean; media: any | null } {
   const cached = _externalMappingCache.get(key);
@@ -22734,10 +22740,16 @@ router.get("/anime/meta-by-id", async (req, res) => {
     };
     const fetchExternal = async (): Promise<ExternalMetaResult> => {
       if (externalResult) return externalResult;
+      const mediaCacheKey = `${source}:${externalId}`;
+      const mediaCached = _externalMediaCache.get(mediaCacheKey);
+      if (mediaCached && Date.now() - mediaCached.ts < EXTERNAL_MEDIA_CACHE_TTL_MS) {
+        externalResult = { media: JSON.parse(JSON.stringify(mediaCached.media)), matchMedia: JSON.parse(JSON.stringify(mediaCached.media)) };
+        return externalResult;
+      }
       if (source === "mal") {
         const response = await fetch(`https://api.jikan.moe/v4/anime/${id}/full`, {
           headers: { Accept: "application/json", "User-Agent": "AnimeNova/1.0" },
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.timeout(4_500),
         });
         if (!response.ok) {
           throw Object.assign(new Error(`Jikan ${response.status}`), { status: 502 });
@@ -22754,6 +22766,7 @@ router.get("/anime/meta-by-id", async (req, res) => {
             : []),
         ];
         externalResult = { media, matchMedia: { ...media, synonyms } };
+        _externalMediaCache.set(mediaCacheKey, { ts: Date.now(), media: JSON.parse(JSON.stringify(media)) });
         return externalResult;
       }
 
@@ -22761,7 +22774,7 @@ router.get("/anime/meta-by-id", async (req, res) => {
         `https://kitsu.io/api/edge/anime/${encodeURIComponent(id)}?include=mappings`,
         {
           headers: { Accept: "application/vnd.api+json", "User-Agent": "AnimeNova/1.0" },
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.timeout(4_500),
         },
       );
       if (!response.ok) {
@@ -22779,6 +22792,7 @@ router.get("/anime/meta-by-id", async (req, res) => {
         ...(Array.isArray(attr.abbreviatedTitles) ? attr.abbreviatedTitles : []),
       ].filter((t: unknown) => typeof t === "string" && t.trim());
       externalResult = { media, matchMedia: { ...media, synonyms }, kitsuPayload: payload };
+      _externalMediaCache.set(mediaCacheKey, { ts: Date.now(), media: JSON.parse(JSON.stringify(media)) });
       return externalResult;
     };
 

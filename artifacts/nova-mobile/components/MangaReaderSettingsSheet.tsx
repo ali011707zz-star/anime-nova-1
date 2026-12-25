@@ -185,7 +185,7 @@ export function MangaReaderSettingsSheet({
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <Pressable style={styles.backdropTap} onPress={onClose} accessibilityLabel="إغلاق الإعدادات" />
+        <Pressable style={styles.backdropTap} onPress={onClose} focusable={false} accessibilityLabel="إغلاق الإعدادات" />
         <View
           style={[
             styles.sheet,
@@ -294,6 +294,8 @@ export function MangaReaderSettingsSheet({
                       onSelectReadingMode(item.value as ReadingMode);
                     }}
                     focusable={tvMode && isAllowed}
+                    hasTVPreferredFocus={tvMode && isSelected}
+                    testID={tvMode && isSelected ? "nova-tv-preferred-focus" : undefined}
                     accessibilityRole="radio"
                     accessibilityState={{ selected: isSelected, disabled: !isAllowed }}
                     style={({ pressed, focused }) => [

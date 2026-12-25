@@ -8,7 +8,7 @@
  *  • RN wrapper يُدير: landscape lock + StatusBar فقط
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { BackHandler, DeviceEventEmitter, Platform, StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { StatusBar } from "expo-status-bar";
 import { EpisodePanel } from "./EpisodePanel";
@@ -203,6 +203,7 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;}
 .anip__swipe-pct{font-size:11px;font-weight:700;color:#fff;}
 
 /* ── Toast ── */
+.nova-tv-focus{outline:3px solid #facc15!important;outline-offset:2px;box-shadow:0 0 0 4px rgba(250,204,21,0.35)!important;}
 .anip__toast{position:absolute;top:12%;left:50%;transform:translateX(-50%);background:rgba(0,0,0,0.75);color:#fff;padding:7px 18px;border-radius:20px;font-size:12px;font-weight:600;white-space:nowrap;pointer-events:none;backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,0.12);z-index:30;animation:anip-fade-in 0.2s ease;}
 @keyframes anip-fade-in{from{opacity:0;transform:translateX(-50%) translateY(-6px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
 </style>
@@ -224,8 +225,8 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;}
   <div class="anip__error" id="errOverlay" style="display:none">
     <div class="anip__error-icon">⚠️</div>
     <div class="anip__error-msg" id="errMsg">تعذّر تشغيل المصدر</div>
-    <button class="anip__error-btn" onclick="retryNext()">المصدر التالي</button>
-    <button class="anip__error-btn" style="background:rgba(255,255,255,0.12);margin-top:4px" onclick="post({k:'back'})">العودة</button>
+    <button class="anip__error-btn" id="errNextBtn" onclick="retryNext()">المصدر التالي</button>
+    <button class="anip__error-btn" id="errBackBtn" style="background:rgba(255,255,255,0.12);margin-top:4px" onclick="post({k:'back'})">العودة</button>
   </div>
 
   <!-- Controls overlay -->
@@ -235,7 +236,7 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;}
 
     <!-- Top bar -->
     <div class="anip__top-bar">
-      <div class="anip__back-btn" onclick="post({k:'back'})">&#8592;</div>
+      <div class="anip__back-btn" id="backBtn" onclick="post({k:'back'})">&#8592;</div>
       <div class="anip__title-wrap">
         <span class="anip__title" id="titleEl"></span>
         <span class="anip__ep-label" id="epEl"></span>
@@ -285,8 +286,8 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;}
       <!-- Controls row -->
       <div class="anip__ctrl-row">
         <div class="anip__cluster">
-          <button class="anip__btn anip__skip-btn" onclick="skip(-10)">&#8635; 10</button>
-          <button class="anip__btn anip__skip-btn" onclick="skip(10)">10 &#8634;</button>
+          <button class="anip__btn anip__skip-btn" id="skipBackBtn" onclick="skip(-10)">&#8635; 10</button>
+          <button class="anip__btn anip__skip-btn" id="skipFwdBtn" onclick="skip(10)">10 &#8634;</button>
         </div>
         <div class="anip__cluster">
           <button class="anip__episodes-btn" id="episodesBtn" onclick="post({k:'episodes'})" style="display:none"><span>&#9776;</span><span>الحلقات</span></button>
@@ -300,7 +301,7 @@ html,body{width:100%;height:100%;background:#000;overflow:hidden;}
   <div class="anip__src-panel" id="srcPanel" style="display:none">
     <div class="anip__src-header">
       <span class="anip__src-title">اختر المصدر</span>
-      <button class="anip__src-close" onclick="closeSrcPanel()">&#10005;</button>
+      <button class="anip__src-close" id="srcCloseBtn" onclick="closeSrcPanel()">&#10005;</button>
     </div>
     <div id="srcList"></div>
   </div>
@@ -416,6 +417,13 @@ var volPct       = document.getElementById('volPct');
 var subOverlay   = document.getElementById('subOverlay');
 var subText      = document.getElementById('subText');
 var speedBtn     = document.getElementById('speedBtn');
+var backBtn      = document.getElementById('backBtn');
+var skipBackBtn  = document.getElementById('skipBackBtn');
+var skipFwdBtn   = document.getElementById('skipFwdBtn');
+var srcCloseBtn  = document.getElementById('srcCloseBtn');
+var errNextBtn   = document.getElementById('errNextBtn');
+var errBackBtn   = document.getElementById('errBackBtn');
+var tvFocusEl    = null;
 
 /* ── RN bridge ── */
 function post(o) {
@@ -647,6 +655,7 @@ function showErr(msg) {
   showSpinner(false);
   errMsg.textContent = msg || 'خطأ في التشغيل';
   errOverlay.style.display = 'flex';
+  if (tvFocusEl) setTvFocus(errNextBtn);
 }
 function hideErr() { errOverlay.style.display = 'none'; }
 
@@ -758,6 +767,7 @@ function showCtrl(temporary) {
 function hideCtrl() {
   overlay.classList.add('anip__overlay--hidden');
   ctrlVisible = false;
+  setTvFocus(null);
   subOverlay.classList.remove('anip__sub-overlay--up');
 }
 
@@ -785,11 +795,19 @@ function toggleSrcPanel() {
     buildSrcList();
     srcPanel.style.display = 'block';
     clearTimeout(hideTimer);
+    post({ k: 'src_panel', v: true });
+    var active = srcList.querySelector('.anip__src-item.active') || srcList.firstElementChild || srcCloseBtn;
+    if (tvFocusEl) setTvFocus(active); // remote only: no focus ring for touch
   } else {
     closeSrcPanel();
   }
 }
-function closeSrcPanel() { srcPanel.style.display = 'none'; }
+function closeSrcPanel() {
+  if (srcPanel.style.display === 'none') return;
+  srcPanel.style.display = 'none';
+  post({ k: 'src_panel', v: false });
+  if (ctrlVisible && tvFocusEl) setTvFocus(qualPill);
+}
 
 /* ── Subtitle handling ── */
 var subUrl = '';
@@ -983,6 +1001,95 @@ function showSwipe(el) {
 }
 function hideSwipe(el) { el.classList.remove('anip__swipe--on'); }
 
+/* ── TV remote (driven from RN via novaTvKeyEvent bridge) ──
+   The WebView DOM itself never takes native focus: RN keeps the native
+   focus anchor and forwards D-pad/OK/media keys here, so one press can
+   never be delivered twice (bridge + WebView keydown). */
+function setTvFocus(el) {
+  if (tvFocusEl && tvFocusEl !== el) tvFocusEl.classList.remove('nova-tv-focus');
+  tvFocusEl = el || null;
+  if (tvFocusEl) tvFocusEl.classList.add('nova-tv-focus');
+}
+function tvIsShown(el) {
+  return !!el && el.getClientRects().length > 0;
+}
+function tvFocusables() {
+  var list;
+  if (errOverlay.style.display !== 'none') {
+    list = [errNextBtn, errBackBtn];
+  } else if (srcPanel.style.display !== 'none') {
+    list = [srcCloseBtn];
+    for (var i = 0; i < srcList.children.length; i++) list.push(srcList.children[i]);
+  } else {
+    list = [backBtn, subBtn, qualPill, playBtn, prevEpBtn, nextEpBtn, episodesBtn, skipBackBtn, skipFwdBtn, speedBtn];
+  }
+  return list.filter(tvIsShown);
+}
+function tvMoveFocus(dir) {
+  var items = tvFocusables();
+  if (!items.length) return;
+  if (!tvFocusEl || items.indexOf(tvFocusEl) === -1) {
+    setTvFocus(items.indexOf(playBtn) !== -1 ? playBtn : items[0]);
+    return;
+  }
+  var cur = tvFocusEl.getBoundingClientRect();
+  var cx = cur.left + cur.width / 2;
+  var cy = cur.top + cur.height / 2;
+  var best = null;
+  var bestScore = Infinity;
+  items.forEach(function(el) {
+    if (el === tvFocusEl) return;
+    var r = el.getBoundingClientRect();
+    var dx = (r.left + r.width / 2) - cx;
+    var dy = (r.top + r.height / 2) - cy;
+    var primary = dir === 'left' ? -dx : dir === 'right' ? dx : dir === 'up' ? -dy : dy;
+    if (primary <= 4) return;
+    var secondary = (dir === 'left' || dir === 'right') ? Math.abs(dy) : Math.abs(dx);
+    var score = primary + secondary * 2.5;
+    if (score < bestScore) { bestScore = score; best = el; }
+  });
+  if (best) setTvFocus(best);
+}
+window.NOVA_clearTvFocus = function() { setTvFocus(null); };
+window.NOVA_tvReveal = function() {
+  showCtrl(true);
+  setTvFocus(playBtn);
+};
+window.NOVA_remote = function(action) {
+  if (action === 'playpause') {
+    togglePlay();
+    if (ctrlVisible && !tvFocusEl) setTvFocus(playBtn);
+    return;
+  }
+  if (action === 'ff') { skip(10); return; }
+  if (action === 'rew') { skip(-10); return; }
+  var panelOpen = srcPanel.style.display !== 'none' || errOverlay.style.display !== 'none';
+  if (!ctrlVisible && !panelOpen) {
+    // First press only reveals the chrome (same as RiftPlayer); it must
+    // not also pause or seek.
+    window.NOVA_tvReveal();
+    return;
+  }
+  if (action === 'select') {
+    if (tvFocusEl && tvIsShown(tvFocusEl)) {
+      tvFocusEl.click();
+    } else if (panelOpen) {
+      var items = tvFocusables();
+      if (items.length) setTvFocus(items[0]);
+    } else {
+      togglePlay();
+      setTvFocus(playBtn);
+    }
+  } else {
+    tvMoveFocus(action);
+  }
+  if (srcPanel.style.display === 'none' && errOverlay.style.display === 'none') {
+    showCtrl(true);
+  } else {
+    clearTimeout(hideTimer);
+  }
+};
+
 /* ── Episode nav setup (called from RN) ── */
 window.NOVA_setEpNav = function(hasPrev, hasNext, hasEpisodes) {
   HAS_PREV_EP = hasPrev;
@@ -1043,6 +1150,108 @@ export default function AnimHlsPlayer({
   const { tv: tvMode } = useTvMetrics();
   const [showEpisodePanel, setShowEpisodePanel] = useState(false);
   const [duration, setDuration] = useState(0);
+  const showEpisodePanelRef = useRef(false);
+  showEpisodePanelRef.current = showEpisodePanel;
+  const srcPanelOpenRef = useRef(false);
+  const onBackRef = useRef(onBack);
+  onBackRef.current = onBack;
+  const tvModeRef = useRef(tvMode);
+  tvModeRef.current = tvMode;
+
+  const injectRemote = useCallback((action: string) => {
+    webRef.current?.injectJavaScript(
+      `(function(){if(window.NOVA_remote)window.NOVA_remote(${JSON.stringify(action)});true;})();`,
+    );
+  }, []);
+
+  /* Android Back: episode panel first, then the in-page source panel,
+     only then leave the player. Without this the panel stayed open while
+     Back exited the whole watch screen. */
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (showEpisodePanelRef.current) {
+        setShowEpisodePanel(false);
+        if (tvModeRef.current) {
+          webRef.current?.injectJavaScript(
+            "(function(){if(window.NOVA_tvReveal)window.NOVA_tvReveal();true;})();",
+          );
+        }
+        return true;
+      }
+      if (srcPanelOpenRef.current) {
+        srcPanelOpenRef.current = false;
+        webRef.current?.injectJavaScript(
+          "(function(){if(window.closeSrcPanel)window.closeSrcPanel();true;})();",
+        );
+        return true;
+      }
+      onBackRef.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
+
+  /* TV remote: the native key bridge (novaTvKeyEvent) is the single
+     delivery path into the WebView player. While the episode panel is
+     open its native rows own the D-pad, so keys are not forwarded. */
+  useEffect(() => {
+    if (Platform.OS !== "android" || !tvMode) return;
+    const lastRemoteRef = { action: "", source: "", at: 0 };
+    const handleRemoteKey = (evt: any, source: "native" | "tv_handler") => {
+      const actionNum = Number(evt?.action ?? evt?.eventKeyAction ?? 0);
+      if (actionNum !== 0) return; // ACTION_DOWN only
+      if (showEpisodePanelRef.current) return;
+      const keyCode = Number(evt?.keyCode ?? evt?.keycode ?? 0);
+      const eventType = String(evt?.eventType ?? evt?.key ?? "").toLowerCase();
+      const repeatCount = Number(evt?.repeatCount ?? 0);
+      let action: string | null = null;
+      if (keyCode === 19 || eventType === "up") action = "up";
+      else if (keyCode === 20 || eventType === "down") action = "down";
+      else if (keyCode === 21 || eventType === "left") action = "left";
+      else if (keyCode === 22 || eventType === "right") action = "right";
+      else if (keyCode === 23 || keyCode === 66 || keyCode === 160 || keyCode === 96 || eventType === "select") action = "select";
+      else if (keyCode === 85 || keyCode === 126 || keyCode === 127 || eventType === "playpause") action = "playpause";
+      else if (keyCode === 90 || eventType === "fastforward") action = "ff";
+      else if (keyCode === 89 || eventType === "rewind") action = "rew";
+      if (!action) return; // volume and everything else stays with the system
+      if (repeatCount > 0 && (action === "select" || action === "playpause")) return;
+      const now = Date.now();
+      if (
+        lastRemoteRef.action === action &&
+        lastRemoteRef.source !== source &&
+        now - lastRemoteRef.at < 90
+      ) {
+        return; // same press delivered by both bridges
+      }
+      lastRemoteRef.action = action;
+      lastRemoteRef.source = source;
+      lastRemoteRef.at = now;
+      injectRemote(action);
+    };
+    const sub = DeviceEventEmitter.addListener("novaTvKeyEvent", (evt: any) =>
+      handleRemoteKey(evt, "native"),
+    );
+    let tvHandler: any = null;
+    try {
+      const RN = require("react-native");
+      const HandlerCtor = RN?.TVEventHandler;
+      if (typeof HandlerCtor === "function") {
+        tvHandler = new HandlerCtor();
+        tvHandler.enable(null, (_cmp: any, evt: any) => {
+          if (!evt?.eventType) return;
+          handleRemoteKey(
+            { eventType: String(evt.eventType).toLowerCase(), action: evt.eventKeyAction ?? 0 },
+            "tv_handler",
+          );
+        });
+      }
+    } catch {}
+    return () => {
+      sub.remove();
+      try { tvHandler?.disable?.(); } catch {}
+    };
+  }, [tvMode, injectRemote]);
 
   /* ── Set episode nav after WebView ready ── */
   const setEpNav = useCallback(() => {
@@ -1070,6 +1279,11 @@ export default function AnimHlsPlayer({
           onNextEpisode?.();
         } else if (msg.k === "episodes") {
           setShowEpisodePanel(true);
+          webRef.current?.injectJavaScript(
+            "(function(){if(window.NOVA_clearTvFocus)window.NOVA_clearTvFocus();true;})();",
+          );
+        } else if (msg.k === "src_panel") {
+          srcPanelOpenRef.current = Boolean(msg.v);
         } else if (msg.k === "t") {
           if (Number(msg.d) > 0) setDuration(Number(msg.d));
           onProgress?.(msg.t, msg.d);
@@ -1106,6 +1320,9 @@ export default function AnimHlsPlayer({
       <StatusBar hidden />
       <WebView
         ref={webRef}
+        focusable={tvMode && !showEpisodePanel}
+        hasTVPreferredFocus={tvMode && !showEpisodePanel}
+        testID={tvMode && !showEpisodePanel ? "nova-tv-preferred-focus" : undefined}
         source={{ html, baseUrl: "https://nova-player.local/" }}
         style={StyleSheet.absoluteFill}
         mediaPlaybackRequiresUserAction={false}
