@@ -19,6 +19,7 @@ import { useColors } from "@/hooks/useColors";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvGridFocus, useTvListFocusScroll, useTvMetrics } from "@/utils/tv";
 import { proxyPosterUrl } from "@/utils/media";
 import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
+import { mergeMangaCatalogSearch } from "@/utils/auditClientLogic.mjs";
 
 export type CatalogMedia = {
   id: number | string;
@@ -222,59 +223,65 @@ export function MediaCatalogGrid({
 
     try {
       if (mediaType === "MANGA") {
-        const source = countryOfOrigin === "KR" ? "manhwa" : "manga";
-        const qs = new URLSearchParams({
-          source,
-          page: String(requestedPage),
-        });
-        if (status) qs.set("status", status);
-        if (search) qs.set("search", search);
-
-        const res = await fetch(`${getBaseUrl()}/api/manga/catalog?${qs.toString()}`, {
-          signal: controller.signal,
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const primarySource: "manga" | "manhwa" = countryOfOrigin === "KR" ? "manhwa" : "manga";
+        // Searching from the manga tab must also find manhwa (e.g. Solo
+        // Leveling) and vice versa; plain browsing stays source-specific.
+        const sources: Array<"manga" | "manhwa"> = search?.trim()
+          ? [primarySource, primarySource === "manga" ? "manhwa" : "manga"]
+          : [primarySource];
+        const fetchSource = async (source: "manga" | "manhwa") => {
+          const qs = new URLSearchParams({ source, page: String(requestedPage) });
+          if (status) qs.set("status", status);
+          if (search) qs.set("search", search);
+          const res = await fetch(`${getBaseUrl()}/api/manga/catalog?${qs.toString()}`, {
+            signal: controller.signal,
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const items: CatalogMedia[] = (data?.items || []).map((item: any) => {
+            const strTitle = typeof item.title === "string" ? item.title : "";
+            const arT = item.arabicTitle || item.arTitle || (typeof item.title === "object" ? item.title?.native : "") || "";
+            const enT = item.englishTitle || item.enTitle || strTitle || (typeof item.title === "object" ? item.title?.english || item.title?.romaji : "") || "";
+            const posterUri = item.poster || item.cover || item.coverImage?.extraLarge || item.coverImage?.large || "";
+            return {
+              id: String(item.id),
+              slug: item.slug,
+              source: item.source || source,
+              arTitle: arT,
+              title: { romaji: enT || arT, english: enT || arT, native: arT || enT },
+              coverImage: { large: posterUri, extraLarge: posterUri },
+              averageScore: item.averageScore ?? null,
+              chapters: item.chapters ?? null,
+              status: item.status || "RELEASING",
+              format: "MANGA",
+              countryOfOrigin: item.countryOfOrigin || (source === "manhwa" ? "KR" : "JP"),
+              genres: Array.isArray(item.genres) ? item.genres : [],
+            };
+          });
+          return { items, hasNextPage: Boolean(data?.hasNextPage) };
+        };
+        const settled = await Promise.allSettled(sources.map(fetchSource));
         if (sequence !== requestSequence.current || controller.signal.aborted) return;
-
-        const nextItems: CatalogMedia[] = (data?.items || []).map((item: any) => {
-          const strTitle = typeof item.title === "string" ? item.title : "";
-          const arT = item.arabicTitle || item.arTitle || (typeof item.title === "object" ? item.title?.native : "") || "";
-          const enT = item.englishTitle || item.enTitle || strTitle || (typeof item.title === "object" ? item.title?.english || item.title?.romaji : "") || "";
-          const posterUri = item.poster || item.cover || item.coverImage?.extraLarge || item.coverImage?.large || "";
-          return {
-            id: String(item.id),
-            slug: item.slug,
-            source: item.source || source,
-            arTitle: arT,
-            title: {
-              romaji: enT || arT,
-              english: enT || arT,
-              native: arT || enT,
-            },
-            coverImage: {
-              large: posterUri,
-              extraLarge: posterUri,
-            },
-            averageScore: item.averageScore ?? null,
-            chapters: item.chapters ?? null,
-            status: item.status || "RELEASING",
-            format: "MANGA",
-            countryOfOrigin: item.countryOfOrigin || (source === "manhwa" ? "KR" : "JP"),
-            genres: Array.isArray(item.genres) ? item.genres : [],
-          };
-        });
-
-        if (requestedPage === 1 && !append) {
-          _catalogMemoryCache.set(cacheKey, { items: nextItems, hasMore: Boolean(data?.hasNextPage) });
+        const fulfilled = settled.filter(
+          (r): r is PromiseFulfilledResult<{ items: CatalogMedia[]; hasNextPage: boolean }> =>
+            r.status === "fulfilled",
+        );
+        if (!fulfilled.length) throw new Error("manga_catalog_unavailable");
+        const nextItems = mergeMangaCatalogSearch(
+          fulfilled[0]?.value.items || [],
+          fulfilled.slice(1).flatMap((r) => r.value.items),
+        );
+        const hasNextPage = fulfilled.some((r) => r.value.hasNextPage);
+        if (requestedPage === 1 && !append && nextItems.length > 0) {
+          _catalogMemoryCache.set(cacheKey, { items: nextItems, hasMore: hasNextPage });
         }
         setItems((previous) => {
           if (!append) return nextItems;
-          const existingIds = new Set(previous.map((item) => String(item.id)));
-          return [...previous, ...nextItems.filter((item) => !existingIds.has(String(item.id)))];
+          const existingIds = new Set(previous.map((item) => `${item.source || ""}:${String(item.id)}`));
+          return [...previous, ...nextItems.filter((item) => !existingIds.has(`${item.source || ""}:${String(item.id)}`))];
         });
         setPage(requestedPage);
-        setHasMore(Boolean(data?.hasNextPage));
+        setHasMore(hasNextPage);
         setError(false);
         return;
       }

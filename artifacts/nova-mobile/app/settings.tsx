@@ -4,6 +4,7 @@ import * as Updates from "expo-updates";
 import { openRequestContentModal } from "@/components/RequestContentModal";
 import { getAutoNextSameServer, setAutoNextSameServer } from "@/utils/autoNextSetting";
 import { getDataSaverCap, setDataSaverCap } from "@/utils/qualityPolicy";
+import { isClearableSettingsKey, formatStorageKb } from "@/utils/auditClientLogic.mjs";
 import { Ionicons } from "@expo/vector-icons";
 import * as Google from "expo-auth-session/providers/google";
 import { makeRedirectUri } from "expo-auth-session";
@@ -2092,22 +2093,20 @@ export default function SettingsScreen() {
   const [histCount, setHistCount] = useState(0);
   const [savedCount, setSavedCount] = useState(0);
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const keys = await AsyncStorage.getAllKeys();
-        let total = 0;
-        for (const k of keys) {
-          const v = await AsyncStorage.getItem(k);
-          total += k.length + (v?.length || 0);
-        }
-        setCacheKb(Math.round(total / 1024));
-        setHistCount(watchHistory.length);
-        setSavedCount(favorites.length);
-      } catch {}
-    };
-    load();
+  const refreshStorageStats = useCallback(async () => {
+    try {
+      const keys = (await AsyncStorage.getAllKeys()).filter(isClearableSettingsKey);
+      const pairs = keys.length ? await AsyncStorage.multiGet(keys) : [];
+      let total = 0;
+      for (const [k, v] of pairs) total += k.length + (v?.length || 0);
+      setCacheKb(total > 0 ? Math.max(1, Math.round(total / 1024)) : 0);
+    } catch {}
+    setHistCount(watchHistory.length);
+    setSavedCount(favorites.length);
   }, [watchHistory, favorites]);
+
+  useEffect(() => { void refreshStorageStats(); }, [refreshStorageStats]);
+  useFocusEffect(useCallback(() => { void refreshStorageStats(); }, [refreshStorageStats]));
 
   const openConfirm = useCallback((opts: typeof confirm) => setConfirm(opts), []);
   const closeConfirm = () => setConfirm(p => ({ ...p, open: false }));
@@ -2200,12 +2199,15 @@ export default function SettingsScreen() {
 
   const handleClearCache = () => openConfirm({
     open: true,
-    title: "إعادة تعيين التطبيق",
-    desc: "سيتم مسح جميع الإعدادات والبيانات المحفوظة. ستحتاج لإعادة الضبط.",
-    confirmLabel: "إعادة التعيين",
+    title: "مسح الكاش والإعدادات",
+    desc: "سيتم مسح الكاش وتفضيلات العرض فقط. لن يُمسّ تسجيل الدخول أو المفضلة أو السجل أو التنزيلات.",
+    confirmLabel: "امسح الكاش",
     danger: true,
     onConfirm: async () => {
-      await AsyncStorage.clear();
+      const keys = (await AsyncStorage.getAllKeys()).filter(isClearableSettingsKey);
+      if (keys.length) await AsyncStorage.multiRemove(keys);
+      setCacheKb(0);
+      await refreshStorageStats();
       showToast("تم مسح الكاش والإعدادات");
     },
   });
@@ -2237,7 +2239,7 @@ export default function SettingsScreen() {
         </View>
         <View style={[ts.headerBadge, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
           <View style={ts.headerDot} />
-          <Text style={[ts.headerBadgeText, { color: colors.textMuted }]}>ANIME NOVA · v2.4</Text>
+          <Text style={[ts.headerBadgeText, { color: colors.textMuted }]}>ANIME NOVA · v{CURRENT_APP_VERSION}</Text>
         </View>
       </View>
 
@@ -2328,7 +2330,7 @@ export default function SettingsScreen() {
           {[
             { label: "مشاهَدة", val: histCount,      color: theme === "white" ? "#5B469A" : "#a78bfa", bg: "rgba(139,92,246,0.10)" },
             { label: "محفوظة",  val: savedCount,     color: theme === "white" ? "#A12D5B" : "#f472b6", bg: "rgba(236,72,153,0.10)" },
-            { label: "الكاش",   val: `${cacheKb}KB`, color: theme === "white" ? "#08758A" : "#22d3ee", bg: "rgba(6,182,212,0.10)" },
+            { label: "الكاش",   val: formatStorageKb(cacheKb), color: theme === "white" ? "#08758A" : "#22d3ee", bg: "rgba(6,182,212,0.10)" },
             { label: "مجاني",   val: "∞",            color: theme === "white" ? "#14764F" : "#34d399", bg: "rgba(16,185,129,0.10)" },
           ].map(s => (
             <Pressable
@@ -2821,7 +2823,7 @@ export default function SettingsScreen() {
             />
             <DangerRow
               label="مسح الكاش والإعدادات"
-              sub={`${cacheKb}KB مُخزَّن · يعيد التطبيق للحالة الأولية`}
+              sub={`${formatStorageKb(cacheKb)} كاش وإعدادات · لا يمسّ حسابك أو تنزيلاتك`}
               onPress={handleClearCache}
             />
           </Card>

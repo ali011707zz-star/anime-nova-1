@@ -18,8 +18,8 @@ import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv
 
 const DISMISSED_VERSION_KEY = "nova-dismissed-update-version";
 
-export const CURRENT_APP_VERSION: string = Constants.expoConfig?.version || "1.0.10";
-export const CURRENT_VERSION_CODE: number = Number(Constants.expoConfig?.android?.versionCode || 11);
+export const CURRENT_APP_VERSION: string = Constants.expoConfig?.version || "1.0.15";
+export const CURRENT_VERSION_CODE: number = Number(Constants.expoConfig?.android?.versionCode || 16);
 
 export function compareAppVersions(a: string, b: string): number {
   const pa = String(a || "0.0.0")

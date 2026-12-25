@@ -17,6 +17,7 @@ import { AnimeFilterSheet, type AnimeFilterOption } from "@/components/AnimeFilt
 import { useColors } from "@/hooks/useColors";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { formatMediaTitleHierarchy } from "@/utils/donghuaLogic.mjs";
+import { shouldCacheUnifiedSearch, isDegradedUnifiedSearch } from "@/utils/auditClientLogic.mjs";
 import type { ThemePalette } from "@/constants/colors";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
@@ -501,6 +502,8 @@ export default function SearchScreen() {
   const [groups, setGroups]       = useState<Record<UnifiedSection, UnifiedItem[]>>(EMPTY_GROUPS);
   const [groupsLoading, setGroupsLoading] = useState(false);
   const [groupsSearched, setGroupsSearched] = useState(false);
+  const [groupsDegraded, setGroupsDegraded] = useState(false);
+  const [searchRetryTick, setSearchRetryTick] = useState(0);
 
   /* ── trace.moe state ── */
   const [showTrace,    setShowTrace]    = useState(false);
@@ -544,11 +547,6 @@ export default function SearchScreen() {
           const term = await translateQuery(q);
           body = { query: buildSearchQuery(so, fo, st, ge, se, ye), variables: { search: term, page: 1, perPage: 30 } };
         }
-        setHistory(prev => {
-          const updated = [q, ...prev.filter(h => h !== q)].slice(0, 8);
-          AsyncStorage.setItem("searchHistory", JSON.stringify(updated));
-          return updated;
-        });
       } else {
         body = { query: buildBrowseQuery(so, fo, st, ge, se, ye), variables: { page: 1, perPage: 30 } };
       }
@@ -563,7 +561,17 @@ export default function SearchScreen() {
       if (!res.ok || (Array.isArray(json?.errors) && json.errors.length > 0)) {
         throw new Error(json?.error || json?.errors?.[0]?.message || `Search failed (${res.status})`);
       }
-      if (!signal.aborted) setResults(filterSafe(json.data?.Page?.media || []));
+      const found = filterSafe(json.data?.Page?.media || []);
+      if (!signal.aborted) {
+        setResults(found);
+        if (q.trim() && found.length > 0) {
+          setHistory(prev => {
+            const updated = [q.trim(), ...prev.filter(h => h !== q.trim())].slice(0, 8);
+            AsyncStorage.setItem("searchHistory", JSON.stringify(updated));
+            return updated;
+          });
+        }
+      }
     } catch (e: any) {
       if (e?.name === "AbortError") return;
     } finally {
@@ -632,6 +640,7 @@ export default function SearchScreen() {
       setGroups(EMPTY_GROUPS);
       setGroupsLoading(false);
       setGroupsSearched(false);
+      setGroupsDegraded(false);
       return;
     }
     const ctrl = new AbortController();
@@ -642,36 +651,54 @@ export default function SearchScreen() {
     const timerId = setTimeout(() => {
       setGroupsLoading(true);
       setGroupsSearched(true);
-      setHistory(prev => {
-        const updated = [q, ...prev.filter(h => h !== q)].slice(0, 8);
-        AsyncStorage.setItem("searchHistory", JSON.stringify(updated));
-        return updated;
-      });
+      setGroupsDegraded(false);
       let pending = sections.length;
+      let foundAny = false;
+      const finishSection = () => {
+        pending -= 1;
+        if (pending === 0 && !ctrl.signal.aborted) {
+          setGroupsLoading(false);
+          if (foundAny) {
+            setHistory(prev => {
+              const updated = [q, ...prev.filter(h => h !== q)].slice(0, 8);
+              AsyncStorage.setItem("searchHistory", JSON.stringify(updated));
+              return updated;
+            });
+          }
+        }
+      };
       sections.forEach(async (section) => {
         const cacheKey = `${section}:${q.toLowerCase()}`;
         const hit = unifiedResultCache.get(cacheKey);
-        if (hit && Date.now() - hit.ts < UNIFIED_CACHE_TTL) {
+        if (hit && hit.items.length > 0 && Date.now() - hit.ts < UNIFIED_CACHE_TTL) {
+          foundAny = true;
           if (!ctrl.signal.aborted) {
             setGroups(prev => ({ ...prev, [section]: hit.items }));
           }
-          pending -= 1;
-          if (pending === 0 && !ctrl.signal.aborted) setGroupsLoading(false);
+          finishSection();
           return;
         }
+        if (hit) unifiedResultCache.delete(cacheKey);
         try {
           const res = await fetch(
             `${API_BASE}/search/unified?tab=${section}&q=${encodeURIComponent(q)}`,
             { signal: ctrl.signal },
           );
-          const data = res.ok ? await res.json() : null;
+          const data = res.ok ? await res.json().catch(() => null) : null;
+          const degraded = isDegradedUnifiedSearch({ ok: res.ok && Boolean(data), degraded: data?.degraded });
           const items: UnifiedItem[] = Array.isArray(data?.groups?.[section])
             ? data.groups[section]
             : [];
-          unifiedResultCache.set(cacheKey, { ts: Date.now(), items });
-          if (unifiedResultCache.size > 60) {
-            const oldest = unifiedResultCache.keys().next().value;
-            if (oldest) unifiedResultCache.delete(oldest);
+          if (degraded && !ctrl.signal.aborted) setGroupsDegraded(true);
+          if (items.length > 0 && !degraded) foundAny = true;
+          if (shouldCacheUnifiedSearch({ ok: res.ok, degraded, items })) {
+            unifiedResultCache.set(cacheKey, { ts: Date.now(), items });
+            if (unifiedResultCache.size > 60) {
+              const oldest = unifiedResultCache.keys().next().value;
+              if (oldest) unifiedResultCache.delete(oldest);
+            }
+          } else {
+            unifiedResultCache.delete(cacheKey);
           }
           /* Prefetch visible posters into the on-device image cache. */
           items.slice(0, 12).forEach((item) => {
@@ -681,10 +708,10 @@ export default function SearchScreen() {
             setGroups(prev => ({ ...prev, [section]: items }));
           }
         } catch {
-          /* Aborted or offline: keep whatever sections already arrived. */
+          /* Offline/degraded: keep arrived sections, offer retry, cache nothing. */
+          if (!ctrl.signal.aborted) setGroupsDegraded(true);
         } finally {
-          pending -= 1;
-          if (pending === 0 && !ctrl.signal.aborted) setGroupsLoading(false);
+          finishSection();
         }
       });
     }, 400);
@@ -692,7 +719,7 @@ export default function SearchScreen() {
       clearTimeout(timerId);
       ctrl.abort();
     };
-  }, [query, tab, tvMode, activeFilterCountForUnified]);
+  }, [query, tab, tvMode, activeFilterCountForUnified, searchRetryTick]);
 
 
   /* ── trace.moe handlers ── */
@@ -923,6 +950,23 @@ export default function SearchScreen() {
           </ScrollView>
         )}
 
+        {unifiedMode && groupsDegraded && !groupsLoading && unifiedTotal > 0 && (
+          <View style={{ flexDirection: ROW_RTL, alignItems: "center", justifyContent: "center", gap: 10, paddingHorizontal: 16, paddingTop: 10 }}>
+            <Text style={{ color: colors.textMuted, fontSize: 12, fontFamily: "Cairo_600SemiBold" }}>
+              بعض الأقسام لم ترد، النتائج قد تكون ناقصة
+            </Text>
+            <Pressable
+              onPress={() => setSearchRetryTick((tick) => tick + 1)}
+              focusable={tvMode}
+              nativeFocusOnly
+              accessibilityLabel="إعادة البحث"
+              style={({ focused }) => [s.emptyBtn, tvMode && tvFocusStyle(focused)]}
+            >
+              <Text style={s.emptyBtnText}>إعادة المحاولة</Text>
+            </Pressable>
+          </View>
+        )}
+
         {/* ── Unified results ── */}
         {unifiedMode && unifiedTotal > 0 && tab === "all" && (
           <ScrollView
@@ -1056,8 +1100,21 @@ export default function SearchScreen() {
             <Ionicons name="search" size={28} color={colors.textMuted} />
             </View>
             <Text style={s.emptyText}>
-              {query ? `لا توجد نتائج لـ "${query}"` : "لا توجد نتائج بهذه الفلاتر"}
+              {unifiedMode && groupsDegraded
+                ? "تعذر إكمال البحث الآن، قد تكون النتائج ناقصة"
+                : query ? `لا توجد نتائج لـ "${query}"` : "لا توجد نتائج بهذه الفلاتر"}
             </Text>
+            {unifiedMode && (
+              <Pressable
+                onPress={() => setSearchRetryTick((tick) => tick + 1)}
+                focusable={tvMode}
+                nativeFocusOnly
+                accessibilityLabel="إعادة البحث"
+                style={({ focused }) => [s.emptyBtn, tvMode && tvFocusStyle(focused)]}
+              >
+                <Text style={s.emptyBtnText}>إعادة المحاولة</Text>
+              </Pressable>
+            )}
             {activeFilterCount > 0 && (tab === "all" || tab === "anime") && (
               <Pressable onPress={clearFilters} style={s.emptyBtn}>
                 <Text style={s.emptyBtnText}>إزالة الفلاتر</Text>

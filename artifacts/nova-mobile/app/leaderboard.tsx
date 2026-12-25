@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -21,6 +21,8 @@ import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
 import { PublicProfileModal } from "@/components/PublicProfileModal";
 import { useApp } from "@/context/AppContext";
+import { useColors } from "@/hooks/useColors";
+import type { ThemePalette } from "@/constants/colors";
 import { getTotalMangaChaptersReadCount, syncLocalMangaReadsToLeaderboard } from "@/utils/achievements";
 
 // Guarantees child[0] is ALWAYS on the physical RIGHT side of the screen regardless of OS RTL flag.
@@ -104,6 +106,7 @@ function AvatarCircle({
   ringColor?: string;
   ringWidth?: number;
 }) {
+  const colors = useColors();
   const [failed, setFailed] = useState(false);
   const palette = AVATAR_PALETTES[Math.abs(colorIdx || 0) % AVATAR_PALETTES.length];
   const initial = (name || "N").trim().charAt(0).toUpperCase();
@@ -118,7 +121,7 @@ function AvatarCircle({
         borderColor: ringColor,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: "rgba(15, 23, 42, 0.95)",
+        backgroundColor: colors.card,
       }}
     >
       {uri && !failed ? (
@@ -152,7 +155,10 @@ export default function LeaderboardScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { tv: tvMode } = useTvMetrics();
-  const { currentUser } = useApp();
+  const { currentUser, theme } = useApp();
+  const colors = useColors();
+  const isWhite = theme === "white";
+  const styles = useMemo(() => createStyles(colors, isWhite), [colors, isWhite]);
 
   const [category, setCategory] = useState<LeaderboardCategory>("watch");
   const [period, setPeriod] = useState<"all" | "weekly">("all");
@@ -213,17 +219,17 @@ export default function LeaderboardScreen() {
   const topThree = entries.slice(0, 3);
   const restEntries = entries.length >= 3 ? entries.slice(3) : entries;
   const showPodium = entries.length >= 3;
-  const activeAccent = isManga ? "#A855F7" : "#38BDF8";
+  const activeAccent = isManga ? colors.accent : colors.homeAccent;
 
   const renderPodiumCard = (item: LeaderboardEntry, place: 1 | 2 | 3) => {
     const isFirst = place === 1;
-    const accent = place === 1 ? "#FACC15" : place === 2 ? "#E2E8F0" : "#FB923C";
+    const accent = place === 1 ? (isWhite ? "#B45309" : "#FACC15") : place === 2 ? (isWhite ? "#64748B" : "#E2E8F0") : (isWhite ? "#C2410C" : "#FB923C");
     const gradColors: [string, string] =
       place === 1
-        ? ["rgba(250, 204, 21, 0.22)", "rgba(15, 23, 42, 0.94)"]
+        ? ["rgba(250, 204, 21, 0.22)", colors.card]
         : place === 2
-          ? ["rgba(226, 232, 240, 0.14)", "rgba(15, 23, 42, 0.92)"]
-          : ["rgba(251, 146, 60, 0.16)", "rgba(15, 23, 42, 0.92)"];
+          ? ["rgba(148, 163, 184, 0.16)", colors.card]
+          : ["rgba(251, 146, 60, 0.16)", colors.card];
 
     const podiumRankLabel = item.rankShortTitle || item.rankTitle;
 
@@ -244,7 +250,7 @@ export default function LeaderboardScreen() {
           style={[
             styles.podiumCard,
             {
-              borderColor: isFirst ? "rgba(250, 204, 21, 0.55)" : "rgba(148, 163, 184, 0.22)",
+              borderColor: isFirst ? "rgba(217, 164, 32, 0.65)" : colors.border,
               paddingTop: isFirst ? 14 : 11,
             },
           ]}
@@ -284,7 +290,7 @@ export default function LeaderboardScreen() {
   const renderRow = ({ item }: { item: LeaderboardEntry }) => {
     const isMe = currentUser?.id && String(currentUser.id) === String(item.userId);
     const medalColor =
-      item.position === 1 ? "#FACC15" : item.position === 2 ? "#E2E8F0" : item.position === 3 ? "#FB923C" : "#94A3B8";
+      item.position === 1 ? (isWhite ? "#B45309" : "#FACC15") : item.position === 2 ? (isWhite ? "#64748B" : "#E2E8F0") : item.position === 3 ? (isWhite ? "#C2410C" : "#FB923C") : colors.textMuted;
 
     return (
       <Pressable
@@ -312,7 +318,7 @@ export default function LeaderboardScreen() {
             name={item.displayName}
             colorIdx={item.avatarColor}
             size={42}
-            ringColor={isMe ? activeAccent : "rgba(148, 163, 184, 0.35)"}
+            ringColor={isMe ? activeAccent : colors.border}
           />
         </View>
 
@@ -323,8 +329,8 @@ export default function LeaderboardScreen() {
               {item.displayName}
             </Text>
             {isMe ? (
-              <View style={[styles.meTag, isManga && { backgroundColor: "rgba(168, 85, 247, 0.22)", borderColor: "rgba(168, 85, 247, 0.55)" }]}>
-                <Text style={[styles.meTagText, isManga && { color: "#D8B4FE" }]}>أنت</Text>
+              <View style={[styles.meTag, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}>
+                <Text style={[styles.meTagText, { color: activeAccent }]}>أنت</Text>
               </View>
             ) : null}
           </View>
@@ -337,7 +343,7 @@ export default function LeaderboardScreen() {
 
         {/* Physical LEFT: Episode / Chapter count */}
         <View style={styles.rowScoreBox}>
-          <Text style={[styles.rowScoreVal, { color: isMe ? activeAccent : isManga ? "#C084FC" : "#38BDF8" }]}>
+          <Text style={[styles.rowScoreVal, { color: activeAccent }]}>
             {formatNum(item.episodesCount)}
           </Text>
           <Text style={styles.rowScoreUnit}>{unitLabel}</Text>
@@ -349,7 +355,7 @@ export default function LeaderboardScreen() {
   return (
     <View style={styles.root}>
       <LinearGradient
-        colors={isManga ? ["#110B22", "#130D24", "#080B14"] : ["#090D1A", "#0C1224", "#070912"]}
+        colors={isWhite ? [colors.background, colors.surface, colors.background] : isManga ? ["#110B22", "#130D24", "#080B14"] : ["#090D1A", "#0C1224", "#070912"]}
         style={StyleSheet.absoluteFill}
       />
 
@@ -375,7 +381,7 @@ export default function LeaderboardScreen() {
             tvMode && tvFocusStyle(focused),
           ]}
         >
-          <Ionicons name="chevron-forward" size={22} color="#F8FAFC" />
+          <Ionicons name="chevron-forward" size={22} color={colors.textPrimary} />
         </Pressable>
 
         <View style={styles.headerTitleWrap}>
@@ -417,8 +423,8 @@ export default function LeaderboardScreen() {
             tvMode && tvFocusStyle(focused),
           ]}
         >
-          <Ionicons name="tv-outline" size={16} color={category === "watch" ? "#38BDF8" : "#94A3B8"} />
-          <Text style={[styles.catBtnText, category === "watch" && { color: "#38BDF8" }]}>
+          <Ionicons name="tv-outline" size={16} color={category === "watch" ? colors.homeAccent : colors.textMuted} />
+          <Text style={[styles.catBtnText, category === "watch" && { color: colors.homeAccent }]}>
             المشاهدة (كل الأقسام)
           </Text>
         </Pressable>
@@ -432,8 +438,8 @@ export default function LeaderboardScreen() {
             tvMode && tvFocusStyle(focused),
           ]}
         >
-          <Ionicons name="book-outline" size={16} color={category === "manga" ? "#C084FC" : "#94A3B8"} />
-          <Text style={[styles.catBtnText, category === "manga" && { color: "#C084FC" }]}>
+          <Ionicons name="book-outline" size={16} color={category === "manga" ? colors.accent : colors.textMuted} />
+          <Text style={[styles.catBtnText, category === "manga" && { color: colors.accent }]}>
             المانجا والمانهوا
           </Text>
         </Pressable>
@@ -473,7 +479,7 @@ export default function LeaderboardScreen() {
         </View>
       ) : error && entries.length === 0 ? (
         <View style={styles.centerState}>
-          <Ionicons name="cloud-offline-outline" size={44} color="#64748B" />
+          <Ionicons name="cloud-offline-outline" size={44} color={colors.textMuted} />
           <Text style={styles.stateText}>{error}</Text>
           <Pressable
             onPress={() => void loadLeaderboard(category, period)}
@@ -542,7 +548,7 @@ export default function LeaderboardScreen() {
             style={[
               styles.selfBar,
               {
-                borderColor: isManga ? "rgba(168, 85, 247, 0.55)" : "rgba(56, 189, 248, 0.45)",
+                borderColor: activeAccent,
               },
             ]}
           >
@@ -551,10 +557,10 @@ export default function LeaderboardScreen() {
                 <View
                   style={[
                     styles.selfRankPos,
-                    isManga && { backgroundColor: "rgba(168, 85, 247, 0.2)", borderColor: "rgba(168, 85, 247, 0.5)" },
+                    { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder },
                   ]}
                 >
-                  <Text style={[styles.selfRankPosText, isManga && { color: "#D8B4FE" }]}>
+                  <Text style={[styles.selfRankPosText, { color: activeAccent }]}>
                     {myRank.position ? `#${myRank.position}` : "—"}
                   </Text>
                 </View>
@@ -577,7 +583,7 @@ export default function LeaderboardScreen() {
               </View>
 
               <View style={styles.rowScoreBox}>
-                <Text style={[styles.rowScoreVal, { color: "#FACC15" }]}>{formatNum(myRank.episodesCount)}</Text>
+                <Text style={[styles.rowScoreVal, { color: isWhite ? "#B45309" : "#FACC15" }]}>{formatNum(myRank.episodesCount)}</Text>
                 <Text style={styles.rowScoreUnit}>{unitLabel}</Text>
               </View>
             </View>
@@ -601,7 +607,7 @@ export default function LeaderboardScreen() {
                 </View>
               </View>
             ) : (
-              <Text style={[styles.progressHint, { color: "#22D3EE", marginTop: 6 }]}>
+              <Text style={[styles.progressHint, { color: colors.homeAccent, marginTop: 6 }]}>
                 💎 وصلت لأعلى رتبة في Anime NOVA!
               </Text>
             )}
@@ -609,18 +615,18 @@ export default function LeaderboardScreen() {
         </View>
       ) : isManga && localMangaChapters > 0 ? (
         <View style={[styles.selfBarWrap, { paddingBottom: bottomPad }]}>
-          <View style={[styles.selfBar, { borderColor: "rgba(168, 85, 247, 0.55)" }]}>
+          <View style={[styles.selfBar, { borderColor: colors.accent }]}>
             <View style={styles.selfBarTop}>
               <View style={styles.rowCenter}>
                 <Text style={styles.rowName} numberOfLines={1}>
                   تقدمك المحفوظ على الجهاز
                 </Text>
-                <Text style={[styles.selfRankSub, { color: "#D8B4FE" }]} numberOfLines={1}>
+                <Text style={[styles.selfRankSub, { color: colors.accent }]} numberOfLines={1}>
                   {currentUser ? "جارٍ مزامنة فصولك مع القائمة" : "سجّل دخولك لربط فصولك وترتيبك"}
                 </Text>
               </View>
               <View style={styles.rowScoreBox}>
-                <Text style={[styles.rowScoreVal, { color: "#FACC15" }]}>{formatNum(localMangaChapters)}</Text>
+                <Text style={[styles.rowScoreVal, { color: isWhite ? "#B45309" : "#FACC15" }]}>{formatNum(localMangaChapters)}</Text>
                 <Text style={styles.rowScoreUnit}>{unitLabel}</Text>
               </View>
             </View>
@@ -638,7 +644,7 @@ export default function LeaderboardScreen() {
                 focusable={tvMode}
                 style={({ focused }) => [styles.modalCloseBtn, tvMode && tvFocusStyle(focused)]}
               >
-                <Ionicons name="close" size={20} color="#E2E8F0" />
+                <Ionicons name="close" size={20} color={colors.textPrimary} />
               </Pressable>
               <Text style={styles.modalTitle}>
                 {isManga ? "دليل رتب المانجا والمانهوا 📚" : "دليل رتب المشاهدة 🏅"}
@@ -685,8 +691,9 @@ export default function LeaderboardScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#070912" },
+function createStyles(colors: ThemePalette, isWhite: boolean) {
+  return StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
   ambientGlow: {
     position: "absolute",
     top: -80,
@@ -707,9 +714,9 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 12,
-    backgroundColor: "rgba(30, 41, 59, 0.72)",
+    backgroundColor: colors.card,
     borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.2)",
+    borderColor: colors.border,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -717,13 +724,13 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 19,
     fontFamily: "Cairo_800ExtraBold",
-    color: "#F8FAFC",
+    color: colors.textPrimary,
     textAlign: "center",
   },
   headerSub: {
     fontSize: 11,
     fontFamily: "Cairo_600SemiBold",
-    color: "#94A3B8",
+    color: colors.textSecondary,
     marginTop: -2,
     textAlign: "center",
   },
@@ -742,32 +749,32 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     paddingHorizontal: 10,
     borderRadius: 13,
-    backgroundColor: "rgba(15, 23, 42, 0.85)",
+    backgroundColor: colors.card,
     borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.18)",
+    borderColor: colors.border,
   },
   catBtnWatchActive: {
-    backgroundColor: "rgba(14, 165, 233, 0.16)",
-    borderColor: "rgba(56, 189, 248, 0.55)",
+    backgroundColor: colors.accentSurface,
+    borderColor: colors.homeAccent,
   },
   catBtnMangaActive: {
-    backgroundColor: "rgba(168, 85, 247, 0.18)",
-    borderColor: "rgba(192, 132, 252, 0.55)",
+    backgroundColor: colors.accentSurface,
+    borderColor: colors.accent,
   },
   catBtnText: {
     fontSize: 12.5,
     fontFamily: "Cairo_800ExtraBold",
-    color: "#94A3B8",
+    color: colors.textSecondary,
   },
   segmentWrap: {
     flexDirection: ROW_RTL,
     marginHorizontal: 16,
     marginBottom: 12,
-    backgroundColor: "rgba(15, 23, 42, 0.85)",
+    backgroundColor: colors.card,
     borderRadius: 14,
     padding: 4,
     borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.16)",
+    borderColor: colors.border,
     gap: 6,
   },
   segmentBtn: {
@@ -778,17 +785,17 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   segmentBtnActive: {
-    backgroundColor: "rgba(250, 204, 21, 0.16)",
+    backgroundColor: "rgba(250, 204, 21, 0.18)",
     borderWidth: 1,
-    borderColor: "rgba(250, 204, 21, 0.45)",
+    borderColor: "rgba(217, 164, 32, 0.55)",
   },
   segmentText: {
     fontSize: 13,
     fontFamily: "Cairo_700Bold",
-    color: "#94A3B8",
+    color: colors.textSecondary,
   },
   segmentTextActive: {
-    color: "#FACC15",
+    color: isWhite ? "#92400E" : "#FACC15",
   },
   podiumSection: { marginTop: 4, marginBottom: 10 },
   podiumRow: {
@@ -820,7 +827,7 @@ const styles = StyleSheet.create({
   podiumName: {
     fontSize: 12,
     fontFamily: "Cairo_800ExtraBold",
-    color: "#F8FAFC",
+    color: colors.textPrimary,
     textAlign: "center",
     marginTop: 2,
   },
@@ -833,7 +840,7 @@ const styles = StyleSheet.create({
   },
   podiumRankText: { fontSize: 10, fontFamily: "Cairo_700Bold", textAlign: "center" },
   podiumScore: { fontSize: 16, fontFamily: "Cairo_800ExtraBold", marginTop: 2 },
-  podiumUnit: { fontSize: 10, fontFamily: "Cairo_600SemiBold", color: "#94A3B8", marginTop: -5 },
+  podiumUnit: { fontSize: 10, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, marginTop: -5 },
   dividerRow: {
     flexDirection: ROW_RTL,
     alignItems: "center",
@@ -841,14 +848,14 @@ const styles = StyleSheet.create({
     marginTop: 14,
     marginBottom: 4,
   },
-  dividerLine: { flex: 1, height: 1, backgroundColor: "rgba(148, 163, 184, 0.16)" },
-  dividerLabel: { fontSize: 12, fontFamily: "Cairo_700Bold", color: "#94A3B8" },
+  dividerLine: { flex: 1, height: 1, backgroundColor: colors.border },
+  dividerLabel: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textSecondary },
   rowCard: {
     flexDirection: ROW_RTL,
     alignItems: "center",
-    backgroundColor: "rgba(15, 23, 42, 0.84)",
+    backgroundColor: colors.card,
     borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.14)",
+    borderColor: colors.border,
     borderRadius: 15,
     paddingHorizontal: 12,
     paddingVertical: 10,
@@ -856,38 +863,38 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   rowCardMe: {
-    borderColor: "rgba(56, 189, 248, 0.55)",
-    backgroundColor: "rgba(14, 165, 233, 0.14)",
+    borderColor: colors.homeAccent,
+    backgroundColor: colors.accentSurface,
   },
   rowCardMeManga: {
-    borderColor: "rgba(192, 132, 252, 0.55)",
-    backgroundColor: "rgba(168, 85, 247, 0.16)",
+    borderColor: colors.accent,
+    backgroundColor: colors.accentSurface,
   },
   rowRightCluster: { flexDirection: ROW_RTL, alignItems: "center", gap: 10 },
   rankNumBox: {
     minWidth: 32,
     height: 32,
     borderRadius: 10,
-    backgroundColor: "rgba(30, 41, 59, 0.85)",
+    backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.16)",
+    borderColor: colors.border,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 5,
   },
-  rankNumText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#CBD5E1" },
+  rankNumText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
   rowCenter: { flex: 1, alignItems: "flex-end", gap: 3 },
   rowNameLine: { flexDirection: ROW_RTL, alignItems: "center", gap: 6 },
-  rowName: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: "#F8FAFC", textAlign: "right" },
+  rowName: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary, textAlign: "right" },
   meTag: {
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: 6,
-    backgroundColor: "rgba(56, 189, 248, 0.2)",
+    backgroundColor: colors.accentSurface,
     borderWidth: 1,
-    borderColor: "rgba(56, 189, 248, 0.5)",
+    borderColor: colors.accentBorder,
   },
-  meTagText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", color: "#38BDF8" },
+  meTagText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", color: colors.homeAccent },
   rowRankPill: {
     paddingHorizontal: 8,
     paddingVertical: 2,
@@ -897,7 +904,7 @@ const styles = StyleSheet.create({
   rowRankText: { fontSize: 11, fontFamily: "Cairo_700Bold" },
   rowScoreBox: { alignItems: "center", minWidth: 52 },
   rowScoreVal: { fontSize: 16, fontFamily: "Cairo_800ExtraBold" },
-  rowScoreUnit: { fontSize: 10, fontFamily: "Cairo_600SemiBold", color: "#94A3B8", marginTop: -3 },
+  rowScoreUnit: { fontSize: 10, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, marginTop: -3 },
   selfBarWrap: {
     position: "absolute",
     left: 0,
@@ -905,14 +912,14 @@ const styles = StyleSheet.create({
     bottom: 0,
     paddingHorizontal: 14,
     paddingTop: 10,
-    backgroundColor: "#070912",
+    backgroundColor: colors.background,
     borderTopWidth: 1,
-    borderTopColor: "rgba(148, 163, 184, 0.14)",
+    borderTopColor: colors.border,
   },
   selfBar: {
     borderRadius: 16,
     borderWidth: 1,
-    backgroundColor: "#0E1526",
+    backgroundColor: colors.card,
     paddingHorizontal: 14,
     paddingVertical: 11,
     shadowColor: "#000",
@@ -925,39 +932,39 @@ const styles = StyleSheet.create({
     minWidth: 36,
     height: 32,
     borderRadius: 9,
-    backgroundColor: "rgba(56, 189, 248, 0.16)",
+    backgroundColor: colors.accentSurface,
     borderWidth: 1,
-    borderColor: "rgba(56, 189, 248, 0.4)",
+    borderColor: colors.accentBorder,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 6,
   },
-  selfRankPosText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#38BDF8" },
+  selfRankPosText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.homeAccent },
   selfRankSub: { fontSize: 11.5, fontFamily: "Cairo_700Bold" },
   progressSection: { marginTop: 8, gap: 4 },
-  progressHint: { fontSize: 11, fontFamily: "Cairo_600SemiBold", color: "#CBD5E1", textAlign: "right" },
+  progressHint: { fontSize: 11, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, textAlign: "right" },
   progressTrack: {
     height: 5,
     borderRadius: 4,
-    backgroundColor: "rgba(148, 163, 184, 0.18)",
+    backgroundColor: colors.surfaceElevated,
     overflow: "hidden",
     flexDirection: ROW_RTL,
   },
   progressFill: { height: "100%", borderRadius: 4 },
   centerState: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 },
-  stateText: { fontSize: 14, fontFamily: "Cairo_600SemiBold", color: "#94A3B8", textAlign: "center", lineHeight: 22 },
+  stateText: { fontSize: 14, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, textAlign: "center", lineHeight: 22 },
   retryBtn: {
     paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: "rgba(56, 189, 248, 0.18)",
+    backgroundColor: colors.accentSurface,
     borderWidth: 1,
-    borderColor: "rgba(56, 189, 248, 0.5)",
+    borderColor: colors.accentBorder,
   },
-  retryBtnText: { fontSize: 13, fontFamily: "Cairo_700Bold", color: "#38BDF8" },
+  retryBtnText: { fontSize: 13, fontFamily: "Cairo_700Bold", color: colors.homeAccent },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(2, 6, 23, 0.82)",
+    backgroundColor: colors.overlay,
     alignItems: "center",
     justifyContent: "center",
     padding: 20,
@@ -965,10 +972,10 @@ const styles = StyleSheet.create({
   modalCard: {
     width: "100%",
     maxWidth: 420,
-    backgroundColor: "#0F172A",
+    backgroundColor: colors.card,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "rgba(148, 163, 184, 0.25)",
+    borderColor: colors.border,
     padding: 18,
   },
   modalHeader: {
@@ -981,15 +988,15 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: "rgba(30, 41, 59, 0.9)",
+    backgroundColor: colors.surfaceElevated,
     alignItems: "center",
     justifyContent: "center",
   },
-  modalTitle: { fontSize: 17, fontFamily: "Cairo_800ExtraBold", color: "#F8FAFC" },
+  modalTitle: { fontSize: 17, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
   modalDesc: {
     fontSize: 12.5,
     fontFamily: "Cairo_600SemiBold",
-    color: "#94A3B8",
+    color: colors.textSecondary,
     textAlign: "right",
     lineHeight: 20,
     marginBottom: 14,
@@ -1000,7 +1007,7 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingVertical: 9,
     borderBottomWidth: 1,
-    borderBottomColor: "rgba(148, 163, 184, 0.1)",
+    borderBottomColor: colors.border,
   },
   rankGuideIconBox: {
     width: 40,
@@ -1011,5 +1018,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   rankGuideTitle: { fontSize: 14, fontFamily: "Cairo_800ExtraBold" },
-  rankGuideReq: { fontSize: 11.5, fontFamily: "Cairo_600SemiBold", color: "#94A3B8" },
-});
+  rankGuideReq: { fontSize: 11.5, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary },
+  });
+}

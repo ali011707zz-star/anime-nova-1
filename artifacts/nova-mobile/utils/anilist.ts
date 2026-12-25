@@ -95,7 +95,7 @@ query NovaHomeSecondary {
     }
   }
   isekai: Page(page: 1, perPage: 14) {
-    media(type: ANIME, genre_in: ["Isekai"], countryOfOrigin: "JP", format_in: [TV, ONA, MOVIE], isAdult: false) {
+    media(type: ANIME, tag_in: ["Isekai"], countryOfOrigin: "JP", format_in: [TV, ONA, MOVIE], isAdult: false) {
       id title { romaji english } coverImage { large } averageScore episodes status format
     }
   }
@@ -292,7 +292,7 @@ query IsekaiAnime {
   Page(perPage: 14) {
     media(
       type: ANIME,
-      genre_in: ["Isekai"],
+      tag_in: ["Isekai"],
       countryOfOrigin: "JP",
       format_in: [TV, ONA, MOVIE],
       isAdult: false

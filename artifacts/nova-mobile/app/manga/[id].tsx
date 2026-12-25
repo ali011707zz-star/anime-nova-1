@@ -42,6 +42,7 @@ import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
 import { proxyPosterUrl } from "@/utils/media";
 import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
+import { resolveJumpChapter } from "@/utils/auditClientLogic.mjs";
 import { translateMangaGenre } from "@/utils/mangaLocalization";
 import {
   ActiveMangaDownload,
@@ -843,22 +844,21 @@ export default function MangaDetailScreen() {
     if ((!rawJump && !rawSlug) || !manga?.chapters || manga.chapters.length === 0) return;
     const key = `${decodedId}:${rawSlug || rawJump}`;
     if (jumpChapterHandledRef.current === key) return;
-    const sorted = [...manga.chapters].sort((a, b) => (Number(a.number ?? 0) || 0) - (Number(b.number ?? 0) || 0));
-    let target = rawSlug ? sorted.find((c) => String(c.slug || "").trim() === rawSlug) : undefined;
-    if (!target && rawJump) {
-      const targetNum = parseFloat(rawJump);
-      if (Number.isFinite(targetNum) && targetNum > 0) {
-        target =
-          sorted.find((c) => Number(c.number ?? -1) === targetNum) ||
-          sorted.find((c) => Math.floor(Number(c.number ?? -1)) === Math.floor(targetNum)) ||
-          sorted.find((c) => Number(c.number ?? 0) >= targetNum) ||
-          sorted[sorted.length - 1];
-      }
+    const resolved = resolveJumpChapter(manga.chapters, rawJump, rawSlug);
+    jumpChapterHandledRef.current = key;
+    if (resolved.target) {
+      openChapterInApp(resolved.target);
+      return;
     }
-    if (target) {
-      jumpChapterHandledRef.current = key;
-      openChapterInApp(target);
-    }
+    // Safe stop: e.g. chapter 16 requested while the list ends at 15.
+    // Stay on the details/chapter list instead of opening the wrong chapter.
+    setChaptersPageOpen(true);
+    Alert.alert(
+      "الفصل غير متاح بعد",
+      resolved.requested !== null && resolved.latest !== null
+        ? `الفصل ${resolved.requested} غير موجود في القائمة بعد، وآخر فصل متاح هو ${resolved.latest}.`
+        : "هذا الفصل غير موجود في قائمة الفصول الحالية.",
+    );
   }, [params.jumpChapter, params.jumpChapterSlug, manga?.chapters, decodedId, openChapterInApp]);
 
   // Chapters sorted ascending by numeric order (falls back to locally downloaded chapters when offline!)

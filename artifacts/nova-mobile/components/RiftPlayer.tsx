@@ -4758,11 +4758,9 @@ function RiftPlayerInner({
           positionRef.current = raw;
           setPosition(raw);
         }
-        if (tvMode) {
-          try {
-            const pill = segment === "intro" ? skipBtnRef.current : skipOutroBtnRef.current;
-            (pill as any)?.focus?.();
-          } catch {}
+        if (tvMode && !menuOpenRef.current) {
+          const failedPill = segment === "outro" ? skipOutroBtnRef.current : skipBtnRef.current;
+          try { (failedPill as any)?.focus?.(); } catch {}
         }
       }, attempt === 1 ? 1800 : 2000);
     };
@@ -6870,7 +6868,10 @@ function RiftPlayerInner({
         </View>
       )}
       {/* ── أزرار تخطي المقدمة/النهاية بتصميم زجاجي حديث — فوق شريط التقدم بدون تداخل مع الترجمة ── */}
-      {!error && !isEnded && !isLocked && (inIntroRange || inOutroRange) && (
+      {!error && !isEnded && !isLocked && (inIntroRange || inOutroRange) && (() => {
+        const skipOverlayOpen = showEpisodePanel || showSubPanel || showSpeedMenu || showFitMenu;
+        const skipTvFocusable = tvMode && !skipOverlayOpen;
+        return (
         <View
           style={[
             s.skipBtnRowFloat,
@@ -6887,9 +6888,9 @@ function RiftPlayerInner({
           {inIntroRange && (
             <Pressable
               ref={skipBtnRef}
-              testID={tvMode ? "nova-tv-preferred-focus" : undefined}
-              hasTVPreferredFocus={tvMode && !showFitMenu && !showSpeedMenu && !showSubPanel && !showEpisodePanel}
-              focusable={tvMode && !showFitMenu && !showSpeedMenu && !showSubPanel && !showEpisodePanel}
+              testID={skipTvFocusable ? "nova-tv-preferred-focus" : undefined}
+              hasTVPreferredFocus={skipTvFocusable}
+              focusable={skipTvFocusable}
               skipControlsWake={true}
               nextFocusDown={tvMode ? tvProgressHandles.center : undefined}
               nextFocusUp={tvMode ? tvNavHandles.play : undefined}
@@ -6934,9 +6935,9 @@ function RiftPlayerInner({
           {inOutroRange && (
             <Pressable
               ref={skipOutroBtnRef}
-              testID={tvMode && !inIntroRange ? "nova-tv-preferred-focus" : undefined}
-              hasTVPreferredFocus={tvMode && !inIntroRange && !showFitMenu && !showSpeedMenu && !showSubPanel && !showEpisodePanel}
-              focusable={tvMode && !showFitMenu && !showSpeedMenu && !showSubPanel && !showEpisodePanel}
+              testID={skipTvFocusable && !inIntroRange ? "nova-tv-preferred-focus" : undefined}
+              hasTVPreferredFocus={skipTvFocusable && !inIntroRange}
+              focusable={skipTvFocusable}
               skipControlsWake={true}
               nextFocusDown={tvMode ? tvProgressHandles.center : undefined}
               nextFocusUp={tvMode ? tvNavHandles.play : undefined}
@@ -6979,7 +6980,8 @@ function RiftPlayerInner({
             </Pressable>
           )}
         </View>
-      )}
+        );
+      })()}
       {/* Active Smart Sleep / Party Status Pill */}
       {!tvMode && (sleepEpisodesLeft > 0 || sleepRemaining > 0) && !sleepTriggeredCard && (
         <Pressable

@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { TvPressable as Pressable, tvFocusStyle, useTvMetrics } from "@/utils/tv";
 import { SilentErrorBoundary } from "@/components/ErrorBoundary";
+import { selectOstVideo, ostBadgeLabel } from "@/utils/auditClientLogic.mjs";
 
 export type AnimeOstItem = {
   id: string;
@@ -98,9 +99,9 @@ function AnimeOstsModalInner({ visible, title, items, loading, error, sourceUrl,
     () => items.find((item) => item.id === selectedId) || null,
     [items, selectedId],
   );
-  // Phone video uses the lighter <=720p encode when the catalog has one;
-  // TV keeps the HD encode. Audio is always the default, lightest path.
-  const videoUrl = selected ? (tvMode ? selected.videoUrlHd || selected.videoUrl : selected.videoUrl || selected.videoUrlHd) : null;
+  // OST video is capped at 720p on phone AND TV; audio is the default.
+  const selectedVideo = selected ? selectOstVideo(selected, { tvMode }) : null;
+  const videoUrl = selectedVideo?.url || null;
   // White/light accent readable in both themes: white surface + dark ink
   // on dark themes, dark surface + white ink on the white theme.
   const bgLum = (() => { const h = colors.background.replace("#", ""); const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16); return Number.isFinite(n) ? (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 : 0; })();
@@ -176,9 +177,10 @@ function AnimeOstsModalInner({ visible, title, items, loading, error, sourceUrl,
   }, []);
 
   const loadDirect = (item: AnimeOstItem, nextMode: "audio" | "video", resumeAt = 0) => {
+    const cappedVideo = selectOstVideo(item, { tvMode });
     const url = nextMode === "video"
-      ? (tvMode ? item.videoUrlHd || item.videoUrl : item.videoUrl || item.videoUrlHd)
-      : item.audioUrl || item.videoUrl;
+      ? cappedVideo?.url
+      : item.audioUrl || cappedVideo?.url;
     if (!url) { setPlayError(true); return; }
     resumeAtRef.current = resumeAt;
     playIntentRef.current = true;
@@ -206,12 +208,15 @@ function AnimeOstsModalInner({ visible, title, items, loading, error, sourceUrl,
   };
 
   const choose = (item: AnimeOstItem, nextMode: "audio" | "video") => {
+    // No <=720p video: keep the OP/ED listed and fall back to its audio
+    // instead of streaming a heavier encode.
+    const effectiveMode = nextMode === "video" && !selectOstVideo(item, { tvMode }) ? "audio" : nextMode;
     setSelectedId(item.id);
-    setMode(nextMode);
+    setMode(effectiveMode);
     setPlaying(true);
     setPosition(0);
     setDuration(0);
-    loadDirect(item, nextMode, 0);
+    loadDirect(item, effectiveMode, 0);
   };
 
   const togglePlay = () => {
@@ -270,16 +275,21 @@ function AnimeOstsModalInner({ visible, title, items, loading, error, sourceUrl,
     center: { flex: 1, width: contentWidth, alignItems: "center", justifyContent: "center", padding: 24, gap: 14 },
   }), [colors, insets.bottom, insets.top, tvMode, accentBg, accentFg, contentWidth, videoWidth, videoHeight, compact]);
 
+  const bySequence = (a: AnimeOstItem, b: AnimeOstItem) =>
+    (Number(a.sequence || 1) || 1) - (Number(b.sequence || 1) || 1);
   const sections = [
-    { key: "OP", label: "شارات البداية", data: items.filter((i) => i.type === "OP") },
-    { key: "ED", label: "شارات النهاية", data: items.filter((i) => i.type === "ED") },
+    { key: "OP", label: "شارات البداية", data: items.filter((i) => i.type === "OP").sort(bySequence) },
+    { key: "ED", label: "شارات النهاية", data: items.filter((i) => i.type === "ED").sort(bySequence) },
   ].filter((section) => section.data.length > 0);
+  const firstOstId = sections[0]?.data[0]?.id ?? null;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.root}>
         <View style={styles.header}>
           <Pressable onPress={onClose} focusable={tvMode} nativeFocusOnly accessibilityLabel="رجوع"
+            hasTVPreferredFocus={tvMode && !firstOstId && !(error && items.length === 0)}
+            testID={tvMode && !firstOstId && !(error && items.length === 0) ? "nova-tv-preferred-focus" : undefined}
             style={({ focused }) => [styles.iconBtn, tvMode && tvFocusStyle(focused)]}>
             <Ionicons name="arrow-forward" size={21} color={colors.textPrimary} />
           </Pressable>
@@ -316,7 +326,7 @@ function AnimeOstsModalInner({ visible, title, items, loading, error, sourceUrl,
             <View style={styles.playerBody}>
               <Text style={styles.songTitle} numberOfLines={1}>{selected.title}</Text>
               <Text style={styles.meta} numberOfLines={1}>
-                {[selected.artists?.join("، "), selected.episodes ? `الحلقات ${selected.episodes}` : "", mode === "video" && (tvMode ? selected.resolutionHd || selected.resolution : selected.resolution) ? `${tvMode ? selected.resolutionHd || selected.resolution : selected.resolution}p` : ""].filter(Boolean).join(" · ")}
+                {[selected.artists?.join("، "), selected.episodes ? `الحلقات ${selected.episodes}` : "", mode === "video" && selectedVideo ? `${selectedVideo.resolution}p` : ""].filter(Boolean).join(" · ")}
               </Text>
               <View style={styles.progressTrack}>
                 <View style={[styles.progressFill, { width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%` }]} />
@@ -360,6 +370,8 @@ function AnimeOstsModalInner({ visible, title, items, loading, error, sourceUrl,
           <View style={styles.center}>
             <Text style={styles.songTitle}>تعذر جلب الأوستات الآن</Text>
             <Pressable onPress={onRetry} focusable={tvMode} nativeFocusOnly
+              hasTVPreferredFocus={tvMode}
+              testID={tvMode ? "nova-tv-preferred-focus" : undefined}
               style={({ focused }) => [styles.smallBtn, tvMode && tvFocusStyle(focused)]}>
               <Text style={styles.smallBtnText}>إعادة المحاولة</Text>
             </Pressable>
@@ -384,17 +396,19 @@ function AnimeOstsModalInner({ visible, title, items, loading, error, sourceUrl,
                     onPress={() => choose(item, "audio")}
                     focusable={tvMode}
                     nativeFocusOnly
-                    accessibilityLabel={`${item.type}${item.sequence} ${item.title}`}
+                    hasTVPreferredFocus={tvMode && item.id === firstOstId}
+                    testID={tvMode && item.id === firstOstId ? "nova-tv-preferred-focus" : undefined}
+                    accessibilityLabel={`${ostBadgeLabel(item)} ${item.title}`}
                     style={({ focused }) => [styles.row, selected?.id === item.id && styles.rowActive, tvMode && tvFocusStyle(focused)]}
                   >
-                    <View style={styles.badge}><Text style={styles.badgeText}>{item.type}{item.sequence || ""}</Text></View>
+                    <View style={styles.badge}><Text style={styles.badgeText}>{ostBadgeLabel(item)}</Text></View>
                     <View style={styles.rowText}>
                       <Text style={styles.songTitle} numberOfLines={1}>{item.title}</Text>
                       <Text style={styles.meta} numberOfLines={1}>
                         {[item.artists?.join("، "), item.episodes ? `الحلقات ${item.episodes}` : ""].filter(Boolean).join(" · ")}
                       </Text>
                     </View>
-                    {item.videoUrl ? (
+                    {selectOstVideo(item, { tvMode }) ? (
                       <Pressable onPress={() => choose(item, "video")} focusable={tvMode} nativeFocusOnly
                         accessibilityLabel="مشاهدة الشارة"
                         style={({ focused }) => [styles.smallBtn, tvMode && tvFocusStyle(focused)]}>
