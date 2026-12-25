@@ -142,7 +142,7 @@ export const SEARCH_ALIASES = [
     ["سلام دانك", "slam dunk"]),
   A("Gintama", ["anime", "manga"], { anime: "Gintama", manga: "Gintama" },
     ["غينتاما", "جينتاما", "gintama"]),
-  A("Mazica Party", ["anime", "dubbed"], { anime: "Mazica Party", dubbed: ["نزال الأبطال", "Mazica Party"] },
+  A("Mazica Party", ["anime", "dubbed"], { anime: "Mazica Party", anilistId: 130512, dubbed: ["نزال الأبطال", "Mazica Party"] },
     ["مازيكا بارتي", "مازيكا", "نزال الأبطال", "mazica party"]),
   A("Douluo Dalu", ["donghua", "manga"], { donghua: "Douluo Dalu", manga: "Douluo Dalu" },
     ["دولو دالو", "قارة الروح", "أرض الأرواح", "douluo dalu", "soul land"]),

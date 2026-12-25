@@ -191,7 +191,7 @@ async function searchAniListSection(
   const cleanedQ = stripGenericSearchWords(rawQ) || rawQ;
   const badge: Badge = section === "anime" ? "subbed" : "donghua";
   // Exact Arabic-title IDs first (raw, then cleaned); the ID is the match.
-  let ids = entry ? [] : await arabicTitleIds(rawQ);
+  let ids = entry?.terms?.anilistId ? [Number(entry.terms.anilistId)] : entry ? [] : await arabicTitleIds(rawQ);
   if (!ids.length && !entry && cleanedQ !== rawQ) ids = await arabicTitleIds(cleanedQ);
   const countryFilter = section === "donghua" ? ', countryOfOrigin: "CN"' : "";
   const keepCountry = (m: any) =>
