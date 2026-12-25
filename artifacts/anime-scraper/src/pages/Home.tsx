@@ -1138,6 +1138,9 @@ export default function Home() {
             <a href="/app" className="rounded-lg bg-cyan-500/15 border border-cyan-400/30 px-3 py-1.5 text-cyan-300 hover:bg-cyan-500/25">
               تحميل تطبيق انمي نوفا APK
             </a>
+            <a href="/film" className="rounded-lg bg-amber-500/15 border border-amber-400/30 px-3 py-1.5 text-amber-300 hover:bg-amber-500/25">
+              تحميل تطبيق نوفا فيلم للأفلام والدراما
+            </a>
             <a href="/browse" className="rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-zinc-300 hover:bg-white/10">
               تصفح الأنمي المترجم
             </a>

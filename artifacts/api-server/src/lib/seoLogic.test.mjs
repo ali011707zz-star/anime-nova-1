@@ -4,6 +4,8 @@ import {
   SEO_DEFAULTS,
   SITE_DISPLAY_NAME,
   OFFICIAL_FAQ_ITEMS,
+  FILM_FAQ_ITEMS,
+  FILM_DOWNLOADER_CODE,
   OFFICIAL_TELEGRAM_URL,
   INDEXNOW_KEY,
   CATEGORY_SEO_PAGES,
@@ -31,6 +33,7 @@ test("SEO_DEFAULTS keep titles within 30-60 chars and descriptions within 120-16
   }
   assert.ok(SEO_DEFAULTS.home.title.startsWith("انمي نوفا"), "home title must start with concise brand انمي نوفا");
   assert.ok(SEO_DEFAULTS.app.description.includes("2576388"));
+  assert.ok(SEO_DEFAULTS.film.description.includes(FILM_DOWNLOADER_CODE));
 });
 
 test("normalizeSeoPath and trailing-slash redirect prevent duplicate canonical alternates", () => {
@@ -39,6 +42,7 @@ test("normalizeSeoPath and trailing-slash redirect prevent duplicate canonical a
   assert.equal(normalizeSeoPath("/browse///?sort=pop"), "/browse");
   assert.equal(needsTrailingSlashRedirect("/"), false);
   assert.equal(needsTrailingSlashRedirect("/app/"), true);
+  assert.equal(needsTrailingSlashRedirect("/film/"), true);
   assert.equal(needsTrailingSlashRedirect("/app"), false);
   assert.equal(needsTrailingSlashRedirect("/api/anime/"), false);
   assert.equal(buildCanonicalUrl("/"), "https://anime-nova.top/");
@@ -60,13 +64,14 @@ test("buildIndexNowPayload includes primary brand pages and valid keyLocation", 
   assert.equal(payload.keyLocation, `https://anime-nova.top/${INDEXNOW_KEY}.txt`);
   assert.ok(payload.urlList.includes("https://anime-nova.top/"));
   assert.ok(payload.urlList.includes("https://anime-nova.top/app"));
+  assert.ok(payload.urlList.includes("https://anime-nova.top/film"));
   assert.ok(payload.urlList.includes("https://anime-nova.top/updates"));
   assert.ok(payload.urlList.includes("https://anime-nova.top/seasons"));
   assert.ok(!payload.urlList.includes("https://anime-nova.top/search"));
 });
 
 test("classifySpaRoute returns 200 indexable for canonical routes, 200 noindex for utility/scraper/player routes, and 404 noindex for unknown routes", () => {
-  for (const p of ["/", "/app", "/browse", "/manga", "/manga/test", "/manga/aw--5X8z1GiCmM4ngmmDpBR0", "/dubbed", "/spacetoon", "/cartoon", "/animation", "/latest", "/updates", "/schedule", "/seasons", "/upcoming", "/anime/21"]) {
+  for (const p of ["/", "/app", "/film", "/browse", "/manga", "/manga/test", "/manga/aw--5X8z1GiCmM4ngmmDpBR0", "/dubbed", "/spacetoon", "/cartoon", "/animation", "/latest", "/updates", "/schedule", "/seasons", "/upcoming", "/anime/21"]) {
     const r = classifySpaRoute(p);
     assert.equal(r.status, 200, p);
     assert.equal(r.kind, "indexable", p);
@@ -174,4 +179,14 @@ test("SITE_DISPLAY_NAME is concise Arabic brand name انمي نوفا across We
   assert.equal(org.name, "انمي نوفا");
   assert.ok(ws.alternateName.includes("Anime Nova"));
   assert.ok(org.alternateName.includes("Anime Nova"));
+});
+
+test("buildPageJsonLd gives /film its own Nova Film app, FAQ and code", () => {
+  const filmLd = buildPageJsonLd({ cleanPath: "/film", title: SEO_DEFAULTS.film.title, desc: SEO_DEFAULTS.film.description, ogImage: "https://anime-nova.top/nova-film-og.jpg" });
+  const app = filmLd["@graph"].find((n) => Array.isArray(n["@type"]) && n["@type"].includes("SoftwareApplication"));
+  const faq = filmLd["@graph"].find((n) => n["@type"] === "FAQPage");
+  assert.ok(app && app.name.includes("Nova Film") && app.downloadUrl.endsWith("/nova-film.apk"));
+  assert.ok(app.featureList.some((f) => f.includes(FILM_DOWNLOADER_CODE)));
+  assert.ok(faq && faq.mainEntity.length === FILM_FAQ_ITEMS.length);
+  assert.ok(JSON.stringify(filmLd).includes("8820433"));
 });

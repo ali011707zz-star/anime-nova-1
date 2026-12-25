@@ -2,6 +2,9 @@ export const SITE_BASE = "https://anime-nova.top";
 export const SITE_DISPLAY_NAME = "انمي نوفا";
 export const APP_VERSION = "1.0.15";
 export const OFFICIAL_TELEGRAM_URL = "https://t.me/Anime_NOVA_0";
+export const FILM_VERSION = "1.1.2";
+export const FILM_DOWNLOADER_CODE = "8820433";
+export const FILM_OG_IMAGE = `${SITE_BASE}/nova-film-og.jpg`;
 export const INDEXNOW_KEY = "animenova2576388indexnowkey2026";
 
 export const SEO_DEFAULTS = {
@@ -19,7 +22,7 @@ export const SEO_DEFAULTS = {
   film: {
     title: "تحميل تطبيق نوفا فيلم APK للأندرويد و TV | Nova Film",
     description:
-      "حمّل تطبيق نوفا فيلم الرسمي (Nova Film APK v1.1.2) للأندرويد وAndroid TV لمشاهدة الأفلام والدراما الكورية والتركية والعربية والأنيميشن بترجمة عربية.",
+      "حمّل تطبيق نوفا فيلم الرسمي (Nova Film APK v1.1.2) للأندرويد وAndroid TV بكود Downloader 8820433 لمشاهدة الأفلام والدراما والأنيميشن بترجمة عربية.",
     imageAlt: "تحميل تطبيق نوفا فيلم Nova Film APK الرسمي للأندرويد و Android TV",
   },
 };
@@ -43,6 +46,28 @@ export const OFFICIAL_FAQ_ITEMS = [
     question: "هل تطبيق انمي نوفا (Anime Nova) مجاني وبدون إعلانات؟",
     answer:
       "نعم، تطبيق وموقع انمي نوفا مجاني بالكامل ويوفر بثاً مباشراً سريعاً وتحميلاً أوفلاين لجميع الأقسام وسيرفرات HLS بدون إعلانات منبثقة مزعجة.",
+  },
+];
+
+export const FILM_FAQ_ITEMS = [
+  {
+    question: "ما هو تطبيق نوفا فيلم (Nova Film) الرسمي؟",
+    answer:
+      "نوفا فيلم (Nova Film) تطبيق مستقل للأفلام والمسلسلات والدراما الكورية والتركية والعربية والأنيميشن بترجمة عربية، وله حساب خاص به منفصل عن حساب انمي نوفا.",
+  },
+  {
+    question: "كيف أحمّل تطبيق نوفا فيلم APK للأندرويد؟",
+    answer: `حمّل تطبيق نوفا فيلم الرسمي (Nova Film APK v${FILM_VERSION}) مباشرة من الصفحة الرسمية ${SITE_BASE}/film بالضغط على زر التحميل وتثبيت ملف nova-film.apk.`,
+  },
+  {
+    question: "ما هو كود Downloader لتثبيت نوفا فيلم على التلفاز؟",
+    answer:
+      "لتثبيت نوفا فيلم (Nova Film) على شاشات Android TV وGoogle TV وFire TV، افتح تطبيق Downloader وأدخل الكود الرقمي 8820433 ثم ثبّت التطبيق وافتحه بالريموت.",
+  },
+  {
+    question: "هل حساب نوفا فيلم هو حساب انمي نوفا نفسه؟",
+    answer:
+      "لا، نوفا فيلم تطبيق مستقل تماماً بحساب وقوائم خاصة به، منفصل عن حساب انمي نوفا، فأنشئ حسابك داخل نوفا فيلم بعد التثبيت.",
   },
 ];
 
@@ -153,6 +178,7 @@ export function buildIndexNowPayload(base = SITE_BASE) {
     urlList: [
       `${base}/`,
       `${base}/app`,
+      `${base}/film`,
       `${base}/browse`,
       `${base}/manga`,
       `${base}/dubbed`,
@@ -660,6 +686,65 @@ export function buildPageJsonLd({
           itemListElement: [
             { "@type": "ListItem", position: 1, name: SITE_DISPLAY_NAME, item: `${base}/` },
             { "@type": "ListItem", position: 2, name: "تحميل تطبيق انمي نوفا APK", item: `${base}/app` },
+          ],
+        },
+      ],
+    };
+  }
+
+
+  if (cleanPath === "/film") {
+    const filmAppNode = {
+      "@type": ["SoftwareApplication", "MobileApplication"],
+      "@id": `${base}/film#app`,
+      name: "تطبيق نوفا فيلم — Nova Film",
+      alternateName: ["نوفا فيلم", "Nova Film"],
+      operatingSystem: "Android, Android TV, Google TV, Fire TV",
+      applicationCategory: "EntertainmentApplication",
+      softwareVersion: FILM_VERSION,
+      url: `${base}/film`,
+      downloadUrl: `${base}/nova-film.apk`,
+      installUrl: `${base}/film`,
+      image: `${base}/nova-film-icon.png`,
+      featureList: [
+        "أفلام عالمية بجودات متعددة وترجمة عربية",
+        "دراما كورية وتركية وعربية مترجمة",
+        "أفلام ومسلسلات أنيميشن للعائلة",
+        "تنزيل للمشاهدة دون اتصال وقوائم خاصة ومتابعة من حيث توقفت",
+        `دعم شاشات Android TV وكود Downloader ${FILM_DOWNLOADER_CODE}`,
+      ],
+      inLanguage: "ar",
+      description: SEO_DEFAULTS.film.description,
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    };
+    const filmFaqNode = {
+      "@type": "FAQPage",
+      "@id": `${canonical}#faq`,
+      mainEntity: FILM_FAQ_ITEMS.map((item) => ({
+        "@type": "Question",
+        name: item.question,
+        acceptedAnswer: { "@type": "Answer", text: item.answer },
+      })),
+    };
+    return {
+      "@context": "https://schema.org",
+      "@graph": [
+        filmAppNode,
+        filmFaqNode,
+        {
+          "@type": "WebPage",
+          "@id": `${canonical}#page`,
+          name: title,
+          description: desc,
+          url: canonical,
+          inLanguage: "ar",
+          primaryImageOfPage: { "@type": "ImageObject", url: ogImage, width: 1200, height: 630, caption: SEO_DEFAULTS.film.imageAlt },
+        },
+        {
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            { "@type": "ListItem", position: 1, name: SITE_DISPLAY_NAME, item: `${base}/` },
+            { "@type": "ListItem", position: 2, name: "تحميل تطبيق نوفا فيلم APK", item: `${base}/film` },
           ],
         },
       ],

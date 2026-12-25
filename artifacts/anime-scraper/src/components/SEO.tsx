@@ -10,6 +10,7 @@ interface SEOProps {
   image?: string;
   imageAlt?: string;
   path?: string;
+  siteName?: string;
   type?: "website" | "video.other" | "video.episode";
   noIndex?: boolean;
 }
@@ -20,12 +21,13 @@ export default function SEO({
   image,
   imageAlt,
   path,
+  siteName = SITE_NAME,
   type = "website",
   noIndex = false,
 }: SEOProps) {
-  const fullTitle = title.includes(SITE_NAME)
+  const fullTitle = title.includes(siteName) || title.includes("Nova Film")
     ? title
-    : `${title} | ${SITE_NAME}`;
+    : `${title} | ${siteName}`;
 
   const desc =
     description ||
@@ -47,7 +49,7 @@ export default function SEO({
       {!noIndex && <link rel="canonical" href={url} />}
       {!noIndex && <link rel="alternate" hrefLang="ar" href={url} />}
       {!noIndex && <link rel="alternate" hrefLang="x-default" href={url} />}
-      <meta property="og:site_name" content={SITE_NAME} />
+      <meta property="og:site_name" content={siteName} />
       <meta property="og:title" content={fullTitle} />
       <meta property="og:description" content={desc} />
       <meta property="og:url" content={url} />

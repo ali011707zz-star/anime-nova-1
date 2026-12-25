@@ -47,9 +47,11 @@ export default function DownloadFilm() {
     <div dir="rtl" className="min-h-screen overflow-x-hidden bg-[#0A0906] font-['Cairo'] text-white">
       <SEO
         title="تحميل تطبيق نوفا فيلم APK للأندرويد و TV | Nova Film"
-        description="حمّل تطبيق نوفا فيلم الرسمي (Nova Film APK v1.1.2) للأندرويد وAndroid TV لمشاهدة الأفلام والدراما الكورية والتركية والعربية والأنيميشن بترجمة عربية."
+        description="حمّل تطبيق نوفا فيلم الرسمي (Nova Film APK v1.1.2) للأندرويد وAndroid TV بكود Downloader 8820433 لمشاهدة الأفلام والدراما والأنيميشن بترجمة عربية."
+        image="https://anime-nova.top/nova-film-og.jpg"
         imageAlt="تحميل تطبيق نوفا فيلم Nova Film APK الرسمي للأندرويد و Android TV"
         path="/film"
+        siteName="نوفا فيلم"
       />
 
       {/* خلفية متدرجة */}
@@ -206,6 +208,29 @@ export default function DownloadFilm() {
             على التلفاز: افتح تطبيق Downloader وأدخل الكود{" "}
             <span dir="ltr" className="rounded-lg bg-[#D4AF37]/20 px-3 py-1 font-mono text-xl font-black tracking-widest text-[#F3D98B] ring-1 ring-[#D4AF37]/50">{FILM_DOWNLOADER_CODE}</span>
           </p>
+        </section>
+
+        {/* الأسئلة الشائعة */}
+        <section className="mt-14">
+          <h2 className="text-center text-2xl font-black">الأسئلة الشائعة حول نوفا فيلم</h2>
+          <div className="mx-auto mt-6 grid max-w-3xl gap-3">
+            {[
+              ["ما هو تطبيق نوفا فيلم (Nova Film) الرسمي؟", "نوفا فيلم تطبيق مستقل للأفلام والمسلسلات والدراما الكورية والتركية والعربية والأنيميشن بترجمة عربية، وله حساب خاص به منفصل عن حساب انمي نوفا."],
+              ["كيف أحمّل تطبيق نوفا فيلم APK للأندرويد؟", "اضغط زر التحميل في هذه الصفحة لتنزيل ملف nova-film.apk الرسمي، ثم افتحه بعد اكتمال التنزيل واضغط تثبيت."],
+              ["ما هو كود Downloader لتثبيت نوفا فيلم على التلفاز؟", `افتح تطبيق Downloader على Android TV وأدخل الكود ${FILM_DOWNLOADER_CODE} ثم ثبّت التطبيق وافتحه بالريموت.`],
+              ["هل حساب نوفا فيلم هو حساب انمي نوفا نفسه؟", "لا، نوفا فيلم مستقل تماماً بحساب وقوائم خاصة به، فأنشئ حسابك داخل نوفا فيلم بعد التثبيت."],
+            ].map(([q, a]) => (
+              <details key={q} className="rounded-2xl border border-[#D4AF37]/25 bg-[#141109]/80 p-4">
+                <summary className="cursor-pointer font-black">{q}</summary>
+                <p className="mt-2 text-sm leading-7 text-zinc-400">{a}</p>
+              </details>
+            ))}
+          </div>
+          <nav aria-label="روابط ذات صلة" className="mt-8 flex flex-wrap items-center justify-center gap-2 text-sm font-bold">
+            <a href="/" className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-zinc-300 hover:bg-white/10">موقع انمي نوفا</a>
+            <a href="/app" className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-zinc-300 hover:bg-white/10">تحميل تطبيق انمي نوفا</a>
+            <a href="/animation" className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-zinc-300 hover:bg-white/10">قسم الأنيميشن</a>
+          </nav>
         </section>
 
         <footer className="mt-10 text-center text-sm text-zinc-500">

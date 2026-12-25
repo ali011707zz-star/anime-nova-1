@@ -1,13 +1,18 @@
 export const SITE_BASE: string;
 export const APP_VERSION: string;
 export const OFFICIAL_TELEGRAM_URL: string;
+export const FILM_VERSION: string;
+export const FILM_DOWNLOADER_CODE: string;
+export const FILM_OG_IMAGE: string;
 export const INDEXNOW_KEY: string;
 export const ROBOTS_DISALLOW_PATHS: string[];
 export const SEO_DEFAULTS: {
   home: { title: string; description: string; imageAlt: string };
   app: { title: string; description: string; imageAlt: string };
+  film: { title: string; description: string; imageAlt: string };
 };
 export const OFFICIAL_FAQ_ITEMS: Array<{ question: string; answer: string }>;
+export const FILM_FAQ_ITEMS: Array<{ question: string; answer: string }>;
 export interface CategorySeoPage {
   canonicalPath: string;
   canonicalUrl: string;

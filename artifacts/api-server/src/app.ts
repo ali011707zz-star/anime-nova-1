@@ -26,6 +26,10 @@ import { setupSession, registerEmailAuthRoutes, registerGoogleAuthRoutes, regist
 import sitemapRouter, { getCachedTrendingAnimeMeta } from "./routes/sitemap.js";
 import {
   APP_VERSION,
+  FILM_DOWNLOADER_CODE,
+  FILM_FAQ_ITEMS,
+  FILM_OG_IMAGE,
+  FILM_VERSION,
   OFFICIAL_FAQ_ITEMS,
   SEO_DEFAULTS,
   SITE_BASE,
@@ -864,6 +868,7 @@ export async function createApp(): Promise<Express> {
       let desc = SEO_DEFAULTS.home.description;
       let ogImage = `${SITE_BASE}/opengraph.jpg`;
       let ogImageAlt = SEO_DEFAULTS.home.imageAlt;
+      let ogSiteName = "انمي نوفا";
       let rootSeoHtml = "";
       let animeName = "";
       let animeGenres: string[] = [];
@@ -872,9 +877,12 @@ export async function createApp(): Promise<Express> {
       let mangaName = "";
       const faqHtmlBlock = `<section aria-label="الأسئلة الشائعة"><h2>الأسئلة الشائعة حول انمي نوفا (Anime Nova)</h2>${OFFICIAL_FAQ_ITEMS.map((item) => `<article><h3>${escHtmlAttr(item.question)}</h3><p>${escHtmlAttr(item.answer)}</p></article>`).join("")}</section>`;
 
+      const filmFaqHtmlBlock = `<section aria-label="الأسئلة الشائعة حول نوفا فيلم"><h2>الأسئلة الشائعة حول نوفا فيلم (Nova Film)</h2>${FILM_FAQ_ITEMS.map((item) => `<article><h3>${escHtmlAttr(item.question)}</h3><p>${escHtmlAttr(item.answer)}</p></article>`).join("")}</section>`;
+
       const navFooter = `<nav aria-label="أقسام انمي نوفا"><ul>
         <li><a href="${SITE_BASE}/">الرئيسية - انمي نوفا</a></li>
         <li><a href="${SITE_BASE}/app">تحميل تطبيق انمي نوفا للأندرويد والتلفاز (APK v${APP_VERSION})</a></li>
+        <li><a href="${SITE_BASE}/film">تحميل تطبيق نوفا فيلم للأفلام والدراما والأنيميشن (Nova Film APK v${FILM_VERSION})</a></li>
         <li><a href="${SITE_BASE}/browse">تصفح مكتبة الأنمي المترجم</a></li>
         <li><a href="${SITE_BASE}/manga">مكتبة المانجا والمانهوا المترجمة</a></li>
         <li><a href="${SITE_BASE}/dubbed">الأنمي والكرتون المدبلج وسبيستون</a></li>
@@ -917,12 +925,32 @@ export async function createApp(): Promise<Express> {
       } else if (cleanPath === "/film") {
         title = SEO_DEFAULTS.film.title;
         desc = SEO_DEFAULTS.film.description;
+        ogImage = FILM_OG_IMAGE;
         ogImageAlt = SEO_DEFAULTS.film.imageAlt;
+        ogSiteName = "نوفا فيلم";
         rootSeoHtml = `<main dir="rtl" style="max-width:960px;margin:0 auto;padding:24px;color:#f4f4f5;font-family:Cairo,sans-serif;">
-          <h1>تحميل تطبيق نوفا فيلم الرسمي للأندرويد والتلفاز الذكي (Nova Film APK v1.1.2)</h1>
-          <p>شاهد الأفلام والمسلسلات والدراما الكورية والتركية والعربية والأنيميشن بترجمة عربية، مع قوائمك الخاصة وتنزيل للمشاهدة دون اتصال ودعم للتلفاز.</p>
-          <p><a href="${SITE_BASE}/nova-film.apk">تحميل تطبيق نوفا فيلم (nova-film.apk)</a></p>
-          <p>على التلفاز: افتح تطبيق Downloader وأدخل رابط التحميل anime-nova.top/nova-film.apk ثم ثبّت التطبيق.</p>
+          <img src="${SITE_BASE}/nova-film-icon.png" alt="شعار تطبيق نوفا فيلم Nova Film الرسمي" width="256" height="256" style="display:block;width:128px;height:128px;border-radius:28px;margin-bottom:16px;" />
+          <h1>تحميل تطبيق نوفا فيلم الرسمي للأندرويد والتلفاز الذكي (Nova Film APK v${FILM_VERSION})</h1>
+          <p>حمّل <strong>تطبيق نوفا فيلم (Nova Film)</strong> الرسمي مجاناً لهواتف الأندرويد وشاشات Android TV وGoogle TV وFire TV عبر <strong>كود Downloader: ${FILM_DOWNLOADER_CODE}</strong>، وشاهد الأفلام والمسلسلات والدراما الكورية والتركية والعربية والأنيميشن بترجمة عربية.</p>
+          <p><a href="${SITE_BASE}/nova-film.apk">تحميل تطبيق نوفا فيلم للهاتف والتلفاز (nova-film.apk)</a></p>
+          <h2>ماذا تشاهد في نوفا فيلم؟</h2>
+          <ul>
+            <li>أفلام عالمية حديثة وكلاسيكية بجودات متعددة وترجمة عربية.</li>
+            <li>دراما كورية وتركية وعربية ومصرية وخليجية مرتبة بالمواسم والحلقات.</li>
+            <li>أفلام ومسلسلات أنيميشن للعائلة بترجمة عربية.</li>
+          </ul>
+          <h2>مميزات تطبيق نوفا فيلم (Nova Film)</h2>
+          <ul>
+            <li>سيرفرات متعددة لكل عمل وجودات حتى FHD وترجمة عربية للأفلام والدراما والأنيميشن.</li>
+            <li>تنزيل الحلقات والأفلام للمشاهدة دون اتصال، وقوائم خاصة ومتابعة من حيث توقفت.</li>
+            <li>واجهة مهيأة للهاتف وAndroid TV والتحكم الكامل بالريموت.</li>
+            <li>حساب مستقل تماماً عن انمي نوفا، بقوائمك وتقدم مشاهدتك الخاصين بك.</li>
+          </ul>
+          <h2>طريقة تثبيت نوفا فيلم على الهاتف والتلفاز</h2>
+          <p>على الهاتف: اضغط زر التحميل أعلاه، ثم افتح ملف nova-film.apk بعد اكتمال التنزيل واضغط تثبيت، واسمح بالتثبيت من المتصفح إن طلب الهاتف ذلك.</p>
+          <p>على التلفاز: افتح تطبيق Downloader وأدخل الكود <strong>${FILM_DOWNLOADER_CODE}</strong> ثم ثبّت التطبيق وافتحه بالريموت.</p>
+          ${filmFaqHtmlBlock}
+          ${navFooter}
         </main>`;
       } else if (animeMatch) {
         const animeId = Number(animeMatch[1]);
@@ -1065,6 +1093,7 @@ export async function createApp(): Promise<Express> {
             ? ""
             : `<link data-rh="true" rel="canonical" href="${safeCanonical}" />\n    ${hreflangHtml}`
         )
+        .replace(/<meta[^>]+property="og:site_name"[^>]*>/i, () => `<meta property="og:site_name" content="${escHtmlAttr(ogSiteName)}" />`)
         .replace(/<meta[^>]+property="og:title"[^>]*>/i, () => `<meta data-rh="true" property="og:title" content="${safeTitle}" />`)
         .replace(/<meta[^>]+property="og:description"[^>]*>/i, () => `<meta data-rh="true" property="og:description" content="${safeDesc}" />`)
         .replace(/<meta[^>]+property="og:url"[^>]*>/i, () => `<meta data-rh="true" property="og:url" content="${safeCanonical}" />`)
