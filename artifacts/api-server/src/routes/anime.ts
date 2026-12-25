@@ -20741,10 +20741,14 @@ async function runFfmpegToFile(args: string[]): Promise<void> {
   });
 }
 
-async function remuxInputToFaststartMp4(inputTarget: string, outputPath: string): Promise<void> {
+async function remuxInputToFaststartMp4(
+  inputTarget: string,
+  outputPath: string,
+  rwTimeoutUs = 120_000_000,
+): Promise<void> {
   const inputArgs = [
     "-hide_banner", "-loglevel", "error", "-y",
-    "-rw_timeout", "120000000",
+    "-rw_timeout", String(rwTimeoutUs),
     "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
     "-allowed_extensions", "ALL",
     "-i", inputTarget,
@@ -20867,6 +20871,12 @@ async function fetchDirectHlsBytes(
       throw new Error(`HTTP ${r.status}`);
     }
     const buf = Buffer.from(await r.arrayBuffer());
+    // A short body vs Content-Length is a truncated segment: accepting it
+    // silently corrupts the remuxed MP4. Fail so callers retry/fall back.
+    const declared = Number(r.headers.get("content-length") || 0);
+    if (declared > 0 && buf.length < declared) {
+      throw new Error(`truncated_body ${buf.length}/${declared}`);
+    }
     return { status: r.status, headers: r.headers, buf };
   } finally {
     clearTimeout(tid);
@@ -20925,7 +20935,10 @@ async function fetchHlsSegmentWithMultiRange(
             for (let ca = 0; ca < 3; ca++) {
               try {
                 if (ca > 0) await new Promise((r) => setTimeout(r, 250 * ca));
-                const part = await fetchDirectHlsBytes(segUrl, referer, 30_000, `bytes=${s}-${e}`);
+                  const part = await fetchDirectHlsBytes(segUrl, referer, 30_000, `bytes=${s}-${e}`);
+                if (part.status !== 206 || part.buf.length !== e - s + 1) {
+                  throw new Error(`short_range_part ${part.buf.length}/${e - s + 1}`);
+                }
                 parts[idx] = part.buf;
                 chunkErr = null;
                 break;
@@ -20937,7 +20950,13 @@ async function fetchHlsSegmentWithMultiRange(
           }
         }),
       );
+      if (first.buf.length !== Math.min(chunkSize, total)) {
+        throw new Error(`short_first_range ${first.buf.length}/${Math.min(chunkSize, total)}`);
+      }
       const assembled = Buffer.concat([first.buf, ...parts]);
+      if (assembled.length !== total) {
+        throw new Error(`short_segment ${assembled.length}/${total}`);
+      }
       return { buf: await unwrapHlsSegmentBuffer(assembled, referer), supportsMultiRange: total >= 300 * 1024 };
     } catch (e) {
       lastErr = e;
@@ -21072,6 +21091,10 @@ async function prepareCachedHlsMp4(sourceUrl: string, site: string): Promise<str
             let failed = 0;
             const workers = Array.from({ length: Math.min(CONCURRENCY, Math.max(1, segTasks.length - startTaskIdx)) }, async () => {
               while (true) {
+                // Stop pulling new segments once the conversion is doomed:
+                // otherwise every worker drains the whole playlist before
+                // the failure surfaces minutes later.
+                if (failed > 3) throw new Error("too many failed HLS segments");
                 const myIdx = cursor++;
                 if (myIdx >= segTasks.length) break;
                 const t = segTasks[myIdx];
@@ -21118,7 +21141,10 @@ async function prepareCachedHlsMp4(sourceUrl: string, site: string): Promise<str
       }
       if (!usedParallel) {
         rmSync(tempMp4, { force: true });
-        await remuxInputToFaststartMp4(localSourceUrl, tempMp4);
+        // Fallback after parallel segment failures: the same upstream just
+        // proved slow/dead, so cap ffmpeg's read timeout at 30s instead of
+        // holding the phone at 0% for up to ~12 minutes.
+        await remuxInputToFaststartMp4(localSourceUrl, tempMp4, 30_000_000);
       }
       const sz = statSync(tempMp4).size;
       if (sz <= 0) throw new Error("empty converted video");

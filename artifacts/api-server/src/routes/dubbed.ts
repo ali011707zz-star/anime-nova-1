@@ -320,21 +320,64 @@ const SC_BASE = "https://starcima.com";
 // ── Mediafire CDN resolver (module-level with TTL cache) ──────────────────────
 const _mfCdnCache = new Map<string, { url: string; exp: number }>();
 
+function extractMfCdnUrl(html: string): string | null {
+  const unescape = (u: string) => u.replace(/&amp;/g, "&").trim();
+  const valid = (u: string | undefined | null): string | null => {
+    if (!u) return null;
+    try {
+      const parsed = new URL(unescape(u));
+      return /(^|\.)mediafire\.com$/i.test(parsed.hostname) ? parsed.toString() : null;
+    } catch { return null; }
+  };
+  // Direct CDN href in any attribute order / quote style.
+  const direct = html.match(/https?:\/\/download\d*\.mediafire\.com\/[^"'\s<>]+/i);
+  const fromDirect = valid(direct?.[0]);
+  if (fromDirect) return fromDirect;
+  // downloadButton href (attribute order varies).
+  const btn = html.match(/<a[^>]*id=["']downloadButton["'][^>]*>/i)?.[0]
+    || html.match(/<a[^>]*aria-label=["']Download file["'][^>]*>/i)?.[0];
+  const fromBtn = valid(btn?.match(/href=["']([^"']+)["']/i)?.[1]);
+  if (fromBtn) return fromBtn;
+  // MediaFire also ships the link base64-scrambled in data-scrambled-url.
+  const scrambled = html.match(/data-scrambled-url=["']([^"']+)["']/i)?.[1];
+  if (scrambled) {
+    try {
+      const decoded = Buffer.from(scrambled, "base64").toString("utf8");
+      const fromScrambled = valid(decoded);
+      if (fromScrambled) return fromScrambled;
+    } catch {}
+  }
+  return null;
+}
+
 async function resolveMfUrl(link: string): Promise<string | null> {
   const cached = _mfCdnCache.get(link);
   if (cached && cached.exp > Date.now()) return cached.url;
-  try {
-    const r = await fetch(link, {
-      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!r.ok) return null;
-    const html = await r.text();
-    const m = html.match(/href="(https:\/\/download\d*\.mediafire\.com\/[^"]+)"/);
-    const cdnUrl = m?.[1] ?? html.match(/id="downloadButton"[^>]+href="([^"]+)"/)?.[1] ?? null;
-    if (cdnUrl) _mfCdnCache.set(link, { url: cdnUrl, exp: Date.now() + 3 * 60_000 }); // 3min
-    return cdnUrl;
-  } catch { return null; }
+  // One truncated-UA attempt used to fail every extraction; use a full
+  // browser profile and retry once before giving up.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await fetch(link, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
+          Referer: "https://www.mediafire.com/",
+        },
+        signal: AbortSignal.timeout(10_000),
+        redirect: "follow",
+      });
+      if (!r.ok) continue;
+      const cdnUrl = extractMfCdnUrl(await r.text());
+      if (cdnUrl) {
+        _mfCdnCache.set(link, { url: cdnUrl, exp: Date.now() + 3 * 60_000 }); // 3min
+        return cdnUrl;
+      }
+    } catch { /* retry once */ }
+    if (attempt === 0) await new Promise((res) => setTimeout(res, 400));
+  }
+  console.warn("[mf-stream] MediaFire extraction failed");
+  return null;
 }
 const AT_BASE = "https://www.arabic-toons.com";
 const CF_PROXY_BASE = "http://localhost:8000";

@@ -1,7 +1,5 @@
 import type { Request as ExpressRequest, Response as ExpressResponse } from "express";
 import { setMaxListeners } from "node:events";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import {
   PLAYBACK_PARALLEL_PROFILE,
   clampPlaybackWorkers,
@@ -133,6 +131,43 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
     };
     signal.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+/**
+ * Pipe an upstream body with an idle watchdog: a single-connection stream
+ * that delivers no bytes for idleMs is dead (expired link / hung CDN) and
+ * must fail fast instead of holding the phone at 0% for minutes. Slow but
+ * trickling hosts keep resetting the timer with every piece.
+ */
+async function pipeBodyWithIdleTimeout(
+  body: ReadableStream<Uint8Array>,
+  res: ExpressResponse,
+  signal: AbortSignal,
+  idleMs = 45_000,
+): Promise<void> {
+  const reader = body.getReader();
+  try {
+    for (;;) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const idle = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("upstream_idle_timeout")), idleMs);
+      });
+      let chunk: Awaited<ReturnType<typeof reader.read>>;
+      try {
+        chunk = await Promise.race([reader.read(), idle]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      if (chunk.done) break;
+      if (!chunk.value?.byteLength) continue;
+      if (signal.aborted || res.destroyed || res.writableEnded) break;
+      const ok = res.write(Buffer.from(chunk.value));
+      if (!ok) await waitDrainOrAbort(res, signal);
+    }
+  } finally {
+    try { await reader.cancel(); } catch {}
+    try { reader.releaseLock(); } catch {}
+  }
 }
 
 export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): Promise<void> {
@@ -271,7 +306,7 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
         res.end();
         return;
       }
-      await pipeline(Readable.fromWeb(r.body as any, { highWaterMark: 256 * 1024 }), res);
+      await pipeBodyWithIdleTimeout(r.body as any, res, clientAbort.signal);
       return;
     }
 
@@ -375,7 +410,7 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
         res.end();
         return;
       }
-      await pipeline(Readable.fromWeb(r0.body as any, { highWaterMark: 256 * 1024 }), res);
+      await pipeBodyWithIdleTimeout(r0.body as any, res, clientAbort.signal);
       return;
     }
 
@@ -398,6 +433,10 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
       nextByte = Math.min(crEnd, effectiveEnd) + 1;
     } else {
       firstBuf = Buffer.from(await r0.arrayBuffer());
+      const expectedFirst = Math.min(crEnd, effectiveEnd) - reqStart + 1;
+      if (firstBuf.length !== expectedFirst) {
+        throw new Error(`short_first_chunk ${firstBuf.length}/${expectedFirst}`);
+      }
       nextByte = reqStart + firstBuf.length;
     }
 
@@ -522,13 +561,14 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
               try { await r.body?.cancel(); } catch {}
               throw new Error(`HTTP ${r.status}`);
             }
-            if (isPlayback && r.status !== 206) {
+            if (r.status !== 206) {
               // Probe proved ranges work; a 200 here would mean pulling the
-              // whole file per chunk. Retry instead of slicing a full body.
+              // whole file per chunk (download mode used to slice a full
+              // body per 512KB chunk). Retry instead, in both modes.
               try { await r.body?.cancel(); } catch {}
               throw new Error("range_not_honored");
             }
-            if (isPlayback) {
+            {
               const chunkCr = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec((r.headers.get("content-range") || "").trim());
               if (chunkCr && Number(chunkCr[1]) !== start) {
                 try { await r.body?.cancel(); } catch {}
@@ -537,12 +577,9 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
             }
             const buf = Buffer.from(await r.arrayBuffer());
             if (buf.length === 0) throw new Error("empty_chunk");
-            // If server returned 200 full body for a range request, slice just our window
-            if (r.status === 200 && buf.length > expectedLen && start + expectedLen <= buf.length) {
-              return buf.subarray(start, start + expectedLen);
-            }
-            if (isPlayback && buf.length !== expectedLen) {
-              // A short chunk would silently shift every following byte.
+            if (buf.length !== expectedLen) {
+              // A short/overlong chunk would silently shift every
+              // following byte (download mode previously accepted it).
               throw new Error(`short_chunk ${buf.length}/${expectedLen}`);
             }
             return buf;
