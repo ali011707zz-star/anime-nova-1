@@ -242,3 +242,18 @@ export function isDownloadStalled({ lastProgressAt, now, stallMs = 50_000 } = {}
   const current = Number(now) || 0;
   return last > 0 && current - last >= stallMs;
 }
+
+/**
+ * Stall recovery must never delete partial progress. The native cancel
+ * path deletes the workspace and .part/.mpart files, so a stall first
+ * pauses and restarts the SAME native engine (cached segments/chunks
+ * resume) a few times; only then may the caller fall back to another
+ * engine, still keeping the partial files on disk.
+ */
+export const MAX_STALL_RESUME_ATTEMPTS = 3;
+export function planStallRecovery({ attempts = 0 } = {}) {
+  const n = Math.max(0, Number(attempts) || 0);
+  return n < MAX_STALL_RESUME_ATTEMPTS
+    ? "resume_same_engine"
+    : "fallback_keep_partial";
+}
