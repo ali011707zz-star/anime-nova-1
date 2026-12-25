@@ -34,3 +34,5 @@ export function classifyFetchFailure(input: { status?: number; errorName?: strin
 export function retryDelayMs(attempt: number, opts?: { baseMs?: number; capMs?: number; retryAfterSec?: number }): number;
 export function validateSegmentBytes(bytes: Uint8Array | null | undefined, opts?: { expectInit?: boolean }): { ok: boolean; reason: string };
 export function isDownloadStalled(input: { lastProgressAt?: number; now?: number; stallMs?: number }): boolean;
+export const MAX_STALL_RESUME_ATTEMPTS: number;
+export function planStallRecovery(input?: { attempts?: number }): "resume_same_engine" | "fallback_keep_partial";

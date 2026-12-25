@@ -99,4 +99,9 @@ test("probe: proven 206 range without head bytes is ok, protection page is not",
   assert.equal(isDownloadStalled({ lastProgressAt: 1000, now: 1000 + 49_999 }), false);
   assert.equal(isDownloadStalled({ lastProgressAt: 1000, now: 1000 + 50_000 }), true);
   assert.equal(isDownloadStalled({ lastProgressAt: 0, now: 999_999 }), false);
+  const { planStallRecovery } = await import("./downloadProbeLogic.mjs");
+  assert.equal(planStallRecovery({ attempts: 0 }), "resume_same_engine");
+  assert.equal(planStallRecovery({ attempts: 2 }), "resume_same_engine");
+  assert.equal(planStallRecovery({ attempts: 3 }), "fallback_keep_partial");
+  assert.equal(planStallRecovery({ attempts: 99 }), "fallback_keep_partial");
 });

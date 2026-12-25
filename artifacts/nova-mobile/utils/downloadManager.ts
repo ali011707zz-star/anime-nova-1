@@ -48,6 +48,7 @@ import {
   evaluateMp4Probe,
   findDuplicateDownload,
   isDownloadStalled,
+  planStallRecovery,
   multipartDoneBytes,
   parseContentRange,
   planMp4Multipart,
@@ -276,6 +277,7 @@ type RuntimeDownload = ActiveDownload & {
   nativeMp4?: boolean;
   nativeMp4Tried?: boolean;
   lastProgressAt?: number;
+  stallResumeAttempts?: number;
   lastProgressValue?: number;
   nativeJobId?: number;
   nativeHls?: boolean;
@@ -1584,6 +1586,7 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
     if (progressValue > (entry.lastProgressValue || 0)) {
       entry.lastProgressValue = progressValue;
       entry.lastProgressAt = Date.now();
+      entry.stallResumeAttempts = 0;
     }
     entry.bytesWritten = Math.max(entry.bytesWritten, Math.max(0, record.bytesWritten || 0));
     updateDownloadSpeed(entry);
@@ -1666,23 +1669,44 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
       return;
     }
 
-    // Stall watchdog: a native job that made no byte/segment progress for
-    // 50s (dead CDN, expired links, killed worker) must not sit at 0-5%
-    // forever. Cancel it and fall through to the JS HLS engine, which
-    // re-resolves fresh links; cached segments/progress are kept.
+    // Stall watchdog: no byte/segment progress for 50s (dead CDN, expired
+    // links, killed worker) must not sit forever — but native CANCEL
+    // deletes the workspace and .part file, which is exactly how a stall
+    // used to restart the episode from zero. Pause instead (keeps every
+    // cached segment), then restart the same native engine with fresh
+    // candidates; it resumes from the cached segments. Only after
+    // repeated stalls fall back to the JS engine, still without deleting
+    // the partial files (forget drops the record, not the data).
     if ((record.status === "running" || record.status === "pending") &&
         isDownloadStalled({ lastProgressAt: entry.lastProgressAt, now: Date.now() })) {
       entry.nativePollTimer = undefined;
-      await cancelNativeHlsDownload(entry.id).catch(() => false);
+      entry.lastProgressAt = Date.now();
+      await pauseNativeHlsDownload(entry.id).catch(() => false);
+      if (!active.has(entry.id) || isPaused(entry)) return;
+      if (planStallRecovery({ attempts: entry.stallResumeAttempts || 0 }) === "resume_same_engine") {
+        entry.stallResumeAttempts = (entry.stallResumeAttempts || 0) + 1;
+        entry.status = "downloading";
+        entry.statusText = "توقف مؤقتاً… نستأنف من نفس النقطة";
+        entry.errorMessage = undefined;
+        notifyListeners();
+        const restarted = await beginNativeHlsDownload(entry).catch(() => false);
+        if (!restarted && active.has(entry.id) && !isPaused(entry)) {
+          await resumeNativeHlsDownload(entry.id).catch(() => false);
+          entry.nativePollTimer = setTimeout(() => {
+            void pollNativeHlsDownload(entry);
+          }, 1500);
+        }
+        return;
+      }
       await forgetNativeHlsDownload(entry.id).catch(() => false);
       entry.nativeHls = false;
       entry.hlsDirect = false;
       entry.nativeHlsTried = true;
       entry.status = "downloading";
+      entry.statusText = undefined;
       entry.errorMessage = undefined;
       entry.queued = true;
       entry.runningWorker = false;
-      entry.lastProgressAt = Date.now();
       notifyListeners();
       dispatchQueuedDownloads();
       return;
@@ -1743,7 +1767,7 @@ async function beginNativeHlsDownload(entry: RuntimeDownload): Promise<boolean> 
   entry.nativeHls = true;
   entry.hlsDirect = true;
   entry.lastProgressAt = Date.now();
-  entry.lastProgressValue = 0;
+  entry.lastProgressValue = entry.lastProgressValue || 0;
   entry.pauseSupported = true;
   // Keep prior progress visible: cached native segments resume from it.
   entry.progress = Math.max(entry.progress || 0, 0.02);
@@ -1770,6 +1794,7 @@ async function pollNativeMp4Download(entry: RuntimeDownload): Promise<void> {
     if (progressValue > (entry.lastProgressValue || 0)) {
       entry.lastProgressValue = progressValue;
       entry.lastProgressAt = Date.now();
+      entry.stallResumeAttempts = 0;
     }
     entry.bytesWritten = Math.max(entry.bytesWritten, progressValue);
     updateDownloadSpeed(entry);
@@ -1844,18 +1869,38 @@ async function pollNativeMp4Download(entry: RuntimeDownload): Promise<void> {
       return;
     }
 
+    // Same no-delete stall recovery as HLS: native MP4 cancel deletes
+    // .mpart/.part, so pause (keeps downloaded chunks) and restart the
+    // same engine; only after repeated stalls fall back, keeping files.
     if ((record.status === "running" || record.status === "pending") &&
         isDownloadStalled({ lastProgressAt: entry.lastProgressAt, now: Date.now(), stallMs: 60_000 })) {
       entry.nativePollTimer = undefined;
-      await cancelNativeMp4Download(entry.id).catch(() => false);
+      entry.lastProgressAt = Date.now();
+      await pauseNativeMp4Download(entry.id).catch(() => false);
+      if (!active.has(entry.id) || isPaused(entry)) return;
+      if (planStallRecovery({ attempts: entry.stallResumeAttempts || 0 }) === "resume_same_engine") {
+        entry.stallResumeAttempts = (entry.stallResumeAttempts || 0) + 1;
+        entry.status = "downloading";
+        entry.statusText = "توقف مؤقتاً… نستأنف من نفس النقطة";
+        entry.errorMessage = undefined;
+        notifyListeners();
+        const restarted = await beginNativeMp4Download(entry).catch(() => false);
+        if (!restarted && active.has(entry.id) && !isPaused(entry)) {
+          await resumeNativeMp4Download(entry.id).catch(() => false);
+          entry.nativePollTimer = setTimeout(() => {
+            void pollNativeMp4Download(entry);
+          }, 1500);
+        }
+        return;
+      }
       await forgetNativeMp4Download(entry.id).catch(() => false);
       entry.nativeMp4 = false;
       entry.nativeMp4Tried = true;
       entry.status = "downloading";
+      entry.statusText = undefined;
       entry.errorMessage = undefined;
       entry.queued = true;
       entry.runningWorker = false;
-      entry.lastProgressAt = Date.now();
       notifyListeners();
       dispatchQueuedDownloads();
       return;
@@ -1908,7 +1953,7 @@ async function beginNativeMp4Download(entry: RuntimeDownload): Promise<boolean> 
   entry.nativeMp4 = true;
   entry.pauseSupported = true;
   entry.lastProgressAt = Date.now();
-  entry.lastProgressValue = 0;
+  entry.lastProgressValue = entry.lastProgressValue || 0;
   notifyListeners();
   void pollNativeMp4Download(entry);
   return true;
