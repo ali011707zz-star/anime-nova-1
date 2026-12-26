@@ -90,6 +90,7 @@ import { SilentErrorBoundary } from "@/components/ErrorBoundary";
 import { startMobileWatchAnalytics } from "@/utils/analytics";
 import { createPlaybackTraceId, withPlaybackTrace } from "@/utils/playbackTrace";
 import { useColors } from "@/hooks/useColors";
+import { ServerSkeletonList, SmoothServerGroup, SmoothServerRow, useSmoothServerListLayout } from "@/components/SmoothServerReveal";
 import type { ThemePalette } from "@/constants/colors";
 import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
 import {
@@ -1534,6 +1535,8 @@ export default function WatchScreen() {
   const [availableSlots, setAvailableSlots] = useState<Record<string, Partial<Record<QualityKey, AvailableSlot>>>>({});
   const availableSlotsRef = useRef(availableSlots);
   useEffect(() => { availableSlotsRef.current = availableSlots; }, [availableSlots]);
+  const smoothAvailableCount = Object.values(availableSlots).reduce((sum, tiers) => sum + Object.keys(tiers || {}).length, 0);
+  useSmoothServerListLayout(smoothAvailableCount, screen === "picker" && !tvMode);
   const [audioModeTab, setAudioModeTab] = useState<"sub" | "ar_dub" | "dub">("sub");
   useEffect(() => {
     setAudioModeTab("sub");
@@ -5545,10 +5548,7 @@ export default function WatchScreen() {
           )}
 
           {!availabilityDone && hasAvailableSlot && (
-            <View style={d.availabilityPartialState}>
-              <SpinRing size={16} />
-              <Text style={d.availabilityPartialText}>يتم فحص بقية المصادر…</Text>
-            </View>
+            <ServerSkeletonList rows={1} compact label="جارٍ كشف بقية السيرفرات السريعة…" />
           )}
 
          {availabilityDone && !hasAvailableSlot && (
@@ -5795,7 +5795,7 @@ export default function WatchScreen() {
                       </Text>
                     </View>
                   )}
-                  {hasAvailableSlot && Q_KEYS.map(qk => {
+                  {hasAvailableSlot && Q_KEYS.map((qk, qIdx) => {
                 const pickerDefs = STATIC_PICKER[qk] || [];
                 const dynamicSlots = Object.entries(availableSlots)
                   .filter(([site, tiers]) => !!tiers[qk] && !BLOCKED_SOURCE_SITES.has(site.toLowerCase()) && (!isDonghuaOrigin || isAllowedSlotForDonghua(site)) && matchesAudioTab(site))
@@ -5817,7 +5817,7 @@ export default function WatchScreen() {
                 if (!slots.length) return null;
                 const dotColor = qk === "1080p" ? "#fbbf24" : qk === "720p" ? "#34d399" : "#94a3b8";
                 return (
-                  <View key={qk} style={{ gap: 6, marginBottom: 8 }}>
+                  <SmoothServerGroup key={qk} index={qIdx} tvMode={tvMode} style={{ gap: 6, marginBottom: 8 }}>
                     {/* رأس الجودة — محاذاة لليمين كما في الصورة */}
                     <View style={[d.qPill, tvMode && d.tvQPill, { justifyContent: "flex-end", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 }]}>
                       <Text style={[d.qPillText, tvMode && d.tvQPillText, { color: dotColor, fontSize: 13, fontFamily: "Cairo_700Bold" }]}>
@@ -5853,8 +5853,8 @@ export default function WatchScreen() {
                             : firstAvailableKey === slotKey)
                         );
                         return (
+                          <SmoothServerRow key={slot.site} index={idx} tvMode={tvMode}>
                           <Pressable
-                            key={slot.site}
                             testID={shouldPreferTvFocus ? "nova-tv-preferred-focus" : undefined}
                             onPress={() => handlePickSite(slot.site, qk)}
                             focusable={tvMode}
@@ -5979,10 +5979,11 @@ export default function WatchScreen() {
                               )}
                             </View>
                           </Pressable>
+                          </SmoothServerRow>
                         );
                       })}
                     </View>
-                  </View>
+                  </SmoothServerGroup>
                 );
               })}
                 </>

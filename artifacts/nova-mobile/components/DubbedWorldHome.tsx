@@ -24,6 +24,7 @@ import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/api";
 import {
   buildDubbedHeroSlides,
+  upgradeDubbedPosterUrl,
   filterDubbedContinueWatching,
   type CartoonSubTab,
   type DubbedHeroSlide,
@@ -46,7 +47,7 @@ import {
 } from "@/utils/tv";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
-const HOME_CACHE_KEY = "nova:dubbed-world-home:v1";
+const HOME_CACHE_KEY = "nova:dubbed-world-home:v2";
 
 interface RailCardItem {
   uid: string;
@@ -85,38 +86,17 @@ const EMPTY_SNAPSHOT: HomeSnapshot = {
 
 let memorySnapshot: HomeSnapshot | null = null;
 
-function resolveDubbedPoster(raw: string | null | undefined, tvMode = false): string | null {
-  if (!raw) return null;
-  const uri = String(raw).trim();
-  if (!uri) return null;
-  const base = getBaseUrl().replace(/\/+$/, "");
-  if (uri.startsWith("/api/")) return upgradePosterUrl(`${base}${uri}`, { tvMode });
-  const tmdbMatch = uri.match(
-    /^https?:\/\/image\.tmdb\.org\/t\/p\/(w\d+|original)\/([A-Za-z0-9_-]+\.(?:jpe?g|png|webp))(?:\?[^#]*)?(?:#.*)?$/i,
-  );
-  if (tmdbMatch) {
-    const size = resolveTmdbPosterSize(tmdbMatch[1], tvMode);
-    return `${base}/api/source-catalog/tmdb-poster/${size}/${tmdbMatch[2]}?v=2`;
-  }
-  if (/^https?:\/\/watch-\d+\.stardima\.com\.im\/storage\//i.test(uri)) {
-    return `${base}/api/dubbed/sd2/poster?url=${encodeURIComponent(uri)}&v=2`;
-  }
-  if (/^https?:\/\/(?:(?:www\.)?carateen\.tv|cdn\.spacetoongo\.com)\//i.test(uri)) {
-    return `${base}/api/dubbed/carateen/poster?url=${encodeURIComponent(uri)}&v=2`;
-  }
-  if (/^https?:\/\/(?:www\.)?animezid\.org\/uploads\//i.test(uri)) {
-    return `${base}/api/dubbed/animezid/poster?url=${encodeURIComponent(uri)}&v=2`;
-  }
-  if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:laroza(?:1|-tv)?|larooza)\.(?:cyou|now|asia|live|net|xyz)\//i.test(uri)) {
-    return `${base}/api/dubbed/laroza/poster?url=${encodeURIComponent(uri)}&v=2`;
-  }
-  if (/^https?:\/\/(?:www\.)?arabic-toons\.com\/images\/anime\//i.test(uri)) {
-    const file = uri.split(/[?#]/)[0].split("/").pop();
-    if (file) return `${base}/api/dubbed/img?f=${encodeURIComponent(file)}`;
-  }
-  return upgradePosterUrl(uri, { tvMode });
+function resolveDubbedPoster(
+  raw: string | null | undefined,
+  tvMode = false,
+  surface: "hero" | "card" = "card",
+): string | null {
+  return upgradeDubbedPosterUrl(raw, {
+    surface,
+    tvMode,
+    baseUrl: getBaseUrl(),
+  });
 }
-
 function mapAnimeZidItems(raw: any[]): RailCardItem[] {
   return (Array.isArray(raw) ? raw : [])
     .filter((x) => x && x.slug && x.title)
@@ -615,7 +595,7 @@ export function DubbedWorldHome({
                       source={{ uri }}
                       style={StyleSheet.absoluteFill}
                       resizeMode="cover"
-                      resizeMethod={getPosterResizeMethod(tvMode)}
+                      resizeMethod={tvMode ? "resize" : "auto"}
                       fadeDuration={0}
                     />
                   ) : (
@@ -763,7 +743,7 @@ export function DubbedWorldHome({
                         source={{ uri }}
                         style={StyleSheet.absoluteFill}
                         resizeMode="cover"
-                        resizeMethod={getPosterResizeMethod(tvMode)}
+                        resizeMethod={tvMode ? "resize" : "auto"}
                         fadeDuration={0}
                       />
                     ) : (
@@ -835,7 +815,8 @@ export function DubbedWorldHome({
                 index,
               })}
               renderItem={({ item: slide }) => {
-                const heroUri = resolveDubbedPoster(slide.poster, tvMode);
+                const heroUri = resolveDubbedPoster(slide.poster, tvMode, "hero");
+                const badgeTint = slide.badgeColor || "#06B6D4";
                 return (
                   <View style={{ width, height: heroHeight, position: "relative" }}>
                     {heroUri ? (
@@ -843,6 +824,7 @@ export function DubbedWorldHome({
                         source={{ uri: heroUri }}
                         style={StyleSheet.absoluteFill}
                         resizeMode="cover"
+                        resizeMethod={tvMode ? "resize" : "auto"}
                         fadeDuration={0}
                       />
                     ) : (
@@ -850,32 +832,39 @@ export function DubbedWorldHome({
                     )}
                     <LinearGradient
                       colors={[
-                        "rgba(9,9,11,0.68)",
-                        "rgba(9,9,11,0.12)",
-                        "rgba(9,9,11,0.65)",
+                        "rgba(9,9,11,0.74)",
+                        "rgba(9,9,11,0.14)",
+                        "rgba(9,9,11,0.18)",
+                        "rgba(9,9,11,0.82)",
                         colors.background,
                       ]}
-                      locations={[0, 0.28, 0.68, 1]}
+                      locations={[0, 0.22, 0.52, 0.80, 1]}
                       style={StyleSheet.absoluteFill}
                     />
                     <View style={styles.heroOverlayContent}>
+                      <Text style={styles.heroTitle} numberOfLines={2}>
+                        {slide.title}
+                      </Text>
+
                       <View style={styles.heroMetaRow}>
                         <View
                           style={[
                             styles.heroBadge,
-                            { backgroundColor: slide.badgeColor || "#06B6D4" },
+                            {
+                              backgroundColor: badgeTint + "2E",
+                              borderColor: badgeTint + "85",
+                            },
                           ]}
                         >
                           <Text style={styles.heroBadgeText}>{slide.badge}</Text>
                         </View>
                         {slide.meta ? (
-                          <Text style={styles.heroMetaText}>{slide.meta}</Text>
+                          <>
+                            <Text style={styles.heroMetaDot}>•</Text>
+                            <Text style={styles.heroMetaText}>{slide.meta}</Text>
+                          </>
                         ) : null}
                       </View>
-
-                      <Text style={styles.heroTitle} numberOfLines={2}>
-                        {slide.title}
-                      </Text>
 
                       <View style={styles.heroCtaRow}>
                         <Pressable
@@ -887,7 +876,7 @@ export function DubbedWorldHome({
                             tvMode && tvFocusStyle(focused),
                           ]}
                         >
-                          <Ionicons name="play" size={16} color="#09090B" />
+                          <Ionicons name="play" size={14} color="#09090B" />
                           <Text style={styles.heroPlayText}>تشغيل</Text>
                         </Pressable>
 
@@ -900,7 +889,7 @@ export function DubbedWorldHome({
                             tvMode && tvFocusStyle(focused),
                           ]}
                         >
-                          <Ionicons name="information-circle-outline" size={17} color="#FFFFFF" />
+                          <Ionicons name="information-circle-outline" size={15} color="#FFFFFF" />
                           <Text style={styles.heroInfoText}>معلومات</Text>
                         </Pressable>
                       </View>
@@ -960,7 +949,7 @@ export function DubbedWorldHome({
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
-                <Ionicons name="search" size={19} color="#FFFFFF" />
+                <Ionicons name="search" size={16} color="#FFFFFF" />
               </Pressable>
               <Pressable
                 onPress={onOpenDrawer}
@@ -974,7 +963,7 @@ export function DubbedWorldHome({
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
-                <Ionicons name="menu" size={21} color="#FFFFFF" />
+                <Ionicons name="menu" size={18} color="#FFFFFF" />
               </Pressable>
             </View>
           </View>
@@ -1169,7 +1158,7 @@ export function DubbedWorldHome({
                           source={{ uri }}
                           style={StyleSheet.absoluteFill}
                           resizeMode="cover"
-                          resizeMethod={getPosterResizeMethod(tvMode)}
+                          resizeMethod={tvMode ? "resize" : "auto"}
                           fadeDuration={0}
                         />
                       ) : (
@@ -1270,7 +1259,7 @@ const styles = StyleSheet.create({
   },
   worldBrandTitle: {
     color: "#FFFFFF",
-    fontSize: 18,
+    fontSize: 15.5,
     fontFamily: "Cairo_800ExtraBold",
     textShadowColor: "rgba(0,0,0,0.65)",
     textShadowOffset: { width: 0, height: 1 },
@@ -1278,12 +1267,12 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   floatingIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "rgba(9, 9, 11, 0.54)",
+    width: 33,
+    height: 33,
+    borderRadius: 16.5,
+    backgroundColor: "rgba(9, 9, 11, 0.50)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.2)",
+    borderColor: "rgba(255,255,255,0.18)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1293,41 +1282,50 @@ const styles = StyleSheet.create({
   },
   heroOverlayContent: {
     position: "absolute",
-    left: 16,
-    right: 16,
-    bottom: 28,
+    left: 20,
+    right: 20,
+    bottom: 24,
     alignItems: "center",
-    gap: 8,
+    gap: 6,
   },
   heroMetaRow: {
     flexDirection: ROW_RTL,
     alignItems: "center",
-    gap: 8,
+    justifyContent: "center",
+    gap: 6,
+    marginTop: 1,
   },
   heroBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 1.5,
     borderRadius: 6,
+    borderWidth: 1,
   },
   heroBadgeText: {
     color: "#FFFFFF",
-    fontSize: 10.5,
+    fontSize: 10,
     fontFamily: "Cairo_700Bold",
     includeFontPadding: false,
   },
+  heroMetaDot: {
+    color: "rgba(255,255,255,0.45)",
+    fontSize: 11,
+    includeFontPadding: false,
+  },
   heroMetaText: {
-    color: "rgba(255,255,255,0.85)",
-    fontSize: 12,
+    color: "rgba(255,255,255,0.78)",
+    fontSize: 11.5,
     fontFamily: "Cairo_600SemiBold",
     includeFontPadding: false,
   },
   heroTitle: {
     color: "#FFFFFF",
-    fontSize: 22,
-    lineHeight: 30,
+    fontSize: 19.5,
+    lineHeight: 26,
     fontFamily: "Cairo_800ExtraBold",
     textAlign: "center",
-    textShadowColor: "rgba(0,0,0,0.8)",
+    maxWidth: 310,
+    textShadowColor: "rgba(0,0,0,0.85)",
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 8,
   },
@@ -1336,9 +1334,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 10,
-    marginTop: 4,
+    marginTop: 8,
     width: "100%",
-    maxWidth: 320,
+    maxWidth: 268,
   },
   heroPlayBtn: {
     flex: 1,
@@ -1346,13 +1344,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    height: 42,
-    borderRadius: 10,
+    height: 38,
+    borderRadius: 9,
     backgroundColor: "#FFFFFF",
   },
   heroPlayText: {
     color: "#09090B",
-    fontSize: 14,
+    fontSize: 13,
     fontFamily: "Cairo_800ExtraBold",
     includeFontPadding: false,
   },
@@ -1361,22 +1359,22 @@ const styles = StyleSheet.create({
     flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
-    height: 42,
-    borderRadius: 10,
-    backgroundColor: "rgba(38, 38, 46, 0.78)",
+    gap: 5,
+    height: 38,
+    borderRadius: 9,
+    backgroundColor: "rgba(24, 24, 32, 0.72)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.22)",
   },
   heroInfoText: {
     color: "#FFFFFF",
-    fontSize: 14,
+    fontSize: 13,
     fontFamily: "Cairo_700Bold",
     includeFontPadding: false,
   },
   dotsRow: {
     position: "absolute",
-    bottom: 8,
+    bottom: 6,
     left: 0,
     right: 0,
     flexDirection: "row",
@@ -1385,15 +1383,15 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: "rgba(255,255,255,0.34)",
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: "rgba(255,255,255,0.32)",
   },
   dotActive: {
-    width: 18,
-    height: 6,
-    borderRadius: 3,
+    width: 16,
+    height: 5,
+    borderRadius: 2.5,
   },
   tvHeroArrows: {
     position: "absolute",

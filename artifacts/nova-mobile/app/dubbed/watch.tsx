@@ -27,6 +27,10 @@ import { startMobileWatchAnalytics } from "@/utils/analytics";
 import { RewardedAdPrompt } from "@/components/RewardedAdPrompt";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
+import { ServerSkeletonList, SmoothServerGroup, SmoothServerRow, useSmoothServerListLayout } from "@/components/SmoothServerReveal";
+import { createTimedServerCache } from "@/utils/serverSmoothLogic.mjs";
+
+const dubbedSlotsCache = createTimedServerCache<any[]>(120_000, 24);
 import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
 import { createPlaybackTraceId, withPlaybackTrace } from "@/utils/playbackTrace";
 import { inferDubbedSourceFromKey, parseCarateenEpisodeUrl } from "@/utils/carateenEpisodeRef.mjs";
@@ -197,6 +201,7 @@ export default function DubbedWatchScreen() {
   const larozaBaseRef = useRef<string>("https://laroza.now");
   const larozaSrvMapRef = useRef<Map<string, LarozaClassifiedServer>>(new Map());
   const [slots, setSlots] = useState<DubbedServerSlot[]>([]);
+  useSmoothServerListLayout(slots.length, screen === "picker" && !tvMode);
   slotsRef.current = slots;
   const [checkingAvailability, setCheckingAvailability] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -967,7 +972,19 @@ export default function DubbedWatchScreen() {
   }, [ensureAzEpisodeId, playbackTraceId]);
 
   /* ── Stage 1: Availability Query (مرحلة الاستعلام) ── */
+  const dubbedCacheKey = `${isLarozaSource ? "lz" : isAzSource ? "az" : isCarateenSource ? "car" : "at"}|${showId}|${effectiveEpisodeId}|${effectiveEpUrl}|${episodeNumber}`;
+  useEffect(() => {
+    if (slots.length > 0 && slots.every((s) => s.state !== "checking")) {
+      dubbedSlotsCache.set(dubbedCacheKey, slots);
+    }
+  }, [slots, dubbedCacheKey]);
+
   const runAvailabilityQuery = useCallback(async () => {
+    const cachedSlots = dubbedSlotsCache.get(dubbedCacheKey);
+    if (Array.isArray(cachedSlots) && cachedSlots.length > 0) {
+      setSlots(cachedSlots.map((s) => ({ ...s, state: "available" })));
+      setCheckingAvailability(false);
+    }
     checkCtrlRef.current?.abort();
     const ctrl = new AbortController();
     checkCtrlRef.current = ctrl;
@@ -2648,9 +2665,14 @@ export default function DubbedWatchScreen() {
           </View>
         ) : null}
 
+        {/* ── Smooth Skeleton while initial servers load ── */}
+        {checkingAvailability && slots.length === 0 && !error && (
+          <ServerSkeletonList rows={3} label="جارٍ تجهيز أسرع السيرفرات…" />
+        )}
+
         {/* ── Quality Sections (Matching app/watch.tsx) ── */}
-        {tierGroups.map((group) => (
-          <View key={group.quality} style={styles.qualityBlock}>
+        {tierGroups.map((group, gIdx) => (
+          <SmoothServerGroup key={group.quality} index={gIdx} tvMode={tvMode} style={styles.qualityBlock}>
             <View style={styles.qualityHeader}>
               <Text style={[styles.qualityTitle, { color: group.dotColor }]}>{group.label}</Text>
               <View style={[styles.qualityDot, { backgroundColor: group.dotColor }]} />
@@ -2665,8 +2687,8 @@ export default function DubbedWatchScreen() {
                 const isBusy = slot.state === "fetching";
                 const isFailed = slot.state === "failed";
                 return (
+                  <SmoothServerRow key={slot.key} index={idx} tvMode={tvMode}>
                   <Pressable
-                    key={slot.key}
                     onPress={() => void handlePickSlot(slot)}
                     disabled={isBusy}
                     focusable={tvMode}
@@ -2711,10 +2733,11 @@ export default function DubbedWatchScreen() {
                       )}
                     </View>
                   </Pressable>
+                  </SmoothServerRow>
                 );
               })}
             </View>
-          </View>
+          </SmoothServerGroup>
         ))}
 
         {/* ── Download Servers Section (سيرفرات التحميل المباشر) ── */}
