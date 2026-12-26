@@ -60,3 +60,5 @@ export function computeTvGridFocusTargets(params: {
   columns: number;
   rtl?: boolean;
 }): { right: number | null; left: number | null; up: number | null; down: number | null };
+
+export function resolveGridColumnDirection(isSystemRtl: boolean): "row" | "row-reverse";

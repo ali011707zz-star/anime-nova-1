@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  I18nManager,
   Image,
   Modal,
   Platform,
@@ -73,7 +74,7 @@ export function AnimeWallpapersModal({ visible, title, items, loading, error, on
     iconBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
     list: { flex: 1, minHeight: 0 },
     grid: { paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 18), gap },
-    row: { gap, flexDirection: "row-reverse" },
+    row: { gap, flexDirection: I18nManager.isRTL ? "row" : "row-reverse" },
     card: { borderRadius: 14, overflow: "hidden", backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
     cardImage: { width: "100%", height: "100%" },
     expand: { position: "absolute", bottom: 7, left: 7, width: 26, height: 26, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.55)" },

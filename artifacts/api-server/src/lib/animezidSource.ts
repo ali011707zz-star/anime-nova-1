@@ -1456,6 +1456,13 @@ export async function getAnimeZidServers(vid: string): Promise<{
   downloadSources: AnimeZidServerSource[];
 }> {
   const session = await createPlaybackSession(vid);
+  const firstNative = session.sources.find((s) => s.type === "embedded_web" && s.supportsNative);
+  if (firstNative) {
+    const warmSource = firstNative.provider.toLowerCase().includes("megamax")
+      ? { ...firstNative, id: firstNative.id + "__mm720", provider: "MegaMax HD", quality: "720p" }
+      : firstNative;
+    void resolveSingleSource(session, warmSource).catch(() => {});
+  }
   const rawWatch = session.sources.filter((s) => s.type === "embedded_web");
   const expandedWatch: AnimeZidServerSource[] = [];
   for (const s of rawWatch) {
@@ -2050,7 +2057,7 @@ async function resolveSingleSourceOnce(session: CachedSession, source: AnimeZidS
     quality: tier === "mm1080" ? "1080p" : tier === "mm720" || tier === "mmalt" ? "720p" : source.quality,
   };
 
-  streamCache.set(cacheKey, { expiresAt: Date.now() + 3 * 60_000, value: resolved });
+  streamCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60_000, value: resolved });
   return resolved;
 }
 
@@ -2085,8 +2092,9 @@ export async function resolveAnimeZidWatchSrc(
   vid: string,
   sourceId?: string,
 ): Promise<AnimeZidResolvedStream> {
-  const hadCachedSession = true;
-  let session = await createPlaybackSession(vid, true);
+  const existingSess = sessionCache.get(vid);
+  const hadCachedSession = Boolean(existingSess && existingSess.expiresAt > Date.now());
+  let session = await createPlaybackSession(vid, false);
   const watchSources = session.sources.filter((s) => s.type === "embedded_web");
   if (!watchSources.length) {
     throw new Error("animezid_no_sources");

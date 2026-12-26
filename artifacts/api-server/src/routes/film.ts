@@ -3085,7 +3085,7 @@ function cleanupFilmDlCache() {
       const fp = path.join(FILM_DL_CACHE_DIR, name);
       try {
         const st = fs.statSync(fp);
-        if (now - st.mtimeMs > 25 * 60_000) fs.rmSync(fp, { force: true });
+        if (now - st.mtimeMs > 60 * 60_000) fs.rmSync(fp, { force: true });
       } catch {}
     }
   } catch {}
@@ -3377,6 +3377,7 @@ router.get("/download-mp4", async (req: Request, res: Response) => {
     }
 
     const finalPath = cachedMp4;
+    try { const nowDate = new Date(); fs.utimesSync(finalPath, nowDate, nowDate); } catch {}
     const size = fs.statSync(finalPath).size;
     if (size <= 0) {
       res.status(502).send("empty converted video");

@@ -833,7 +833,7 @@ export default function BrowseScreen() {
             keyExtractor={item => item.genre}
             numColumns={genreColumns}
             contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 88 }}
-            columnWrapperStyle={{ gap: 10, marginBottom: 10 }}
+            columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 10 }}
             showsVerticalScrollIndicator={false}
             initialNumToRender={12}
             maxToRenderPerBatch={9}
@@ -877,7 +877,7 @@ export default function BrowseScreen() {
                 keyExtractor={(item, i) => `${item.id}-${i}`}
                 numColumns={gridColumns}
                 contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 88 }}
-                columnWrapperStyle={{ gap: 10, marginBottom: 10 }}
+                columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 10 }}
                 showsVerticalScrollIndicator={false}
                 onViewableItemsChanged={gridFocusScroll.onViewableItemsChanged}
                 viewabilityConfig={gridFocusScroll.viewabilityConfig}

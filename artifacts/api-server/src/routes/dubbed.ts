@@ -38,6 +38,12 @@ import {
 } from "../lib/animezidSource.js";
 
 import {
+  classifyAwProbeStatus,
+  normalizeBareArabicToonsSeries,
+  rankAndFilterAwSources,
+  type AwProbeState,
+} from "../lib/dubbedServerHealthLogic.mjs";
+import {
   LAROZA_BASES,
   LAROZA_MOBILE_UA,
   buildPlayerUrlCandidates,
@@ -468,20 +474,7 @@ const CATALOG_TTL = 30 * 60_000; // 30 دقيقة — يبقى سريعاً لك
 const ARABIC_TOONS_HOSTS = new Set(["arabic-toons.com", "www.arabic-toons.com"]);
 
 function normalizeArabicToonsSeriesUrl(value: string): string | null {
-  try {
-    const url = new URL(value);
-    if (
-      url.protocol !== "https:" ||
-      !ARABIC_TOONS_HOSTS.has(url.hostname.toLowerCase()) ||
-      url.username ||
-      url.password ||
-      url.port ||
-      !/-anime-streaming\.html$/i.test(url.pathname)
-    ) return null;
-    return `${AT_BASE}${url.pathname}`;
-  } catch {
-    return null;
-  }
+  return normalizeBareArabicToonsSeries(value, AT_BASE, [...ARABIC_TOONS_HOSTS]);
 }
 
 async function fetchArabicToonsHtml(url: string, referer: string): Promise<string | null> {
@@ -2684,6 +2677,75 @@ router.get("/aw-dubbed/episodes", async (req, res) => {
 });
 
 // ── GET /api/aw-dubbed/watch-src?series=anime_id&ep=N ──
+const _awProbeCache = new Map<string, { state: AwProbeState; exp: number }>();
+const AW_PROBE_CACHE_TTL_MS = 10 * 60 * 1000;
+const AW_PROBE_DEAD_TTL_MS = 30 * 60 * 1000;
+
+async function probeAwSourceHealth(rawUrl: string): Promise<AwProbeState> {
+  if (!rawUrl) return "uncertain";
+  const now = Date.now();
+  const cached = _awProbeCache.get(rawUrl);
+  if (cached && cached.exp > now) return cached.state;
+
+  let state: AwProbeState = "uncertain";
+  try {
+    // 1) Pixeldrain: fast JSON info check (does not count against download quota)
+    const pdMatch = rawUrl.match(/pixeldrain\.com\/api\/file\/([A-Za-z0-9_-]+)/i);
+    if (pdMatch) {
+      const id = pdMatch[1];
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3200);
+      try {
+        const r = await fetch(`https://pixeldrain.com/api/file/${id}/info`, {
+          headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Safari/537.36" },
+          signal: ctrl.signal,
+        });
+        if (r.status === 404 || r.status === 410) {
+          state = "dead";
+        } else if (r.ok) {
+          const info: any = await r.json().catch(() => null);
+          if (info && info.success === false) {
+            state = "dead";
+          } else if (info && info.can_download === false) {
+            state = "throttled";
+          } else {
+            state = "alive";
+          }
+        } else {
+          state = classifyAwProbeStatus(r.status, r.ok);
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } else if (rawUrl.includes("/api/aw-dubbed/mf-stream?link=")) {
+      // 2) Mediafire: check if resolveMfUrl yields a valid CDN URL
+      const m = rawUrl.match(/[?&]link=([^&]+)/);
+      const mfLink = m ? decodeURIComponent(m[1]) : "";
+      if (mfLink) {
+        const cdn = await Promise.race([
+          resolveMfUrl(mfLink).catch(() => null),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+        ]);
+        state = cdn ? "alive" : "uncertain";
+      }
+    } else if (rawUrl.includes("/api/tg/stream/") || rawUrl.startsWith("/api/anime/")) {
+      state = "alive";
+    }
+  } catch {
+    state = "uncertain";
+  }
+
+  _awProbeCache.set(rawUrl, {
+    state,
+    exp: now + (state === "dead" ? AW_PROBE_DEAD_TTL_MS : AW_PROBE_CACHE_TTL_MS),
+  });
+  if (_awProbeCache.size > 2000) {
+    const firstKey = _awProbeCache.keys().next().value;
+    if (firstKey) _awProbeCache.delete(firstKey);
+  }
+  return state;
+}
+
 router.get("/aw-dubbed/watch-src", async (req, res) => {
   // Keep the exact AnimeWitcher/Supabase ID; trimming breaks titles imported
   // with a leading space and makes valid episodes look unavailable.
@@ -2839,7 +2901,7 @@ router.get("/aw-dubbed/watch-src", async (req, res) => {
       })
     );
 
-    const allSources = resolved.filter(Boolean) as Array<{
+    const rawSources = resolved.filter(Boolean) as Array<{
       quality: string;
       name: string;
       rawUrl: string;
@@ -2847,8 +2909,25 @@ router.get("/aw-dubbed/watch-src", async (req, res) => {
       deliveryMode?: string;
       clientExtract?: { embedUrl: string; referer: string; hostKind: "okru" | "standard" };
     }>;
-    if (!allSources.length) {
+    if (!rawSources.length) {
       res.status(404).json({ error: "لا توجد مصادر متاحة لهذه الحلقة حالياً" });
+      return;
+    }
+
+    // Parallel cached liveness probe: drop proven 404/410 Pixeldrain links & rank alive servers #1
+    const probeByUrl: Record<string, AwProbeState> = {};
+    await Promise.all(
+      rawSources.map(async (s) => {
+        if (s.deliveryMode === "client-extract") {
+          probeByUrl[s.rawUrl] = "uncertain";
+          return;
+        }
+        probeByUrl[s.rawUrl] = await probeAwSourceHealth(s.rawUrl);
+      })
+    );
+    const allSources = rankAndFilterAwSources(rawSources, probeByUrl);
+    if (!allSources.length) {
+      res.status(404).json({ error: "لا توجد مصادر شغالة لهذه الحلقة حالياً" });
       return;
     }
 
@@ -3844,7 +3923,11 @@ router.get("/dubbed/laroza/resolve", async (req, res) => {
         const ctrl = new AbortController();
         const t = setTimeout(() => ctrl.abort(), 6000);
         const r = await fetch(candidateUrl, {
-          headers: { "User-Agent": LAROZA_MOBILE_UA, Referer: `${_larozaActiveBase}/` },
+          // Use Desktop Chrome UA matching /api/anime/hls-proxy & /api/anime/video-proxy so UA-bound cdnz.quest (VB/AF) tokens return 200 instead of 403
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            Referer: `${_larozaActiveBase}/`,
+          },
           redirect: "follow",
           signal: ctrl.signal,
         }).finally(() => clearTimeout(t));
@@ -3856,7 +3939,14 @@ router.get("/dubbed/laroza/resolve", async (req, res) => {
           const proxiedUrl = best.type === "hls"
             ? `/api/anime/hls-proxy?url=${encodeURIComponent(best.url)}&ref=${encodeURIComponent(best.headers.Referer || "")}`
             : `/api/anime/video-proxy?url=${encodeURIComponent(best.url)}&ref=${encodeURIComponent(best.headers.Referer || "")}`;
-          res.json({ url: proxiedUrl, contentType: best.type === "hls" ? "hls" : "progressive", headers: best.headers });
+          res.json({
+            url: proxiedUrl,
+            contentType: best.type === "hls" ? "hls" : "progressive",
+            headers: {
+              ...best.headers,
+              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            },
+          });
           return;
         }
       } catch {}

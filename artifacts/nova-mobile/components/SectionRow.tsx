@@ -69,10 +69,10 @@ export const SectionRow = React.memo(function SectionRow({
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={[styles.scroll, { paddingHorizontal: sidePadding }]}
       nestedScrollEnabled
-      initialNumToRender={tvMode ? 8 : 4}
-      maxToRenderPerBatch={tvMode ? 6 : 2}
-      updateCellsBatchingPeriod={40}
-      windowSize={tvMode ? 5 : 3}
+      initialNumToRender={tvMode ? 24 : 4}
+      maxToRenderPerBatch={tvMode ? 16 : 2}
+      updateCellsBatchingPeriod={30}
+      windowSize={tvMode ? 21 : 3}
       getItemLayout={(_, index) => ({
         length: cardWidth + 14,
         offset: sidePadding + (cardWidth + 14) * index,

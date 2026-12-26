@@ -55,6 +55,9 @@ import {
   retryDelayMs,
   validateSegmentBytes,
   type Mp4ProbeResult,
+  computeIdleTimeoutMs,
+  shouldTriggerInPlaceLinkRefresh,
+  computeAdaptiveMp4ChunkBytes,
 } from "./downloadProbeLogic.mjs";
 import {
   canReconcileNativeRecordWithoutCancel,
@@ -194,6 +197,17 @@ export interface DownloadResolveContext {
   titleAr?: string;
   anslayerId?: string;
   awAnimeId?: string;
+  /** Optional section tag so mid-download link refresh works across ALL dubbed & film sections too. */
+  section?: "anime" | "aw-dubbed" | "animezid" | "sd2" | "arabic-toons" | "carateen" | "laroza" | "film";
+  seriesSlug?: string;
+  vid?: string;
+  serverIndex?: number;
+  watchUrl?: string;
+  embedUrl?: string;
+  pageUrl?: string;
+  tmdbId?: number;
+  mediaType?: "movie" | "tv";
+  season?: number;
 }
 
 export interface StartDownloadParams {
@@ -2284,13 +2298,18 @@ async function fetchBinaryWithRetry(
   },
 ): Promise<Uint8Array> {
   let lastErr: unknown;
-  for (let attempt = 0; attempt < HLS_SEGMENT_RETRIES; attempt += 1) {
+  const maxAttempts = Math.max(HLS_SEGMENT_RETRIES, 8);
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     if (signal.aborted) throw new Error("aborted");
-    const timeoutMs = attempt === 0 ? 30_000 : 45_000;
+    const idleTimeoutMs = computeIdleTimeoutMs("hls", attempt);
     const localCtrl = new AbortController();
     const onParentAbort = () => localCtrl.abort();
     signal.addEventListener("abort", onParentAbort);
-    const timer = setTimeout(() => localCtrl.abort(), timeoutMs);
+    let timer = setTimeout(() => localCtrl.abort(), idleTimeoutMs);
+    const resetIdleTimer = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => localCtrl.abort(), idleTimeoutMs);
+    };
     try {
       const reqHeaders = { ...headers };
       if (opts?.byteRange) {
@@ -2336,6 +2355,7 @@ async function fetchBinaryWithRetry(
             const { value, done } = await reader.read();
             if (done) break;
             if (value?.byteLength) {
+              resetIdleTimer();
               chunks.push(value);
               received += value.byteLength;
               if (received > MAX_SEGMENT_BYTES) {
@@ -2687,6 +2707,23 @@ async function downloadHlsDirectToPhone(
         try { handle.close(); } catch {}
         handle = null;
         persistPartState();
+        // If signed CDN/manifest URLs expired mid-download (401/403/410), mint fresh links
+        // IN-PLACE so the next round resumes from exact nextWriteIdx without restarting at 0%!
+        const errStatus = workerErr instanceof SegmentFetchError ? workerErr.status : 0;
+        const errMsg = workerErr instanceof Error ? workerErr.message : String(entry.hlsLastErrorAr || "");
+        if (shouldTriggerInPlaceLinkRefresh(errStatus, errMsg)) {
+          await refreshEntryTokens(entry).catch(() => {});
+          const renewed = await freshResolveDownloadSource(entry, entry.site).catch(() => null);
+          if (renewed) {
+            entry.params = {
+              ...entry.params,
+              url: withFastDownloadParam(renewed.url),
+              hlsManifestUrl: renewed.hlsManifestUrl || entry.params.hlsManifestUrl,
+              headers: renewed.headers ?? entry.params.headers,
+              site: renewed.site || entry.site,
+            };
+          }
+        }
         // Keep .part: next round re-resolves fresh segment URLs and resumes
         // from nextWriteIdx instead of deleting all downloaded segments.
         continue;
@@ -2800,34 +2837,36 @@ async function downloadMp4Multipart(
   entry: RuntimeDownload,
   probe: Mp4ProbeResult,
 ): Promise<"completed" | "interrupted" | "range_unsupported"> {
-  const plan = planMp4Multipart(probe.totalBytes);
-  if (!plan.workers || !probe.rangeSupported) return "range_unsupported";
-  await assertFreeSpace(probe.totalBytes);
-
   const finalUri = localFileUri(entry.localPath);
   const partUri = `${finalUri}.mpart`;
   const stateUri = `${partUri}.json`;
-  await ensureDirectoryFor(finalUri);
-
-  let state: MultipartState = {
-    totalBytes: probe.totalBytes,
-    chunkBytes: plan.chunkBytes,
-    done: new Array(plan.chunkCount).fill(false),
-    updatedAt: Date.now(),
-  };
+  let preferredChunkBytes = computeAdaptiveMp4ChunkBytes(probe.totalBytes, entry.retryCount || 0);
+  let savedCandidate: MultipartState | null = null;
   try {
     const saved = JSON.parse(await FileSystem.readAsStringAsync(stateUri)) as MultipartState;
     const partSize = await readDiskFileSize(partUri);
     if (
       saved?.totalBytes === probe.totalBytes &&
-      saved?.chunkBytes === plan.chunkBytes &&
+      saved?.chunkBytes > 0 &&
       Array.isArray(saved.done) &&
-      saved.done.length === plan.chunkCount &&
+      saved.done.length === Math.ceil(probe.totalBytes / saved.chunkBytes) &&
       partSize >= probe.totalBytes
     ) {
-      state = saved;
+      savedCandidate = saved;
+      preferredChunkBytes = saved.chunkBytes;
     }
   } catch {}
+  const plan = planMp4Multipart(probe.totalBytes, { chunkBytes: preferredChunkBytes });
+  if (!plan.workers || !probe.rangeSupported) return "range_unsupported";
+  await assertFreeSpace(probe.totalBytes);
+  await ensureDirectoryFor(finalUri);
+
+  let state: MultipartState = savedCandidate ?? {
+    totalBytes: probe.totalBytes,
+    chunkBytes: plan.chunkBytes,
+    done: new Array(plan.chunkCount).fill(false),
+    updatedAt: Date.now(),
+  };
   if (!state.done.some(Boolean)) {
     await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
   }
@@ -2868,15 +2907,47 @@ async function downloadMp4Multipart(
   let nextPos = 0;
   let rangeUnsupported = false;
   let fatalErr: unknown = null;
+  let inPlaceRefreshPromise: Promise<boolean> | null = null;
+  let inPlaceRefreshCount = 0;
+  const refreshMp4LinkInPlace = async (): Promise<boolean> => {
+    if (inPlaceRefreshPromise) return inPlaceRefreshPromise;
+    if (inPlaceRefreshCount >= 3) return false;
+    inPlaceRefreshCount += 1;
+    inPlaceRefreshPromise = (async () => {
+      try {
+        await refreshEntryTokens(entry).catch(() => {});
+        const renewed = await freshResolveDownloadSource(entry, entry.site).catch(() => null);
+        if (renewed?.url && !isHlsDownloadCandidate({ url: renewed.url })) {
+          entry.params = {
+            ...entry.params,
+            url: withFastDownloadParam(renewed.url),
+            headers: renewed.headers ?? entry.params.headers,
+          };
+          return true;
+        }
+        return isFirstPartyVpsUrl(entry.params.url, getBaseUrl());
+      } catch {
+        return false;
+      } finally {
+        inPlaceRefreshPromise = null;
+      }
+    })();
+    return inPlaceRefreshPromise;
+  };
 
   const fetchChunk = async (chunk: { index: number; start: number; end: number }) => {
     const expected = chunk.end - chunk.start + 1;
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
       if (ctrl.signal.aborted) throw new Error("aborted");
       const localCtrl = new AbortController();
       const onAbort = () => localCtrl.abort();
       ctrl.signal.addEventListener("abort", onAbort);
-      const timer = setTimeout(() => localCtrl.abort(), 90_000);
+      const idleMs = computeIdleTimeoutMs("mp4", attempt);
+      let timer = setTimeout(() => localCtrl.abort(), idleMs);
+      const resetIdle = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => localCtrl.abort(), idleMs);
+      };
       try {
         const res = await fetch(entry.params.url, {
           headers: {
@@ -2890,6 +2961,12 @@ async function downloadMp4Multipart(
           localCtrl.abort();
           rangeUnsupported = true;
           throw new SegmentFetchError("range_ignored", 200, "هذا السيرفر لا يدعم التنزيل المتوازي.");
+        }
+        if (shouldTriggerInPlaceLinkRefresh(res.status)) {
+          const refreshed = await refreshMp4LinkInPlace();
+          if (refreshed) {
+            throw new SegmentFetchError("link_refreshed", res.status, "جُدد رابط التنزيل، تتم المتابعة…");
+          }
         }
         if (!res.ok) {
           const cls = classifyFetchFailure({ status: res.status });
@@ -2910,6 +2987,7 @@ async function downloadMp4Multipart(
               const { value, done } = await reader.read();
               if (done) break;
               if (value?.byteLength) {
+                resetIdle();
                 chunks.push(value);
                 received += value.byteLength;
                 mp4InflightBytes += value.byteLength;
@@ -2924,6 +3002,9 @@ async function downloadMp4Multipart(
           let offset = 0;
           for (const chunk of chunks) { buf.set(chunk, offset); offset += chunk.byteLength; }
         } else {
+          // Non-streaming fallback: give slow connections up to 180s for a 1.5-2MB chunk
+          clearTimeout(timer);
+          timer = setTimeout(() => localCtrl.abort(), 180_000);
           buf = new Uint8Array(await res.arrayBuffer());
           mp4InflightBytes += buf.byteLength;
         }
@@ -2935,8 +3016,12 @@ async function downloadMp4Multipart(
       } catch (err) {
         if (ctrl.signal.aborted) throw err;
         if (err instanceof SegmentFetchError && err.kind === "range_ignored") throw err;
+        if (err instanceof SegmentFetchError && err.kind === "link_refreshed") {
+          await wait(300);
+          continue;
+        }
         if (err instanceof SegmentFetchError && err.kind === "expired_or_rejected" && attempt >= 1) throw err;
-        if (attempt >= 7) throw err;
+        if (attempt >= 9) throw err;
         await wait(retryDelayMs(attempt));
       } finally {
         clearTimeout(timer);
@@ -3076,6 +3161,104 @@ async function freshResolveDownloadSource(
   const base = getBaseUrl();
   if (!base || !site) return null;
   const ctx = entry.params.resolveContext || {};
+  const section = ctx.section;
+
+  // Dubbed & Film section link-renewal branches so expired tokens NEVER restart from 0%
+  if (section && section !== "anime") {
+    const ctrlSec = new AbortController();
+    const timerSec = setTimeout(() => ctrlSec.abort(), 25_000);
+    try {
+      const wantedH = qualityHeight(entry.quality);
+      if (section === "aw-dubbed" && ctx.seriesSlug) {
+        const qsSec = new URLSearchParams({ series: ctx.seriesSlug, ep: String(entry.ep) });
+        appendDirectStreamParams(qsSec, isDirectStreamVersion(MOBILE_VERSION));
+        const r = await secureStreamFetch(`${base}/api/aw-dubbed/watch-src?${qsSec.toString()}`, { signal: ctrlSec.signal });
+        if (r.ok) {
+          const data: any = await r.json().catch(() => null);
+          const list = Array.isArray(data?.allSources) ? data.allSources : [];
+          const picked = list.find((s: any) => !wantedH || qualityHeight(s.quality) === wantedH) || list[0];
+          const chosenUrl = absoluteDownloadUrl(picked?.hlsUrl || picked?.rawUrl || data?.rawUrl || "", base);
+          if (chosenUrl) return { url: chosenUrl, site };
+        }
+        return null;
+      }
+      if (section === "animezid" && ctx.vid) {
+        const qsSec = new URLSearchParams({ vid: ctx.vid, serverIndex: String(ctx.serverIndex ?? 0) });
+        const r = await secureStreamFetch(`${base}/api/dubbed/animezid/watch-src?${qsSec.toString()}`, { signal: ctrlSec.signal });
+        if (r.ok) {
+          const data: any = await r.json().catch(() => null);
+          const chosenUrl = absoluteDownloadUrl(data?.hlsUrl || data?.url || data?.rawUrl || "", base);
+          if (chosenUrl) {
+            const isHls = isHlsDownloadCandidate({ url: chosenUrl });
+            return isHls
+              ? { url: `${base}/api/anime/download-mp4?site=${encodeURIComponent(site)}&url=${encodeURIComponent(chosenUrl)}`, hlsManifestUrl: chosenUrl, headers: data?.headers, site }
+              : { url: chosenUrl, headers: data?.headers, site };
+          }
+        }
+        return null;
+      }
+      if (section === "sd2" && ctx.watchUrl) {
+        const qsSec = new URLSearchParams({ watchUrl: ctx.watchUrl });
+        const r = await secureStreamFetch(`${base}/api/dubbed/sd2/resolve?${qsSec.toString()}`, { signal: ctrlSec.signal });
+        if (r.ok) {
+          const data: any = await r.json().catch(() => null);
+          const chosenUrl = absoluteDownloadUrl(data?.hlsUrl || data?.url || "", base);
+          if (chosenUrl) {
+            const isHls = isHlsDownloadCandidate({ url: chosenUrl });
+            return isHls
+              ? { url: `${base}/api/anime/download-mp4?site=${encodeURIComponent(site)}&url=${encodeURIComponent(chosenUrl)}`, hlsManifestUrl: chosenUrl, headers: data?.headers, site }
+              : { url: chosenUrl, headers: data?.headers, site };
+          }
+        }
+        return null;
+      }
+      if (section === "arabic-toons" && ctx.pageUrl) {
+        const qsSec = new URLSearchParams({ url: ctx.pageUrl });
+        const r = await secureStreamFetch(`${base}/api/arabic-toons/watch?${qsSec.toString()}`, { signal: ctrlSec.signal });
+        if (r.ok) {
+          const data: any = await r.json().catch(() => null);
+          const chosenUrl = absoluteDownloadUrl(data?.streamUrl || data?.url || "", base);
+          if (chosenUrl) return { url: chosenUrl, headers: data?.headers, site };
+        }
+        return null;
+      }
+      if (section === "carateen" && ctx.pageUrl) {
+        const qsSec = new URLSearchParams({ url: ctx.pageUrl });
+        const r = await secureStreamFetch(`${base}/api/dubbed/carateen/stream?${qsSec.toString()}`, { signal: ctrlSec.signal });
+        if (r.ok) {
+          const data: any = await r.json().catch(() => null);
+          const chosenUrl = absoluteDownloadUrl(data?.url || data?.hlsUrl || "", base);
+          if (chosenUrl) {
+            const isHls = isHlsDownloadCandidate({ url: chosenUrl });
+            return isHls
+              ? { url: `${base}/api/anime/download-mp4?site=${encodeURIComponent(site)}&url=${encodeURIComponent(chosenUrl)}`, hlsManifestUrl: chosenUrl, headers: data?.headers, site }
+              : { url: chosenUrl, headers: data?.headers, site };
+          }
+        }
+        return null;
+      }
+      if (section === "laroza" && ctx.embedUrl) {
+        const qsSec = new URLSearchParams({ embedUrl: ctx.embedUrl });
+        const r = await secureStreamFetch(`${base}/api/dubbed/laroza/resolve?${qsSec.toString()}`, { signal: ctrlSec.signal });
+        if (r.ok) {
+          const data: any = await r.json().catch(() => null);
+          const chosenUrl = absoluteDownloadUrl(data?.url || "", base);
+          if (chosenUrl) {
+            const isHls = data?.contentType === "hls" || isHlsDownloadCandidate({ url: chosenUrl });
+            return isHls
+              ? { url: `${base}/api/anime/download-mp4?site=${encodeURIComponent(site)}&url=${encodeURIComponent(chosenUrl)}`, hlsManifestUrl: chosenUrl, headers: data?.headers, site }
+              : { url: chosenUrl, headers: data?.headers, site };
+          }
+        }
+        return null;
+      }
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timerSec);
+    }
+    return null;
+  }
   const qs = new URLSearchParams({
     site,
     anime: ctx.sourceAnimeId || String(entry.animeId || 0),

@@ -1513,10 +1513,14 @@ export async function resolveStardimaV2Stream(
   }
 
   let lastError = "تعذر استخراج رابط الفيديو";
+  const triedUrls = new Set<string>();
   for (const srv of ordered) {
     try {
       const resolved = await resolveSingleStardimaV2Server(watchUrl, hashid, srv);
-      if (resolved) return resolved;
+      if (resolved && !triedUrls.has(resolved.streamUrl)) {
+        triedUrls.add(resolved.streamUrl);
+        return resolved;
+      }
     } catch (err: any) {
       lastError = err?.message || lastError;
     }

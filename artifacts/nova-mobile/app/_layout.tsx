@@ -255,8 +255,8 @@ function RootLayoutNav() {
         screenOptions={{
           headerShown: false,
           contentStyle: { backgroundColor: colors.background },
-          animation: Platform.OS === "android" ? "fade_from_bottom" : "fade",
-          animationDuration: Platform.OS === "android" ? 120 : 180,
+          animation: "fade",
+          animationDuration: Platform.OS === "android" ? 85 : 140,
         }}
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />

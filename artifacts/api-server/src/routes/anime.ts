@@ -32,6 +32,7 @@ import {
   inspectHlsAvailability,
 } from "../lib/sourceAvailabilityCheck.mjs";
 import { findExactAniListTitleMatch, normalizeAniListTitle } from "../lib/aniListTitleMatch.mjs";
+import { shouldRetrySegmentWithoutOrigin } from "../lib/dubbedServerHealthLogic.mjs";
 import {
   buildCanonicalMedia,
   externalMappingCacheTtlMs,
@@ -19365,7 +19366,17 @@ async function serveHlsVPS(
       const fetchStartedAt = Date.now();
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          const r = await fetchExternalSafely(url, { headers: hdrs, signal: AbortSignal.timeout(8000) });
+          // On retry (attempt 1), strip Accept-Language/Origin/Connection because strict CDNs
+          // like cdnz.quest (VB/AF) reject requests whose headers differ from embed extraction.
+          const reqHdrs =
+            attempt === 0
+              ? hdrs
+              : {
+                  "User-Agent": BROWSER_UA,
+                  Accept: "*/*",
+                  ...(effectiveRef ? { Referer: effectiveRef } : {}),
+                };
+          const r = await fetchExternalSafely(url, { headers: reqHdrs, signal: AbortSignal.timeout(8000) });
           if (r.ok) {
             const body = decodeEncryptedHlsPlaylist(await r.text(), manifestKey);
             if (isValidManifest(body)) {
@@ -20674,8 +20685,8 @@ router.get("/anime/download-mp4", async (req, res) => {
 });
 
 const HLS_DL_CACHE_DIR = "/tmp/nova-hls-dl-cache";
-const HLS_DL_CACHE_TTL_MS = 10 * 60_000;
-const HLS_DL_MAX_CACHE_FILES = 4;
+const HLS_DL_CACHE_TTL_MS = 45 * 60_000;
+const HLS_DL_MAX_CACHE_FILES = 12;
 const MAX_CONCURRENT_HLS_DL = 2;
 const HLS_DL_INFLIGHT = new Map<string, Promise<string>>();
 let activeHlsConversions = 0;
@@ -21482,6 +21493,28 @@ router.get("/anime/seg-proxy", async (req, res) => {
         req.headers.range ? String(req.headers.range) : undefined,
         upstreamAbort.signal,
       );
+    }
+    if (!isFlix && shouldRetrySegmentWithoutOrigin(r.status, url, ref) && !upstreamAbort.signal.aborted) {
+      try { await r.body?.cancel(); } catch {}
+      const retryHdrs = { ...hdrs };
+      delete retryHdrs.Origin;
+      r = await fetchMediaUpstream(
+        url,
+        ref,
+        retryHdrs,
+        req.headers.range ? String(req.headers.range) : undefined,
+        upstreamAbort.signal,
+      );
+      if (!r.ok && !upstreamAbort.signal.aborted) {
+        try { await r.body?.cancel(); } catch {}
+        const cfRetry = await cfProxyStreamFetch(
+          url,
+          ref || "",
+          req.headers.range ? String(req.headers.range) : undefined,
+          upstreamAbort.signal,
+        ).catch(() => null);
+        if (cfRetry?.ok) r = cfRetry;
+      }
     }
     clearTimeout(connectTimeout);
     tracePlayback(trace, "hls-segment", "upstream_headers", safeHost(url), Date.now() - startedAt, `status=${r.status}`);

@@ -522,17 +522,18 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
     const fetchChunkWithRetry = async (start: number, end: number): Promise<Buffer> => {
       const expectedLen = end - start + 1;
       let lastErr: unknown = null;
-      for (let attempt = 0; attempt < 4; attempt++) {
+      const maxChunkAttempts = isPlayback ? 4 : 6;
+      for (let attempt = 0; attempt < maxChunkAttempts; attempt++) {
         if (upstreamAbort.signal.aborted) throw new Error("aborted");
         if (attempt > 0) {
-          await sleepAbortable(250 * attempt, upstreamAbort.signal);
+          await sleepAbortable(Math.min(1800, 300 * attempt), upstreamAbort.signal);
         }
         const ac = new AbortController();
         const onParentAbort = () => ac.abort();
         upstreamAbort.signal.addEventListener("abort", onParentAbort, { once: true });
         const tid = setTimeout(
           () => ac.abort(new Error("chunk_timeout")),
-          isPlayback ? 25_000 : 16_000,
+          isPlayback ? 25_000 : 28_000,
         );
         try {
           return await withHostGate(async () => {
