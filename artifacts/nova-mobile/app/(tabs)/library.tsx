@@ -118,6 +118,7 @@ export default function LibraryScreen() {
   const [statusFilter, setStatusFilter] = useState<WatchlistFilter>("all");
   const [editingFav, setEditingFav] = useState<FavoriteAnime | null>(null);
   const [favChars, setFavChars] = useState<FavChar[]>([]);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -331,21 +332,21 @@ export default function LibraryScreen() {
                   style={({ focused }) => [
                     s.tabBtn,
                     s.tvTabBtn,
-                    { backgroundColor: active ? colors.primary : colors.card, borderColor: active ? colors.primary : colors.border },
+                    { backgroundColor: active ? colors.button : colors.card, borderColor: active ? colors.button : colors.border },
                     tvFocusStyle(focused),
                   ]}
                 >
                   <Ionicons
                     name={active ? tab.activeIcon : tab.icon}
                     size={14}
-                    color={active ? "#fff" : colors.mutedForeground}
+                    color={active ? colors.buttonText : colors.textSecondary}
                   />
-                  <Text style={[s.tabText, s.tvTabText, { color: active ? "#fff" : colors.mutedForeground }]}>
+                  <Text style={[s.tabText, s.tvTabText, { color: active ? colors.buttonText : colors.textSecondary }]}>
                     {tab.label}
                   </Text>
                   {counts[i] > 0 && (
-                    <View style={[s.tabBadge, { backgroundColor: active ? "rgba(255,255,255,0.25)" : colors.primary + "30" }]}>
-                      <Text style={[s.tabBadgeText, s.tvBadgeText, { color: active ? "#fff" : colors.primary }]}>{counts[i]}</Text>
+                    <View style={[s.tabBadge, { backgroundColor: active ? "rgba(11,12,16,0.16)" : "rgba(255,255,255,0.10)" }]}>
+                      <Text style={[s.tabBadgeText, s.tvBadgeText, { color: active ? colors.buttonText : colors.textPrimary }]}>{counts[i]}</Text>
                     </View>
                   )}
                 </Pressable>
@@ -399,20 +400,20 @@ export default function LibraryScreen() {
                   focusable={false}
                   style={() => [
                     s.tabBtn,
-                    { backgroundColor: active ? colors.primary : colors.card, borderColor: active ? colors.primary : colors.border },
+                    { backgroundColor: active ? colors.button : colors.card, borderColor: active ? colors.button : colors.border },
                   ]}
                 >
                   <Ionicons
                     name={active ? tab.activeIcon : tab.icon}
                     size={14}
-                    color={active ? "#fff" : colors.mutedForeground}
+                    color={active ? colors.buttonText : colors.textSecondary}
                   />
-                  <Text style={[s.tabText, { color: active ? "#fff" : colors.mutedForeground }]}>
+                  <Text style={[s.tabText, { color: active ? colors.buttonText : colors.textSecondary }]}>
                     {tab.label}
                   </Text>
                   {counts[i] > 0 && (
-                    <View style={[s.tabBadge, { backgroundColor: active ? "rgba(255,255,255,0.25)" : colors.primary + "30" }]}>
-                      <Text style={[s.tabBadgeText, { color: active ? "#fff" : colors.primary }]}>{counts[i]}</Text>
+                    <View style={[s.tabBadge, { backgroundColor: active ? "rgba(11,12,16,0.16)" : "rgba(255,255,255,0.10)" }]}>
+                      <Text style={[s.tabBadgeText, { color: active ? colors.buttonText : colors.textPrimary }]}>{counts[i]}</Text>
                     </View>
                   )}
                 </Pressable>
@@ -489,35 +490,69 @@ export default function LibraryScreen() {
             })}
           </ScrollView>
           {!tvMode && (
-            <>
-              <ScrollView horizontal focusable={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterChips}>
-                {LIBRARY_YEARS.map(y => (
-                  <Pressable key={y || "all-years"} onPress={() => setYear(y)} focusable={false}
-                    style={() => [
-                      s.filterChip,
-                      year === y && s.filterChipActive,
-                      {
-                        backgroundColor: year === y ? colors.accentSurface : colors.surface,
-                        borderColor: year === y ? colors.accentBorder : colors.border,
-                      },
-                    ]}>
-                    <Text style={[
-                      s.filterChipText,
-                      year === y && s.filterChipTextActive,
-                      { color: year === y ? colors.accent : colors.textSecondary },
-                    ]}>{y || "كل الأعوام"}</Text>
+            <View style={{ gap: 6 }}>
+              <View style={s.advancedFilterToggleRow}>
+                <Pressable
+                  onPress={() => setShowAdvancedFilters(v => !v)}
+                  style={[
+                    s.advancedFilterBtn,
+                    {
+                      backgroundColor: (showAdvancedFilters || Boolean(year) || Boolean(genre)) ? "rgba(255,255,255,0.12)" : colors.card,
+                      borderColor: (showAdvancedFilters || Boolean(year) || Boolean(genre)) ? "rgba(255,255,255,0.28)" : colors.border,
+                    },
+                  ]}
+                >
+                  <Ionicons name="options-outline" size={14} color={colors.textPrimary} />
+                  <Text style={[s.advancedFilterBtnText, { color: colors.textPrimary }]}>
+                    تصفية بالسنة والتصنيف{year || genre ? ` (${[year, genre].filter(Boolean).join(" · ")})` : ""}
+                  </Text>
+                  <Ionicons name={showAdvancedFilters ? "chevron-up" : "chevron-down"} size={13} color={colors.textSecondary} />
+                </Pressable>
+                {(year || genre) ? (
+                  <Pressable onPress={() => { setYear(""); setGenre(""); }} style={[s.clearFilterBtn, { borderColor: colors.border, backgroundColor: colors.card }]}>
+                    <Text style={[s.clearFilterBtnText, { color: colors.textSecondary }]}>مسح</Text>
                   </Pressable>
-                ))}
-              </ScrollView>
-              <ScrollView horizontal focusable={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterChips}>
-                {["", "Action", "Adventure", "Comedy", "Drama", "Fantasy", "Romance", "Mystery", "Sports"].map(g => (
-                  <Pressable key={g || "all-genres"} onPress={() => setGenre(g)} focusable={false}
-                    style={() => [s.filterChip, genre === g && s.filterChipActive]}>
-                    <Text style={[s.filterChipText, genre === g && s.filterChipTextActive]}>{g || "كل التصنيفات"}</Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            </>
+                ) : null}
+              </View>
+              {showAdvancedFilters ? (
+                <>
+                  <ScrollView horizontal focusable={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterChips}>
+                    {LIBRARY_YEARS.map(y => (
+                      <Pressable key={y || "all-years"} onPress={() => setYear(y)} focusable={false}
+                        style={() => [
+                          s.filterChip,
+                          {
+                            backgroundColor: year === y ? colors.button : colors.card,
+                            borderColor: year === y ? colors.button : colors.border,
+                          },
+                        ]}>
+                        <Text style={[
+                          s.filterChipText,
+                          { color: year === y ? colors.buttonText : colors.textSecondary },
+                        ]}>{y || "كل الأعوام"}</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                  <ScrollView horizontal focusable={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterChips}>
+                    {["", "Action", "Adventure", "Comedy", "Drama", "Fantasy", "Romance", "Mystery", "Sports"].map(g => (
+                      <Pressable key={g || "all-genres"} onPress={() => setGenre(g)} focusable={false}
+                        style={() => [
+                          s.filterChip,
+                          {
+                            backgroundColor: genre === g ? colors.button : colors.card,
+                            borderColor: genre === g ? colors.button : colors.border,
+                          },
+                        ]}>
+                        <Text style={[
+                          s.filterChipText,
+                          { color: genre === g ? colors.buttonText : colors.textSecondary },
+                        ]}>{g || "كل التصنيفات"}</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                </>
+              ) : null}
+            </View>
           )}
         </View>
       )}
@@ -707,9 +742,9 @@ function EmptyState({ icon, title, desc, onBrowse, colors }: {
       </View>
       <Text style={[s.emptyTitle, { color: colors.text }]}>{title}</Text>
       <Text style={[s.emptyDesc, { color: colors.mutedForeground }]}>{desc}</Text>
-      <Pressable onPress={onBrowse} style={[s.browseBtn, { backgroundColor: colors.primary }]}>
-        <Ionicons name="compass-outline" size={16} color="#fff" />
-        <Text style={s.browseBtnText}>استعرض الأنمي</Text>
+      <Pressable onPress={onBrowse} style={[s.browseBtn, { backgroundColor: colors.button }]}>
+        <Ionicons name="compass-outline" size={16} color={colors.buttonText} />
+        <Text style={[s.browseBtnText, { color: colors.buttonText }]}>استعرض الأنمي</Text>
       </Pressable>
     </View>
   );
@@ -829,10 +864,15 @@ const s = StyleSheet.create({
   browseBtnText: { color: "#fff", fontFamily: "Cairo_700Bold", fontSize: 13 },
   libraryFilters: { gap: 5, marginBottom: 6 },
   filterChips: { paddingHorizontal: 16, gap: 7 },
-  filterChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 12, backgroundColor: "#18181B", borderWidth: 1, borderColor: "rgba(255,255,255,0.07)" },
-  filterChipActive: { backgroundColor: "rgba(139,92,246,0.22)", borderColor: "rgba(139,92,246,0.5)" },
-  filterChipText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "rgba(255,255,255,0.5)" },
-  filterChipTextActive: { color: "#F4F4F6" },
+  advancedFilterToggleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, gap: 8 },
+  advancedFilterBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingHorizontal: 12, height: 36, borderRadius: 11, borderWidth: 1 },
+  advancedFilterBtnText: { flex: 1, fontSize: 11.5, fontFamily: "Cairo_700Bold", textAlign: "right" },
+  clearFilterBtn: { height: 36, paddingHorizontal: 12, borderRadius: 11, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  clearFilterBtnText: { fontSize: 11, fontFamily: "Cairo_700Bold" },
+  filterChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 12, backgroundColor: "#14161D", borderWidth: 1, borderColor: "rgba(255,255,255,0.08)" },
+  filterChipActive: { backgroundColor: "rgba(255,255,255,0.14)", borderColor: "rgba(255,255,255,0.34)" },
+  filterChipText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "rgba(255,255,255,0.68)" },
+  filterChipTextActive: { color: "#F4F5F8" },
   tvLibraryFilters: { gap: 0, marginBottom: 5 },
   tvFilterChips: { paddingHorizontal: 18, gap: 6 },
   tvFilterChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 9 },

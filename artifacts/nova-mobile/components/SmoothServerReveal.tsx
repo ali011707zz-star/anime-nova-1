@@ -40,11 +40,7 @@ export function triggerSmoothServerLayout(): void {
   ensureLayoutAnimReady();
   try {
     LayoutAnimation.configureNext({
-      duration: 210,
-      create: {
-        type: LayoutAnimation.Types.easeInEaseOut,
-        property: LayoutAnimation.Properties.opacity,
-      },
+      duration: 185,
       update: {
         type: LayoutAnimation.Types.easeInEaseOut,
       },
@@ -82,47 +78,28 @@ function SmoothServerGroupAnimated({
   style?: StyleProp<ViewStyle>;
 }) {
   const initialIndexRef = useRef(index);
-  const opacity = useRef(new Animated.Value(0.45)).current;
-  const translateY = useRef(new Animated.Value(4)).current;
+  const translateY = useRef(new Animated.Value(5)).current;
 
   useEffect(() => {
-    const delay = computeServerStaggerDelay(initialIndexRef.current, { stepMs: 24, maxStaggerItems: 4 });
-    const anim = Animated.parallel([
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: 165,
-        delay,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(translateY, {
-        toValue: 0,
-        duration: 175,
-        delay,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]);
-    const guard = setTimeout(() => {
-      opacity.setValue(1);
-      translateY.setValue(0);
-    }, delay + 240);
-    anim.start(({ finished }) => {
-      if (finished) {
-        opacity.setValue(1);
-        translateY.setValue(0);
-      }
+    const delay = computeServerStaggerDelay(initialIndexRef.current, { stepMs: 20, maxStaggerItems: 4 });
+    const anim = Animated.timing(translateY, {
+      toValue: 0,
+      duration: 165,
+      delay,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
     });
+    const guard = setTimeout(() => translateY.setValue(0), delay + 210);
+    anim.start(() => translateY.setValue(0));
     return () => {
       clearTimeout(guard);
       anim.stop();
-      opacity.setValue(1);
       translateY.setValue(0);
     };
-  }, [opacity, translateY]);
+  }, [translateY]);
 
   return (
-    <Animated.View style={[style, { opacity, transform: [{ translateY }] }]}>
+    <Animated.View style={[style, { opacity: 1, transform: [{ translateY }] }]}>
       {children}
     </Animated.View>
   );
@@ -142,7 +119,7 @@ export function SmoothServerGroup({
   style?: StyleProp<ViewStyle>;
 }) {
   if (!animate || tvMode) {
-    return <View style={style}>{children}</View>;
+    return <View style={[style, { opacity: 1 }]}>{children}</View>;
   }
   return (
     <SmoothServerGroupAnimated index={index} style={style}>
@@ -161,47 +138,28 @@ function SmoothServerRowAnimated({
   style?: StyleProp<ViewStyle>;
 }) {
   const initialIndexRef = useRef(index);
-  const opacity = useRef(new Animated.Value(0.45)).current;
   const translateY = useRef(new Animated.Value(4)).current;
 
   useEffect(() => {
-    const delay = computeServerStaggerDelay(initialIndexRef.current, { stepMs: 18, maxStaggerItems: 5 });
-    const anim = Animated.parallel([
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: 150,
-        delay,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(translateY, {
-        toValue: 0,
-        duration: 160,
-        delay,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]);
-    const guard = setTimeout(() => {
-      opacity.setValue(1);
-      translateY.setValue(0);
-    }, delay + 220);
-    anim.start(({ finished }) => {
-      if (finished) {
-        opacity.setValue(1);
-        translateY.setValue(0);
-      }
+    const delay = computeServerStaggerDelay(initialIndexRef.current, { stepMs: 16, maxStaggerItems: 5 });
+    const anim = Animated.timing(translateY, {
+      toValue: 0,
+      duration: 145,
+      delay,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
     });
+    const guard = setTimeout(() => translateY.setValue(0), delay + 190);
+    anim.start(() => translateY.setValue(0));
     return () => {
       clearTimeout(guard);
       anim.stop();
-      opacity.setValue(1);
       translateY.setValue(0);
     };
-  }, [opacity, translateY]);
+  }, [translateY]);
 
   return (
-    <Animated.View style={[style, { opacity, transform: [{ translateY }] }]}>
+    <Animated.View style={[style, { opacity: 1, transform: [{ translateY }] }]}>
       {children}
     </Animated.View>
   );
@@ -221,7 +179,7 @@ export function SmoothServerRow({
   style?: StyleProp<ViewStyle>;
 }) {
   if (!animate || tvMode) {
-    return <View style={style}>{children}</View>;
+    return <View style={[style, { opacity: 1 }]}>{children}</View>;
   }
   return (
     <SmoothServerRowAnimated index={index} style={style}>

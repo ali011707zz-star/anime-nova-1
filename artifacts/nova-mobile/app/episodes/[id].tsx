@@ -367,7 +367,7 @@ const EpisodeRow = React.memo(function EpisodeRow({
               </View>
             ) : null}
           </View>
-          <Text style={[ep_s.epTitleAr, tvMode && ep_s.tvEpTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+          <Text style={[ep_s.epTitleAr, tvMode && ep_s.tvEpTitle, { color: colors.textPrimary }]} numberOfLines={2}>
             {arabicTitle}
           </Text>
         </View>
@@ -1101,48 +1101,52 @@ export default function EpisodeListScreen() {
                   posterUrl={selectedAnime?.coverImage?.extraLarge || selectedAnime?.coverImage?.large || null}
                 />
               ) : null}
-              <Pressable
-                onPress={scrollToTop}
-                focusable={tvMode}
-                nativeFocusOnly
-                style={({ focused, pressed }) => [ep_s.topBarJumpBtn, tvMode && tvFocusStyle(focused), pressed && { opacity: 0.8 }]}
-                accessibilityRole="button"
-                accessibilityLabel="التمرير للأعلى"
-              >
-                <Ionicons name="chevron-up" size={15} color={colors.textPrimary} />
-              </Pressable>
-              <Pressable
-                onPress={scrollToBottom}
-                focusable={tvMode}
-                nativeFocusOnly
-                style={({ focused, pressed }) => [ep_s.topBarJumpBtn, tvMode && tvFocusStyle(focused), pressed && { opacity: 0.8 }]}
-                accessibilityRole="button"
-                accessibilityLabel="التمرير للأسفل"
-              >
-                <Ionicons name="chevron-down" size={15} color={colors.textPrimary} />
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  setSortOrder(current => current === "asc" ? "desc" : "asc");
-                  episodeListRef.current?.scrollToOffset({ offset: 0, animated: false });
-                }}
-                focusable={tvMode}
-                nativeFocusOnly
-                testID="anime-episode-sort"
-                accessibilityRole="button"
-                accessibilityLabel={`ترتيب الحلقات: ${sortOrder === "asc" ? "الأقدم أولاً" : "الأحدث أولاً"}`}
-                style={({ focused, pressed }) => [
-                  ep_s.topBarSort,
-                  tvMode && ep_s.tvTopBarSort,
-                  tvMode && tvFocusStyle(focused),
-                  pressed && { opacity: 0.84 },
-                ]}
-              >
-                <Text style={[ep_s.topBarSortText, tvMode && ep_s.tvText, { color: colors.textPrimary }]}>
-                  {sortOrder === "asc" ? "الأقدم" : "الأحدث"}
-                </Text>
-                <Ionicons name="swap-vertical" size={tvMode ? 20 : 13} color={colors.textPrimary} />
-              </Pressable>
+              {tvMode ? (
+                <>
+                  <Pressable
+                    onPress={scrollToTop}
+                    focusable={tvMode}
+                    nativeFocusOnly
+                    style={({ focused, pressed }) => [ep_s.topBarJumpBtn, tvMode && tvFocusStyle(focused), pressed && { opacity: 0.8 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="التمرير للأعلى"
+                  >
+                    <Ionicons name="chevron-up" size={15} color={colors.textPrimary} />
+                  </Pressable>
+                  <Pressable
+                    onPress={scrollToBottom}
+                    focusable={tvMode}
+                    nativeFocusOnly
+                    style={({ focused, pressed }) => [ep_s.topBarJumpBtn, tvMode && tvFocusStyle(focused), pressed && { opacity: 0.8 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="التمرير للأسفل"
+                  >
+                    <Ionicons name="chevron-down" size={15} color={colors.textPrimary} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setSortOrder(current => current === "asc" ? "desc" : "asc");
+                      episodeListRef.current?.scrollToOffset({ offset: 0, animated: false });
+                    }}
+                    focusable={tvMode}
+                    nativeFocusOnly
+                    testID="anime-episode-sort"
+                    accessibilityRole="button"
+                    accessibilityLabel={`ترتيب الحلقات: ${sortOrder === "asc" ? "الأقدم أولاً" : "الأحدث أولاً"}`}
+                    style={({ focused, pressed }) => [
+                      ep_s.topBarSort,
+                      ep_s.tvTopBarSort,
+                      tvFocusStyle(focused),
+                      pressed && { opacity: 0.84 },
+                    ]}
+                  >
+                    <Text style={[ep_s.topBarSortText, ep_s.tvText, { color: colors.textPrimary }]}>
+                      {sortOrder === "asc" ? "الأقدم" : "الأحدث"}
+                    </Text>
+                    <Ionicons name="swap-vertical" size={20} color={colors.textPrimary} />
+                  </Pressable>
+                </>
+              ) : null}
             </View>
           </View>
 
@@ -1324,6 +1328,48 @@ export default function EpisodeListScreen() {
                 ) : null}
               </View>
             </View>
+            {!tvMode ? (
+              <View style={ep_s.inlineToolsBar}>
+                <View style={ep_s.inlineToolsCountWrap}>
+                  <Text style={ep_s.inlineToolsCountText}>
+                    {filtered.length} حلقة{watchedCount > 0 ? ` · شوهد ${watchedCount}` : ""}
+                  </Text>
+                </View>
+                <View style={ep_s.inlineToolsActions}>
+                  <Pressable
+                    onPress={() => {
+                      setSortOrder(current => current === "asc" ? "desc" : "asc");
+                      episodeListRef.current?.scrollToOffset({ offset: 0, animated: false });
+                    }}
+                    testID="anime-episode-sort"
+                    accessibilityRole="button"
+                    accessibilityLabel={`ترتيب الحلقات: ${sortOrder === "asc" ? "الأقدم أولاً" : "الأحدث أولاً"}`}
+                    style={({ pressed }) => [ep_s.inlineSortPill, pressed && { opacity: 0.82 }]}
+                  >
+                    <Ionicons name="swap-vertical" size={13} color={colors.textPrimary} />
+                    <Text style={ep_s.inlineSortPillText}>
+                      {sortOrder === "asc" ? "الأقدم أولاً" : "الأحدث أولاً"}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={scrollToTop}
+                    style={({ pressed }) => [ep_s.topBarJumpBtn, pressed && { opacity: 0.8 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="التمرير للأعلى"
+                  >
+                    <Ionicons name="chevron-up" size={15} color={colors.textPrimary} />
+                  </Pressable>
+                  <Pressable
+                    onPress={scrollToBottom}
+                    style={({ pressed }) => [ep_s.topBarJumpBtn, pressed && { opacity: 0.8 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel="التمرير للأسفل"
+                  >
+                    <Ionicons name="chevron-down" size={15} color={colors.textPrimary} />
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
             {total > 12 ? (
               <ScrollView
         focusable={false}
@@ -1485,10 +1531,16 @@ return StyleSheet.create({
   rangeChipActive: { backgroundColor: colors.button, borderColor: colors.button },
   rangeChipText: { fontSize: 12, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
   rangeChipTextActive: { color: colors.buttonText },
-  row: { flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 82, marginHorizontal: 16, marginVertical: 5, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 16, borderWidth: 1 },
+  inlineToolsBar: { flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 8, paddingTop: 2 },
+  inlineToolsCountWrap: { flexShrink: 1 },
+  inlineToolsCountText: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textSecondary, textAlign: "right" },
+  inlineToolsActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  inlineSortPill: { flexDirection: ROW_RTL, alignItems: "center", gap: 5, height: 34, paddingHorizontal: 12, borderRadius: 10, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
+  inlineSortPillText: { fontSize: 11.5, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
+  row: { flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 11, minHeight: 86, marginHorizontal: 16, marginVertical: 5, paddingHorizontal: 11, paddingVertical: 10, borderRadius: 16, borderWidth: 1 },
   rowSeparator: { height: 0 },
-  episodeMain: { flex: 1, flexDirection: ROW_RTL, alignItems: "center", gap: 12 },
-  thumbWrap: { width: 96, height: 58, borderRadius: 11, overflow: "hidden", backgroundColor: colors.surfaceElevated, position: "relative" },
+  episodeMain: { flex: 1, flexDirection: ROW_RTL, alignItems: "center", gap: 11 },
+  thumbWrap: { width: 112, height: 64, borderRadius: 12, overflow: "hidden", backgroundColor: colors.surfaceElevated, position: "relative" },
   thumb: { width: "100%", height: "100%" },
   thumbFallback: { backgroundColor: colors.surfaceElevated },
   thumbOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.22)", alignItems: "center", justifyContent: "center" },
@@ -1509,7 +1561,7 @@ return StyleSheet.create({
   mangaChapterBadgeText: { fontSize: 10, lineHeight: 15, color: "#D4AF37", fontFamily: "Cairo_800ExtraBold" },
   tvMangaChapterBadge: { paddingHorizontal: 9, paddingVertical: 3 },
   tvMangaChapterBadgeText: { fontSize: 11, lineHeight: 17 },
-  epTitleAr: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textPrimary, textAlign: "right" },
+  epTitleAr: { fontSize: 12.5, lineHeight: 18, fontFamily: "Cairo_700Bold", color: colors.textPrimary, textAlign: "right" },
   epTitleOriginal: { fontSize: 11, fontFamily: "Cairo_400Regular", color: colors.textSecondary, textAlign: "right" },
   commentBtn: {
     width: 36, height: 36, borderRadius: 11, alignItems: "center", justifyContent: "center",

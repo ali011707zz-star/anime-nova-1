@@ -44,6 +44,7 @@ export const HeroSection = React.memo(function HeroSection({
   const initialFocusDoneRef = useRef(false);
   const isTouchingRef = useRef(false);
   const pauseAutoUntilRef = useRef(0);
+  const navLockUntilRef = useRef<number>(0);
 
   const pauseAutoScroll = (ms = 6500) => {
     pauseAutoUntilRef.current = Math.max(pauseAutoUntilRef.current, Date.now() + ms);
@@ -72,7 +73,6 @@ export const HeroSection = React.memo(function HeroSection({
   const radius = tvMode ? 20 : Math.round(20 * s);
   const safeIndex = activeIdx % items.length;
 
-  const navLockUntilRef = useRef<number>(0);
 
   const openDetails = (anime: AnilistMedia) => {
     const now = Date.now();
