@@ -5704,19 +5704,16 @@ export default function WatchScreen() {
                         pressed && { opacity: 0.82 },
                       ]}
                     >
-                      <Text style={{ fontSize: tvMode ? 18 : (compactTabs ? 13.5 : 15) }}>{isDonghuaOrigin ? "🇨🇳" : "🇯🇵"}</Text>
+                      <Text style={{ fontSize: tvMode ? 18 : (compactTabs ? 13 : 15) }}>{isDonghuaOrigin ? "🇨🇳" : "🇯🇵"}</Text>
                       <Text
                         style={{
-                          color: effectiveAudioTab === "sub" ? colors.textPrimary : colors.textSecondary,
+                          color: effectiveAudioTab === "sub" ? "#FFFFFF" : colors.textSecondary,
                           fontSize: tvMode ? 15 : (compactTabs ? 11.5 : 13),
                           fontFamily: "Cairo_700Bold",
-                          flexShrink: 1,
                         }}
                         numberOfLines={1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.8}
                       >
-                        {isDonghuaOrigin ? "صيني مترجم" : "ياباني مترجم"}
+                        {compactTabs ? "مترجم" : (isDonghuaOrigin ? "صيني مترجم" : "ياباني مترجم")}
                       </Text>
                     </Pressable>
                   )}
@@ -5738,24 +5735,21 @@ export default function WatchScreen() {
                           justifyContent: "center",
                           gap: compactTabs ? 4 : 6,
                           paddingHorizontal: compactTabs ? 5 : 10,
-                          backgroundColor: effectiveAudioTab === "ar_dub" ? "rgba(167,139,250,0.16)" : "transparent",
-                          borderColor: effectiveAudioTab === "ar_dub" ? "rgba(167,139,250,0.52)" : "transparent",
+                          backgroundColor: effectiveAudioTab === "ar_dub" ? "rgba(255,255,255,0.14)" : "transparent",
+                          borderColor: effectiveAudioTab === "ar_dub" ? "rgba(255,255,255,0.38)" : "transparent",
                         },
                         tvMode && tvFocusStyle(focused),
                         pressed && { opacity: 0.82 },
                       ]}
                     >
-                      <Text style={{ fontSize: tvMode ? 18 : (compactTabs ? 13.5 : 15) }}>🇸🇦</Text>
+                      <Text style={{ fontSize: tvMode ? 18 : (compactTabs ? 13 : 15) }}>🇸🇦</Text>
                       <Text
                         style={{
-                          color: effectiveAudioTab === "ar_dub" ? colors.textPrimary : colors.textSecondary,
+                          color: effectiveAudioTab === "ar_dub" ? "#FFFFFF" : colors.textSecondary,
                           fontSize: tvMode ? 15 : (compactTabs ? 11.5 : 13),
                           fontFamily: "Cairo_700Bold",
-                          flexShrink: 1,
                         }}
                         numberOfLines={1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.8}
                       >
                         دبلجة عربية
                       </Text>
@@ -5786,19 +5780,16 @@ export default function WatchScreen() {
                         pressed && { opacity: 0.82 },
                       ]}
                     >
-                      <Text style={{ fontSize: tvMode ? 18 : (compactTabs ? 13.5 : 15) }}>🇬🇧</Text>
+                      <Text style={{ fontSize: tvMode ? 18 : (compactTabs ? 13 : 15) }}>🇬🇧</Text>
                       <Text
                         style={{
-                          color: effectiveAudioTab === "dub" ? colors.textPrimary : colors.textSecondary,
+                          color: effectiveAudioTab === "dub" ? "#FFFFFF" : colors.textSecondary,
                           fontSize: tvMode ? 15 : (compactTabs ? 11.5 : 13),
                           fontFamily: "Cairo_700Bold",
-                          flexShrink: 1,
                         }}
                         numberOfLines={1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.8}
                       >
-                        دبلجة إنجليزية
+                        {compactTabs ? "إنجليزي" : "دبلجة إنجليزية"}
                       </Text>
                     </Pressable>
                   )}

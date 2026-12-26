@@ -1388,11 +1388,11 @@ export default function AnimeDetailScreen() {
                     paddingVertical: 6,
                   }}
                 >
-                  <Ionicons name="film-outline" size={13} color="#ffffff" />
-                  <Text style={{ color: "#ffffff", fontSize: 11.5, fontFamily: "Cairo_700Bold" }}>
+                  <Ionicons name="film-outline" size={13} color={colors.buttonText} />
+                  <Text style={{ color: colors.buttonText, fontSize: 11.5, fontFamily: "Cairo_700Bold" }}>
                     عرض أعماله
                   </Text>
-                  <Ionicons name="chevron-back" size={13} color="#ffffff" />
+                  <Ionicons name="chevron-back" size={13} color={colors.buttonText} />
                 </View>
               </Pressable>
             ) : null}

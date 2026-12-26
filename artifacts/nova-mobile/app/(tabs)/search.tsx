@@ -1315,7 +1315,7 @@ const createSearchStyles = (colors: ThemePalette, s = 1) => StyleSheet.create({
   filterToggleText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: colors.textSecondary },
   filterToggleTextActive: { color: colors.accent },
   filterCount: { width: 14, height: 14, borderRadius: 7, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
-  filterCountText: { fontSize: 8, color: "#fff", fontFamily: "Cairo_700Bold" },
+  filterCountText: { fontSize: 8, color: colors.buttonText, fontFamily: "Cairo_700Bold" },
   sortPill: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 10, backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border },
   tvPill: { paddingHorizontal: 24, paddingVertical: 14, minHeight: 64, borderRadius: 16, justifyContent: "center" },
   sortPillActive: { backgroundColor: colors.accent, borderColor: colors.accent },

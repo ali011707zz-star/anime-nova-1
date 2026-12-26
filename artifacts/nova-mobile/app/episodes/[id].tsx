@@ -1075,12 +1075,9 @@ export default function EpisodeListScreen() {
               || "الحلقات"}
           </Text>
           <View style={ep_s.topBarSubRow}>
-            <Text style={[ep_s.topBarSubtitle, tvMode && ep_s.tvText]} numberOfLines={1}>
-              الموسم {selectedSeasonIndex + 1} · {total} حلقة
+            <Text style={[ep_s.topBarSubtitle, tvMode && ep_s.tvText]} numberOfLines={1} ellipsizeMode="tail">
+              الموسم {selectedSeasonIndex + 1} · {total} حلقة{watchedCount > 0 ? ` · ${pct}%` : ""}
             </Text>
-            {watchedCount > 0 ? (
-              <Text style={ep_s.topBarPctText}>({pct}% مكتمل)</Text>
-            ) : null}
           </View>
         </View>
         <View style={ep_s.topBarLeftTools}>
@@ -1298,7 +1295,7 @@ export default function EpisodeListScreen() {
                     tvMode && tvFocusStyle(focused),
                     pressed && { opacity: 0.84 },
                   ]}>
-                  <Ionicons name="play" size={tvMode ? 18 : 13} color="#fff" />
+                  <Ionicons name="play" size={tvMode ? 18 : 13} color={colors.buttonText} />
                   <Text style={[ep_s.quickWatchBtnText, tvMode && ep_s.tvQuickWatchBtnText]} numberOfLines={1}>
                     متابعة ح {continueEpisode}
                   </Text>
@@ -1430,13 +1427,13 @@ export default function EpisodeListScreen() {
 function createEpStyles(colors: ReturnType<typeof useColors>) {
 return StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  topBar: { height: 60, flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 10, paddingHorizontal: 14, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
-  topBarHeading: { flex: 1, alignItems: "flex-end", justifyContent: "center", gap: 2 },
-  topBarTitle: { color: colors.textPrimary, fontSize: 15, lineHeight: 21, fontFamily: "Cairo_800ExtraBold", textAlign: "right", maxWidth: "100%" },
-  topBarSubRow: { flexDirection: ROW_RTL, alignItems: "center", gap: 6 },
-  topBarSubtitle: { color: colors.textSecondary, fontSize: 11, lineHeight: 16, fontFamily: "Cairo_700Bold", textAlign: "right" },
-  topBarPctText: { color: "#94A3B8", fontSize: 11, lineHeight: 16, fontFamily: "Cairo_600SemiBold" },
-  topBarLeftTools: { flexDirection: "row", alignItems: "center", gap: 6 },
+  topBar: { height: 60, flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 8, paddingHorizontal: 12, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  topBarHeading: { flex: 1, minWidth: 0, overflow: "hidden", alignItems: "flex-end", justifyContent: "center", gap: 1, paddingHorizontal: 2 },
+  topBarTitle: { color: colors.textPrimary, fontSize: 14.5, lineHeight: 20, fontFamily: "Cairo_800ExtraBold", textAlign: "right", width: "100%" },
+  topBarSubRow: { flexDirection: ROW_RTL, alignItems: "center", gap: 4, width: "100%", overflow: "hidden" },
+  topBarSubtitle: { color: colors.textSecondary, fontSize: 11, lineHeight: 15, fontFamily: "Cairo_700Bold", textAlign: "right", flexShrink: 1, maxWidth: "100%" },
+  topBarPctText: { color: "#94A3B8", fontSize: 11, lineHeight: 15, fontFamily: "Cairo_600SemiBold", flexShrink: 0 },
+  topBarLeftTools: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 },
   topBarJumpBtn: { width: 34, height: 34, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border },
   topBarSort: { minHeight: 34, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingHorizontal: 11, borderRadius: 10, backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border },
   topBarSortText: { fontSize: 11, lineHeight: 16, fontFamily: "Cairo_700Bold" },
@@ -1475,7 +1472,7 @@ return StyleSheet.create({
   seasonTabTitle: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
   seasonTabTitleActive: { color: colors.buttonText },
   seasonTabCount: { fontSize: 11, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary },
-  seasonTabCountActive: { color: "rgba(255,255,255,0.9)" },
+  seasonTabCountActive: { color: colors.buttonText, opacity: 0.76 },
   episodeQuickRow: { flexDirection: ROW_RTL, alignItems: "center", gap: 10 },
   quickWatchBtn: { minHeight: 44, flexDirection: ROW_RTL, alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 16, borderRadius: 14, backgroundColor: colors.button, borderWidth: 1, borderColor: colors.button },
   quickWatchBtnText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.buttonText },
@@ -1497,7 +1494,7 @@ return StyleSheet.create({
   thumbOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.22)", alignItems: "center", justifyContent: "center" },
   thumbPlayCircle: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.65)" },
   thumbPlayCircleDefault: { backgroundColor: "rgba(9,10,13,0.74)", borderColor: "rgba(255,255,255,0.42)" },
-  thumbPlayCircleWatched: { backgroundColor: "rgba(255,255,255,0.9)" },
+  thumbPlayCircleWatched: { backgroundColor: "rgba(16,185,129,0.92)" },
   epNumBadgeOverlay: { position: "absolute", bottom: 4, right: 5, backgroundColor: "rgba(0,0,0,0.72)", borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
   epNumBadgeText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
   info: { flex: 1, alignItems: "flex-end", gap: 2 },
