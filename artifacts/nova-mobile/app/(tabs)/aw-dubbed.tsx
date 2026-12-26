@@ -10,7 +10,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   View, Text, TextInput, FlatList, Image, ScrollView,
   ActivityIndicator, StyleSheet, Platform, Animated, Easing, I18nManager,
-  useWindowDimensions,
+  BackHandler, useWindowDimensions,
 } from "react-native";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
@@ -29,7 +29,23 @@ import {
   type LarozaCartoon3Filter,
 } from "@/utils/larozaClient";
 import type { LarozaCatalogItem } from "@/utils/larozaLogic.mjs";
-import { tvFocusStyle, TvPressable as Pressable, useTvGridFocus, useTvMetrics, type TvGridFocusProps } from "@/utils/tv";
+import {
+  isNativeTvRingActive,
+  tvFocusStyle,
+  TvPressable as Pressable,
+  useTvFullScreenOverlay,
+  useTvGridFocus,
+  useTvMetrics,
+  type TvGridFocusProps,
+} from "@/utils/tv";
+import { DrawerMenu } from "@/components/DrawerMenu";
+import { DubbedWorldHome } from "@/components/DubbedWorldHome";
+import {
+  resolveDubbedWorldBackAction,
+  resolveDubbedWorldTarget,
+  type CartoonSubTab,
+  type DubbedWorldTab,
+} from "@/utils/dubbedWorldLogic.mjs";
 import { useColors } from "@/hooks/useColors";
 import {
   catalogBadge,
@@ -2307,224 +2323,372 @@ function Cartoon3List({ searchQ }: { searchQ: string }) {
 }
 
 // ─────────────────────────────────────────────────────────
-// Main Screen
+// Main Screen — عالم المدبلج (Dubbed World Workspace Mode)
 // ─────────────────────────────────────────────────────────
+
+const CARTOON_SUB_SOURCES: Array<{
+  key: CartoonSubTab;
+  label: string;
+  color: string;
+  placeholder: string;
+}> = [
+  { key: "cartoon2", label: "كرتون مدبلج 2", color: "#F59E0B", placeholder: "ابحث في كرتون مدبلج 2..." },
+  { key: "animation", label: "أنيميشن مدبلج", color: "#10B981", placeholder: "ابحث في الأنيميشن المدبلج..." },
+  { key: "riyo_animation", label: "أنميشن", color: "#22C55E", placeholder: "ابحث في قسم الأنميشن..." },
+  { key: "cartoon", label: "كرتون مدبلج", color: "#7C3AED", placeholder: "ابحث في الكرتون المدبلج..." },
+  { key: "cartoon3", label: "كرتون 3", color: "#EC4899", placeholder: "ابحث في كرتون 3..." },
+];
+
+const WORLD_BOTTOM_TABS: Array<{
+  key: DubbedWorldTab;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  iconOutline: keyof typeof Ionicons.glyphMap;
+}> = [
+  { key: "home", label: "الرئيسية", icon: "home", iconOutline: "home-outline" },
+  { key: "anime", label: "أنمي مدبلج", icon: "play-circle", iconOutline: "play-circle-outline" },
+  { key: "cartoon", label: "كرتون وأنميشن", icon: "film", iconOutline: "film-outline" },
+  { key: "spacetoon", label: "سبيستون", icon: "planet", iconOutline: "planet-outline" },
+];
 
 export default function DubbedTabScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { tv: tvMode } = useTvMetrics();
+  const { tv: tvMode, isTablet, size: scaleSize } = useTvMetrics();
+  const overlayActive = useTvFullScreenOverlay();
   const topPad = Platform.OS === "web" ? 0 : insets.top;
+  const bottomInset = Platform.OS === "web" ? 0 : insets.bottom;
+  const bottomBarBaseHeight = tvMode ? 58 : Platform.OS === "web" ? 66 : isTablet ? 56 : 54;
+  const bottomBarHeight = bottomBarBaseHeight + bottomInset;
+  const tabIconSize = tvMode ? 18 : scaleSize(18, 19);
+  const tabLabelSize = tvMode ? 10.5 : isTablet ? 10 : 9;
+
   const routeParams = useLocalSearchParams<{ tab?: string | string[] }>();
   const routeTab = Array.isArray(routeParams.tab) ? routeParams.tab[0] : routeParams.tab;
-  const requestedTab: TabKey = routeTab === "cartoon3"
-    ? "cartoon3"
-    : routeTab === "riyo_animation"
-      ? "riyo_animation"
-      : routeTab === "cartoon2"
-    ? "cartoon2"
-    : routeTab === "cartoon"
-      ? "cartoon"
-      : routeTab === "spacetoon"
-        ? "spacetoon"
-        : routeTab === "animation"
-          ? "animation"
-          : "anime";
+  const resolvedRoute = resolveDubbedWorldTarget(routeTab);
 
-  const [activeTab, setActiveTab] = useState<TabKey>(requestedTab);
+  const [worldTab, setWorldTab] = useState<DubbedWorldTab>(resolvedRoute.worldTab);
+  const [cartoonSubTab, setCartoonSubTab] = useState<CartoonSubTab>(resolvedRoute.cartoonSubTab);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQ,    setSearchQ]    = useState("");
+  const [searchQ, setSearchQ] = useState("");
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const searchInput = useRef<TextInput>(null);
   const tabsScrollRef = useRef<ScrollView>(null);
 
-  // Tab underline slide animation
-  const tabPosition = (tab: TabKey) =>
-    tab === "anime" ? 0 : tab === "animation" ? 1 : tab === "riyo_animation" ? 2 : tab === "spacetoon" ? 3 : tab === "cartoon" ? 4 : tab === "cartoon2" ? 5 : 6;
-  const slideAnim = useRef(new Animated.Value(tabPosition(requestedTab))).current;
   useEffect(() => {
     void hydrateAndPrewarmCartoon2Catalog();
   }, []);
 
   useEffect(() => {
-    setActiveTab(requestedTab);
-    slideAnim.setValue(tabPosition(requestedTab));
-  }, [requestedTab, slideAnim]);
-  const handleTab = (tab: TabKey) => {
-    if (tab === activeTab) return;
-    setActiveTab(tab);
+    setWorldTab(resolvedRoute.worldTab);
+    setCartoonSubTab(resolvedRoute.cartoonSubTab);
+    setSearchOpen(false);
     setSearchQ("");
-    Animated.timing(slideAnim, {
-      toValue: tabPosition(tab),
-      duration: 220,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    }).start();
-  };
+  }, [resolvedRoute.worldTab, resolvedRoute.cartoonSubTab]);
+
+  const exitToMainAnime = useCallback(() => {
+    setDrawerOpen(false);
+    setSearchOpen(false);
+    setSearchQ("");
+    router.replace("/(tabs)" as any);
+  }, [router]);
+
+  const selectWorldTab = useCallback((tab: DubbedWorldTab, subTab?: CartoonSubTab) => {
+    setWorldTab(tab);
+    if (subTab) setCartoonSubTab(subTab);
+    setSearchOpen(false);
+    setSearchQ("");
+  }, []);
+
+  const selectCartoonSubTab = useCallback((subTab: CartoonSubTab) => {
+    if (subTab === cartoonSubTab) return;
+    setCartoonSubTab(subTab);
+    setSearchQ("");
+  }, [cartoonSubTab]);
+
+  const toggleSearch = useCallback(() => {
+    setSearchOpen((prev) => {
+      const next = !prev;
+      if (next) setTimeout(() => searchInput.current?.focus(), 120);
+      else setSearchQ("");
+      return next;
+    });
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== "android") return undefined;
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+        const action = resolveDubbedWorldBackAction({ drawerOpen, searchOpen, worldTab });
+        if (action === "close-drawer") {
+          setDrawerOpen(false);
+          return true;
+        }
+        if (action === "close-search") {
+          setSearchOpen(false);
+          setSearchQ("");
+          return true;
+        }
+        if (action === "go-dubbed-home") {
+          setWorldTab("home");
+          return true;
+        }
+        router.replace("/(tabs)" as any);
+        return true;
+      });
+      return () => sub.remove();
+    }, [drawerOpen, searchOpen, worldTab, router]),
+  );
+
+  const activeCartoonMeta =
+    CARTOON_SUB_SOURCES.find((c) => c.key === cartoonSubTab) || CARTOON_SUB_SOURCES[0];
+
+  const sectionTitle =
+    worldTab === "anime"
+      ? "أنمي مدبلج"
+      : worldTab === "spacetoon"
+        ? "سبيستون"
+        : activeCartoonMeta.label;
+
+  const sectionSearchPlaceholder =
+    worldTab === "anime"
+      ? "ابحث في الأنمي المدبلج..."
+      : worldTab === "spacetoon"
+        ? "ابحث في مسلسلات سبيستون..."
+        : activeCartoonMeta.placeholder;
 
   return (
-    <View style={[s.screen, { backgroundColor: colors.background, paddingTop: topPad }]}>
-      {/* ── Header ── */}
-      <View style={[s.header, { borderBottomColor: colors.border }]}>
-        <Pressable
-          onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)" as any))}
-          focusable={tvMode}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="رجوع"
-          style={({ focused }) => [
-            s.iconBtn,
-            { backgroundColor: colors.input, borderColor: colors.border },
-            tvMode && tvFocusStyle(focused),
-          ]}
-        >
-          <Ionicons name="chevron-forward" size={18} color={colors.textPrimary} />
-        </Pressable>
-        <View style={{ flex: 1, alignItems: I18nManager.isRTL ? "flex-start" : "flex-end" }}>
-          <Text style={[s.headerTitle, { color: colors.textPrimary }]} numberOfLines={1}>
-            {activeTab === "anime"
-              ? "أنمي مدبلج"
-              : activeTab === "animation"
-                ? "أنيميشن مدبلج"
-                : activeTab === "spacetoon"
-                  ? "سبيستون"
-                  : activeTab === "cartoon2"
-                    ? "كرتون مدبلج 2"
-                    : activeTab === "riyo_animation"
-                      ? "أنميشن"
-                      : activeTab === "cartoon3"
-                        ? "كرتون 3"
-                        : "كرتون مدبلج"}
-          </Text>
-        </View>
-        <Pressable
-          onPress={() => {
-            const open = !searchOpen;
-            setSearchOpen(open);
-            if (open) setTimeout(() => searchInput.current?.focus(), 120);
-            else setSearchQ("");
-          }}
-           focusable={tvMode}
-           hitSlop={8}
-           style={({ focused }) => [s.iconBtn, { backgroundColor: colors.input, borderColor: colors.border }, searchOpen && { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }, tvMode && tvFocusStyle(focused)]}
-        >
-          <Ionicons name={searchOpen ? "close" : "search"} size={16} color={colors.textSecondary} />
-        </Pressable>
-      </View>
+    <View style={[s.screen, { backgroundColor: colors.background }]}>
+      {worldTab === "home" ? (
+        <DubbedWorldHome
+          topPad={topPad}
+          bottomBarSpace={bottomBarHeight + 18}
+          searchOpen={searchOpen}
+          searchQ={searchQ}
+          onChangeSearchQ={setSearchQ}
+          onToggleSearch={toggleSearch}
+          onOpenDrawer={() => setDrawerOpen(true)}
+          onExitWorld={exitToMainAnime}
+          onOpenSection={selectWorldTab}
+        />
+      ) : (
+        <View style={[s.sectionShell, { paddingTop: topPad }]}>
+          {/* ── Compact Section Header ── */}
+          <View style={[s.header, { borderBottomColor: colors.border }]}>
+            <Pressable
+              onPress={() => selectWorldTab("home")}
+              focusable={tvMode}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="العودة لرئيسية المدبلج"
+              style={({ focused }) => [
+                s.iconBtn,
+                { backgroundColor: colors.input, borderColor: colors.border },
+                tvMode && tvFocusStyle(focused),
+              ]}
+            >
+              <Ionicons name="chevron-forward" size={18} color={colors.textPrimary} />
+            </Pressable>
 
-      {/* ── Inner tabs (horizontal ScrollView — full section names without shrinking) ── */}
-      <View style={[s.tabsWrap, { borderBottomColor: colors.border }]}>
-        <ScrollView
-        focusable={false}
-          ref={tabsScrollRef}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={s.tabsRowContent}
-        >
-          {(["anime", "animation", "riyo_animation", "spacetoon", "cartoon", "cartoon2", "cartoon3"] as TabKey[]).map(tab => {
-            const active = activeTab === tab;
-            const color =
-              tab === "anime"
-                ? "#06B6D4"
-                : tab === "animation"
-                  ? "#10B981"
-                  : tab === "spacetoon"
-                    ? "#38BDF8"
-                    : tab === "cartoon2"
-                      ? "#F59E0B"
-                      : tab === "riyo_animation"
-                        ? "#10B981"
-                        : tab === "cartoon3"
-                          ? "#EC4899"
-                          : "#7C3AED";
-            const label =
-              tab === "anime"
-                ? "أنمي مدبلج"
-                : tab === "animation"
-                  ? "أنيميشن مدبلج"
-                  : tab === "spacetoon"
-                    ? "سبيستون"
-                    : tab === "cartoon2"
-                      ? "كرتون مدبلج 2"
-                      : tab === "riyo_animation"
-                        ? "أنميشن"
-                        : tab === "cartoon3"
-                          ? "كرتون 3"
-                          : "كرتون مدبلج";
-            return (
+            <View style={{ flex: 1, alignItems: I18nManager.isRTL ? "flex-start" : "flex-end" }}>
+              <Text style={[s.headerTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+                {sectionTitle}
+              </Text>
+              <Text style={[s.headerSub, { color: colors.textMuted }]} numberOfLines={1}>
+                عالم المدبلج
+              </Text>
+            </View>
+
+            <View style={s.headerActions}>
               <Pressable
-                key={tab}
-                testID={`dubbed-tab-${tab}`}
-                onPress={() => handleTab(tab)}
+                onPress={exitToMainAnime}
                 focusable={tvMode}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="العودة لقسم الأنمي"
                 style={({ focused }) => [
-                  s.tabBtn,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
-                  active && { borderColor: `${color}88`, backgroundColor: `${color}1A` },
+                  s.exitPill,
+                  { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder },
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
-                <Text style={[s.tabText, { color: active ? color : colors.textSecondary }]}>
-                  {` ${label} `}
+                <Ionicons name="sparkles-outline" size={13} color={colors.primary} />
+                <Text style={[s.exitPillText, { color: colors.primary }]} numberOfLines={1}>
+                  الأنمي
                 </Text>
               </Pressable>
-            );
-          })}
-        </ScrollView>
-      </View>
 
-      {/* ── Search ── */}
-      {searchOpen && (
-        <View style={[s.searchBox, { backgroundColor: colors.input, borderColor: colors.border }]}>
-          <Ionicons name="search" size={16} color={colors.textMuted} style={{ marginLeft: 8 }} />
-          <TextInput
-            ref={searchInput}
-            value={searchQ}
-            onChangeText={setSearchQ}
-            placeholder={
-              activeTab === "anime"
-                ? "ابحث في الأنمي المدبلج..."
-                : activeTab === "animation"
-                  ? "ابحث في الأنيميشن المدبلج..."
-                  : activeTab === "spacetoon"
-                    ? "ابحث في مسلسلات سبيستون..."
-                    : activeTab === "cartoon2"
-                      ? "ابحث في كرتون مدبلج 2..."
-                      : activeTab === "riyo_animation"
-                        ? "ابحث في قسم الأنميشن..."
-                        : activeTab === "cartoon3"
-                          ? "ابحث في كرتون 3..."
-                          : "ابحث في الكرتون المدبلج..."
-            }
-            placeholderTextColor={colors.textMuted}
-            style={[s.searchInput, { color: colors.textPrimary }]}
-            autoFocus
-          />
-          {searchQ ? (
-             <Pressable onPress={() => setSearchQ("")} focusable={tvMode}
-               style={({ focused }) => [ { marginRight: 8 }, tvMode && tvFocusStyle(focused)]}>
-              <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
-            </Pressable>
-          ) : null}
+              <Pressable
+                onPress={toggleSearch}
+                focusable={tvMode}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="بحث"
+                style={({ focused }) => [
+                  s.iconBtn,
+                  { backgroundColor: colors.input, borderColor: colors.border },
+                  searchOpen && { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder },
+                  tvMode && tvFocusStyle(focused),
+                ]}
+              >
+                <Ionicons name={searchOpen ? "close" : "search"} size={16} color={colors.textSecondary} />
+              </Pressable>
+
+              <Pressable
+                onPress={() => setDrawerOpen(true)}
+                focusable={tvMode}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="القائمة"
+                style={({ focused }) => [
+                  s.iconBtn,
+                  { backgroundColor: colors.input, borderColor: colors.border },
+                  tvMode && tvFocusStyle(focused),
+                ]}
+              >
+                <Ionicons name="menu" size={18} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+          </View>
+
+          {/* ── Cartoon & Animation Sub-Source Switcher (all 5 sources preserved) ── */}
+          {worldTab === "cartoon" && (
+            <View style={[s.tabsWrap, { borderBottomColor: colors.border }]}>
+              <ScrollView
+                focusable={false}
+                ref={tabsScrollRef}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={s.tabsRowContent}
+              >
+                {CARTOON_SUB_SOURCES.map((sub) => {
+                  const active = cartoonSubTab === sub.key;
+                  return (
+                    <Pressable
+                      key={sub.key}
+                      testID={`dubbed-tab-${sub.key}`}
+                      onPress={() => selectCartoonSubTab(sub.key)}
+                      focusable={tvMode}
+                      style={({ focused }) => [
+                        s.tabBtn,
+                        { backgroundColor: colors.surface, borderColor: colors.border },
+                        active && { borderColor: `${sub.color}88`, backgroundColor: `${sub.color}1A` },
+                        tvMode && tvFocusStyle(focused),
+                      ]}
+                    >
+                      <Text style={[s.tabText, { color: active ? sub.color : colors.textSecondary }]}>
+                        {` ${sub.label} `}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          )}
+
+          {/* ── Section Search ── */}
+          {searchOpen && (
+            <View style={[s.searchBox, { backgroundColor: colors.input, borderColor: colors.border }]}>
+              <Ionicons name="search" size={16} color={colors.textMuted} style={{ marginLeft: 8 }} />
+              <TextInput
+                ref={searchInput}
+                value={searchQ}
+                onChangeText={setSearchQ}
+                placeholder={sectionSearchPlaceholder}
+                placeholderTextColor={colors.textMuted}
+                style={[s.searchInput, { color: colors.textPrimary }]}
+                autoFocus
+              />
+              {searchQ ? (
+                <Pressable
+                  onPress={() => setSearchQ("")}
+                  focusable={tvMode}
+                  style={({ focused }) => [{ marginRight: 8 }, tvMode && tvFocusStyle(focused)]}
+                >
+                  <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
+                </Pressable>
+              ) : null}
+            </View>
+          )}
+
+          {/* ── Active Section Content ── */}
+          <View style={s.sectionBody}>
+            {worldTab === "anime" ? (
+              <DubbedAnimeList key="anime" searchQ={searchQ} />
+            ) : worldTab === "spacetoon" ? (
+              <SpacetoonList key="spacetoon" searchQ={searchQ} />
+            ) : cartoonSubTab === "animation" ? (
+              <AnimationList key="animation" searchQ={searchQ} />
+            ) : cartoonSubTab === "cartoon2" ? (
+              <Cartoon2List key="cartoon2" searchQ={searchQ} />
+            ) : cartoonSubTab === "riyo_animation" ? (
+              <RiyoAnimationList key="riyo_animation" searchQ={searchQ} />
+            ) : cartoonSubTab === "cartoon3" ? (
+              <Cartoon3List key="cartoon3" searchQ={searchQ} />
+            ) : (
+              <CartoonList key="cartoon" searchQ={searchQ} />
+            )}
+          </View>
         </View>
       )}
 
-      {/* ── Content ── */}
-      {activeTab === "anime" ? (
-        <DubbedAnimeList key="anime" searchQ={searchQ} />
-      ) : activeTab === "animation" ? (
-        <AnimationList key="animation" searchQ={searchQ} />
-      ) : activeTab === "spacetoon" ? (
-        <SpacetoonList key="spacetoon" searchQ={searchQ} />
-      ) : activeTab === "cartoon2" ? (
-        <Cartoon2List key="cartoon2" searchQ={searchQ} />
-      ) : activeTab === "riyo_animation" ? (
-        <RiyoAnimationList key="riyo_animation" searchQ={searchQ} />
-      ) : activeTab === "cartoon3" ? (
-        <Cartoon3List key="cartoon3" searchQ={searchQ} />
-      ) : (
-        <CartoonList key="cartoon" searchQ={searchQ} />
+      {/* ── Dedicated 4-Tab Contextual Dubbed World Bottom Bar ── */}
+      {!overlayActive && (
+        <View
+          style={[
+            s.worldBottomBar,
+            {
+              backgroundColor: colors.background,
+              borderTopColor: colors.border,
+              height: bottomBarHeight,
+              paddingBottom: Math.max(bottomInset, tvMode ? 6 : 5),
+              paddingTop: tvMode ? 5 : 4,
+            },
+          ]}
+        >
+          {WORLD_BOTTOM_TABS.map((tab) => {
+            const active = worldTab === tab.key;
+            const tint = active ? colors.primary : colors.mutedForeground;
+            return (
+              <Pressable
+                key={tab.key}
+                testID={`dubbed-world-tab-${tab.key}`}
+                onPress={() => selectWorldTab(tab.key)}
+                focusable={tvMode}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                style={({ focused }) => [
+                  s.worldTabBtn,
+                  tvMode && s.tvTabButton,
+                  tvMode && focused && (isNativeTvRingActive() ? s.tvTabDpadFocusedTintOnly : s.tvTabDpadFocused),
+                ]}
+              >
+                <Ionicons name={active ? tab.icon : tab.iconOutline} size={tabIconSize} color={tint} />
+                <Text
+                  style={[
+                    s.worldTabLabel,
+                    {
+                      color: tint,
+                      fontSize: tabLabelSize,
+                      lineHeight: Math.round(tabLabelSize * 1.28),
+                      fontFamily: active ? "Cairo_700Bold" : "Cairo_600SemiBold",
+                    },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.72}
+                >
+                  {tab.label}
+                </Text>
+                {active && <View style={[s.worldTabIndicator, { backgroundColor: colors.primary }]} />}
+              </Pressable>
+            );
+          })}
+        </View>
       )}
+
+      <DrawerMenu visible={drawerOpen} onClose={() => setDrawerOpen(false)} />
     </View>
   );
 }
@@ -2534,15 +2698,34 @@ export default function DubbedTabScreen() {
 // ─────────────────────────────────────────────────────────
 
 const s = StyleSheet.create({
-  screen:       { flex: 1, backgroundColor: "#09090B" },
-  header:       {
+  screen: { flex: 1, backgroundColor: "#09090B" },
+  sectionShell: { flex: 1 },
+  sectionBody: { flex: 1 },
+  header: {
     flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 10,
     paddingHorizontal: 14, paddingTop: 6, paddingBottom: 6,
     borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.05)",
   },
-  headerTitle:  { color: "#fff", fontSize: 15, fontFamily: "Cairo_800ExtraBold" },
-  headerSub:    { color: "rgba(255,255,255,0.35)", fontSize: 10, fontFamily: "Cairo_400Regular" },
-  iconBtn:      {
+  headerActions: {
+    flexDirection: ROW_RTL, alignItems: "center", gap: 7,
+  },
+  headerTitle: { color: "#fff", fontSize: 15, fontFamily: "Cairo_800ExtraBold" },
+  headerSub: { color: "rgba(255,255,255,0.42)", fontSize: 10, fontFamily: "Cairo_600SemiBold", marginTop: -2 },
+  exitPill: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    height: 32,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  exitPillText: {
+    fontSize: 11.5,
+    fontFamily: "Cairo_700Bold",
+    includeFontPadding: false,
+  },
+  iconBtn: {
     width: 32, height: 32, borderRadius: 9,
     backgroundColor: "rgba(255,255,255,0.05)",
     borderWidth: 1, borderColor: "rgba(255,255,255,0.08)",
@@ -2573,13 +2756,13 @@ const s = StyleSheet.create({
   },
   filterChipText: { fontSize: 10.5, fontFamily: "Cairo_700Bold" },
   tabBtn: {
-    paddingVertical: 8, paddingHorizontal: 16, borderRadius: 12, alignItems: "center", justifyContent: "center",
+    paddingVertical: 7, paddingHorizontal: 14, borderRadius: 11, alignItems: "center", justifyContent: "center",
     backgroundColor: "rgba(255,255,255,0.04)",
     borderWidth: 1, borderColor: "rgba(255,255,255,0.07)",
     flexShrink: 0,
   },
   tabText: {
-    fontSize: 13, lineHeight: 20, textAlign: "center",
+    fontSize: 12.5, lineHeight: 19, textAlign: "center",
     fontFamily: "Cairo_700Bold",
     color: "rgba(255,255,255,0.45)",
     includeFontPadding: false,
@@ -2588,7 +2771,7 @@ const s = StyleSheet.create({
   },
   searchBox: {
     flexDirection: "row", alignItems: "center",
-    marginHorizontal: 16, marginBottom: 8, marginTop: 4,
+    marginHorizontal: 16, marginBottom: 8, marginTop: 6,
     backgroundColor: "rgba(255,255,255,0.05)",
     borderRadius: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.10)",
     minHeight: 44, paddingVertical: 0,
@@ -2597,6 +2780,55 @@ const s = StyleSheet.create({
     flex: 1, height: 40, color: "#fff", fontSize: 14,
     fontFamily: "Cairo_400Regular", textAlign: "right", paddingRight: 8,
     paddingVertical: 0, includeFontPadding: false, textAlignVertical: "center",
+  },
+  worldBottomBar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    justifyContent: "space-around",
+    borderTopWidth: 1,
+    paddingHorizontal: 6,
+    zIndex: 40,
+    elevation: 16,
+  },
+  worldTabBtn: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 2,
+    height: "100%",
+    paddingHorizontal: 4,
+    borderRadius: 10,
+    position: "relative",
+  },
+  worldTabLabel: {
+    includeFontPadding: false,
+    textAlign: "center",
+    width: "100%",
+  },
+  worldTabIndicator: {
+    position: "absolute",
+    top: 0,
+    width: 24,
+    height: 2.5,
+    borderRadius: 2,
+  },
+  tvTabButton: {
+    borderRadius: 11,
+    marginHorizontal: 3,
+    borderWidth: 1.5,
+    borderColor: "transparent",
+    backgroundColor: "transparent",
+  },
+  tvTabDpadFocused: {
+    borderColor: "#FACC15",
+    backgroundColor: "rgba(250, 204, 21, 0.16)",
+  },
+  tvTabDpadFocusedTintOnly: {
+    backgroundColor: "rgba(250, 204, 21, 0.14)",
   },
 });
 

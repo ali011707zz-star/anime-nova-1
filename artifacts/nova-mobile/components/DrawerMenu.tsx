@@ -70,7 +70,7 @@ const NAV_MAIN: NavItem[] = [
   { icon: "stats-chart",     label: "الإحصائيات العالمية",   route: "/stats",              color: "#0ea5e9" },
   { icon: "trophy",          label: "أبرز المستخدمين",       route: "/leaderboard",        badge: "جديد", color: "#F59E0B" },
   { icon: "sparkles",        label: "قادم قريباً",            route: "/upcoming",           color: "#ec4899" },
-  { icon: "tv",              label: "الأنمي والكرتون المدبلج", route: "/aw-dubbed?tab=anime", badge: "جديد", color: "#06b6d4" },
+  { icon: "tv",              label: "الأنمي والكرتون المدبلج", route: "/aw-dubbed", badge: "جديد", color: "#06b6d4" },
   { icon: "download",        label: "تنزيلاتي",              route: "/(tabs)/downloads",   color: "#8B5CF6" },
   { icon: "calendar",        label: "جدول البث الأسبوعي",    route: "/schedule",           color: "#10b981" },
 ];
