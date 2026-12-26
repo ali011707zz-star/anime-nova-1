@@ -81,30 +81,45 @@ function SmoothServerGroupAnimated({
   index?: number;
   style?: StyleProp<ViewStyle>;
 }) {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(7)).current;
+  const initialIndexRef = useRef(index);
+  const opacity = useRef(new Animated.Value(0.45)).current;
+  const translateY = useRef(new Animated.Value(4)).current;
 
   useEffect(() => {
-    const delay = computeServerStaggerDelay(index, { stepMs: 32, maxStaggerItems: 4 });
+    const delay = computeServerStaggerDelay(initialIndexRef.current, { stepMs: 24, maxStaggerItems: 4 });
     const anim = Animated.parallel([
       Animated.timing(opacity, {
         toValue: 1,
-        duration: 195,
+        duration: 165,
         delay,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(translateY, {
         toValue: 0,
-        duration: 205,
+        duration: 175,
         delay,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
     ]);
-    anim.start();
-    return () => anim.stop();
-  }, [index, opacity, translateY]);
+    const guard = setTimeout(() => {
+      opacity.setValue(1);
+      translateY.setValue(0);
+    }, delay + 240);
+    anim.start(({ finished }) => {
+      if (finished) {
+        opacity.setValue(1);
+        translateY.setValue(0);
+      }
+    });
+    return () => {
+      clearTimeout(guard);
+      anim.stop();
+      opacity.setValue(1);
+      translateY.setValue(0);
+    };
+  }, [opacity, translateY]);
 
   return (
     <Animated.View style={[style, { opacity, transform: [{ translateY }] }]}>
@@ -145,30 +160,45 @@ function SmoothServerRowAnimated({
   index?: number;
   style?: StyleProp<ViewStyle>;
 }) {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(6)).current;
+  const initialIndexRef = useRef(index);
+  const opacity = useRef(new Animated.Value(0.45)).current;
+  const translateY = useRef(new Animated.Value(4)).current;
 
   useEffect(() => {
-    const delay = computeServerStaggerDelay(index, { stepMs: 22, maxStaggerItems: 5 });
+    const delay = computeServerStaggerDelay(initialIndexRef.current, { stepMs: 18, maxStaggerItems: 5 });
     const anim = Animated.parallel([
       Animated.timing(opacity, {
         toValue: 1,
-        duration: 180,
+        duration: 150,
         delay,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(translateY, {
         toValue: 0,
-        duration: 190,
+        duration: 160,
         delay,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
     ]);
-    anim.start();
-    return () => anim.stop();
-  }, [index, opacity, translateY]);
+    const guard = setTimeout(() => {
+      opacity.setValue(1);
+      translateY.setValue(0);
+    }, delay + 220);
+    anim.start(({ finished }) => {
+      if (finished) {
+        opacity.setValue(1);
+        translateY.setValue(0);
+      }
+    });
+    return () => {
+      clearTimeout(guard);
+      anim.stop();
+      opacity.setValue(1);
+      translateY.setValue(0);
+    };
+  }, [opacity, translateY]);
 
   return (
     <Animated.View style={[style, { opacity, transform: [{ translateY }] }]}>

@@ -109,7 +109,7 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
           </View>
         )}
         {anime.nextAiringEpisode && (
-          <View style={[styles.airingBadge, { backgroundColor: colors.primary }]}>
+          <View style={[styles.airingBadge, { backgroundColor: "rgba(9,10,13,0.82)", borderWidth: 1, borderColor: "rgba(255,255,255,0.22)" }]}>
             <Text style={styles.airingText}>جديد</Text>
           </View>
         )}
