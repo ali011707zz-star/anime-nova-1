@@ -23,9 +23,9 @@ const ROW_RTL = (I18nManager.isRTL ? "row" : "row-reverse") as "row" | "row-reve
 type CategoryKey = "anime_sub" | "anime_dub" | "cartoon" | "manga";
 
 const CATEGORIES: Array<{ key: CategoryKey; label: string; icon: keyof typeof Ionicons.glyphMap; color: string }> = [
-  { key: "anime_sub", label: "أنمي مترجم", icon: "sparkles-outline", color: "#38BDF8" },
-  { key: "anime_dub", label: "أنمي مدبلج", icon: "mic-outline",      color: "#A855F7" },
-  { key: "cartoon",   label: "كرتون",      icon: "film-outline",     color: "#F59E0B" },
+  { key: "anime_sub", label: "أنمي مترجم", icon: "sparkles-outline", color: "#E4E6EB" },
+  { key: "anime_dub", label: "أنمي مدبلج", icon: "mic-outline",      color: "#D92D3A" },
+  { key: "cartoon",   label: "كرتون",      icon: "film-outline",     color: "#D4AF37" },
   { key: "manga",     label: "مانجا",      icon: "book-outline",     color: "#10B981" },
 ];
 
@@ -206,7 +206,7 @@ export function RequestContentModalHost() {
                   ]}
                 >
                   <LinearGradient
-                    colors={["#06B6D4", "#6366F1"]}
+                    colors={["#D92D3A", "#D92D3A"]}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 0 }}
                     style={styles.submitGrad}
@@ -406,6 +406,6 @@ const styles = StyleSheet.create({
   doneBtnText: {
     fontSize: 14,
     fontFamily: "Cairo_700Bold",
-    color: "#38BDF8",
+    color: "#E4E6EB",
   },
 });

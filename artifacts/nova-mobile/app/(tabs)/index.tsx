@@ -449,8 +449,8 @@ export default function HomeScreen() {
   const railSidePadding = getRailSidePadding(width);
   const railGap = 10;
   const historyCardWidth = isTvLayout
-    ? railCardWidth
-    : Math.floor((width - 34) / 3);
+    ? Math.round(railCardWidth * 1.45)
+    : Math.min(205, Math.max(156, Math.round((width - 38) / 2.12)));
 
   const refresh = async () => {
     heroSampleRef.current = [];
@@ -569,7 +569,7 @@ export default function HomeScreen() {
               seeAllLabel="السجل الكامل"
             >
               <View style={styles.continueHeading}>
-                <View style={[styles.continueAccent, { height: scaleSize(20, 28), backgroundColor: "#06b6d4" }]} />
+                <View style={[styles.continueAccent, { height: scaleSize(20, 28), backgroundColor: colors.accent }]} />
                 <View style={styles.continueTitleWrap}>
                   <Text style={[styles.sectionTitle, { fontSize: scaleSize(16, 25), color: colors.text }]}>متابعة المشاهدة</Text>
                   <Text style={[styles.continueSubtitle, { fontSize: scaleSize(10.5, 14), color: colors.mutedForeground }]} numberOfLines={1}>
@@ -615,6 +615,12 @@ export default function HomeScreen() {
                     : "متابعة";
                 const rightBadgeText = compactCard ? `ح ${h.ep}` : `الحلقة ${h.ep}`;
                 const resumeLabel = compactCard ? "استئناف المشاهدة" : "استئناف المشاهدة الآن";
+                const thumbHeight = Math.round(historyCardWidth * 0.60);
+                const metaLine = remainingMinutes !== null
+                  ? `الحلقة ${h.ep} • متبقي ${remainingMinutes} د`
+                  : completionPercent !== null && completionPercent > 0
+                    ? `الحلقة ${h.ep} • ${completionPercent}%`
+                    : `الحلقة ${h.ep}`;
                 return (
                   <Pressable
                     onPress={() => router.push(historyRoute(h) as any)}
@@ -624,102 +630,101 @@ export default function HomeScreen() {
                     }}
                     focusable={isTvLayout && sectionFocusable}
                     nativeFocusOnly
-                    style={({ focused }) => [
-                      styles.historyCard,
+                    style={({ focused, pressed }) => [
                       {
                         width: historyCardWidth,
-                        height: Math.round(historyCardWidth * 0.84),
-                        backgroundColor: colors.card,
-                        borderColor: colors.border,
-                        borderRadius: Math.round(14 * hScale),
+                        opacity: pressed ? 0.86 : 1,
                       },
                       isTvLayout && tvFocusStyle(focused),
                     ]}
                   >
-                    <Image
-                      source={{ uri: upgradePosterUrl(h.thumbnail || `https://img.anili.st/media/${h.animeId}`, { tvMode: isTvLayout }) }}
-                      style={styles.historyImg}
-                      resizeMode="cover"
-                      resizeMethod={getPosterResizeMethod(isTvLayout)}
-                      fadeDuration={0}
-                    />
                     <View
-                      style={[
-                        styles.historyBadge,
-                        styles.historyRemainingBadge,
-                        {
-                          top: Math.round(5.5 * hScale),
-                          left: Math.round(5.5 * hScale),
-                          paddingHorizontal: Math.round(5.5 * hScale),
-                          paddingVertical: Math.max(1.5, Math.round(2 * hScale)),
-                          borderRadius: Math.round(9 * hScale),
-                        },
-                      ]}
+                      style={{
+                        width: historyCardWidth,
+                        height: thumbHeight,
+                        borderRadius: Math.round(12 * hScale),
+                        overflow: "hidden",
+                        backgroundColor: colors.card,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        position: "relative",
+                      }}
                     >
-                      <Text style={[styles.historyBadgeText, { fontSize: Math.max(7, Math.round(7.8 * hScale)) }]} numberOfLines={1}>
-                        {leftBadgeText}
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.historyBadge,
-                        styles.historyEpisodeBadge,
-                        {
-                          top: Math.round(5.5 * hScale),
-                          right: Math.round(5.5 * hScale),
-                          paddingHorizontal: Math.round(5.5 * hScale),
-                          paddingVertical: Math.max(1.5, Math.round(2 * hScale)),
-                          borderRadius: Math.round(9 * hScale),
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.historyBadgeText, { fontSize: Math.max(7, Math.round(7.8 * hScale)) }]} numberOfLines={1}>
-                        {rightBadgeText}
-                      </Text>
-                    </View>
-                    <LinearGradient
-                      colors={["transparent", "rgba(0,0,0,0.94)"]}
-                      style={[
-                        styles.historyGrad,
-                        {
-                          paddingHorizontal: Math.round(6.5 * hScale),
-                          paddingBottom: Math.round(5.5 * hScale),
-                          paddingTop: Math.round(22 * hScale),
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.historyTitle,
-                          { fontSize: Math.max(8.5, Math.round(9.8 * hScale)) },
-                        ]}
-                        numberOfLines={1}
+                      <Image
+                        source={{ uri: upgradePosterUrl(h.thumbnail || `https://img.anili.st/media/${h.animeId}`, { tvMode: isTvLayout }) }}
+                        style={styles.historyImg}
+                        resizeMode="cover"
+                        resizeMethod={getPosterResizeMethod(isTvLayout)}
+                        fadeDuration={0}
+                      />
+                      <LinearGradient
+                        colors={["rgba(0,0,0,0.08)", "rgba(0,0,0,0.52)"]}
+                        style={StyleSheet.absoluteFill}
+                      />
+                      <View
+                        style={{
+                          position: "absolute",
+                          top: "50%",
+                          left: "50%",
+                          width: Math.round(36 * hScale),
+                          height: Math.round(36 * hScale),
+                          marginLeft: -Math.round(18 * hScale),
+                          marginTop: -Math.round(18 * hScale),
+                          borderRadius: 999,
+                          backgroundColor: "rgba(9, 10, 13, 0.72)",
+                          borderWidth: 1.5,
+                          borderColor: "rgba(255, 255, 255, 0.88)",
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
                       >
-                        {h.english || h.title || h.titleAr || getKnownArabicAnimeTitle(h.animeId, h.english, h.title)}
-                      </Text>
-                      <View style={styles.historyResumeRow}>
-                        <Text style={[styles.historyPercent, { fontSize: Math.max(7.5, Math.round(8.5 * hScale)) }]}>
-                          {completionPercent !== null ? `${completionPercent}%` : `ح ${h.ep}`}
-                        </Text>
-                        <Text style={[styles.historyResumeText, { fontSize: Math.max(7, Math.round(7.8 * hScale)) }]} numberOfLines={1}>
-                          {resumeLabel}
-                        </Text>
+                        <Ionicons name="play" size={Math.round(15 * hScale)} color="#FFFFFF" style={{ marginLeft: 2 }} />
                       </View>
-                      <View style={styles.historyProgress}>
+                      <View
+                        style={{
+                          position: "absolute",
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          height: 3,
+                          backgroundColor: "rgba(255, 255, 255, 0.18)",
+                        }}
+                      >
                         <View
-                          style={[
-                            styles.historyProgressFill,
-                            {
-                              width: `${completionPercent ?? 0}%`,
-                              backgroundColor: colors.homeAccent,
-                            },
-                          ]}
+                          style={{
+                            height: 3,
+                            width: `${Math.max(completionPercent ?? 8, 6)}%`,
+                            backgroundColor: colors.accent,
+                          }}
                         />
                       </View>
-                    </LinearGradient>
-                    {isTvLayout && (
-                      <View pointerEvents="none" style={styles.tvCardFocusHidden} />
-                    )}
+                    </View>
+                    <Text
+                      style={{
+                        color: colors.text,
+                        fontSize: Math.max(11, Math.round(12 * hScale)),
+                        fontFamily: "Cairo_700Bold",
+                        textAlign: "right",
+                        marginTop: 6,
+                        includeFontPadding: false,
+                      }}
+                      numberOfLines={1}
+                    >
+                      {h.titleAr || h.english || h.title || getKnownArabicAnimeTitle(h.animeId, h.english, h.title)}
+                    </Text>
+                    <Text
+                      style={{
+                        color: colors.mutedForeground,
+                        fontSize: Math.max(9.5, Math.round(10.5 * hScale)),
+                        fontFamily: "Cairo_600SemiBold",
+                        textAlign: "right",
+                        marginTop: 1,
+                        includeFontPadding: false,
+                      }}
+                      numberOfLines={1}
+                    >
+                      {metaLine}
+                    </Text>
                   </Pressable>
                 );
               }}
@@ -766,12 +771,7 @@ export default function HomeScreen() {
                   style={[
                     styles.continueAccent,
                     {
-                      backgroundColor:
-                        activeLatestTab === "manga"
-                          ? "#F59E0B"
-                          : activeLatestTab === "cartoon"
-                            ? "#8B5CF6"
-                            : (colors.homeAccent || "#06b6d4"),
+                      backgroundColor: colors.accent,
                     },
                   ]}
                 />
@@ -785,9 +785,9 @@ export default function HomeScreen() {
               contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: 8, flexDirection: "row", alignItems: "center" }}
             >
               {([
-                { key: "episodes" as const, label: "أحدث الأنمي", color: "#06b6d4" },
-                { key: "cartoon" as const, label: "أحدث الكرتون", color: "#8B5CF6" },
-                ...(isTvLayout ? [] : [{ key: "manga" as const, label: "المانجا والمانهوا", color: "#F59E0B" }]),
+                { key: "episodes" as const, label: "أحدث الأنمي", color: "#D92D3A" },
+                { key: "cartoon" as const, label: "أحدث الكرتون", color: "#D92D3A" },
+                ...(isTvLayout ? [] : [{ key: "manga" as const, label: "المانجا والمانهوا", color: "#D92D3A" }]),
               ]).map((tabOpt) => {
                 const isActive = activeLatestTab === tabOpt.key;
                 return (
@@ -809,8 +809,8 @@ export default function HomeScreen() {
                         flexShrink: 0,
                         alignItems: "center",
                         justifyContent: "center",
-                        backgroundColor: isActive ? `${tabOpt.color}22` : colors.card,
-                        borderColor: isActive ? `${tabOpt.color}88` : colors.border,
+                        backgroundColor: isActive ? colors.accentSurface : colors.surface,
+                        borderColor: isActive ? colors.accentBorder : colors.border,
                       },
                       isTvLayout && tvFocusStyle(focused),
                     ]}
@@ -820,7 +820,7 @@ export default function HomeScreen() {
                         fontSize: isTvLayout ? 15 : 12.5,
                         lineHeight: isTvLayout ? 22 : 19,
                         fontFamily: "Cairo_700Bold",
-                        color: isActive ? tabOpt.color : colors.mutedForeground,
+                        color: isActive ? colors.textPrimary : colors.mutedForeground,
                         includeFontPadding: false,
                         textAlign: "center",
                         paddingHorizontal: 3,
@@ -937,7 +937,7 @@ export default function HomeScreen() {
                             zIndex: 5,
                           }}
                         >
-                          <Ionicons name="information" size={14} color="#38BDF8" />
+                          <Ionicons name="information" size={14} color="#F4F4F6" />
                         </Pressable>
                       ) : null}
                       {(() => {
@@ -1047,7 +1047,7 @@ export default function HomeScreen() {
                         </View>
                       )}
                       <View style={[styles.historyBadge, { backgroundColor: "rgba(245, 158, 11, 0.94)" }]}>
-                        <Text style={[styles.historyBadgeText, { color: "#09090B" }]}>
+                        <Text style={[styles.historyBadgeText, { color: "#F4F4F6" }]}>
                           {item.latestChapter ? `الفصل ${item.latestChapter}` : "جديد"}
                         </Text>
                       </View>
@@ -1106,7 +1106,7 @@ export default function HomeScreen() {
               key: "airing" as const,
               label: "يُعرض حالياً",
               icon: "🔥",
-              color: "#06b6d4",
+              color: "#D92D3A",
               items: airingList,
               onSeeAll: () => router.push({ pathname: "/browse", params: { status: "RELEASING", sort: "POPULARITY_DESC" } } as any),
             },
@@ -1114,7 +1114,7 @@ export default function HomeScreen() {
               key: "topRated" as const,
               label: "الأعلى تقييماً",
               icon: "🏆",
-              color: "#10B981",
+              color: "#D92D3A",
               items: topRatedList,
               onSeeAll: () => router.push({ pathname: "/browse", params: { sort: "SCORE_DESC" } } as any),
             },
@@ -1122,7 +1122,7 @@ export default function HomeScreen() {
               key: "popular" as const,
               label: "الأكثر شعبية",
               icon: "⭐",
-              color: "#F59E0B",
+              color: "#D92D3A",
               items: popularList,
               onSeeAll: () => router.push({ pathname: "/browse", params: { sort: "POPULARITY_DESC" } } as any),
             },
@@ -1130,7 +1130,7 @@ export default function HomeScreen() {
               key: "movies" as const,
               label: "أفلام الأنمي",
               icon: "🎬",
-              color: "#a855f7",
+              color: "#D92D3A",
               items: moviesList,
               onSeeAll: () => router.push({ pathname: "/browse", params: { format: "MOVIE", sort: "POPULARITY_DESC" } } as any),
             },
@@ -1138,7 +1138,7 @@ export default function HomeScreen() {
               key: "isekai" as const,
               label: "إيسيكاي",
               icon: "🌀",
-              color: "#ec4899",
+              color: "#D92D3A",
               items: isekaiList,
               onSeeAll: () => router.push({ pathname: "/browse", params: { genre: "Isekai", genreAr: "إيسيكاي", sort: "POPULARITY_DESC" } } as any),
             },
@@ -1153,11 +1153,10 @@ export default function HomeScreen() {
                 onFocus={handleSectionFocus}
               >
                 <View style={styles.sectionRightRow}>
-                  <Text style={{ fontSize: isTvLayout ? 22 : 16 }}>{currentTab.icon}</Text>
                   <Text style={[styles.sectionTitle, isTvLayout && styles.tvSectionTitle, { color: colors.text }]}>
                     {currentTab.label}
                   </Text>
-                  <View style={[styles.continueAccent, { backgroundColor: currentTab.color }]} />
+                  <View style={[styles.continueAccent, { backgroundColor: colors.accent }]} />
                 </View>
               </SectionHeader>
               <ScrollView
@@ -1188,8 +1187,8 @@ export default function HomeScreen() {
                           flexShrink: 0,
                           alignItems: "center",
                           justifyContent: "center",
-                          backgroundColor: isActive ? `${tabOpt.color}22` : colors.card,
-                          borderColor: isActive ? `${tabOpt.color}88` : colors.border,
+                          backgroundColor: isActive ? colors.accentSurface : colors.surface,
+                          borderColor: isActive ? colors.accentBorder : colors.border,
                         },
                         isTvLayout && tvFocusStyle(focused),
                       ]}
@@ -1199,7 +1198,7 @@ export default function HomeScreen() {
                           fontSize: isTvLayout ? 15 : 12.5,
                           lineHeight: isTvLayout ? 22 : 19,
                           fontFamily: "Cairo_700Bold",
-                          color: isActive ? tabOpt.color : colors.mutedForeground,
+                          color: isActive ? colors.textPrimary : colors.mutedForeground,
                           includeFontPadding: false,
                           textAlign: "center",
                           paddingHorizontal: 3,
@@ -1269,7 +1268,7 @@ export default function HomeScreen() {
             >
               <View style={styles.sectionRightRow}>
                 <Text style={[styles.sectionTitle, isTvLayout && styles.tvSectionTitle, { color: colors.text }]}>آخر الأخبار</Text>
-                <View style={[styles.continueAccent, { backgroundColor: "#06b6d4" }]} />
+                <View style={[styles.continueAccent, { backgroundColor: colors.accent }]} />
               </View>
             </SectionHeader>
             {homeNewsLoading && homeNewsList.length === 0 ? (
@@ -1291,7 +1290,7 @@ export default function HomeScreen() {
                   gap: 8,
                 }}
               >
-                <Ionicons name="refresh" size={16} color="#06b6d4" />
+                <Ionicons name="refresh" size={16} color={colors.textSecondary} />
                 <Text style={{ color: colors.text, fontFamily: "Cairo_700Bold", fontSize: 12 }}>
                   {homeNewsError ? "تعذّر تحميل الأخبار · اضغط لإعادة المحاولة" : "جاري تحميل آخر الأخبار..."}
                 </Text>
@@ -1400,8 +1399,8 @@ export default function HomeScreen() {
                       )}
                       <View style={homeNewsStyles.footerRow}>
                         <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-                          <Ionicons name="chevron-back" size={13} color={colors.homeAccent || "#06b6d4"} />
-                          <Text style={[homeNewsStyles.readMore, { color: colors.homeAccent || "#06b6d4" }]}>
+                          <Ionicons name="chevron-back" size={13} color={colors.accent} />
+                          <Text style={[homeNewsStyles.readMore, { color: colors.accent }]}>
                             التفاصيل
                           </Text>
                         </View>
@@ -1435,11 +1434,10 @@ export default function HomeScreen() {
               onFocus={handleSectionFocus}
             >
               <View style={styles.sectionRightRow}>
-                <Text style={{ fontSize: isTvLayout ? 22 : 15 }}>✨</Text>
                 <Text style={[styles.sectionTitle, isTvLayout && styles.tvSectionTitle, { color: colors.text }]}>
                   الأنمي والكرتون المدبلج
                 </Text>
-                <View style={[styles.continueAccent, { backgroundColor: "#06b6d4" }]} />
+                <View style={[styles.continueAccent, { backgroundColor: colors.accent }]} />
               </View>
             </SectionHeader>
 
@@ -1457,11 +1455,11 @@ export default function HomeScreen() {
             >
               {(
                 [
-                  { key: "anime" as const, label: "أنمي مدبلج", color: "#06b6d4" },
-                  { key: "animation" as const, label: "أنيميشن مدبلج", color: "#10B981" },
-                  { key: "spacetoon" as const, label: "سبيستون", color: "#38BDF8" },
-                  { key: "cartoon" as const, label: "كرتون مدبلج", color: "#7C3AED" },
-                  { key: "cartoon2" as const, label: "كرتون مدبلج 2", color: "#F59E0B" },
+                  { key: "anime" as const, label: "أنمي مدبلج", color: "#D92D3A" },
+                  { key: "animation" as const, label: "أنيميشن مدبلج", color: "#D92D3A" },
+                  { key: "spacetoon" as const, label: "سبيستون", color: "#D92D3A" },
+                  { key: "cartoon" as const, label: "كرتون مدبلج", color: "#D92D3A" },
+                  { key: "cartoon2" as const, label: "كرتون مدبلج 2", color: "#D92D3A" },
                 ]
               ).map((tabOpt) => {
                 const isActive = activeDubbedTab === tabOpt.key;
@@ -1484,8 +1482,8 @@ export default function HomeScreen() {
                         flexShrink: 0,
                         alignItems: "center",
                         justifyContent: "center",
-                        backgroundColor: isActive ? `${tabOpt.color}22` : colors.card,
-                        borderColor: isActive ? `${tabOpt.color}88` : colors.border,
+                        backgroundColor: isActive ? colors.accentSurface : colors.surface,
+                        borderColor: isActive ? colors.accentBorder : colors.border,
                       },
                       isTvLayout && tvFocusStyle(focused),
                     ]}
@@ -1495,7 +1493,7 @@ export default function HomeScreen() {
                         fontSize: isTvLayout ? 15 : 12.5,
                         lineHeight: isTvLayout ? 22 : 19,
                         fontFamily: "Cairo_700Bold",
-                        color: isActive ? tabOpt.color : colors.mutedForeground,
+                        color: isActive ? colors.textPrimary : colors.mutedForeground,
                         includeFontPadding: false,
                         textAlign: "center",
                         paddingHorizontal: 3,
@@ -1556,7 +1554,7 @@ export default function HomeScreen() {
                         )}
                         <View style={{
                           position: "absolute", top: 8, right: 8, zIndex: 2,
-                          paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, backgroundColor: "#10B981",
+                          paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)",
                         }}>
                           <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 12 : 9 }}>
                             {item.badge || "مدبلج"}
@@ -1579,7 +1577,7 @@ export default function HomeScreen() {
                 />
               ) : dubbedTabLoading ? (
                 <View style={{ height: Math.round(railCardWidth * 1.46), alignItems: "center", justifyContent: "center" }}>
-                  <ActivityIndicator color="#06b6d4" />
+                  <ActivityIndicator color={colors.accent} />
                 </View>
               ) : null
             ) : activeDubbedTab === "animation" ? (
@@ -1607,7 +1605,7 @@ export default function HomeScreen() {
                       ? item.title_ar || item.title || item.title_en || "عنوان"
                       : item.english || item.title;
                     const badgeText = stardima ? catalogBadge(item, "animation") : "مدبلج";
-                    const badgeColor = badgeText?.includes("مترجم") ? "#D94141" : "#35B955";
+                    const badgeColor = "rgba(10, 11, 15, 0.84)";
                     return (
                       <Pressable
                         onPress={() => {
@@ -1681,7 +1679,7 @@ export default function HomeScreen() {
                 />
               ) : (dubbedTabLoading || stardimaAnimation.loading) ? (
                 <View style={{ height: Math.round(railCardWidth * 1.46), alignItems: "center", justifyContent: "center" }}>
-                  <ActivityIndicator color="#10B981" />
+                  <ActivityIndicator color={colors.accent} />
                 </View>
               ) : null
             ) : activeDubbedTab === "spacetoon" ? (
@@ -1734,7 +1732,7 @@ export default function HomeScreen() {
                         )}
                         <View style={{
                           position: "absolute", top: 8, right: 8, zIndex: 2,
-                          paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, backgroundColor: "#06b6d4",
+                          paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)",
                         }}>
                           <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 12 : 9 }}>سبيستون</Text>
                         </View>
@@ -1755,7 +1753,7 @@ export default function HomeScreen() {
                 />
               ) : dubbedTabLoading ? (
                 <View style={{ height: Math.round(railCardWidth * 1.46), alignItems: "center", justifyContent: "center" }}>
-                  <ActivityIndicator color="#38BDF8" />
+                  <ActivityIndicator color={colors.accent} />
                 </View>
               ) : null
             ) : activeDubbedTab === "cartoon" ? (
@@ -1787,7 +1785,7 @@ export default function HomeScreen() {
                       ? item.title_ar || item.title || item.title_en || "عنوان"
                       : item.title;
                     const badgeText = stardima ? catalogBadge(item, "cartoon") : "مدبلج";
-                    const badgeColor = badgeText?.includes("مترجم") ? "#D94141" : "#35B955";
+                    const badgeColor = "rgba(10, 11, 15, 0.84)";
                     return (
                       <Pressable
                         onPress={() => {
@@ -1841,7 +1839,7 @@ export default function HomeScreen() {
                 />
               ) : (dubbedTabLoading || stardimaCartoon.loading) ? (
                 <View style={{ height: Math.round(railCardWidth * 1.46), alignItems: "center", justifyContent: "center" }}>
-                  <ActivityIndicator color="#7C3AED" />
+                  <ActivityIndicator color={colors.accent} />
                 </View>
               ) : null
             ) : (
@@ -1897,7 +1895,7 @@ export default function HomeScreen() {
                         <View style={{
                           position: "absolute", top: 8, right: 8, zIndex: 2,
                           paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7,
-                          backgroundColor: item.isSubbed ? "#D94141" : "#F59E0B",
+                          backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)",
                         }}>
                           <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 12 : 9 }}>
                             {item.languageLabel || "مدبلج"}
@@ -1920,7 +1918,7 @@ export default function HomeScreen() {
                 />
               ) : dubbedTabLoading ? (
                 <View style={{ height: Math.round(railCardWidth * 1.46), alignItems: "center", justifyContent: "center" }}>
-                  <ActivityIndicator color="#F59E0B" />
+                  <ActivityIndicator color={colors.accent} />
                 </View>
               ) : null
             )}
@@ -1941,11 +1939,10 @@ export default function HomeScreen() {
                 onFocus={handleSectionFocus}
               >
                 <View style={styles.sectionRightRow}>
-                  <Text style={{ fontSize: isTvLayout ? 22 : 15 }}>{isManhwaView ? "🔥" : "📚"}</Text>
                   <Text style={[styles.sectionTitle, isTvLayout && styles.tvSectionTitle, { color: colors.text }]}>
                     المانجا والمانهوا
                   </Text>
-                  <View style={[styles.continueAccent, { backgroundColor: isManhwaView ? "#f59e0b" : "#10B981" }]} />
+                  <View style={[styles.continueAccent, { backgroundColor: colors.accent }]} />
                 </View>
               </SectionHeader>
 
@@ -1962,8 +1959,8 @@ export default function HomeScreen() {
                 }}
               >
                 {([
-                  { key: "manhwa" as const, label: "مانهوا ملونة", color: "#f59e0b" },
-                  { key: "manga" as const, label: "مانجا مترجمة", color: "#10B981" },
+                  { key: "manhwa" as const, label: "مانهوا ملونة", color: "#D92D3A" },
+                  { key: "manga" as const, label: "مانجا مترجمة", color: "#D92D3A" },
                 ]).map((tabOpt) => {
                   const isActive = activeMangaTab === tabOpt.key;
                   return (
@@ -1985,8 +1982,8 @@ export default function HomeScreen() {
                           flexShrink: 0,
                           alignItems: "center",
                           justifyContent: "center",
-                          backgroundColor: isActive ? `${tabOpt.color}22` : colors.card,
-                          borderColor: isActive ? `${tabOpt.color}88` : colors.border,
+                          backgroundColor: isActive ? colors.accentSurface : colors.surface,
+                          borderColor: isActive ? colors.accentBorder : colors.border,
                         },
                         isTvLayout && tvFocusStyle(focused),
                       ]}
@@ -1996,7 +1993,7 @@ export default function HomeScreen() {
                           fontSize: isTvLayout ? 15 : 12.5,
                           lineHeight: isTvLayout ? 22 : 19,
                           fontFamily: "Cairo_700Bold",
-                          color: isActive ? tabOpt.color : colors.mutedForeground,
+                          color: isActive ? colors.textPrimary : colors.mutedForeground,
                           includeFontPadding: false,
                           textAlign: "center",
                           paddingHorizontal: 3,
@@ -2072,16 +2069,18 @@ export default function HomeScreen() {
                         paddingHorizontal: 8,
                         paddingVertical: 3,
                         borderRadius: 7,
-                        backgroundColor: item.source === "manhwa" ? "rgba(245, 158, 11, 0.92)" : "rgba(16, 185, 129, 0.92)",
+                        backgroundColor: "rgba(10, 11, 15, 0.84)",
+                        borderWidth: 1,
+                        borderColor: "rgba(255, 255, 255, 0.16)",
                       }}
                     >
-                      <Text style={{ color: item.source === "manhwa" ? "#09090b" : "#ffffff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 12 : 9 }}>
+                      <Text style={{ color: "#F4F4F6", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 12 : 9 }}>
                         {item.source === "manhwa" ? "مانهوا" : "مانجا"}
                       </Text>
                     </View>
                     <LinearGradient colors={["transparent", "rgba(0,0,0,0.92)"]} style={todayStyles.grad}>
                       <Text style={todayStyles.title} numberOfLines={2}>{item.title}</Text>
-                      <Text style={{ color: item.source === "manhwa" ? "#fbbf24" : "#34d399", fontSize: isTvLayout ? 11 : 9, fontFamily: "Cairo_700Bold", textAlign: "right" }}>
+                      <Text style={{ color: "rgba(255, 255, 255, 0.70)", fontSize: isTvLayout ? 11 : 9, fontFamily: "Cairo_600SemiBold", textAlign: "right" }}>
                         {item.type}
                       </Text>
                     </LinearGradient>
@@ -2216,9 +2215,9 @@ export default function HomeScreen() {
                   height: scaleSize(34, 46),
                   paddingHorizontal: scaleSize(isNarrowPhone ? 7 : 9, 14),
                   borderRadius: scaleSize(11, 15),
-                  backgroundColor: colors.accentSurface,
+                  backgroundColor: colors.surface,
                   borderWidth: 1,
-                  borderColor: colors.accentBorder,
+                  borderColor: colors.border,
                   flexDirection: "row",
                   alignItems: "center",
                   gap: isNarrowPhone ? 3 : 4,
@@ -2226,15 +2225,15 @@ export default function HomeScreen() {
                 isTvLayout && tvFocusStyle(focused),
               ]}
             >
-              <Ionicons name="sparkles-outline" size={scaleSize(isNarrowPhone ? 13 : 14, 19)} color={colors.accent} />
-              <Text style={{ fontFamily: "Cairo_700Bold", fontSize: scaleSize(isNarrowPhone ? 10.5 : 11, 14.5), color: colors.accent }} numberOfLines={1}>
+              <Ionicons name="sparkles-outline" size={scaleSize(isNarrowPhone ? 13 : 14, 19)} color={colors.textPrimary} />
+              <Text style={{ fontFamily: "Cairo_700Bold", fontSize: scaleSize(isNarrowPhone ? 10.5 : 11, 14.5), color: colors.textPrimary }} numberOfLines={1}>
                 اقتراحات
               </Text>
             </Pressable>
             <View style={[styles.logoRow, { flexShrink: 0, gap: isNarrowPhone ? 5 : 7 }]}>
-              <View style={[styles.logoAccent, { height: scaleSize(isNarrowPhone ? 16 : 18, 28), backgroundColor: "#06b6d4" }]} />
+              <View style={[styles.logoAccent, { height: scaleSize(isNarrowPhone ? 16 : 18, 28), backgroundColor: colors.accent }]} />
               <Text style={[styles.logoText, { fontSize: scaleSize(isNarrowPhone ? 13 : 13.5, 21), color: colors.text }]} numberOfLines={1}>
-                ANIME <Text style={{ color: "#06b6d4" }}>NOVA</Text>
+                ANIME <Text style={{ color: colors.accent }}>NOVA</Text>
               </Text>
             </View>
           </View>
@@ -2302,7 +2301,7 @@ export default function HomeScreen() {
                     <Image source={{ uri: selectedNewsArticle.thumbnail }} style={homeNewsStyles.modalImg} resizeMode="cover" />
                   ) : (
                     <View style={[homeNewsStyles.modalImg, { backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" }]}>
-                      <Ionicons name="newspaper-outline" size={40} color="#06b6d4" />
+                      <Ionicons name="newspaper-outline" size={40} color={colors.textMuted} />
                     </View>
                   )}
                   <Pressable
@@ -2529,7 +2528,9 @@ const homeNewsStyles = StyleSheet.create({
     position: "absolute",
     top: 10,
     right: 10,
-    backgroundColor: "rgba(6,182,212,0.88)",
+    backgroundColor: "rgba(10, 11, 15, 0.84)",
+    borderWidth: 1,
+    borderColor: "rgba(255, 255, 255, 0.16)",
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 10,
@@ -2639,7 +2640,7 @@ const homeNewsStyles = StyleSheet.create({
     borderRadius: 12,
   },
   modalCatText: {
-    color: "#06b6d4",
+    color: "#D92D3A",
     fontSize: 11,
     fontFamily: "Cairo_700Bold",
   },

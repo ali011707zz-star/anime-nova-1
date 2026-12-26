@@ -484,7 +484,7 @@ export function DubbedRichDetailsView({
       ? `${episodesCount} حلقة`
       : "الحلقات";
 
-  const activeFavColor = favoriteColor || "#8B5CF6";
+  const activeFavColor = favoriteColor || "#D92D3A";
   const activeFavIcon = favoriteIcon || (isFavorite ? "bookmark" : "bookmark-outline");
   const cta = getPrimaryCtaMetrics({ width, tvMode });
 
@@ -594,11 +594,11 @@ export function DubbedRichDetailsView({
               <View
                 style={[
                   d.badge,
-                  { backgroundColor: "rgba(16,185,129,0.16)", borderColor: "rgba(16,185,129,0.45)" },
+                  { backgroundColor: "rgba(255,255,255,0.16)", borderColor: "rgba(255,255,255,0.45)" },
                 ]}
               >
-                <Ionicons name="volume-high" size={11} color="#10B981" />
-                <Text style={{ fontSize: 11, fontFamily: "Cairo_700Bold", color: "#10B981" }}>
+                <Ionicons name="volume-high" size={11} color="#E4E6EB" />
+                <Text style={{ fontSize: 11, fontFamily: "Cairo_700Bold", color: "#E4E6EB" }}>
                   {sectionLabel}
                 </Text>
               </View>
@@ -617,7 +617,7 @@ export function DubbedRichDetailsView({
               ) : null}
               {scoreText ? (
                 <View style={[d.badge, d.badgeScore]}>
-                  <Ionicons name="star" size={11} color="#38BDF8" />
+                  <Ionicons name="star" size={11} color="#D4AF37" />
                   <Text style={d.badgeScoreText}>{scoreText}</Text>
                 </View>
               ) : null}
@@ -711,7 +711,7 @@ export function DubbedRichDetailsView({
               activeIcon: isMovie ? "server" : "list",
               label: isMovie ? "السيرفرات" : "الحلقات",
               active: false,
-              activeColor: "#38BDF8",
+              activeColor: "#D92D3A",
               onPress: primaryAction,
             },
             ...(onToggleFavorite
@@ -733,7 +733,7 @@ export function DubbedRichDetailsView({
               activeIcon: "star",
               label: myRating > 0 ? `تقييمي (${myRating}/10)` : "تقييمي",
               active: myRating > 0,
-              activeColor: "#FBBF24",
+              activeColor: "#D4AF37",
               onPress: () => setShowRating(true),
             },
           ].map(({ key, icon, activeIcon, label, active, activeColor, onPress }) => (
@@ -774,7 +774,7 @@ export function DubbedRichDetailsView({
               <View style={d.malStat}>
                 <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 5 }}>
                   <Text style={d.malStatVal}>{scoreText}</Text>
-                  <Ionicons name="star" size={14} color="#38BDF8" />
+                  <Ionicons name="star" size={14} color="#D4AF37" />
                 </View>
                 <Text style={d.malStatSub}>
                   {voteCount ? `${voteCount.toLocaleString()} مصوت` : "التقييم العام"}
@@ -822,7 +822,7 @@ export function DubbedRichDetailsView({
           <View style={[d.section, tvMode && d.tvSection]}>
             <SectionHeader title="القصة" tvMode={tvMode} />
             <View style={[d.descBox, { flexDirection: ROW_RTL, alignItems: "center", gap: 8 }]}>
-              <ActivityIndicator size="small" color="#0EA5E9" />
+              <ActivityIndicator size="small" color="#D92D3A" />
               <Text style={[d.descText, { color: colors.textMuted }]}>جارٍ جلب التفاصيل بالعربية...</Text>
             </View>
           </View>
@@ -965,7 +965,7 @@ export function DubbedRichDetailsView({
       {/* ── Copied Toast ── */}
       {copiedToast ? (
         <View style={[d.copiedToast, { bottom: Math.max(insets.bottom, 20) + 20 }]}>
-          <Ionicons name="checkmark-circle" size={16} color="#10B981" />
+          <Ionicons name="checkmark-circle" size={16} color="#2E9E6B" />
           <Text style={d.copiedToastText}>تم نسخ الاسم إلى الحافظة</Text>
         </View>
       ) : null}
@@ -1070,7 +1070,7 @@ function createDetailStyles(colors: ThemePalette) {
       borderWidth: 1,
       borderColor: colors.border,
     },
-    topBarStatusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#10B981" },
+    topBarStatusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#2E9E6B" },
     topBarStatusText: { fontSize: 11, lineHeight: 16, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
     topBarBack: {
       width: 38,
@@ -1116,7 +1116,7 @@ function createDetailStyles(colors: ThemePalette) {
     },
     badgeDefault: { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
     badgeDefaultText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
-    badgeScore: { backgroundColor: "rgba(14,165,233,0.15)", borderColor: "rgba(56,189,248,0.35)" },
+    badgeScore: { backgroundColor: "rgba(217,45,58,0.15)", borderColor: "rgba(56,189,248,0.35)" },
     badgeScoreText: { fontSize: 11, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
     watchBtn: {
       minHeight: 62,
@@ -1126,7 +1126,7 @@ function createDetailStyles(colors: ThemePalette) {
       justifyContent: "space-between",
       paddingHorizontal: 14,
       paddingVertical: 10,
-      backgroundColor: "#0EA5E9",
+      backgroundColor: "#D92D3A",
     },
     watchBtnRight: { flexDirection: ROW_RTL, alignItems: "center", gap: 12, flex: 1 },
     watchBtnIcon: {
@@ -1221,7 +1221,7 @@ function createDetailStyles(colors: ThemePalette) {
     malStatSub: { fontSize: 10, color: colors.textMuted, fontFamily: "Cairo_400Regular", marginTop: 3 },
     section: { paddingHorizontal: 16, marginTop: 18 },
     sectionHeader: { flexDirection: ROW_RTL, alignItems: "center", gap: 8, marginBottom: 10 },
-    sectionBar: { width: 4, height: 18, backgroundColor: "#0EA5E9", borderRadius: 2 },
+    sectionBar: { width: 4, height: 18, backgroundColor: "#D92D3A", borderRadius: 2 },
     sectionTitle: { fontSize: 15, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
     descBox: {
       backgroundColor: colors.card,
@@ -1368,7 +1368,7 @@ function createDetailStyles(colors: ThemePalette) {
       gap: 7,
       backgroundColor: "rgba(15,23,42,0.95)",
       borderWidth: 1,
-      borderColor: "rgba(16,185,129,0.45)",
+      borderColor: "rgba(255,255,255,0.45)",
       paddingHorizontal: 14,
       paddingVertical: 9,
       borderRadius: 12,

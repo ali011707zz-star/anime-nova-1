@@ -381,7 +381,7 @@ export default function LatestEpisodesScreen() {
                           item.dubbedKind === "dubbed-anime"
                             ? "rgba(16, 185, 129, 0.92)"
                             : item.dubbedKind === "aw-dubbed"
-                              ? "rgba(139, 92, 246, 0.92)"
+                              ? "rgba(217, 45, 58, 0.92)"
                               : "rgba(245, 158, 11, 0.92)",
                       },
                     ]}
@@ -414,7 +414,7 @@ export default function LatestEpisodesScreen() {
                       zIndex: 5,
                     }}
                   >
-                    <Ionicons name="information" size={14} color="#38BDF8" />
+                    <Ionicons name="information" size={14} color="#E4E6EB" />
                   </Pressable>
                 ) : null}
                 {item.averageScore != null && filter === "top" && (
@@ -474,7 +474,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#0284c7",
   },
-  liveBadgeText: { color: "#38bdf8", fontSize: 10, fontFamily: "Cairo_700Bold" },
+  liveBadgeText: { color: "#E4E6EB", fontSize: 10, fontFamily: "Cairo_700Bold" },
   subtitle: { color: "#64748b", fontSize: 11, fontFamily: "Cairo_600SemiBold", marginTop: 2, textAlign: "right" },
   iconButton: {
     width: 40,

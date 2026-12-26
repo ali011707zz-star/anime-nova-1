@@ -2443,10 +2443,10 @@ export default function DubbedWatchScreen() {
   // 720p first: the default starting quality. Server order inside each
   // group is untouched; higher tiers stay one tap away below it.
   const tierGroups: Array<{ quality: DubbedSlotQuality; label: string; dotColor: string; items: DubbedServerSlot[] }> = [
-    { quality: "720p" as const, label: "720P", dotColor: isLightTheme ? "#059669" : "#34d399", items: hdSlots },
-    { quality: "1080p" as const, label: "1080P", dotColor: isLightTheme ? "#D97706" : "#fbbf24", items: fhdSlots },
-    { quality: "2160p" as const, label: "4K", dotColor: isLightTheme ? "#7C3AED" : "#a78bfa", items: uhdSlots },
-    { quality: "480p" as const, label: "480P", dotColor: isLightTheme ? "#0284C7" : "#38bdf8", items: sdSlots },
+    { quality: "720p" as const, label: "720P", dotColor: colors.textSecondary, items: hdSlots },
+    { quality: "1080p" as const, label: "1080P", dotColor: "#D4AF37", items: fhdSlots },
+    { quality: "2160p" as const, label: "4K", dotColor: colors.accent, items: uhdSlots },
+    { quality: "480p" as const, label: "480P", dotColor: colors.textMuted, items: sdSlots },
     { quality: "360p" as const, label: "360P", dotColor: isLightTheme ? "#64748B" : "#94a3b8", items: lowSlots },
   ].filter(g => g.items.length > 0);
 
@@ -2636,17 +2636,17 @@ export default function DubbedWatchScreen() {
                 <View key={dl.id} style={{ gap: 6 }}>
                   <View style={{ flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                     <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 6, flex: 1 }}>
-                      <ActivityIndicator size={14} color={isLightTheme ? "#0284C7" : "#22d3ee"} />
+                      <ActivityIndicator size={14} color={colors.accent} />
                       <Text style={{ color: colors.textPrimary, fontSize: 12, fontFamily: "Cairo_800ExtraBold" }} numberOfLines={1}>
                         جاري تنزيل الحلقة {dl.ep} ({pct}%)
                       </Text>
                     </View>
-                    <Text style={{ color: isLightTheme ? "#0284C7" : "#22d3ee", fontSize: 10.5, fontFamily: "Cairo_700Bold" }}>
+                    <Text style={{ color: colors.textPrimary, fontSize: 10.5, fontFamily: "Cairo_700Bold" }}>
                       {sizeText} · تنزيلاتي ←
                     </Text>
                   </View>
                   <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.border, overflow: "hidden" }}>
-                    <View style={{ height: 5, borderRadius: 3, width: `${pct}%` as any, backgroundColor: isLightTheme ? "#0284C7" : "#22d3ee" }} />
+                    <View style={{ height: 5, borderRadius: 3, width: `${pct}%` as any, backgroundColor: colors.accent }} />
                   </View>
                 </View>
               );
@@ -2700,13 +2700,13 @@ export default function DubbedWatchScreen() {
                     ]}
                   >
                     <View style={styles.webRowActions}>
-                      <View style={styles.playActionPill}>
+                      <View style={[styles.playActionPill, { backgroundColor: colors.textPrimary }]}>
                         {slot.state === "fetching" ? (
-                          <ActivityIndicator size={13} color="#fff" />
+                          <ActivityIndicator size={13} color={colors.background} />
                         ) : (
                           <>
-                            <Ionicons name="play" size={11} color="#ffffff" />
-                            <Text style={styles.playActionText}>تشغيل</Text>
+                            <Ionicons name="play" size={11} color={colors.background} />
+                            <Text style={[styles.playActionText, { color: colors.background }]}>تشغيل</Text>
                           </>
                         )}
                       </View>
@@ -2722,12 +2722,12 @@ export default function DubbedWatchScreen() {
                         السيرفر {slot.shortName}
                       </Text>
                       {checkingAvailability ? (
-                        <ActivityIndicator size={10} color="#10b981" />
+                        <ActivityIndicator size={10} color={colors.accent} />
                       ) : (
                         <View
                           style={[
                             styles.statusDot,
-                            { backgroundColor: isFailed ? colors.destructive : "#34d399" },
+                            { backgroundColor: isFailed ? colors.destructive : "#2E9E6B" },
                           ]}
                         />
                       )}
@@ -2762,7 +2762,7 @@ export default function DubbedWatchScreen() {
                     },
                   ]}
                 >
-                  <Ionicons name="cloud-download-outline" size={18} color={isLightTheme ? "#0284C7" : "#22d3ee"} />
+                  <Ionicons name="cloud-download-outline" size={18} color={colors.accent} />
                 </View>
                 <View style={styles.dlHeaderTexts}>
                   <Text style={[styles.dlSectionTitle, { color: colors.textPrimary }]} numberOfLines={1}>
@@ -2782,7 +2782,7 @@ export default function DubbedWatchScreen() {
                   },
                 ]}
               >
-                <Text style={[styles.dlCountBadgeText, { color: isLightTheme ? "#0284C7" : "#22d3ee" }]}>
+                <Text style={[styles.dlCountBadgeText, { color: colors.textPrimary }]}>
                   {slots.length} سيرفر
                 </Text>
               </View>
@@ -2803,8 +2803,8 @@ export default function DubbedWatchScreen() {
                 const isBusy = dlState === "fetching" || dlState === "downloading";
                 const qColor =
                   slot.quality === "1080p"
-                    ? isLightTheme ? "#D97706" : "#fbbf24"
-                    : isLightTheme ? "#059669" : "#34d399";
+                    ? "#D4AF37"
+                    : colors.textSecondary;
                 return (
                   <Pressable
                     key={`dl-${slot.key}`}
@@ -2878,7 +2878,7 @@ export default function DubbedWatchScreen() {
                           },
                         ]}
                       >
-                        <Text style={{ color: isLightTheme ? "#0284C7" : "#22d3ee", fontSize: 10, fontFamily: "Cairo_800ExtraBold" }}>
+                        <Text style={{ color: colors.textPrimary, fontSize: 10, fontFamily: "Cairo_800ExtraBold" }}>
                           {slot.badge || slot.shortName}
                         </Text>
                       </View>
@@ -2942,7 +2942,7 @@ export default function DubbedWatchScreen() {
       <PosterZoomModal visible={posterZoomOpen} uri={posterUrl || null} title={title} onClose={() => setPosterZoomOpen(false)} />
       {copiedTitleToast ? (
         <View style={{ position: "absolute", bottom: Math.max(insets.bottom, 20) + 20, alignSelf: "center", flexDirection: ROW_RTL, alignItems: "center", gap: 7, backgroundColor: "rgba(15,23,42,0.95)", borderWidth: 1, borderColor: "rgba(16,185,129,0.45)", paddingHorizontal: 14, paddingVertical: 9, borderRadius: 12 }}>
-          <Ionicons name="checkmark-circle" size={15} color="#10B981" />
+          <Ionicons name="checkmark-circle" size={15} color="#2E9E6B" />
           <Text style={{ color: "#fff", fontSize: 12, fontFamily: "Cairo_700Bold" }}>تم نسخ الاسم إلى الحافظة</Text>
         </View>
       ) : null}
@@ -3170,7 +3170,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 10,
-    backgroundColor: "#10b981",
+    backgroundColor: "#F4F4F6",
   },
   playActionText: {
     color: "#ffffff",
@@ -3283,11 +3283,11 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: "#0284c7",
     borderWidth: 1,
-    borderColor: "#38bdf8",
+    borderColor: "rgba(255,255,255,0.22)",
   },
   dlActionBtnDone: {
     backgroundColor: "#059669",
-    borderColor: "#34d399",
+    borderColor: "rgba(46,158,107,0.45)",
   },
   dlActionBtnError: {
     backgroundColor: "#dc2626",

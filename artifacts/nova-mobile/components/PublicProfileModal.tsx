@@ -238,7 +238,7 @@ export function PublicProfileModal({
                   {profile.top5Works && profile.top5Works.length > 0 ? (
                     <View style={[st.sectionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                       <View style={st.sectionHeaderRow}>
-                        <Ionicons name="star" size={14} color="#fbbf24" />
+                        <Ionicons name="star" size={14} color="#D4AF37" />
                         <Text style={[st.sectionTitle, { color: colors.textPrimary }]}>
                           أفضل 5 أعمال
                         </Text>
@@ -282,7 +282,7 @@ export function PublicProfileModal({
                   {profile.top5Characters && profile.top5Characters.length > 0 ? (
                     <View style={[st.sectionCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                       <View style={st.sectionHeaderRow}>
-                        <Ionicons name="sparkles" size={14} color="#38bdf8" />
+                        <Ionicons name="sparkles" size={14} color="#E4E6EB" />
                         <Text style={[st.sectionTitle, { color: colors.textPrimary }]}>
                           أفضل 5 شخصيات
                         </Text>
@@ -532,7 +532,7 @@ const st = StyleSheet.create({
     height: 70,
     borderRadius: 35,
     borderWidth: 1.5,
-    borderColor: "rgba(56,189,248,0.45)",
+    borderColor: "rgba(255,255,255,0.45)",
   },
   shelfRank: {
     position: "absolute",
@@ -544,7 +544,7 @@ const st = StyleSheet.create({
     paddingVertical: 1,
   },
   shelfRankText: {
-    color: "#fbbf24",
+    color: "#D4AF37",
     fontSize: 9.5,
     fontWeight: "900",
   },
@@ -612,7 +612,7 @@ const st = StyleSheet.create({
     paddingVertical: 2,
   },
   epTagText: {
-    color: "#38bdf8",
+    color: "#E4E6EB",
     fontSize: 9.5,
     fontFamily: "Cairo_800ExtraBold",
   },

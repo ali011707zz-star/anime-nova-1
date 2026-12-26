@@ -17,7 +17,7 @@ import { useApp, type CustomListItem } from "@/context/AppContext";
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
 const LIST_COLORS = [
-  "#8B5CF6", "#06B6D4", "#EC4899", "#F59E0B", "#10B981", "#EF4444", "#3B82F6", "#6366F1",
+  "#D92D3A", "#D92D3A", "#EC4899", "#D4AF37", "#10B981", "#EF4444", "#3B82F6", "#D92D3A",
 ];
 const LIST_ICONS: Array<keyof typeof Ionicons.glyphMap> = [
   "folder-outline", "heart-outline", "star-outline", "flame-outline",
@@ -146,7 +146,7 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
               <Ionicons
                 name={feedback.ok ? "checkmark-circle" : "remove-circle"}
                 size={18}
-                color={feedback.ok ? "#34D399" : "#FBBF24"}
+                color={feedback.ok ? "#34D399" : "#D4AF37"}
               />
               <Text style={[s.feedbackText, { color: colors.textPrimary }]} numberOfLines={2}>
                 {feedback.text}
@@ -226,11 +226,11 @@ export function CustomListPickerModal({ visible, onClose, item }: Props) {
                       {list.items.length} عمل{checked ? " • هذا العمل بداخلها" : ""}
                     </Text>
                   </View>
-                  <View style={[s.iconBox, { backgroundColor: `${list.color || "#8B5CF6"}22` }]}>
+                  <View style={[s.iconBox, { backgroundColor: `${list.color || "#D92D3A"}22` }]}>
                     <Ionicons
                       name={(list.icon as any) || "folder-outline"}
                       size={18}
-                      color={list.color || "#8B5CF6"}
+                      color={list.color || "#D92D3A"}
                     />
                   </View>
                 </Pressable>

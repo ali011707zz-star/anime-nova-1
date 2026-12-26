@@ -193,8 +193,8 @@ export function AchievementsPanel({
       ) : null}
 
       {/* Two Clean Progression Tracks (Anime up to 1000, Manga up to 300) */}
-      <TrackCard track={summary.animeTrack} accentColor="#38BDF8" />
-      <TrackCard track={summary.mangaTrack} accentColor="#A78BFA" />
+      <TrackCard track={summary.animeTrack} accentColor="#E4E6EB" />
+      <TrackCard track={summary.mangaTrack} accentColor="#E4E6EB" />
 
       {/* Unlocked Milestones ONLY — zero locked clutter */}
       <View style={s.unlockedSection}>

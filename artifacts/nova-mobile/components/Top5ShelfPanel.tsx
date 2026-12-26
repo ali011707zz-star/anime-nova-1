@@ -231,7 +231,7 @@ export function Top5ShelfPanel() {
         ]}
       >
         <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 8 }}>
-          <Ionicons name="star" size={18} color="#fbbf24" />
+          <Ionicons name="star" size={18} color="#D4AF37" />
           <Text style={[st.infoTitle, { color: colors.textPrimary }]}>
             رف المفضلات الخمس (Top 5)
           </Text>
@@ -621,7 +621,7 @@ const st = StyleSheet.create({
     borderRadius: 41,
     backgroundColor: "#1e293b",
     borderWidth: 2,
-    borderColor: "rgba(56,189,248,0.4)",
+    borderColor: "rgba(255,255,255,0.4)",
   },
   rankBadge: {
     position: "absolute",
@@ -633,7 +633,7 @@ const st = StyleSheet.create({
     paddingVertical: 2,
   },
   rankText: {
-    color: "#fbbf24",
+    color: "#D4AF37",
     fontSize: 10,
     fontWeight: "900",
   },

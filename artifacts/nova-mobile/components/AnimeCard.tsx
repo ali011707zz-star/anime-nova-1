@@ -86,7 +86,7 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
       hitSlop={tvMode ? 8 : 4}
       pressRetentionOffset={12}
       onFocus={onFocus}
-      android_ripple={tvMode ? undefined : { color: "rgba(139,92,246,0.18)" }}
+      android_ripple={tvMode ? undefined : { color: "rgba(255,255,255,0.10)" }}
       style={({ pressed, focused }) => [
         styles.card,
         { width: cardW, opacity: pressed ? 0.85 : 1 },
@@ -104,7 +104,7 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
         />
         {anime.averageScore && (
           <View style={styles.scoreBadge}>
-            <Ionicons name="star" size={9} color="#FFD700" />
+            <Ionicons name="star" size={9} color="#D4AF37" />
             <Text style={styles.scoreText}>{(anime.averageScore / 10).toFixed(1)}</Text>
           </View>
         )}

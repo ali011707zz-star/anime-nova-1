@@ -250,12 +250,12 @@ const AnimeCard = React.memo(function AnimeCard({
         )}
         {anime.averageScore ? (
           <View style={[g.scoreBadge, tvMode && g.tvScoreBadge]}>
-            <Ionicons name="star" size={tvMode ? 13 : 7} color="#FBBF24" />
+            <Ionicons name="star" size={tvMode ? 13 : 7} color="#D4AF37" />
             <Text style={[g.scoreText, tvMode && g.tvScoreText]}>{(anime.averageScore / 10).toFixed(1)}</Text>
           </View>
         ) : null}
         {fmt ? (
-          <View style={[g.fmtBadge, tvMode && g.tvFmtBadge, { backgroundColor: isFilm ? "#3B82F6" : "#7C3AED" }]}>
+          <View style={[g.fmtBadge, tvMode && g.tvFmtBadge, { backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.16)" }]}>
             <Text style={[g.fmtText, tvMode && g.tvFmtText]}>{fmt}</Text>
           </View>
         ) : null}
@@ -977,7 +977,7 @@ const createBrowseStyles = (colors: ThemePalette, s = 1, tvMode = false) => Styl
   mobileFilterButtonActive: { backgroundColor: colors.destructive, borderColor: colors.destructive },
   modeSwitch: { flexDirection: ROW_RTL, alignItems: "center", padding: 2, borderRadius: Math.round(9 * s), backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border },
   modeButton: { minHeight: Math.round(25 * s), flexDirection: ROW_RTL, alignItems: "center", justifyContent: "center", gap: 3, paddingHorizontal: Math.round(7 * s), borderRadius: Math.round(7 * s) },
-  modeButtonActive: { backgroundColor: "#0ea5e9" },
+  modeButtonActive: { backgroundColor: "#D92D3A" },
   modeButtonText: { color: colors.textSecondary, fontFamily: "Cairo_700Bold", fontSize: Math.round(9 * s) },
   modeButtonTextActive: { color: "#ffffff" },
   mobileTitleGroup: { flex: 1, flexDirection: ROW_RTL, alignItems: "center", gap: 6, minWidth: 0 },

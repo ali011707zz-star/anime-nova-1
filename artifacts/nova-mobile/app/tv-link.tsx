@@ -375,7 +375,7 @@ export default function TvLinkScreen() {
                   </View>
                   <View style={styles.stepCopy}>
                     <Text style={[styles.stepLabel, { color: colors.text }]}>افتح كاميرا هاتفك أو المتصفح على الرابط:</Text>
-                    <Text selectable style={[styles.urlHighlight, { color: "#38BDF8" }]}>
+                    <Text selectable style={[styles.urlHighlight, { color: colors.textPrimary }]}>
                       {tvSession?.shortUrl || "anime-nova.top/tv"}
                     </Text>
                   </View>
@@ -396,7 +396,7 @@ export default function TvLinkScreen() {
                 </View>
 
                 <View style={[styles.pollingBadge, { backgroundColor: "rgba(56, 189, 248, 0.10)", borderColor: "rgba(56, 189, 248, 0.28)" }]}>
-                  <ActivityIndicator size="small" color="#38BDF8" />
+                  <ActivityIndicator size="small" color={colors.accent} />
                   <Text style={styles.pollingText}>
                     بانتظار اختيار حساب Google من هاتفك... سيتم الدخول تلقائياً
                   </Text>
@@ -528,8 +528,8 @@ export default function TvLinkScreen() {
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
-                <Ionicons name="qr-code-outline" size={16} color="#38BDF8" />
-                <Text style={[styles.switchModeText, { color: "#38BDF8" }]}>
+                <Ionicons name="qr-code-outline" size={16} color={colors.accent} />
+                <Text style={[styles.switchModeText, { color: colors.textPrimary }]}>
                   العودة إلى تسجيل الدخول عبر Google بالـ QR Code
                 </Text>
               </Pressable>
@@ -668,7 +668,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   pollingText: {
-    color: "#38BDF8",
+    color: "#F4F4F6",
     fontSize: 12,
     fontFamily: "Cairo_700Bold",
     textAlign: "right",

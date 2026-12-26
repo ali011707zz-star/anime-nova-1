@@ -95,7 +95,7 @@ interface UnifiedItem {
    stable and loaded with force-cache, so the device caches them once
    and never re-requests them from the server. */
 const UNIFIED_TABS: { key: UnifiedTab; label: string; poster: string; color: string; fg: string }[] = [
-  { key: "all", label: "الكل", color: "#0ea5e9", fg: "#ffffff",
+  { key: "all", label: "الكل", color: "#D92D3A", fg: "#ffffff",
     poster: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx21-ELSYx3yMPcKM.jpg" },
   { key: "anime", label: "الأنمي", color: "#0284c7", fg: "#ffffff",
     poster: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx16498-buvcRTBx4NSm.jpg" },
@@ -340,7 +340,7 @@ const AnimeCard = React.memo(function AnimeCard({
         )}
         {anime.averageScore ? (
           <View style={s.scoreBadge}>
-            <Ionicons name="star" size={8} color="#FBBF24" />
+            <Ionicons name="star" size={8} color="#D4AF37" />
             <Text style={s.scoreText}>{(anime.averageScore / 10).toFixed(1)}</Text>
           </View>
         ) : null}
@@ -438,7 +438,7 @@ const UnifiedCard = React.memo(function UnifiedCard({
         </View>
         {item.score ? (
           <View style={s.scoreBadge}>
-            <Ionicons name="star" size={8} color="#FBBF24" />
+            <Ionicons name="star" size={8} color="#D4AF37" />
             <Text style={s.scoreText}>{item.score.toFixed(1)}</Text>
           </View>
         ) : null}
@@ -870,7 +870,7 @@ export default function SearchScreen() {
                 <Ionicons name="close-circle" size={17} color={colors.textMuted} />
               </Pressable>
             </View>
-            <Ionicons name="search" size={19} color="#0ea5e9" />
+            <Ionicons name="search" size={19} color={colors.accent} />
           </View>
         </View>
 
@@ -1133,7 +1133,7 @@ export default function SearchScreen() {
                   },
                 ]}
               >
-                <Text style={[s.emptyBtnText, { color: "#38BDF8" }]}>
+                <Text style={[s.emptyBtnText, { color: colors.textPrimary }]}>
                   لم تجد ما تبحث عنه؟ اطلبه الآن 🎬
                 </Text>
               </Pressable>
@@ -1293,7 +1293,7 @@ const createSearchStyles = (colors: ThemePalette, s = 1) => StyleSheet.create({
   mobileHeaderTop: { minHeight: Math.round(40 * s), flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 8 },
   mobileModeSwitch: { flexDirection: ROW_RTL, alignItems: "center", padding: 2.5, borderRadius: Math.round(12 * s), backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border, flexShrink: 0 },
   mobileModeButton: { minHeight: Math.round(30 * s), flexDirection: ROW_RTL, alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: Math.round(8 * s), borderRadius: Math.round(9 * s) },
-  mobileModeButtonActive: { backgroundColor: "#0ea5e9" },
+  mobileModeButtonActive: { backgroundColor: "#D92D3A" },
   mobileModeText: { color: colors.textSecondary, fontSize: Math.round(9.8 * s), fontFamily: "Cairo_700Bold" },
   mobileModeTextActive: { color: "#ffffff" },
   mobileTitleGroup: { flex: 1, flexDirection: ROW_RTL, alignItems: "center", gap: 7, minWidth: 0 },

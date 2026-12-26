@@ -839,7 +839,7 @@ export default function ProfileScreen() {
 
                       {item.score ? (
                         <View style={s.scoreBadge}>
-                          <Ionicons name="star" size={10} color="#fbbf24" />
+                          <Ionicons name="star" size={10} color="#D4AF37" />
                           <Text style={s.scoreBadgeText}>{item.score}</Text>
                         </View>
                       ) : null}
@@ -939,11 +939,11 @@ export default function ProfileScreen() {
                             </Text>
                             <Text style={[s.commentEpLine, { color: colors.textMuted }]}>
                               {c.episode && c.episode > 0 && !c.isAnimeDetail ? (
-                                <Text style={{ color: "#38bdf8", fontFamily: "Cairo_700Bold" }}>
+                                <Text style={{ color: "#F4F4F6", fontFamily: "Cairo_700Bold" }}>
                                   الحلقة {c.episode}
                                 </Text>
                               ) : (
-                                <Text style={{ color: "#a855f7", fontFamily: "Cairo_700Bold" }}>
+                                <Text style={{ color: "#E4E6EB", fontFamily: "Cairo_700Bold" }}>
                                   صفحة وتفاصيل العمل
                                 </Text>
                               )}
@@ -1094,10 +1094,10 @@ export default function ProfileScreen() {
                   style={s.uploadSmallBtn}
                 >
                   {uploadingBanner ? (
-                    <ActivityIndicator size="small" color="#38bdf8" />
+                    <ActivityIndicator size="small" color={colors.textPrimary} />
                   ) : (
                     <>
-                      <Ionicons name="cloud-upload-outline" size={14} color="#38bdf8" />
+                      <Ionicons name="cloud-upload-outline" size={14} color={colors.textPrimary} />
                       <Text maxFontSizeMultiplier={1.12} style={s.uploadSmallBtnText}>
                         من الجهاز
                       </Text>
@@ -1208,10 +1208,10 @@ export default function ProfileScreen() {
                     style={s.uploadDeviceBtn}
                   >
                     {uploadingImg ? (
-                      <ActivityIndicator size="small" color="#38bdf8" />
+                      <ActivityIndicator size="small" color={colors.textPrimary} />
                     ) : (
                       <>
-                        <Ionicons name="image-outline" size={14} color="#38bdf8" />
+                        <Ionicons name="image-outline" size={14} color={colors.textPrimary} />
                         <Text maxFontSizeMultiplier={1.12} style={s.uploadDeviceBtnText}>
                           رفع صورة
                         </Text>
@@ -1283,8 +1283,8 @@ export default function ProfileScreen() {
                     setError("");
                   }}
                   placeholder="@username"
-                  placeholderTextColor="#38bdf8"
-                  style={[s.fieldInput, { color: "#38bdf8", textAlign: "left" }]}
+                  placeholderTextColor={colors.textMuted}
+                  style={[s.fieldInput, { color: colors.textPrimary, textAlign: "left" }]}
                 />
               </View>
 
@@ -1560,7 +1560,7 @@ const s = StyleSheet.create({
     paddingVertical: 2,
   },
   scoreBadgeText: {
-    color: "#fbbf24",
+    color: "#D4AF37",
     fontSize: 10,
     fontFamily: "Cairo_800ExtraBold",
   },
@@ -1684,7 +1684,7 @@ const s = StyleSheet.create({
   openItemBtnText: {
     fontSize: 11,
     fontFamily: "Cairo_700Bold",
-    color: "#38bdf8",
+    color: "#F4F4F6",
   },
   deleteTrashBtn: {
     width: 34,
@@ -1769,7 +1769,7 @@ const s = StyleSheet.create({
   uploadSmallBtnText: {
     fontSize: 11,
     fontFamily: "Cairo_700Bold",
-    color: "#38bdf8",
+    color: "#F4F4F6",
   },
   bannerPreviewBox: {
     width: "100%",
@@ -1859,7 +1859,7 @@ const s = StyleSheet.create({
   uploadDeviceBtnText: {
     fontSize: 11.5,
     fontFamily: "Cairo_700Bold",
-    color: "#38bdf8",
+    color: "#F4F4F6",
   },
   removeAvatarBtn: {
     flexDirection: ROW_RTL,

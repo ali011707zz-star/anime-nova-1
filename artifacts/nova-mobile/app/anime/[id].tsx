@@ -895,7 +895,7 @@ export default function AnimeDetailScreen() {
                 color={savedCustomLists.length > 0 ? colors.accent : colors.textPrimary}
               />
               {savedCustomLists.length > 0 ? (
-                <View style={{ position: "absolute", top: -4, left: -4, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: "#10B981", alignItems: "center", justifyContent: "center", paddingHorizontal: 3 }}>
+                <View style={{ position: "absolute", top: -4, left: -4, minWidth: 16, height: 16, borderRadius: 8, backgroundColor: "#2E9E6B", alignItems: "center", justifyContent: "center", paddingHorizontal: 3 }}>
                   <Text style={{ color: "#ffffff", fontSize: 9.5, fontWeight: "900" }}>{savedCustomLists.length}</Text>
                 </View>
               ) : null}
@@ -997,7 +997,7 @@ export default function AnimeDetailScreen() {
               ) : null}
               {score ? (
                 <View style={[d.badge, d.badgeScore]}>
-                  <Ionicons name="star" size={11} color="#38BDF8" />
+                  <Ionicons name="star" size={11} color="#D4AF37" />
                   <Text style={d.badgeScoreText}>{score}</Text>
                 </View>
               ) : null}
@@ -1092,9 +1092,9 @@ export default function AnimeDetailScreen() {
         {/* ── 3-col action grid ── */}
         <View style={[d.actionGrid, tvMode && d.tvActionGrid]}>
           {[
-            { icon: "chatbubble-outline", activeIcon: "chatbubble", label: "التعليقات", active: false,        activeColor: "#38BDF8", onPress: () => router.push(`/comments?animeId=${animeIdentity.id || anime?.id}${animeIdentity.source ? `&src=${animeIdentity.source}` : ""}&title=${encodeURIComponent(anime?.title?.romaji || "")}` as any) },
-            { icon: watchStatusMeta ? watchStatusMeta.icon : "bookmark-outline", activeIcon: watchStatusMeta ? watchStatusMeta.activeIcon : "bookmark", label: watchStatusMeta ? watchStatusMeta.shortLabel : "قائمتي", active: isFav, activeColor: watchStatusMeta ? watchStatusMeta.color : "#8B5CF6", onPress: () => setShowWatchlist(true) },
-            { icon: "star-outline",       activeIcon: "star",       label: "تقييمي",    active: myRating > 0, activeColor: "#FBBF24", onPress: () => setShowRating(true) },
+            { icon: "chatbubble-outline", activeIcon: "chatbubble", label: "التعليقات", active: false,        activeColor: "#D92D3A", onPress: () => router.push(`/comments?animeId=${animeIdentity.id || anime?.id}${animeIdentity.source ? `&src=${animeIdentity.source}` : ""}&title=${encodeURIComponent(anime?.title?.romaji || "")}` as any) },
+            { icon: watchStatusMeta ? watchStatusMeta.icon : "bookmark-outline", activeIcon: watchStatusMeta ? watchStatusMeta.activeIcon : "bookmark", label: watchStatusMeta ? watchStatusMeta.shortLabel : "قائمتي", active: isFav, activeColor: watchStatusMeta ? watchStatusMeta.color : "#D92D3A", onPress: () => setShowWatchlist(true) },
+            { icon: "star-outline",       activeIcon: "star",       label: "تقييمي",    active: myRating > 0, activeColor: "#D4AF37", onPress: () => setShowRating(true) },
           ].map(({ icon, activeIcon, label, active, activeColor, onPress }) => (
              <Pressable key={label} onPress={onPress} focusable={tvMode}
                nativeFocusOnly
@@ -1206,7 +1206,7 @@ export default function AnimeDetailScreen() {
               <View style={d.malStat}>
                 <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 5 }}>
                   <Text style={d.malStatVal}>{score || "8.5"}</Text>
-                  <Ionicons name="star" size={14} color="#38BDF8" />
+                  <Ionicons name="star" size={14} color="#D4AF37" />
                 </View>
                 <Text style={d.malStatSub}>
                   {(anime.popularity || 12000).toLocaleString()} مصوت
@@ -1242,8 +1242,8 @@ export default function AnimeDetailScreen() {
                 alignItems: "center",
                 justifyContent: "space-between",
                 gap: 8,
-                backgroundColor: "rgba(16,185,129,0.12)",
-                borderColor: "rgba(16,185,129,0.38)",
+                backgroundColor: "rgba(255,255,255,0.12)",
+                borderColor: "rgba(255,255,255,0.38)",
                 borderWidth: 1,
                 borderRadius: 12,
                 paddingHorizontal: 12,
@@ -1253,12 +1253,12 @@ export default function AnimeDetailScreen() {
             ]}
           >
             <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 6, flex: 1 }}>
-              <Ionicons name="checkmark-circle" size={16} color="#34D399" />
+              <Ionicons name="checkmark-circle" size={16} color="#2E9E6B" />
               <Text style={{ color: "#D1FAE5", fontSize: 12, fontFamily: "Cairo_700Bold", flex: 1, textAlign: "right" }} numberOfLines={1}>
                 محفوظ في قوائمك: {savedCustomLists.map((l) => l.name).join(" • ")}
               </Text>
             </View>
-            <Text style={{ color: "#34D399", fontSize: 11, fontFamily: "Cairo_700Bold" }}>تعديل</Text>
+            <Text style={{ color: "#2E9E6B", fontSize: 11, fontFamily: "Cairo_700Bold" }}>تعديل</Text>
           </Pressable>
         ) : null}
 
@@ -1533,7 +1533,7 @@ export default function AnimeDetailScreen() {
                         </View>
                         {n.averageScore ? (
                           <View style={d.relScoreBadge}>
-                            <Ionicons name="star" size={7} color="#FBBF24" />
+                            <Ionicons name="star" size={7} color="#D4AF37" />
                             <Text style={{ fontSize: 7, color: "#fff", fontWeight: "800" }}>
                               {" "}{(n.averageScore / 10).toFixed(1)}
                             </Text>
@@ -1584,7 +1584,7 @@ export default function AnimeDetailScreen() {
                         ) : null}
                         {rec.averageScore ? (
                           <View style={d.simScore}>
-                            <Ionicons name="star" size={7} color="#FBBF24" />
+                            <Ionicons name="star" size={7} color="#D4AF37" />
                             <Text style={{ fontSize: 7, color: "#fff", fontWeight: "800" }}>
                               {" "}{(rec.averageScore / 10).toFixed(1)}
                             </Text>
@@ -1754,7 +1754,7 @@ export default function AnimeDetailScreen() {
             zIndex: 50,
           }}
         >
-          <Ionicons name="checkmark-circle" size={16} color="#38BDF8" />
+          <Ionicons name="checkmark-circle" size={16} color="#D92D3A" />
           <Text style={{ fontFamily: "Cairo_700Bold", fontSize: 12.5, color: "#F8FAFC" }}>
             {copyToastText}
           </Text>
@@ -1805,7 +1805,7 @@ function createDetailStyles(colors: ThemePalette) {
   badgePrimaryText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.accent },
   badgeDefault: { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
   badgeDefaultText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
-  badgeScore: { backgroundColor: "rgba(14,165,233,0.15)", borderColor: "rgba(56,189,248,0.35)" },
+  badgeScore: { backgroundColor: "rgba(217,45,58,0.15)", borderColor: "rgba(56,189,248,0.35)" },
   badgeScoreText: { fontSize: 11, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
   statsRow: { flexDirection: ROW_RTL, gap: 10 },
   statItem: { flexDirection: ROW_RTL, alignItems: "center", gap: 4 },
@@ -1825,7 +1825,7 @@ function createDetailStyles(colors: ThemePalette) {
     justifyContent: "space-between",
     paddingHorizontal: 14,
     paddingVertical: 10,
-    backgroundColor: "#0EA5E9",
+    backgroundColor: "#D92D3A",
   },
   watchBtnRight: { flexDirection: ROW_RTL, alignItems: "center", gap: 12, flex: 1 },
   watchBtnIcon: { width: 38, height: 38, backgroundColor: "rgba(0,0,0,0.22)", borderRadius: 12, alignItems: "center", justifyContent: "center" },
@@ -1863,7 +1863,7 @@ function createDetailStyles(colors: ThemePalette) {
   malStatSub: { fontSize: 10, color: colors.textMuted, fontFamily: "Cairo_400Regular", marginTop: 3 },
   section: { paddingHorizontal: 16, marginTop: 18 },
   sectionHeader: { flexDirection: ROW_RTL, alignItems: "center", gap: 8, marginBottom: 10 },
-  sectionBar: { width: 4, height: 18, backgroundColor: "#0EA5E9", borderRadius: 2 },
+  sectionBar: { width: 4, height: 18, backgroundColor: "#D92D3A", borderRadius: 2 },
   sectionTitle: { fontSize: 15, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
   descBox: { backgroundColor: colors.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.border },
   descText: { fontSize: 13, color: colors.textPrimary, lineHeight: 24, fontFamily: "Cairo_400Regular", textAlign: "right" },

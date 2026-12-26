@@ -291,9 +291,9 @@ export default function CommentsPage() {
           s.commentCard,
           isReply && s.replyCard,
           isHighlighted && {
-            borderColor: "#06b6d4",
+            borderColor: "#D92D3A",
             borderWidth: 1.5,
-            backgroundColor: "rgba(6, 182, 212, 0.14)",
+            backgroundColor: "rgba(217, 45, 58, 0.14)",
           },
         ]}
       >
@@ -584,9 +584,9 @@ export default function CommentsPage() {
             <Ionicons
               name={markAsSpoiler ? "warning" : "warning-outline"}
               size={12}
-              color={markAsSpoiler ? "#F59E0B" : colors.textMuted}
+              color={markAsSpoiler ? "#D4AF37" : colors.textMuted}
             />
-            <Text style={[s.spoilerComposeText, markAsSpoiler && { color: "#F59E0B" }]}>
+            <Text style={[s.spoilerComposeText, markAsSpoiler && { color: "#D4AF37" }]}>
               {markAsSpoiler ? "سيُوسَم التعليق كحرق" : "وسم التعليق كحرق"}
             </Text>
           </Pressable>
@@ -947,7 +947,7 @@ function createCommentStyles(colors: ThemePalette) {
       paddingHorizontal: 14,
       flexDirection: ROW_RTL,
       gap: 6,
-      backgroundColor: "#7c3aed",
+      backgroundColor: "#D92D3A",
       borderRadius: 14,
       alignItems: "center",
       justifyContent: "center",

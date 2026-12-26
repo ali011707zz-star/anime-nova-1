@@ -52,7 +52,7 @@ export function ProfileShowcaseHeader({
   onEditPress,
   bannerSource,
   avatarUrl,
-  fallbackGradient = ["#7c3aed", "#4c1d95"],
+  fallbackGradient = ["#D92D3A", "#4c1d95"],
   displayName,
   username,
   rankTitle,
@@ -228,7 +228,7 @@ export function ProfileShowcaseHeader({
                 <View style={st.metaCol}>
                   <View style={st.metaColInner}>
                     <View style={[st.metaIconCircle, { backgroundColor: colors.surfaceElevated }]}>
-                      <Ionicons name="earth" size={18} color="#38bdf8" />
+                      <Ionicons name="earth" size={18} color="#E4E6EB" />
                     </View>
                     <View style={st.metaTextCol}>
                       <Text style={[st.metaLabel, { color: colors.textMuted }]}>البلد</Text>
@@ -251,7 +251,7 @@ export function ProfileShowcaseHeader({
                 <View style={st.metaCol}>
                   <View style={st.metaColInner}>
                     <View style={[st.metaIconCircle, { backgroundColor: colors.surfaceElevated }]}>
-                      <Ionicons name="calendar-outline" size={17} color="#f59e0b" />
+                      <Ionicons name="calendar-outline" size={17} color="#D4AF37" />
                     </View>
                     <View style={st.metaTextCol}>
                       <Text style={[st.metaLabel, { color: colors.textMuted }]}>

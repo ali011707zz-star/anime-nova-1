@@ -395,7 +395,7 @@ const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, b
         <View style={card.scrimTop} pointerEvents="none" />
         <View style={card.scrimBottom} pointerEvents="none" />
         {badge ? (
-          <View style={[card.badge, { backgroundColor: badgeTint || "#35B955" }]}>
+          <View style={[card.badge, { backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.16)" }]}>
             <Text style={card.badgeText} numberOfLines={1}>{badge}</Text>
           </View>
         ) : null}
@@ -406,7 +406,7 @@ const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, b
         ) : null}
         <View style={card.label}>
           <Text style={card.title} numberOfLines={2}>{title}</Text>
-          <Text style={[card.seasons, { color: tint }]} numberOfLines={1}>
+          <Text style={[card.seasons, { color: "rgba(255, 255, 255, 0.72)" }]} numberOfLines={1}>
             {meta ? meta : seasons > 1 ? `${seasons} مواسم` : "مدبلج عربي"}
           </Text>
         </View>
@@ -446,7 +446,7 @@ function DubbedSortBar({
                 tvMode && tvFocusStyle(focused),
               ]}
             >
-              <Text style={[s.filterChipText, { color: active ? accentColor : colors.textSecondary }]}>
+              <Text style={[s.filterChipText, { color: active ? colors.textPrimary : colors.textSecondary }]}>
                 {opt.label}
               </Text>
             </Pressable>
@@ -605,7 +605,7 @@ function AnimationList({ searchQ }: { searchQ: string }) {
         value={sortFilter}
         onChange={setSortFilter}
         countText={rows.length > 0 ? `${rows.length} أنيميشن مدبلج` : "أنيميشن مدبلج"}
-        accentColor="#10B981"
+        accentColor="#D92D3A"
         tvMode={tvMode}
       />
       <FlatList
@@ -637,9 +637,9 @@ function AnimationList({ searchQ }: { searchQ: string }) {
               uri={row.item.poster || null}
               title={row.item.titleAr || row.item.title}
               seasons={row.item.seasons.length}
-              tint="#10B981"
+              tint="rgba(255,255,255,0.72)"
               badge={trustedLegacyBadge(row.item, "animewitcher")}
-              badgeTint="#35B955"
+              badgeTint="rgba(10, 11, 15, 0.84)"
               cardWidth={cardWidth}
               cardHeight={cardHeight}
             tvMode={tvMode}
@@ -652,9 +652,9 @@ function AnimationList({ searchQ }: { searchQ: string }) {
               uri={row.item.poster_url || row.item.backdrop_url || null}
               title={row.item.title_ar || row.item.title || row.item.title_en || "عنوان"}
               seasons={0}
-              tint="#10B981"
+              tint="rgba(255,255,255,0.72)"
               badge={catalogBadge(row.item, "animation")}
-              badgeTint={catalogBadge(row.item, "animation")?.includes("مترجم") ? "#D94141" : "#35B955"}
+              badgeTint="rgba(10, 11, 15, 0.84)"
               sourceBadge="StarDima"
               meta={`${row.item.media_type === "movie" ? "فيلم" : "مسلسل"}${row.item.episode_count ? ` · ${row.item.episode_count} حلقة` : ""}${row.item.release_year ? ` · ${row.item.release_year}` : ""}`}
               cardWidth={cardWidth}
@@ -675,7 +675,7 @@ function AnimationList({ searchQ }: { searchQ: string }) {
        ) : catalog.error ? (
          <Pressable onPress={catalog.retry} focusable={tvMode}
             style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}>
-           <Ionicons name="refresh" size={15} color="#A78BFA" />
+           <Ionicons name="refresh" size={15} color={colors.accent} />
            <Text style={[shared.retryText, { color: colors.buttonText }]}>إعادة تحميل القائمة</Text>
          </Pressable>
        ) : null}
@@ -909,7 +909,7 @@ function CartoonList({ searchQ }: { searchQ: string }) {
         catalog.retry();
       }} focusable={tvMode}
             style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}>
-        <Ionicons name="refresh" size={15} color="#A78BFA" />
+        <Ionicons name="refresh" size={15} color={colors.accent} />
         <Text style={[shared.retryText, { color: colors.buttonText }]}>إعادة المحاولة</Text>
       </Pressable>
     </View>
@@ -921,7 +921,7 @@ function CartoonList({ searchQ }: { searchQ: string }) {
         value={sortFilter}
         onChange={setSortFilter}
         countText={rows.length > 0 ? `${rows.length} كرتون مدبلج` : "كرتون مدبلج"}
-        accentColor="#A78BFA"
+        accentColor="#D92D3A"
         tvMode={tvMode}
       />
       <FlatList
@@ -952,9 +952,9 @@ function CartoonList({ searchQ }: { searchQ: string }) {
               uri={dubbedImgUri(row.item, BASE)}
               title={row.item.title}
               seasons={row.item.seasons.length}
-              tint="#7C3AED"
+              tint="rgba(255,255,255,0.72)"
               badge={trustedLegacyBadge(row.item, "arabic-toons")}
-              badgeTint="#35B955"
+              badgeTint="rgba(10, 11, 15, 0.84)"
               cardWidth={cardWidth}
               cardHeight={cardHeight}
             tvMode={tvMode}
@@ -967,9 +967,9 @@ function CartoonList({ searchQ }: { searchQ: string }) {
               uri={row.item.poster_url || row.item.backdrop_url || null}
               title={row.item.title_ar || row.item.title || row.item.title_en || "عنوان"}
               seasons={0}
-              tint="#7C3AED"
+              tint="rgba(255,255,255,0.72)"
               badge={catalogBadge(row.item, "cartoon")}
-              badgeTint={catalogBadge(row.item, "cartoon")?.includes("مترجم") ? "#D94141" : "#35B955"}
+              badgeTint="rgba(10, 11, 15, 0.84)"
               sourceBadge="StarDima"
               meta={`${row.item.media_type === "movie" ? "فيلم" : "مسلسل"}${row.item.episode_count ? ` · ${row.item.episode_count} حلقة` : ""}${row.item.release_year ? ` · ${row.item.release_year}` : ""}`}
               cardWidth={cardWidth}
@@ -990,7 +990,7 @@ function CartoonList({ searchQ }: { searchQ: string }) {
       ) : catalog.error ? (
         <Pressable onPress={catalog.retry} focusable={tvMode}
             style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}>
-          <Ionicons name="refresh" size={15} color="#A78BFA" />
+          <Ionicons name="refresh" size={15} color={colors.accent} />
           <Text style={[shared.retryText, { color: colors.buttonText }]}>إعادة تحميل القائمة</Text>
         </Pressable>
       ) : null}
@@ -1184,7 +1184,7 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
         value={sortFilter}
         onChange={setSortFilter}
         countText={series.length > 0 ? `${series.length} عمل سبيستون` : "سبيستون"}
-        accentColor="#38BDF8"
+        accentColor="#D92D3A"
         tvMode={tvMode}
       />
       <FlatList
@@ -1215,7 +1215,7 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
             uri={item.image || null}
             title={item.title}
             seasons={0}
-            tint="#06B6D4"
+            tint="rgba(255,255,255,0.72)"
             retryToken={posterRetryToken}
             retryDelayMs={(item.id % 5) * 90}
             meta={`${item.isMovie ? "فيلم" : "مسلسل"}${item.episodeCount ? ` · ${item.episodeCount} حلقة` : ""}${item.year ? ` · ${item.year}` : ""}`}
@@ -1233,7 +1233,7 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
       }}
       onEndReachedThreshold={0.35}
       ListFooterComponent={loadingMore ? (
-        <ActivityIndicator color="#22D3EE" style={{ marginVertical: 16 }} />
+        <ActivityIndicator color={colors.accent} style={{ marginVertical: 16 }} />
       ) : loadError && series.length > 0 ? (
         <Pressable
           onPress={() => {
@@ -1243,19 +1243,19 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
           focusable={tvMode}
             style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}
         >
-          <Ionicons name="refresh" size={15} color="#22D3EE" />
+          <Ionicons name="refresh" size={15} color={colors.accent} />
           <Text style={[shared.retryText, { color: colors.buttonText }]}>تعذّر تحميل المزيد — أعد المحاولة</Text>
         </Pressable>
       ) : null}
       ListEmptyComponent={
         <View style={shared.center}>
-          {loading ? <ActivityIndicator color="#22D3EE" /> : null}
+          {loading ? <ActivityIndicator color={colors.accent} /> : null}
           {loadError && !loading ? (
             <>
               <Text style={[shared.emptyText, { color: colors.textMuted }]}>تعذّر تحميل مسلسلات سبيستون</Text>
               <Pressable onPress={() => { void loadPage(1, true); }} focusable={tvMode}
             style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}>
-                <Ionicons name="refresh" size={15} color="#22D3EE" />
+                <Ionicons name="refresh" size={15} color={colors.accent} />
                 <Text style={[shared.retryText, { color: colors.buttonText }]}>إعادة المحاولة</Text>
               </Pressable>
             </>
@@ -1473,11 +1473,11 @@ function Cartoon2List({ searchQ }: { searchQ: string }) {
                 style={({ focused }) => [
                   s.filterChip,
                   { backgroundColor: colors.surface, borderColor: colors.border },
-                  active && { backgroundColor: "rgba(245,158,11,0.16)", borderColor: "rgba(245,158,11,0.55)" },
+                  active && { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder },
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
-                <Text style={[s.filterChipText, { color: active ? "#FBBF24" : colors.textSecondary }]}>{opt.label}</Text>
+                <Text style={[s.filterChipText, { color: active ? colors.textPrimary : colors.textSecondary }]}>{opt.label}</Text>
               </Pressable>
             );
           })}
@@ -1491,7 +1491,7 @@ function Cartoon2List({ searchQ }: { searchQ: string }) {
             tvMode && tvFocusStyle(focused),
           ]}
         >
-          <Ionicons name="swap-vertical" size={13} color="#FBBF24" />
+          <Ionicons name="swap-vertical" size={13} color={colors.accent} />
           <Text style={[s.filterChipText, { color: colors.textPrimary }]}>{orderLabel}</Text>
         </Pressable>
       </View>
@@ -1519,9 +1519,9 @@ function Cartoon2List({ searchQ }: { searchQ: string }) {
               uri={item.image || null}
               title={item.title}
               seasons={0}
-              tint="#F59E0B"
+              tint="rgba(255,255,255,0.72)"
               badge={item.languageLabel}
-              badgeTint={item.isSubbed ? "#D94141" : "#35B955"}
+              badgeTint="rgba(10, 11, 15, 0.84)"
               retryToken={posterRetryToken}
               retryDelayMs={(item.id % 5) * 90}
               meta={`${item.isMovie ? "فيلم" : "مسلسل"}${item.year ? ` · ${item.year}` : ""}`}
@@ -1539,7 +1539,7 @@ function Cartoon2List({ searchQ }: { searchQ: string }) {
         }}
         onEndReachedThreshold={0.35}
         ListFooterComponent={loadingMore ? (
-          <ActivityIndicator color="#FBBF24" style={{ marginVertical: 16 }} />
+          <ActivityIndicator color={colors.accent} style={{ marginVertical: 16 }} />
         ) : loadError && items.length > 0 ? (
           <Pressable
             onPress={() => {
@@ -1549,19 +1549,19 @@ function Cartoon2List({ searchQ }: { searchQ: string }) {
             focusable={tvMode}
             style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}
           >
-            <Ionicons name="refresh" size={15} color="#FBBF24" />
+            <Ionicons name="refresh" size={15} color={colors.accent} />
             <Text style={[shared.retryText, { color: colors.buttonText }]}>تعذّر تحميل المزيد — أعد المحاولة</Text>
           </Pressable>
         ) : null}
         ListEmptyComponent={
           <View style={shared.center}>
-            {loading ? <ActivityIndicator color="#FBBF24" /> : null}
+            {loading ? <ActivityIndicator color={colors.accent} /> : null}
             {loadError && !loading ? (
               <>
                 <Text style={[shared.emptyText, { color: colors.textMuted }]}>تعذّر تحميل كرتون مدبلج 2</Text>
                 <Pressable onPress={() => { void loadPage(1, true); }} focusable={tvMode}
             style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}>
-                  <Ionicons name="refresh" size={15} color="#FBBF24" />
+                  <Ionicons name="refresh" size={15} color={colors.accent} />
                   <Text style={[shared.retryText, { color: colors.buttonText }]}>إعادة المحاولة</Text>
                 </Pressable>
               </>
@@ -1810,11 +1810,11 @@ function DubbedAnimeList({ searchQ }: { searchQ: string }) {
                 style={({ focused }) => [
                   s.filterChip,
                   { backgroundColor: colors.surface, borderColor: colors.border },
-                  active && { backgroundColor: "rgba(6,182,212,0.16)", borderColor: "rgba(6,182,212,0.55)" },
+                  active && { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder },
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
-                <Text style={[s.filterChipText, { color: active ? "#22D3EE" : colors.textSecondary }]}>{opt.label}</Text>
+                <Text style={[s.filterChipText, { color: active ? colors.textPrimary : colors.textSecondary }]}>{opt.label}</Text>
               </Pressable>
             );
           })}
@@ -1852,9 +1852,9 @@ function DubbedAnimeList({ searchQ }: { searchQ: string }) {
                 uri={proxyPosterUrl(item.poster) || item.poster || null}
                 title={item.title}
                 seasons={item.seasonsCount}
-                tint="#06B6D4"
+                tint="rgba(255,255,255,0.72)"
                 badge={item.badge || "مدبلج"}
-                badgeTint="#10B981"
+                badgeTint="rgba(10, 11, 15, 0.84)"
                 retryToken={posterRetryToken}
                 retryDelayMs={(index % 5) * 90}
                 meta={metaParts.join(" · ") || "أنمي مدبلج"}
@@ -1873,7 +1873,7 @@ function DubbedAnimeList({ searchQ }: { searchQ: string }) {
         }}
         onEndReachedThreshold={0.35}
         ListFooterComponent={loadingMore ? (
-          <ActivityIndicator color="#06B6D4" style={{ marginVertical: 16 }} />
+          <ActivityIndicator color={colors.accent} style={{ marginVertical: 16 }} />
         ) : loadError && items.length > 0 ? (
           <Pressable
             onPress={() => {
@@ -1883,19 +1883,19 @@ function DubbedAnimeList({ searchQ }: { searchQ: string }) {
             focusable={tvMode}
             style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}
           >
-            <Ionicons name="refresh" size={15} color="#22D3EE" />
+            <Ionicons name="refresh" size={15} color={colors.accent} />
             <Text style={[shared.retryText, { color: colors.buttonText }]}>تعذّر تحميل المزيد — أعد المحاولة</Text>
           </Pressable>
         ) : null}
         ListEmptyComponent={
           <View style={shared.center}>
-            {loading ? <ActivityIndicator color="#06B6D4" /> : null}
+            {loading ? <ActivityIndicator color={colors.accent} /> : null}
             {loadError && !loading ? (
               <>
                 <Text style={[shared.emptyText, { color: colors.textMuted }]}>تعذّر تحميل الأنمي المدبلج</Text>
                 <Pressable onPress={() => { void loadPage(1, true); }} focusable={tvMode}
             style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}>
-                  <Ionicons name="refresh" size={15} color="#22D3EE" />
+                  <Ionicons name="refresh" size={15} color={colors.accent} />
                   <Text style={[shared.retryText, { color: colors.buttonText }]}>إعادة المحاولة</Text>
                 </Pressable>
               </>
@@ -2040,11 +2040,11 @@ function RiyoAnimationList({ searchQ }: { searchQ: string }) {
                 style={({ focused }) => [
                   s.filterChip,
                   { backgroundColor: colors.surface, borderColor: colors.border },
-                  active && { backgroundColor: "rgba(16,185,129,0.16)", borderColor: "rgba(16,185,129,0.55)" },
+                  active && { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder },
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
-                <Text style={[s.filterChipText, { color: active ? "#34D399" : colors.textSecondary }]}>{f.label}</Text>
+                <Text style={[s.filterChipText, { color: active ? colors.textPrimary : colors.textSecondary }]}>{f.label}</Text>
               </Pressable>
             );
           })}
@@ -2075,9 +2075,9 @@ function RiyoAnimationList({ searchQ }: { searchQ: string }) {
               uri={item.poster || null}
               title={item.displayTitle || item.seriesTitle || item.title}
               seasons={item.episodeCount && item.episodeCount > 1 ? item.episodeCount : 0}
-              tint="#10B981"
+              tint="rgba(255,255,255,0.72)"
               badge={item.isDubbed ? "مدبلج" : item.isSubbed ? "مترجم" : "أنميشن"}
-              badgeTint={item.isDubbed ? "#10B981" : "#D94141"}
+              badgeTint="rgba(10, 11, 15, 0.84)"
               meta={item.year ? String(item.year) : "أنميشن"}
               cardWidth={cardWidth}
               cardHeight={cardHeight}
@@ -2091,12 +2091,12 @@ function RiyoAnimationList({ searchQ }: { searchQ: string }) {
           if (!loading && !loadingMore && hasNextPage) void loadPage(page + 1);
         }}
         onEndReachedThreshold={0.35}
-        ListFooterComponent={loadingMore ? <ActivityIndicator color="#10B981" style={{ marginVertical: 16 }} /> : null}
+        ListFooterComponent={loadingMore ? <ActivityIndicator color={colors.accent} style={{ marginVertical: 16 }} /> : null}
         ListEmptyComponent={
           <View style={shared.center}>
-            {loading ? <ActivityIndicator color="#10B981" /> : loadError ? (
+            {loading ? <ActivityIndicator color={colors.accent} /> : loadError ? (
               <Pressable onPress={() => void loadPage(1, true)} focusable={tvMode} style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}>
-                <Ionicons name="refresh" size={15} color="#34D399" />
+                <Ionicons name="refresh" size={15} color={colors.accent} />
                 <Text style={[shared.retryText, { color: colors.buttonText }]}>إعادة المحاولة</Text>
               </Pressable>
             ) : (
@@ -2235,11 +2235,11 @@ function Cartoon3List({ searchQ }: { searchQ: string }) {
                 style={({ focused }) => [
                   s.filterChip,
                   { backgroundColor: colors.surface, borderColor: colors.border },
-                  active && { backgroundColor: "rgba(236,72,153,0.16)", borderColor: "rgba(236,72,153,0.55)" },
+                  active && { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder },
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
-                <Text style={[s.filterChipText, { color: active ? "#F472B6" : colors.textSecondary }]}>{f.label}</Text>
+                <Text style={[s.filterChipText, { color: active ? colors.textPrimary : colors.textSecondary }]}>{f.label}</Text>
               </Pressable>
             );
           })}
@@ -2270,9 +2270,9 @@ function Cartoon3List({ searchQ }: { searchQ: string }) {
               uri={item.poster || null}
               title={item.seriesTitle || item.displayTitle || item.title}
               seasons={item.episodeCount && item.episodeCount > 1 ? item.episodeCount : 0}
-              tint="#EC4899"
+              tint="rgba(255,255,255,0.72)"
               badge={item.episodeCount && item.episodeCount > 1 ? `${item.episodeCount} ح` : item.isDubbed ? "مدبلج" : "كرتون 3"}
-              badgeTint="#EC4899"
+              badgeTint="rgba(10, 11, 15, 0.84)"
               meta={item.isMovie && (item.episodeCount || 1) <= 1 ? "فيلم كرتون" : "مسلسل كرتون"}
               cardWidth={cardWidth}
               cardHeight={cardHeight}
@@ -2286,12 +2286,12 @@ function Cartoon3List({ searchQ }: { searchQ: string }) {
           if (!loading && !loadingMore && hasNextPage) void loadPage(page + 1);
         }}
         onEndReachedThreshold={0.35}
-        ListFooterComponent={loadingMore ? <ActivityIndicator color="#EC4899" style={{ marginVertical: 16 }} /> : null}
+        ListFooterComponent={loadingMore ? <ActivityIndicator color={colors.accent} style={{ marginVertical: 16 }} /> : null}
         ListEmptyComponent={
           <View style={shared.center}>
-            {loading ? <ActivityIndicator color="#EC4899" /> : loadError ? (
+            {loading ? <ActivityIndicator color={colors.accent} /> : loadError ? (
               <Pressable onPress={() => void loadPage(1, true)} focusable={tvMode} style={({ focused }) => [shared.retryBtn, tvMode && tvFocusStyle(focused)]}>
-                <Ionicons name="refresh" size={15} color="#F472B6" />
+                <Ionicons name="refresh" size={15} color={colors.accent} />
                 <Text style={[shared.retryText, { color: colors.buttonText }]}>إعادة المحاولة</Text>
               </Pressable>
             ) : (
@@ -2314,11 +2314,11 @@ const CARTOON_SUB_SOURCES: Array<{
   color: string;
   placeholder: string;
 }> = [
-  { key: "cartoon2", label: "كرتون مدبلج 2", color: "#F59E0B", placeholder: "ابحث في كرتون مدبلج 2..." },
-  { key: "animation", label: "أنيميشن مدبلج", color: "#10B981", placeholder: "ابحث في الأنيميشن المدبلج..." },
-  { key: "riyo_animation", label: "أنميشن", color: "#22C55E", placeholder: "ابحث في قسم الأنميشن..." },
-  { key: "cartoon", label: "كرتون مدبلج", color: "#7C3AED", placeholder: "ابحث في الكرتون المدبلج..." },
-  { key: "cartoon3", label: "كرتون 3", color: "#EC4899", placeholder: "ابحث في كرتون 3..." },
+  { key: "cartoon2", label: "كرتون مدبلج 2", color: "#D92D3A", placeholder: "ابحث في كرتون مدبلج 2..." },
+  { key: "animation", label: "أنيميشن مدبلج", color: "#D92D3A", placeholder: "ابحث في الأنيميشن المدبلج..." },
+  { key: "riyo_animation", label: "أنميشن", color: "#D92D3A", placeholder: "ابحث في قسم الأنميشن..." },
+  { key: "cartoon", label: "كرتون مدبلج", color: "#D92D3A", placeholder: "ابحث في الكرتون المدبلج..." },
+  { key: "cartoon3", label: "كرتون 3", color: "#D92D3A", placeholder: "ابحث في كرتون 3..." },
 ];
 
 const WORLD_BOTTOM_TABS: Array<{
@@ -2491,12 +2491,12 @@ export default function DubbedTabScreen() {
                 accessibilityLabel="العودة لقسم الأنمي"
                 style={({ focused }) => [
                   s.exitPill,
-                  { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder },
+                  { backgroundColor: colors.surface, borderColor: colors.border },
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
-                <Ionicons name="sparkles-outline" size={13} color={colors.primary} />
-                <Text style={[s.exitPillText, { color: colors.primary }]} numberOfLines={1}>
+                <Ionicons name="film-outline" size={13} color={colors.textPrimary} />
+                <Text style={[s.exitPillText, { color: colors.textPrimary }]} numberOfLines={1}>
                   الأنمي
                 </Text>
               </Pressable>
@@ -2555,11 +2555,11 @@ export default function DubbedTabScreen() {
                       style={({ focused }) => [
                         s.tabBtn,
                         { backgroundColor: colors.surface, borderColor: colors.border },
-                        active && { borderColor: `${sub.color}88`, backgroundColor: `${sub.color}1A` },
+                        active && { borderColor: colors.accentBorder, backgroundColor: colors.accentSurface },
                         tvMode && tvFocusStyle(focused),
                       ]}
                     >
-                      <Text style={[s.tabText, { color: active ? sub.color : colors.textSecondary }]}>
+                      <Text style={[s.tabText, { color: active ? colors.textPrimary : colors.textSecondary }]}>
                         {` ${sub.label} `}
                       </Text>
                     </Pressable>
@@ -2631,7 +2631,7 @@ export default function DubbedTabScreen() {
         >
           {WORLD_BOTTOM_TABS.map((tab) => {
             const active = worldTab === tab.key;
-            const tint = active ? colors.primary : colors.mutedForeground;
+            const tint = active ? colors.textPrimary : colors.mutedForeground;
             return (
               <Pressable
                 key={tab.key}
@@ -2818,8 +2818,8 @@ const shared = StyleSheet.create({
   grid:       { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 110, gap: 10 },
   center:     { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 60 },
   emptyText:  { color: "rgba(255,255,255,0.3)", fontFamily: "Cairo_400Regular" },
-  retryBtn:   { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 10, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 12, backgroundColor: "rgba(124,58,237,0.15)", borderWidth: 1, borderColor: "rgba(124,58,237,0.3)" },
-  retryText:  { color: "#A78BFA", fontFamily: "Cairo_700Bold", fontSize: 12 },
+  retryBtn:   { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 10, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 12, backgroundColor: "rgba(217,45,58,0.14)", borderWidth: 1, borderColor: "rgba(217,45,58,0.34)" },
+  retryText:  { color: "#F4F4F6", fontFamily: "Cairo_700Bold", fontSize: 12 },
 });
 
 const card = StyleSheet.create({
@@ -2834,7 +2834,7 @@ const card = StyleSheet.create({
     backgroundColor: "rgba(18, 18, 24, 0.86)",
     borderWidth: 1, borderColor: "rgba(167,139,250,0.58)",
   },
-  sourceBadgeText: { color: "#DDD0FF", fontSize: 8, fontFamily: "Cairo_700Bold" },
+  sourceBadgeText: { color: "#E4E6EB", fontSize: 8, fontFamily: "Cairo_700Bold" },
   scrimTop:    { position: "absolute", bottom: 42, left: 0, right: 0, height: 34, backgroundColor: "rgba(0,0,0,0.22)" },
   scrimBottom: { position: "absolute", bottom: 0, left: 0, right: 0, height: 42, backgroundColor: "rgba(0,0,0,0.72)" },
   label:       { position: "absolute", bottom: 0, left: 0, right: 0, padding: 6 },

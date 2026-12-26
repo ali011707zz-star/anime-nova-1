@@ -310,10 +310,10 @@ export default function NewsScreen() {
      Tab config
   ═══════════════════════════════════════ */
   const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap; color: string }[] = [
-    { id: "latestnews", label: "آخر الأخبار",      icon: "newspaper",    color: "#06b6d4" },
-    { id: "movies",     label: "أفلام الأنمي",      icon: "film",         color: "#a855f7" },
+    { id: "latestnews", label: "آخر الأخبار",      icon: "newspaper",    color: "#D92D3A" },
+    { id: "movies",     label: "أفلام الأنمي",      icon: "film",         color: "#D92D3A" },
     { id: "airing",     label: "يُبث الآن",        icon: "radio",        color: "#22c55e" },
-    { id: "upcoming",   label: "قريباً",            icon: "time",         color: "#f59e0b" },
+    { id: "upcoming",   label: "قريباً",            icon: "time",         color: "#D92D3A" },
     { id: "trending",   label: "تريندنج",           icon: "trending-up",  color: "#ef4444" },
   ];
 
@@ -425,8 +425,8 @@ export default function NewsScreen() {
           );
         })()}
         <View style={s.metaRow}>
-          <Ionicons name="time-outline" size={11} color="#8B5CF6" />
-          <Text style={[s.metaText, { color: "#8B5CF6" }]}>{timeAgo(item.airingAt)}</Text>
+          <Ionicons name="time-outline" size={11} color={colors.textSecondary} />
+          <Text style={[s.metaText, { color: colors.textSecondary }]}>{timeAgo(item.airingAt)}</Text>
           <Text style={[s.metaSep, { color: colors.textMuted }]}>·</Text>
           <Text style={[s.metaText, { color: colors.textSecondary }]}>الحلقة {item.episode}</Text>
           {item.media.averageScore ? (
@@ -451,7 +451,7 @@ export default function NewsScreen() {
       <View style={s.cardInfo}>
         <View style={s.tagRow}>
           <View style={[s.tag, { backgroundColor: "rgba(245,158,11,0.15)", borderColor: "rgba(245,158,11,0.25)" }]}>
-            <Text style={[s.tagText, { color: "#f59e0b" }]}>قريباً</Text>
+            <Text style={[s.tagText, { color: "#D92D3A" }]}>قريباً</Text>
           </View>
         </View>
         {(() => {
@@ -473,8 +473,8 @@ export default function NewsScreen() {
         <View style={s.metaRow}>
           {item.startDate?.year && (
             <>
-              <Ionicons name="calendar-outline" size={11} color="#f59e0b" />
-              <Text style={[s.metaText, { color: "#f59e0b" }]}>
+              <Ionicons name="calendar-outline" size={11} color={colors.textSecondary} />
+              <Text style={[s.metaText, { color: "#D92D3A" }]}>
                 {item.startDate.month ? `${MONTHS_AR[item.startDate.month - 1]} ` : ""}{item.startDate.year}
               </Text>
             </>
@@ -545,7 +545,7 @@ export default function NewsScreen() {
             {item.nextAiringEpisode && (
               <>
                 <Text style={[s.metaSep, { color: colors.textMuted }]}>·</Text>
-                <Text style={[s.metaText, { color: "#8B5CF6" }]}>ح{item.nextAiringEpisode.episode} قريباً</Text>
+                <Text style={[s.metaText, { color: colors.textSecondary }]}>ح{item.nextAiringEpisode.episode} قريباً</Text>
               </>
             )}
             {item.popularity ? (
@@ -569,7 +569,7 @@ export default function NewsScreen() {
     const isUpcoming = kind === "upcoming" || item.status === "NOT_YET_RELEASED";
     const badgeBg = isUpcoming ? "rgba(245,158,11,0.15)" : "rgba(168,85,247,0.16)";
     const badgeBorder = isUpcoming ? "rgba(245,158,11,0.3)" : "rgba(168,85,247,0.32)";
-    const badgeColor = isUpcoming ? "#f59e0b" : "#c084fc";
+    const badgeColor = "rgba(10, 11, 15, 0.84)";
     return (
       <Pressable
         key={`movie-${kind}-${item.id}`}
@@ -586,7 +586,7 @@ export default function NewsScreen() {
           <Image source={{ uri: poster }} style={s.movieCover} resizeMode="cover" />
         ) : (
           <View style={[s.movieCover, s.newsThumbPlaceholder]}>
-            <Ionicons name="film-outline" size={22} color="#a855f7" />
+            <Ionicons name="film-outline" size={22} color={colors.accent} />
           </View>
         )}
         <View style={s.cardInfo}>
@@ -662,7 +662,7 @@ export default function NewsScreen() {
         id: "sec-movie-news",
         title: "آخر أخبار أفلام الأنمي",
         icon: "newspaper-outline",
-        color: "#a855f7",
+        color: "#D92D3A",
         count: movieArticles.length,
       });
       for (const art of movieArticles) {
@@ -677,7 +677,7 @@ export default function NewsScreen() {
         id: "sec-upcoming-movies",
         title: "أفلام أنمي قادمة قريباً",
         icon: "time-outline",
-        color: "#f59e0b",
+        color: "#D92D3A",
         count: upcomingMovies.length,
       });
       for (const m of upcomingMovies) {
@@ -706,7 +706,7 @@ export default function NewsScreen() {
     if (!newsLoadingMore) return null;
     return (
       <View style={{ paddingVertical: 16, alignItems: "center" }}>
-        <ActivityIndicator size="small" color="#06b6d4" />
+        <ActivityIndicator size="small" color={colors.accent} />
       </View>
     );
   };
@@ -752,7 +752,7 @@ export default function NewsScreen() {
           <Ionicons name="chevron-forward" size={20} color={colors.textPrimary} />
         </Pressable>
         <View style={s.headerIcon}>
-          <Ionicons name="newspaper" size={20} color="#8B5CF6" />
+          <Ionicons name="newspaper" size={20} color={colors.textSecondary} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={[s.headerTitle, { color: colors.textPrimary }]}>أخبار الأنمي</Text>
@@ -777,7 +777,7 @@ export default function NewsScreen() {
                 style={({ focused }) => [
                   s.tabBtn,
                   { backgroundColor: colors.surface, borderColor: colors.border },
-                  active && { backgroundColor: t.id === "movies" ? "#a855f7" : colors.button, borderColor: t.id === "movies" ? "#c084fc" : colors.accent },
+                  active && { backgroundColor: colors.button, borderColor: colors.accent },
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
@@ -837,7 +837,7 @@ export default function NewsScreen() {
       {tab === "movies" && (
         moviesLoading ? (
           <View style={s.loading}>
-            <ActivityIndicator size="large" color="#a855f7" />
+            <ActivityIndicator size="large" color={colors.accent} />
             <Text style={[s.loadingText, { color: colors.textSecondary }]}>جاري تحميل أخبار وإصدارات أفلام الأنمي...</Text>
           </View>
         ) : moviesError ? (
@@ -872,7 +872,7 @@ export default function NewsScreen() {
                     style={[
                       s.subFilterChip,
                       { backgroundColor: colors.surface, borderColor: colors.border },
-                      selected && { backgroundColor: "rgba(168,85,247,0.2)", borderColor: "#a855f7" },
+                      selected && { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder },
                     ]}
                   >
                     <Text style={[s.subFilterText, { color: selected ? "#c084fc" : colors.textSecondary }]}>
@@ -962,7 +962,7 @@ export default function NewsScreen() {
                     <Image source={{ uri: detailArticle.thumbnail }} style={s.modalImg} resizeMode="cover" />
                   ) : (
                     <View style={[s.modalImg, { backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" }]}>
-                      <Ionicons name="newspaper-outline" size={40} color="#8B5CF6" />
+                      <Ionicons name="newspaper-outline" size={40} color={colors.textSecondary} />
                     </View>
                   )}
                   <Pressable onPress={() => setDetailArticle(null)} style={s.modalCloseBtn}>
@@ -990,7 +990,7 @@ export default function NewsScreen() {
                         setDetailArticle(null);
                         openComments(target);
                       }}
-                      style={[s.modalPrimaryBtn, { backgroundColor: colors.button || "#8B5CF6" }]}
+                      style={[s.modalPrimaryBtn, { backgroundColor: colors.button }]}
                     >
                       <Ionicons name="chatbubble-outline" size={15} color="#fff" />
                       <Text style={s.modalPrimaryText}>التعليقات</Text>
@@ -1076,7 +1076,7 @@ const s = StyleSheet.create({
   loadingText: { fontSize: 12, fontFamily: "Cairo_400Regular", color: "rgba(255,255,255,0.35)", textAlign: "center", paddingHorizontal: 24 },
   errorTitle:  { fontSize: 15, fontFamily: "Cairo_700Bold", color: "rgba(255,255,255,0.55)", textAlign: "center" },
   retryBtn:    { flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "rgba(139,92,246,0.15)", borderRadius: 12, borderWidth: 1, borderColor: "rgba(139,92,246,0.28)", paddingHorizontal: 18, paddingVertical: 10, marginTop: 4 },
-  retryText:   { fontSize: 13, fontFamily: "Cairo_700Bold", color: "#c4b5fd" },
+  retryText:   { fontSize: 13, fontFamily: "Cairo_700Bold", color: "#F4F4F6" },
   list:        { paddingHorizontal: 14, paddingBottom: 110, gap: 10 },
 
   /* ── News card ── */

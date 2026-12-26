@@ -769,11 +769,11 @@ export default function DubbedAnimeDetailScreen() {
               <View
                 style={[
                   d.badge,
-                  { backgroundColor: "rgba(16,185,129,0.16)", borderColor: "rgba(16,185,129,0.45)" },
+                  { backgroundColor: "rgba(255,255,255,0.16)", borderColor: "rgba(255,255,255,0.45)" },
                 ]}
               >
-                <Ionicons name="volume-high" size={11} color="#10B981" />
-                <Text style={{ fontSize: 11, fontFamily: "Cairo_700Bold", color: "#10B981" }}>
+                <Ionicons name="volume-high" size={11} color="#E4E6EB" />
+                <Text style={{ fontSize: 11, fontFamily: "Cairo_700Bold", color: "#E4E6EB" }}>
                   {detail?.badge || "مدبلج عربي"}
                 </Text>
               </View>
@@ -794,7 +794,7 @@ export default function DubbedAnimeDetailScreen() {
               ) : null}
               {score ? (
                 <View style={[d.badge, d.badgeScore]}>
-                  <Ionicons name="star" size={11} color="#38BDF8" />
+                  <Ionicons name="star" size={11} color="#D4AF37" />
                   <Text style={d.badgeScoreText}>{score}</Text>
                 </View>
               ) : null}
@@ -862,7 +862,7 @@ export default function DubbedAnimeDetailScreen() {
               activeIcon: "list",
               label: "الحلقات",
               active: false,
-              activeColor: "#38BDF8",
+              activeColor: "#D92D3A",
               onPress: openEpisodesScreen,
             },
             {
@@ -870,7 +870,7 @@ export default function DubbedAnimeDetailScreen() {
               activeIcon: watchStatusMeta ? watchStatusMeta.activeIcon : "bookmark",
               label: watchStatusMeta ? watchStatusMeta.shortLabel : "قائمتي",
               active: isFav,
-              activeColor: watchStatusMeta ? watchStatusMeta.color : "#8B5CF6",
+              activeColor: watchStatusMeta ? watchStatusMeta.color : "#D92D3A",
               onPress: () => setShowWatchlist(true),
             },
             {
@@ -878,7 +878,7 @@ export default function DubbedAnimeDetailScreen() {
               activeIcon: "star",
               label: "تقييمي",
               active: myRating > 0,
-              activeColor: "#FBBF24",
+              activeColor: "#D4AF37",
               onPress: () => setShowRating(true),
             },
           ].map(({ icon, activeIcon, label, active, activeColor, onPress }) => (
@@ -921,7 +921,7 @@ export default function DubbedAnimeDetailScreen() {
               <View style={d.malStat}>
                 <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 5 }}>
                   <Text style={d.malStatVal}>{score || "8.2"}</Text>
-                  <Ionicons name="star" size={14} color="#38BDF8" />
+                  <Ionicons name="star" size={14} color="#D4AF37" />
                 </View>
                 <Text style={d.malStatSub}>{(anilist?.popularity || 12000).toLocaleString()} مصوت</Text>
               </View>
@@ -1175,7 +1175,7 @@ export default function DubbedAnimeDetailScreen() {
                         </View>
                         {rel.averageScore ? (
                           <View style={d.relScoreBadge}>
-                            <Ionicons name="star" size={7} color="#FBBF24" />
+                            <Ionicons name="star" size={7} color="#D4AF37" />
                             <Text style={{ fontSize: 7, color: "#fff", fontWeight: "800" }}>
                               {" "}
                               {(rel.averageScore / 10).toFixed(1)}
@@ -1227,7 +1227,7 @@ export default function DubbedAnimeDetailScreen() {
                         ) : null}
                         {rec.averageScore ? (
                           <View style={d.simScore}>
-                            <Ionicons name="star" size={7} color="#FBBF24" />
+                            <Ionicons name="star" size={7} color="#D4AF37" />
                             <Text style={{ fontSize: 7, color: "#fff", fontWeight: "800" }}>
                               {" "}
                               {(rec.averageScore / 10).toFixed(1)}
@@ -1438,7 +1438,7 @@ function createDetailStyles(colors: ThemePalette) {
       borderWidth: 1,
       borderColor: colors.border,
     },
-    topBarStatusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#10B981" },
+    topBarStatusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#2E9E6B" },
     topBarStatusText: { fontSize: 11, lineHeight: 16, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
     topBarBack: {
       width: 38,
@@ -1485,7 +1485,7 @@ function createDetailStyles(colors: ThemePalette) {
     },
     badgeDefault: { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
     badgeDefaultText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
-    badgeScore: { backgroundColor: "rgba(14,165,233,0.15)", borderColor: "rgba(56,189,248,0.35)" },
+    badgeScore: { backgroundColor: "rgba(217,45,58,0.15)", borderColor: "rgba(56,189,248,0.35)" },
     badgeScoreText: { fontSize: 11, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
     watchBtn: {
       minHeight: 62,
@@ -1495,7 +1495,7 @@ function createDetailStyles(colors: ThemePalette) {
       justifyContent: "space-between",
       paddingHorizontal: 14,
       paddingVertical: 10,
-      backgroundColor: "#0EA5E9",
+      backgroundColor: "#D92D3A",
     },
     watchBtnRight: { flexDirection: ROW_RTL, alignItems: "center", gap: 12, flex: 1 },
     watchBtnIcon: {
@@ -1575,7 +1575,7 @@ function createDetailStyles(colors: ThemePalette) {
     malStatSub: { fontSize: 10, color: colors.textMuted, fontFamily: "Cairo_400Regular", marginTop: 3 },
     section: { paddingHorizontal: 16, marginTop: 18 },
     sectionHeader: { flexDirection: ROW_RTL, alignItems: "center", gap: 8, marginBottom: 10 },
-    sectionBar: { width: 4, height: 18, backgroundColor: "#0EA5E9", borderRadius: 2 },
+    sectionBar: { width: 4, height: 18, backgroundColor: "#D92D3A", borderRadius: 2 },
     sectionTitle: { fontSize: 15, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
     descBox: {
       backgroundColor: colors.card,
