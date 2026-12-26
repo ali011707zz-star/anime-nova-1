@@ -183,9 +183,9 @@ export default function StardimaTitleScreen() {
       borderColor: colors.border,
       backgroundColor: colors.surface,
     },
-    seasonActive: { borderColor: "#E0313D", backgroundColor: "#D92D3A" },
+    seasonActive: { borderColor: "#F4F5F8", backgroundColor: "#F4F5F8" },
     seasonText: { color: colors.textSecondary, fontFamily: "Cairo_700Bold", fontSize: 12 },
-    seasonTextActive: { color: "#fff", fontFamily: "Cairo_700Bold" },
+    seasonTextActive: { color: "#0B0C10", fontFamily: "Cairo_700Bold" },
     episodeRow: {
       flexDirection: ROW_RTL,
       alignItems: "center",
@@ -649,7 +649,7 @@ export default function StardimaTitleScreen() {
     : isStardimaMovie
       ? "فيلم مدبلج"
       : "كرتون مدبلج";
-  const stardimaAccent = "#D92D3A";
+  const stardimaAccent = "#F4F5F8";
 
   const handleOpenStardimaEpisodes = useCallback(() => {
     const seasonList = seasons.length > 0 ? seasons : [1];

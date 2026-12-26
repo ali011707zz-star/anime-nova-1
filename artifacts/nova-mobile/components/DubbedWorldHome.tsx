@@ -940,7 +940,8 @@ export function DubbedWorldHome({
               <Pressable
                 onPress={onToggleSearch}
                 focusable={tvMode}
-                hitSlop={8}
+                unstable_pressDelay={0}
+                hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel="بحث في المدبلج"
                 style={({ pressed, focused }) => [
@@ -949,12 +950,13 @@ export function DubbedWorldHome({
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
-                <Ionicons name="search" size={16} color="#FFFFFF" />
+                <Ionicons name="search" size={19} color="#FFFFFF" />
               </Pressable>
               <Pressable
                 onPress={onOpenDrawer}
                 focusable={tvMode}
-                hitSlop={8}
+                unstable_pressDelay={0}
+                hitSlop={12}
                 accessibilityRole="button"
                 accessibilityLabel="القائمة الجانبية"
                 style={({ pressed, focused }) => [
@@ -963,7 +965,7 @@ export function DubbedWorldHome({
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
-                <Ionicons name="menu" size={18} color="#FFFFFF" />
+                <Ionicons name="menu" size={23} color="#FFFFFF" />
               </Pressable>
             </View>
           </View>
@@ -1267,9 +1269,9 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   floatingIconBtn: {
-    width: 33,
-    height: 33,
-    borderRadius: 16.5,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     backgroundColor: "rgba(9, 9, 11, 0.50)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.18)",

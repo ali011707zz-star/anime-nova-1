@@ -58,14 +58,14 @@ const MANGA_CHAPTERS_LOG_V2 = "nova-manga-chapters-read-v2";
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
 const AVATAR_COLORS: [string, string][] = [
-  ["#7c3aed", "#4c1d95"],
+  ["#2B2F3B", "#161820"],
   ["#2563eb", "#1e3a8a"],
   ["#db2777", "#831843"],
   ["#059669", "#064e3b"],
   ["#ea580c", "#78350f"],
-  ["#dc2626", "#7f1d1d"],
+  ["#334155", "#1E293B"],
   ["#0891b2", "#164e63"],
-  ["#6d28d9", "#2e1065"],
+  ["#3F4656", "#1C2029"],
 ];
 
 const QUICK_COUNTRIES = [
@@ -157,6 +157,7 @@ export default function ProfileScreen() {
   });
 
   const [user, setUser] = useState<MobileUser | null>(globalUser || null);
+  const [editTab, setEditTab] = useState<"info" | "look" | "account">("info");
   const [editOpen, setEditOpen] = useState(
     routeParams.tab === "username" || routeParams.tab === "avatar"
   );
@@ -1038,13 +1039,46 @@ export default function ProfileScreen() {
               style={[s.modalSavePill, { backgroundColor: colors.button, opacity: saving ? 0.6 : 1 }]}
             >
               {saving ? (
-                <ActivityIndicator size="small" color="#fff" />
+                <ActivityIndicator size="small" color={colors.buttonText} />
               ) : (
-                <Text maxFontSizeMultiplier={1.12} style={s.modalSaveText}>
+                <Text maxFontSizeMultiplier={1.12} style={[s.modalSaveText, { color: colors.buttonText }]}>
                   حفظ
                 </Text>
               )}
             </Pressable>
+          </View>
+
+          <View style={[s.editTabsBar, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
+            {(
+              [
+                { id: "info" as const, label: "المعلومات", icon: "person-outline" as const },
+                { id: "look" as const, label: "المظهر", icon: "color-palette-outline" as const },
+                { id: "account" as const, label: "الحساب", icon: "shield-checkmark-outline" as const },
+              ]
+            ).map((t) => {
+              const active = editTab === t.id;
+              return (
+                <Pressable
+                  key={t.id}
+                  onPress={() => setEditTab(t.id)}
+                  unstable_pressDelay={0}
+                  hitSlop={6}
+                  style={({ pressed }) => [
+                    s.editTabBtn,
+                    {
+                      backgroundColor: active ? colors.button : colors.card,
+                      borderColor: active ? colors.button : colors.border,
+                      opacity: pressed ? 0.8 : 1,
+                    },
+                  ]}
+                >
+                  <Ionicons name={t.icon} size={14} color={active ? colors.buttonText : colors.textSecondary} />
+                  <Text style={[s.editTabText, { color: active ? colors.buttonText : colors.textSecondary }]}>
+                    {t.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
 
           <ScrollView
@@ -1075,6 +1109,8 @@ export default function ProfileScreen() {
               </View>
             )}
 
+            {editTab === "look" && (
+            <>
             {/* ── 1. Cover Banner Customizer ── */}
             <View style={[s.panelCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <View style={s.sectionTopRow}>
@@ -1151,7 +1187,7 @@ export default function ProfileScreen() {
                       />
                       {selected ? (
                         <View style={[s.presetCheck, { backgroundColor: colors.accent }]}>
-                          <Ionicons name="checkmark" size={11} color="#fff" />
+                          <Ionicons name="checkmark" size={11} color={colors.buttonText} />
                         </View>
                       ) : null}
                       <Text maxFontSizeMultiplier={1.1} numberOfLines={1} style={s.presetThumbLabel}>
@@ -1255,7 +1291,11 @@ export default function ProfileScreen() {
               </View>
             </View>
 
-            {/* ── 3. Name, Handle, Bio, Country, BirthDate & Privacy ── */}
+            </>
+            )}
+
+            {/* ── 3. Name, Handle, Bio, Country, BirthDate ── */}
+            {editTab === "info" && (
             <View style={[s.panelCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <Text maxFontSizeMultiplier={1.15} style={[s.fieldLabel, { color: colors.textSecondary }]}>
                 الاسم الظاهر
@@ -1360,7 +1400,13 @@ export default function ProfileScreen() {
                 />
               </View>
 
-              <View style={[s.switchRow, { borderTopColor: colors.border }]}>
+            </View>
+            )}
+
+            {editTab === "account" && (
+            <>
+            <View style={[s.panelCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={[s.switchRow, { borderTopWidth: 0, marginTop: 0, paddingTop: 0 }]}>
                 <View style={{ flex: 1, alignItems: "flex-end" }}>
                   <Text maxFontSizeMultiplier={1.15} style={[s.switchTitle, { color: colors.textPrimary }]}>
                     إظهار تاريخ الميلاد في الملف العام
@@ -1432,6 +1478,8 @@ export default function ProfileScreen() {
                 <Ionicons name="chevron-back" size={16} color="#f87171" />
               </Pressable>
             </View>
+            </>
+            )}
           </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
@@ -1733,6 +1781,29 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
+  },
+  editTabsBar: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  editTabBtn: {
+    flex: 1,
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  editTabText: {
+    fontSize: 12,
+    fontFamily: "Cairo_800ExtraBold",
   },
   modalSaveText: {
     color: "#FFFFFF",

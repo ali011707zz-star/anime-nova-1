@@ -327,7 +327,7 @@ export default function AwDubbedDetailScreen() {
       title: displayTitle,
       poster: poster || null,
       sectionBadge: "أنيميشن مدبلج",
-      accentColor: "#D92D3A",
+      accentColor: "#F4F5F8",
       isMovie: false,
       seasons: seasons.map((s, idx) => ({ label: s.label || `الموسم ${idx + 1}`, index: idx })),
       initialSeasonIndex: selSeason,
@@ -364,7 +364,7 @@ export default function AwDubbedDetailScreen() {
         titleEn={title && title !== displayTitle ? title : null}
         poster={poster || null}
         sectionLabel="أنيميشن مدبلج"
-        accentColor="#D92D3A"
+        accentColor="#F4F5F8"
         mediaType="tv"
         seasonsCount={seasons.length}
         episodesCount={episodes.length}
@@ -418,7 +418,7 @@ const styles = StyleSheet.create({
   seasonsTabs:     { paddingHorizontal: 14, gap: 8, flexDirection: ROW_RTL },
   seasonTab:       { paddingHorizontal: 18, paddingVertical: 8, borderRadius: 22,
                      backgroundColor: "rgba(255,255,255,0.06)", borderWidth: 1, borderColor: "rgba(255,255,255,0.08)" },
-  seasonTabActive: { backgroundColor: "#D92D3A", borderColor: "#E0313D" },
+  seasonTabActive: { backgroundColor: "#F4F5F8", borderColor: "#F4F5F8" },
   seasonTabText:   { color: "rgba(255,255,255,0.7)", fontSize: 13, fontFamily: "Cairo_700Bold" },
   sectionTitle:    { color: "#fff", fontSize: 14, fontFamily: "Cairo_700Bold",
                      paddingHorizontal: 16, marginBottom: 8, textAlign: "right" },

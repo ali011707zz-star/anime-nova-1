@@ -207,7 +207,7 @@ export function AppUpdateModal() {
             <Ionicons
               name={hasNewerVersion ? "warning-outline" : "sparkles-outline"}
               size={tvMode ? 24 : 22}
-              color="#EF4444"
+              color="#F4F5F8"
             />
           </View>
 
@@ -264,7 +264,7 @@ export function AppUpdateModal() {
             {step === "ota_updating" ? (
               <>
                 <Text style={styles.primaryPillBtnText}>جارٍ التحديث...</Text>
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color="#0B0C10" />
               </>
             ) : step === "up_to_date" ? (
               <Text style={styles.primaryPillBtnText}>تم الفحص ✓</Text>
@@ -273,14 +273,14 @@ export function AppUpdateModal() {
                 <Text style={styles.primaryPillBtnText}>
                   {hasNewerVersion ? "إعادة محاولة التنزيل" : "إعادة فحص التحديث"}
                 </Text>
-                <Ionicons name="refresh-outline" size={17} color="#FFFFFF" />
+                <Ionicons name="refresh-outline" size={17} color="#0B0C10" />
               </>
             ) : (
               <>
                 <Text style={styles.primaryPillBtnText}>
                   {hasNewerVersion ? "تنزيل التحديث مباشرة" : "فحص وتحديث داخلي"}
                 </Text>
-                <Ionicons name={hasNewerVersion ? "open-outline" : "download-outline"} size={17} color="#FFFFFF" />
+                <Ionicons name={hasNewerVersion ? "open-outline" : "download-outline"} size={17} color="#0B0C10" />
               </>
             )}
           </Pressable>
@@ -397,7 +397,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#EF4444",
+    backgroundColor: "#F4F5F8",
     flexShrink: 0,
   },
   bulletText: {
@@ -434,7 +434,7 @@ const styles = StyleSheet.create({
     width: "100%",
     minHeight: 44,
     borderRadius: 14,
-    backgroundColor: "#EF4444",
+    backgroundColor: "#F4F5F8",
     flexDirection: "row-reverse",
     alignItems: "center",
     justifyContent: "center",
@@ -443,7 +443,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   primaryPillBtnText: {
-    color: "#FFFFFF",
+    color: "#0B0C10",
     fontSize: 13.5,
     fontFamily: "Cairo_800ExtraBold",
   },

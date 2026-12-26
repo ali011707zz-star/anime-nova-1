@@ -381,7 +381,7 @@ export default function LatestEpisodesScreen() {
                           item.dubbedKind === "dubbed-anime"
                             ? "rgba(16, 185, 129, 0.92)"
                             : item.dubbedKind === "aw-dubbed"
-                              ? "rgba(217, 45, 58, 0.92)"
+                              ? "rgba(11, 12, 16, 0.86)"
                               : "rgba(245, 158, 11, 0.92)",
                       },
                     ]}

@@ -1057,7 +1057,7 @@ export default function AnimeDetailScreen() {
                 <>
                   <View style={[d.watchBtnRight, { gap: cta.gap }]}>
                     <View style={[d.watchBtnIcon, { width: cta.iconBoxSize, height: cta.iconBoxSize, borderRadius: cta.iconBoxRadius }]}>
-                      <Ionicons name="play" size={cta.iconSize} color="#fff" style={{ marginLeft: 2 }} />
+                      <Ionicons name="play" size={cta.iconSize} color={colors.buttonText} style={{ marginLeft: 2 }} />
                     </View>
                     <View style={d.watchBtnTextWrap}>
                       <Text style={[d.watchBtnText, { fontSize: cta.titleSize, lineHeight: cta.titleLineHeight }]}>مشاهدة الآن</Text>
@@ -1065,7 +1065,7 @@ export default function AnimeDetailScreen() {
                     </View>
                   </View>
                   <View style={[d.watchBtnEpPill, { paddingHorizontal: cta.pillPadH, paddingVertical: cta.pillPadV, borderRadius: cta.pillRadius }]}>
-                    <Ionicons name="chevron-back" size={12} color="#fff" />
+                    <Ionicons name="chevron-back" size={12} color={colors.buttonText} />
                     <Text style={[d.watchBtnEpPillText, { fontSize: cta.pillTextSize }]}>
                       {anime.episodes ? `${anime.episodes} حلقة` : "الحلقات"}
                     </Text>
@@ -1092,8 +1092,8 @@ export default function AnimeDetailScreen() {
         {/* ── 3-col action grid ── */}
         <View style={[d.actionGrid, tvMode && d.tvActionGrid]}>
           {[
-            { icon: "chatbubble-outline", activeIcon: "chatbubble", label: "التعليقات", active: false,        activeColor: "#D92D3A", onPress: () => router.push(`/comments?animeId=${animeIdentity.id || anime?.id}${animeIdentity.source ? `&src=${animeIdentity.source}` : ""}&title=${encodeURIComponent(anime?.title?.romaji || "")}` as any) },
-            { icon: watchStatusMeta ? watchStatusMeta.icon : "bookmark-outline", activeIcon: watchStatusMeta ? watchStatusMeta.activeIcon : "bookmark", label: watchStatusMeta ? watchStatusMeta.shortLabel : "قائمتي", active: isFav, activeColor: watchStatusMeta ? watchStatusMeta.color : "#D92D3A", onPress: () => setShowWatchlist(true) },
+            { icon: "chatbubble-outline", activeIcon: "chatbubble", label: "التعليقات", active: false,        activeColor: colors.textPrimary, onPress: () => router.push(`/comments?animeId=${animeIdentity.id || anime?.id}${animeIdentity.source ? `&src=${animeIdentity.source}` : ""}&title=${encodeURIComponent(anime?.title?.romaji || "")}` as any) },
+            { icon: watchStatusMeta ? watchStatusMeta.icon : "bookmark-outline", activeIcon: watchStatusMeta ? watchStatusMeta.activeIcon : "bookmark", label: watchStatusMeta ? watchStatusMeta.shortLabel : "قائمتي", active: isFav, activeColor: watchStatusMeta ? watchStatusMeta.color : colors.textPrimary, onPress: () => setShowWatchlist(true) },
             { icon: "star-outline",       activeIcon: "star",       label: "تقييمي",    active: myRating > 0, activeColor: "#D4AF37", onPress: () => setShowRating(true) },
           ].map(({ icon, activeIcon, label, active, activeColor, onPress }) => (
              <Pressable key={label} onPress={onPress} focusable={tvMode}
@@ -1754,7 +1754,7 @@ export default function AnimeDetailScreen() {
             zIndex: 50,
           }}
         >
-          <Ionicons name="checkmark-circle" size={16} color="#D92D3A" />
+          <Ionicons name="checkmark-circle" size={16} color={colors.textPrimary} />
           <Text style={{ fontFamily: "Cairo_700Bold", fontSize: 12.5, color: "#F8FAFC" }}>
             {copyToastText}
           </Text>
@@ -1805,7 +1805,7 @@ function createDetailStyles(colors: ThemePalette) {
   badgePrimaryText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.accent },
   badgeDefault: { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
   badgeDefaultText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
-  badgeScore: { backgroundColor: "rgba(217,45,58,0.15)", borderColor: "rgba(56,189,248,0.35)" },
+  badgeScore: { backgroundColor: "rgba(255,255,255,0.10)", borderColor: "rgba(255,255,255,0.22)" },
   badgeScoreText: { fontSize: 11, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
   statsRow: { flexDirection: ROW_RTL, gap: 10 },
   statItem: { flexDirection: ROW_RTL, alignItems: "center", gap: 4 },
@@ -1825,13 +1825,13 @@ function createDetailStyles(colors: ThemePalette) {
     justifyContent: "space-between",
     paddingHorizontal: 14,
     paddingVertical: 10,
-    backgroundColor: "#D92D3A",
+    backgroundColor: colors.button,
   },
   watchBtnRight: { flexDirection: ROW_RTL, alignItems: "center", gap: 12, flex: 1 },
-  watchBtnIcon: { width: 38, height: 38, backgroundColor: "rgba(0,0,0,0.22)", borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  watchBtnIcon: { width: 38, height: 38, backgroundColor: colors.buttonText === "#0B0C10" ? "rgba(11,12,16,0.10)" : "rgba(255,255,255,0.18)", borderRadius: 12, alignItems: "center", justifyContent: "center" },
   watchBtnTextWrap: { flex: 1, alignItems: "flex-end", gap: 1 },
-  watchBtnText: { fontSize: 16, fontFamily: "Cairo_800ExtraBold", color: "#fff", lineHeight: 22, textAlign: "right" },
-  watchBtnSub: { fontSize: 10, fontFamily: "Cairo_600SemiBold", color: "rgba(255,255,255,0.86)", lineHeight: 15, textAlign: "right" },
+  watchBtnText: { fontSize: 16, fontFamily: "Cairo_800ExtraBold", color: colors.buttonText, lineHeight: 22, textAlign: "right" },
+  watchBtnSub: { fontSize: 10, fontFamily: "Cairo_600SemiBold", color: colors.buttonText === "#0B0C10" ? "rgba(11,12,16,0.72)" : "rgba(255,255,255,0.84)", lineHeight: 15, textAlign: "right" },
   watchBtnEpPill: {
     flexDirection: ROW_RTL,
     alignItems: "center",
@@ -1843,7 +1843,7 @@ function createDetailStyles(colors: ThemePalette) {
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.18)",
   },
-  watchBtnEpPillText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "#fff" },
+  watchBtnEpPillText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.buttonText },
   warnBox: { margin: 16, borderRadius: 16, backgroundColor: colors.destructiveSurface, borderWidth: 1, borderColor: colors.destructiveBorder, overflow: "hidden" },
   warnText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.destructive, padding: 14, lineHeight: 18, textAlign: "right" },
   warnBtn: { borderTopWidth: 1, borderTopColor: colors.destructiveBorder, paddingVertical: 10, alignItems: "center", backgroundColor: colors.destructiveSurface },
@@ -1863,7 +1863,7 @@ function createDetailStyles(colors: ThemePalette) {
   malStatSub: { fontSize: 10, color: colors.textMuted, fontFamily: "Cairo_400Regular", marginTop: 3 },
   section: { paddingHorizontal: 16, marginTop: 18 },
   sectionHeader: { flexDirection: ROW_RTL, alignItems: "center", gap: 8, marginBottom: 10 },
-  sectionBar: { width: 4, height: 18, backgroundColor: "#D92D3A", borderRadius: 2 },
+  sectionBar: { width: 4, height: 18, backgroundColor: colors.button, borderRadius: 2 },
   sectionTitle: { fontSize: 15, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
   descBox: { backgroundColor: colors.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.border },
   descText: { fontSize: 13, color: colors.textPrimary, lineHeight: 24, fontFamily: "Cairo_400Regular", textAlign: "right" },

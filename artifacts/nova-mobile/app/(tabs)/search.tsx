@@ -95,7 +95,7 @@ interface UnifiedItem {
    stable and loaded with force-cache, so the device caches them once
    and never re-requests them from the server. */
 const UNIFIED_TABS: { key: UnifiedTab; label: string; poster: string; color: string; fg: string }[] = [
-  { key: "all", label: "الكل", color: "#D92D3A", fg: "#ffffff",
+  { key: "all", label: "الكل", color: "#F4F5F8", fg: "#0B0C10",
     poster: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx21-ELSYx3yMPcKM.jpg" },
   { key: "anime", label: "الأنمي", color: "#0284c7", fg: "#ffffff",
     poster: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx16498-buvcRTBx4NSm.jpg" },
@@ -1293,7 +1293,7 @@ const createSearchStyles = (colors: ThemePalette, s = 1) => StyleSheet.create({
   mobileHeaderTop: { minHeight: Math.round(40 * s), flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 8 },
   mobileModeSwitch: { flexDirection: ROW_RTL, alignItems: "center", padding: 2.5, borderRadius: Math.round(12 * s), backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border, flexShrink: 0 },
   mobileModeButton: { minHeight: Math.round(30 * s), flexDirection: ROW_RTL, alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: Math.round(8 * s), borderRadius: Math.round(9 * s) },
-  mobileModeButtonActive: { backgroundColor: "#D92D3A" },
+  mobileModeButtonActive: { backgroundColor: colors.button },
   mobileModeText: { color: colors.textSecondary, fontSize: Math.round(9.8 * s), fontFamily: "Cairo_700Bold" },
   mobileModeTextActive: { color: "#ffffff" },
   mobileTitleGroup: { flex: 1, flexDirection: ROW_RTL, alignItems: "center", gap: 7, minWidth: 0 },

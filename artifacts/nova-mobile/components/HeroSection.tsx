@@ -452,7 +452,7 @@ const styles = StyleSheet.create({
   ratingBadge: { flexDirection: "row", alignItems: "center", gap: 3, backgroundColor: "rgba(10, 11, 15, 0.82)", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.14)" },
   ratingText: { color: "#fff", fontSize: 10.5, fontFamily: "Cairo_700Bold" },
   featuredBadge: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: "rgba(10, 11, 15, 0.82)", paddingHorizontal: 9, paddingVertical: 3, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.16)" },
-  featuredDot: { width: 5.5, height: 5.5, borderRadius: 3, backgroundColor: "#D92D3A" },
+  featuredDot: { width: 5.5, height: 5.5, borderRadius: 3, backgroundColor: "#FFFFFF" },
   featuredText: { color: "#F4F4F6", fontSize: 9.5, fontFamily: "Cairo_700Bold" },
   genreRow: { flexDirection: "row", gap: 5, marginBottom: 4, flexWrap: "wrap", justifyContent: "flex-end" },
   genreBadge: { backgroundColor: "rgba(10, 11, 15, 0.72)", paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: 7, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.14)" },

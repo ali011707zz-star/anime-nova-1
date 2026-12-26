@@ -313,11 +313,11 @@ export function WrappedCardPanel({ displayName, username, avatarUrl }: Props) {
         style={[st.saveBtn, { backgroundColor: colors.accent }]}
       >
         {saving ? (
-          <ActivityIndicator size="small" color="#ffffff" />
+          <ActivityIndicator size="small" color={colors.buttonText} />
         ) : (
-          <Ionicons name="download-outline" size={17} color="#ffffff" />
+          <Ionicons name="download-outline" size={17} color={colors.buttonText} />
         )}
-        <Text style={st.saveBtnText}>
+        <Text style={[st.saveBtnText, { color: colors.buttonText }]}>
           {saving ? "جارٍ تجهيز البطاقة..." : "حفظ / مشاركة بطاقة ملخصي"}
         </Text>
       </Pressable>

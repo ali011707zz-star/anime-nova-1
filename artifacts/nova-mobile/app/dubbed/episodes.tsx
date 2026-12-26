@@ -482,7 +482,7 @@ export default function DubbedEpisodesScreen() {
 
               {seasonLoading ? (
                 <View style={{ paddingVertical: 20, alignItems: "center" }}>
-                  <ActivityIndicator size="small" color="#D92D3A" />
+                  <ActivityIndicator size="small" color={colors.textPrimary} />
                 </View>
               ) : null}
             </View>
@@ -495,7 +495,7 @@ export default function DubbedEpisodesScreen() {
                 style={[
                   ep_s.row,
                   {
-                    backgroundColor: isWatched ? "rgba(217,45,58,0.06)" : colors.card,
+                    backgroundColor: isWatched ? "rgba(255,255,255,0.04)" : colors.card,
                     borderColor: isWatched ? "rgba(56,189,248,0.28)" : colors.border,
                   },
                 ]}
@@ -707,7 +707,7 @@ function createEpisodesStyles(colors: ThemePalette) {
       borderRadius: 4,
       overflow: "hidden",
     },
-    progressFill: { height: "100%", backgroundColor: "#D92D3A", borderRadius: 3 },
+    progressFill: { height: "100%", backgroundColor: colors.textPrimary, borderRadius: 3 },
     controls: {
       backgroundColor: colors.background,
       borderBottomWidth: 1,
@@ -730,9 +730,9 @@ function createEpisodesStyles(colors: ThemePalette) {
       borderWidth: 1,
       borderColor: colors.border,
     },
-    seasonTabActive: { backgroundColor: "#D92D3A", borderColor: "#E0313D" },
+    seasonTabActive: { backgroundColor: colors.button, borderColor: colors.button },
     seasonTabTitle: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
-    seasonTabTitleActive: { color: "#fff" },
+    seasonTabTitleActive: { color: colors.buttonText },
     episodeQuickRow: { flexDirection: ROW_RTL, alignItems: "center", gap: 10 },
     quickWatchBtn: {
       minHeight: 44,
@@ -742,11 +742,11 @@ function createEpisodesStyles(colors: ThemePalette) {
       gap: 7,
       paddingHorizontal: 16,
       borderRadius: 14,
-      backgroundColor: "#D92D3A",
+      backgroundColor: colors.button,
       borderWidth: 1,
-      borderColor: "#E0313D",
+      borderColor: colors.button,
     },
-    quickWatchBtnText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
+    quickWatchBtnText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.buttonText },
     searchBar: {
       flexDirection: ROW_RTL,
       alignItems: "center",
@@ -778,9 +778,9 @@ function createEpisodesStyles(colors: ThemePalette) {
       borderColor: colors.border,
       backgroundColor: colors.card,
     },
-    rangeChipActive: { backgroundColor: "#D92D3A", borderColor: "#E0313D" },
+    rangeChipActive: { backgroundColor: colors.button, borderColor: colors.button },
     rangeChipText: { fontSize: 12, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
-    rangeChipTextActive: { color: "#fff" },
+    rangeChipTextActive: { color: colors.buttonText },
     row: {
       flexDirection: ROW_RTL,
       alignItems: "center",
@@ -804,7 +804,7 @@ function createEpisodesStyles(colors: ThemePalette) {
       position: "relative",
     },
     thumb: { width: "100%", height: "100%" },
-    thumbFallback: { backgroundColor: "rgba(217,45,58,0.12)" },
+    thumbFallback: { backgroundColor: colors.surfaceElevated },
     thumbOverlay: {
       ...StyleSheet.absoluteFillObject,
       backgroundColor: "rgba(0,0,0,0.22)",
@@ -820,7 +820,7 @@ function createEpisodesStyles(colors: ThemePalette) {
       borderWidth: 1.5,
       borderColor: "rgba(255,255,255,0.65)",
     },
-    thumbPlayCircleDefault: { backgroundColor: "rgba(217,45,58,0.88)" },
+    thumbPlayCircleDefault: { backgroundColor: "rgba(9,10,13,0.74)", borderColor: "rgba(255,255,255,0.42)" },
     thumbPlayCircleWatched: { backgroundColor: "rgba(255,255,255,0.9)" },
     epNumBadgeOverlay: {
       position: "absolute",
