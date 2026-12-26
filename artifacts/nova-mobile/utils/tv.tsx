@@ -60,10 +60,17 @@ export function releaseTvFocus(clearFn: () => void) {
 }
 
 function notifyTvListeners() {
-  for (const listener of tvListeners) {
-    try {
-      listener();
-    } catch {}
+  const flush = () => {
+    for (const listener of tvListeners) {
+      try {
+        listener();
+      } catch {}
+    }
+  };
+  if (typeof React.startTransition === "function") {
+    React.startTransition(flush);
+  } else {
+    flush();
   }
 }
 

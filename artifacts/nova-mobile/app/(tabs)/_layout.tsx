@@ -47,6 +47,8 @@ export default function TabLayout() {
   return (
     <Tabs
       screenOptions={{
+        lazy: true,
+        freezeOnBlur: true,
         tabBarActiveTintColor: colors.textPrimary,
         tabBarInactiveTintColor: colors.mutedForeground,
         headerShown: false,
@@ -69,7 +71,7 @@ export default function TabLayout() {
           : undefined,
         tabBarStyle: {
           display: overlayActive ? "none" : "flex",
-          position: "absolute",
+          position: isIOS ? "absolute" : "relative",
           backgroundColor: isIOS ? "transparent" : colors.background,
           borderTopWidth: 1,
           borderTopColor: colors.border,

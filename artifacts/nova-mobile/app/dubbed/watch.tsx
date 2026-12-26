@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   View, Text, ActivityIndicator, ScrollView, Alert, AppState,
-  StyleSheet, Platform, Image, I18nManager,
+  StyleSheet, Platform, Image, I18nManager, InteractionManager,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -201,7 +201,11 @@ export default function DubbedWatchScreen() {
   const larozaBaseRef = useRef<string>("https://laroza.now");
   const larozaSrvMapRef = useRef<Map<string, LarozaClassifiedServer>>(new Map());
   const [slots, setSlots] = useState<DubbedServerSlot[]>([]);
-  useSmoothServerListLayout(slots.length, screen === "picker" && !tvMode);
+  const hasReturnedFromPlayerRef = useRef(false);
+  useEffect(() => {
+    hasReturnedFromPlayerRef.current = false;
+  }, [epUrl, episodeIdParam, ep]);
+  useSmoothServerListLayout(slots.length, screen === "picker" && !tvMode && !hasReturnedFromPlayerRef.current);
   slotsRef.current = slots;
   const [checkingAvailability, setCheckingAvailability] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -2203,9 +2207,20 @@ export default function DubbedWatchScreen() {
 
   const handleBack = useCallback(() => {
     if (screen === "player") {
+      hasReturnedFromPlayerRef.current = true;
       if (lastTimeRef.current > 1) setResumeTime(Math.floor(lastTimeRef.current));
-      void saveProgress();
       setScreen("picker");
+      let ran = false;
+      const run = () => {
+        if (ran) return;
+        ran = true;
+        void saveProgress();
+      };
+      const fallback = setTimeout(run, 160);
+      InteractionManager.runAfterInteractions(() => {
+        clearTimeout(fallback);
+        run();
+      });
       return;
     }
     if (!savedOnExitRef.current) {
@@ -2672,7 +2687,7 @@ export default function DubbedWatchScreen() {
 
         {/* ── Quality Sections (Matching app/watch.tsx) ── */}
         {tierGroups.map((group, gIdx) => (
-          <SmoothServerGroup key={group.quality} index={gIdx} tvMode={tvMode} style={styles.qualityBlock}>
+          <SmoothServerGroup key={group.quality} index={gIdx} tvMode={tvMode} animate={!hasReturnedFromPlayerRef.current} style={styles.qualityBlock}>
             <View style={styles.qualityHeader}>
               <Text style={[styles.qualityTitle, { color: group.dotColor }]}>{group.label}</Text>
               <View style={[styles.qualityDot, { backgroundColor: group.dotColor }]} />
@@ -2687,7 +2702,7 @@ export default function DubbedWatchScreen() {
                 const isBusy = slot.state === "fetching";
                 const isFailed = slot.state === "failed";
                 return (
-                  <SmoothServerRow key={slot.key} index={idx} tvMode={tvMode}>
+                  <SmoothServerRow key={slot.key} index={idx} tvMode={tvMode} animate={!hasReturnedFromPlayerRef.current}>
                   <Pressable
                     onPress={() => void handlePickSlot(slot)}
                     disabled={isBusy}

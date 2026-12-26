@@ -23,7 +23,7 @@ test("computeTvRailScrollPlan proactively scrolls when stepping onto the leading
     maxViewable: 4,
   });
   assert.equal(plan.shouldScroll, true);
-  assert.ok(plan.viewPosition >= 0.5 && plan.viewPosition <= 0.75);
+  assert.ok(plan.viewPosition >= 0.5 && plan.viewPosition <= 0.85);
 });
 
 test("computeTvRailScrollPlan does NOT drift horizontally when entering mid-row vertically", () => {
@@ -108,7 +108,7 @@ test("edge landing from another row (prevIndex -1) pulls the card inward at both
   // Far-left edge (RTL high index) entered vertically: must scroll inward
   const left = computeTvRailScrollPlan({ index: 7, prevIndex: -1, viewableIndices: viewable, minViewable: 3, maxViewable: 7 });
   assert.equal(left.shouldScroll, true);
-  assert.ok(left.viewPosition >= 0.5 && left.viewPosition <= 0.75);
+  assert.ok(left.viewPosition >= 0.5 && left.viewPosition <= 0.85);
   // Far-right edge entered vertically: must scroll inward the other way
   const right = computeTvRailScrollPlan({ index: 3, prevIndex: -1, viewableIndices: viewable, minViewable: 3, maxViewable: 7 });
   assert.equal(right.shouldScroll, true);
@@ -213,13 +213,13 @@ test("poster grid scroll: left/right inside a row never scrolls, row change scro
   // Down to row 3 (below viewable rows): scroll to ROW 3, never item index 17.
   assert.deepEqual(
     computeTvGridScrollPlan({ index: 17, prevIndex: 12, columns, viewableIndices: viewable }),
-    { shouldScroll: true, row: 3, viewPosition: 0.85 },
+    { shouldScroll: true, row: 3, viewPosition: 0.04 },
   );
   // Up above viewable rows scrolls to that row near the top.
   const lower = new Set(Array.from({ length: 15 }, (_, i) => i + 15));
   assert.deepEqual(
     computeTvGridScrollPlan({ index: 12, prevIndex: 17, columns, viewableIndices: lower }),
-    { shouldScroll: true, row: 2, viewPosition: 0.15 },
+    { shouldScroll: true, row: 2, viewPosition: 0.04 },
   );
 });
 

@@ -158,7 +158,11 @@ const GenreCard = React.memo(function GenreCard({
         style={[
           g.genrePillWrap,
           horizontal ? g.horizontalGenrePillWrap : (tvMode && g.tvGenreImgWrap),
-          { backgroundColor: item.color },
+          {
+            backgroundColor: "#171920",
+            borderWidth: 1,
+            borderColor: "rgba(255,255,255,0.12)",
+          },
         ]}
       >
         <Text
@@ -383,11 +387,12 @@ export default function BrowseScreen() {
   // TV gets a wider, remote-friendly grid without decoding an excessive
   // number of posters at once.
   const { tv: tvMode } = useTvMetrics();
-  const gridColumns = getGridColumnCount(width, height);
-  const genreColumns = tvMode ? 3 : 2;
-  const gridWidth = Math.min(Math.max(width - 24, 0), tvMode ? 1100 : 900);
+  const baseGridColumns = getGridColumnCount(width, height);
+  const gridColumns = tvMode ? Math.max(baseGridColumns, 6) : baseGridColumns;
+  const genreColumns = tvMode ? 4 : 2;
+  const gridWidth = Math.min(Math.max(width - 24, 0), tvMode ? 1140 : 900);
   const gridCardW = Math.max(88, Math.floor((Math.max(gridWidth, 280) - 24 - 10 * (gridColumns - 1)) / gridColumns));
-  const gridCardH = Math.round(gridCardW * 1.44);
+  const gridCardH = Math.round(gridCardW * (tvMode ? 1.32 : 1.44));
   const filterRailWidth = Math.min(Math.max(width - 24, 0), tvMode ? 1100 : 900);
 
   const routeValue = (value: string | string[] | undefined) =>
@@ -703,7 +708,7 @@ export default function BrowseScreen() {
         </TvFocusGuideView>
 
         {/* ── Section Switcher: الأنمي | دونغهوا ── */}
-        <TvFocusGuideView autoFocus={false} style={{ flexDirection: ROW_RTL, gap: 8, marginTop: 8, overflow: "visible" }}>
+        <TvFocusGuideView autoFocus={false} style={{ flexDirection: ROW_RTL, gap: 8, marginTop: tvMode ? 5 : 8, overflow: "visible" }}>
           <Pressable
             focusable={tvMode}
             nativeFocusOnly
@@ -718,10 +723,10 @@ export default function BrowseScreen() {
                 flex: 1,
                 alignItems: "center",
                 justifyContent: "center",
-                paddingVertical: tvMode ? 9 : 7,
+                paddingVertical: tvMode ? 6 : 7,
                 paddingHorizontal: 10,
                 borderRadius: 10,
-                borderWidth: tvMode ? 2.5 : 1,
+                borderWidth: tvMode ? 2 : 1,
                 backgroundColor: browseSection === "anime" ? colors.accent : colors.card,
                 borderColor: browseSection === "anime" ? colors.accent : colors.border,
               },
@@ -732,7 +737,7 @@ export default function BrowseScreen() {
               numberOfLines={1}
               maxFontSizeMultiplier={1.15}
               style={{
-                fontSize: tvMode ? 14.5 : 12.5,
+                fontSize: tvMode ? 13.5 : 12.5,
                 fontFamily: "Cairo_700Bold",
                 color: browseSection === "anime" ? colors.buttonText : colors.textPrimary,
               }}
@@ -754,10 +759,10 @@ export default function BrowseScreen() {
                 flex: 1,
                 alignItems: "center",
                 justifyContent: "center",
-                paddingVertical: tvMode ? 9 : 7,
+                paddingVertical: tvMode ? 6 : 7,
                 paddingHorizontal: 10,
                 borderRadius: 10,
-                borderWidth: tvMode ? 2.5 : 1,
+                borderWidth: tvMode ? 2 : 1,
                 backgroundColor: browseSection === "donghua" ? colors.accent : colors.card,
                 borderColor: browseSection === "donghua" ? colors.accent : colors.border,
               },
@@ -768,7 +773,7 @@ export default function BrowseScreen() {
               numberOfLines={1}
               maxFontSizeMultiplier={1.15}
               style={{
-                fontSize: tvMode ? 14.5 : 12.5,
+                fontSize: tvMode ? 13.5 : 12.5,
                 fontFamily: "Cairo_700Bold",
                 color: browseSection === "donghua" ? colors.buttonText : colors.textPrimary,
               }}
@@ -785,7 +790,7 @@ export default function BrowseScreen() {
           onPress={() => setFilterVisible(true)}
           style={({ focused }) => [
             g.mobileSortButton,
-            tvMode && { minHeight: 36, borderWidth: 2.5 },
+            tvMode && { minHeight: 32, paddingVertical: 4, marginTop: 4, borderWidth: 2 },
             tvMode && tvFocusStyle(focused),
           ]}
         >
@@ -857,26 +862,26 @@ export default function BrowseScreen() {
 
       {/* ── Anime list ── */}
       {view === "list" && (
-        <TvFocusGuideView autoFocus={false} style={{ flex: 1 }}>
+        <TvFocusGuideView autoFocus={false} style={{ flex: 1, overflow: "hidden" }}>
           {listLoading && filteredItems.length === 0 ? (
             <View style={g.center}>
               <ActivityIndicator color={colors.accent} size="large" />
             </View>
           ) : (
             <>
-              <View style={[g.resultsHeading, { width: gridWidth, alignSelf: "center", paddingHorizontal: 12, paddingTop: 6, paddingBottom: 4 }]}>
-                <Text style={[g.resultsHeadingText, tvMode && { fontSize: 13 }]}>
+              <View style={[g.resultsHeading, { width: gridWidth, alignSelf: "center", paddingHorizontal: 12, paddingTop: tvMode ? 3 : 6, paddingBottom: tvMode ? 3 : 4 }]}>
+                <Text style={[g.resultsHeadingText, tvMode && { fontSize: 12.5 }]}>
                   {search.trim() ? "نتائج البحث" : browseSection === "donghua" ? "قائمة الدونغهوا" : "قائمة الأنمي"} ({filteredItems.length} عمل)
                 </Text>
               </View>
               <FlatList
                 ref={listRef}
                 data={filteredItems}
-                style={{ width: gridWidth, alignSelf: "center" }}
+                style={{ flex: 1, width: gridWidth, alignSelf: "center", overflow: "hidden" }}
                 key={`anime-grid-${browseSection}-${gridColumns}`}
                 keyExtractor={(item, i) => `${item.id}-${i}`}
                 numColumns={gridColumns}
-                contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 88 }}
+                contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: tvMode ? 36 : 88 }}
                 columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 10 }}
                 showsVerticalScrollIndicator={false}
                 onViewableItemsChanged={gridFocusScroll.onViewableItemsChanged}
@@ -893,11 +898,11 @@ export default function BrowseScreen() {
                   offset: (gridCardH + 10) * rowIndex,
                   index: rowIndex,
                 })}
-                initialNumToRender={tvMode ? 15 : 9}
-                maxToRenderPerBatch={tvMode ? 10 : 6}
+                initialNumToRender={tvMode ? 12 : 9}
+                maxToRenderPerBatch={tvMode ? 6 : 6}
                 updateCellsBatchingPeriod={40}
-                windowSize={tvMode ? 7 : 5}
-                removeClippedSubviews={false}
+                windowSize={tvMode ? 5 : 5}
+                removeClippedSubviews={Platform.OS === "android" && !tvMode}
                 onEndReached={() => { if (!search.trim() && hasMore && !loading) loadItems(page + 1, false); }}
                 onEndReachedThreshold={0.4}
                 ListEmptyComponent={
