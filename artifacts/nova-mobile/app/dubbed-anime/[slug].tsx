@@ -833,7 +833,7 @@ export default function DubbedAnimeDetailScreen() {
                 <>
                   <View style={[d.watchBtnRight, { gap: cta.gap }]}>
                     <View style={[d.watchBtnIcon, { width: cta.iconBoxSize, height: cta.iconBoxSize, borderRadius: cta.iconBoxRadius }]}>
-                      <Ionicons name="play" size={cta.iconSize} color="#fff" style={{ marginLeft: 2 }} />
+                      <Ionicons name="play" size={cta.iconSize} color={colors.buttonText} style={{ marginLeft: 2 }} />
                     </View>
                     <View style={d.watchBtnTextWrap}>
                       <Text style={[d.watchBtnText, { fontSize: cta.titleSize, lineHeight: cta.titleLineHeight }]} numberOfLines={1}>
@@ -843,7 +843,7 @@ export default function DubbedAnimeDetailScreen() {
                     </View>
                   </View>
                   <View style={[d.watchBtnEpPill, { paddingHorizontal: cta.pillPadH, paddingVertical: cta.pillPadV, borderRadius: cta.pillRadius }]}>
-                    <Ionicons name="chevron-back" size={12} color="#fff" />
+                    <Ionicons name="chevron-back" size={12} color={colors.buttonText} />
                     <Text style={[d.watchBtnEpPillText, { fontSize: cta.pillTextSize }]}>
                       {totalEpisodesCount > 0 ? `${totalEpisodesCount} حلقة` : "الحلقات"}
                     </Text>
@@ -862,7 +862,7 @@ export default function DubbedAnimeDetailScreen() {
               activeIcon: "list",
               label: "الحلقات",
               active: false,
-              activeColor: "#D92D3A",
+              activeColor: colors.textPrimary,
               onPress: openEpisodesScreen,
             },
             {
@@ -870,7 +870,7 @@ export default function DubbedAnimeDetailScreen() {
               activeIcon: watchStatusMeta ? watchStatusMeta.activeIcon : "bookmark",
               label: watchStatusMeta ? watchStatusMeta.shortLabel : "قائمتي",
               active: isFav,
-              activeColor: watchStatusMeta ? watchStatusMeta.color : "#D92D3A",
+              activeColor: watchStatusMeta ? watchStatusMeta.color : colors.textPrimary,
               onPress: () => setShowWatchlist(true),
             },
             {
@@ -1485,7 +1485,7 @@ function createDetailStyles(colors: ThemePalette) {
     },
     badgeDefault: { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
     badgeDefaultText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
-    badgeScore: { backgroundColor: "rgba(217,45,58,0.15)", borderColor: "rgba(56,189,248,0.35)" },
+    badgeScore: { backgroundColor: "rgba(255,255,255,0.10)", borderColor: "rgba(255,255,255,0.22)" },
     badgeScoreText: { fontSize: 11, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
     watchBtn: {
       minHeight: 62,
@@ -1495,13 +1495,13 @@ function createDetailStyles(colors: ThemePalette) {
       justifyContent: "space-between",
       paddingHorizontal: 14,
       paddingVertical: 10,
-      backgroundColor: "#D92D3A",
+      backgroundColor: colors.button,
     },
     watchBtnRight: { flexDirection: ROW_RTL, alignItems: "center", gap: 12, flex: 1 },
     watchBtnIcon: {
       width: 38,
       height: 38,
-      backgroundColor: "rgba(0,0,0,0.22)",
+      backgroundColor: colors.buttonText === "#0B0C10" ? "rgba(11,12,16,0.10)" : "rgba(255,255,255,0.18)",
       borderRadius: 12,
       alignItems: "center",
       justifyContent: "center",
@@ -1510,14 +1510,14 @@ function createDetailStyles(colors: ThemePalette) {
     watchBtnText: {
       fontSize: 16,
       fontFamily: "Cairo_800ExtraBold",
-      color: "#fff",
+      color: colors.buttonText,
       lineHeight: 22,
       textAlign: "right",
     },
     watchBtnSub: {
       fontSize: 10,
       fontFamily: "Cairo_600SemiBold",
-      color: "rgba(255,255,255,0.86)",
+      color: colors.buttonText === "#0B0C10" ? "rgba(11,12,16,0.72)" : "rgba(255,255,255,0.84)",
       lineHeight: 15,
       textAlign: "right",
     },
@@ -1525,14 +1525,14 @@ function createDetailStyles(colors: ThemePalette) {
       flexDirection: ROW_RTL,
       alignItems: "center",
       gap: 4,
-      backgroundColor: "rgba(0,0,0,0.22)",
+      backgroundColor: colors.buttonText === "#0B0C10" ? "rgba(11,12,16,0.09)" : "rgba(255,255,255,0.18)",
       paddingHorizontal: 12,
       paddingVertical: 7,
       borderRadius: 12,
       borderWidth: 1,
-      borderColor: "rgba(255,255,255,0.18)",
+      borderColor: colors.buttonText === "#0B0C10" ? "rgba(11,12,16,0.14)" : "rgba(255,255,255,0.22)",
     },
-    watchBtnEpPillText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "#fff" },
+    watchBtnEpPillText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: colors.buttonText },
     actionGrid: { flexDirection: ROW_RTL, gap: 10, paddingHorizontal: 16, marginTop: 12 },
     actionBtn: {
       flex: 1,
@@ -1575,7 +1575,7 @@ function createDetailStyles(colors: ThemePalette) {
     malStatSub: { fontSize: 10, color: colors.textMuted, fontFamily: "Cairo_400Regular", marginTop: 3 },
     section: { paddingHorizontal: 16, marginTop: 18 },
     sectionHeader: { flexDirection: ROW_RTL, alignItems: "center", gap: 8, marginBottom: 10 },
-    sectionBar: { width: 4, height: 18, backgroundColor: "#D92D3A", borderRadius: 2 },
+    sectionBar: { width: 4, height: 18, backgroundColor: colors.button, borderRadius: 2 },
     sectionTitle: { fontSize: 15, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
     descBox: {
       backgroundColor: colors.card,

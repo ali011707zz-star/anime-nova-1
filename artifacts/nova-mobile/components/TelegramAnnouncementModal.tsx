@@ -223,7 +223,7 @@ export function TelegramAnnouncementModal({
             {/* Compact mini video medallion */}
             <View style={styles.videoMedallionWrap}>
               <LinearGradient
-                colors={["#E4E6EB", "#229ED9", "#D92D3A"]}
+                colors={["#F4F5F8", "#94A3B8", "#38BDF8"]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.videoGradientRing}

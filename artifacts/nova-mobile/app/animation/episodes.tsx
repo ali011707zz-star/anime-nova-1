@@ -314,7 +314,7 @@ export default function AnimationEpisodesScreen() {
       {/* ── Episodes list ── */}
       {epLoading ? (
         <View style={s.center}>
-          <ActivityIndicator color="#D92D3A" size="large" />
+          <ActivityIndicator color={colors.primary} size="large" />
           <Text style={s.loadingText}>جاري تحميل الحلقات…</Text>
         </View>
       ) : episodes.length === 0 ? (
@@ -371,11 +371,11 @@ return StyleSheet.create({
     borderColor: colors.border,
   },
   seasonPillActive: {
-    backgroundColor: "#D92D3A",
-    borderColor: "#E0313D",
+    backgroundColor: colors.button,
+    borderColor: colors.button,
   },
   seasonName: { fontSize: 13, fontFamily: "Cairo_700Bold", color: colors.textSecondary },
-  seasonNameActive: { color: "#fff" },
+  seasonNameActive: { color: colors.buttonText },
 
   listContent: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 100 },
   epCard: {
@@ -401,7 +401,7 @@ return StyleSheet.create({
   epNumBadge: { position: "absolute", bottom: 4, right: 5, backgroundColor: "rgba(0,0,0,0.75)", borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1 },
   epNumText: { fontSize: 9, fontFamily: "Cairo_700Bold", color: "#fff" },
   progressBar: { position: "absolute", bottom: 0, left: 0, right: 0, height: 3, backgroundColor: "rgba(255,255,255,0.15)" },
-  progressFill: { height: "100%", backgroundColor: "#D92D3A" },
+  progressFill: { height: "100%", backgroundColor: colors.primary },
 
   epMain: { flex: 1, flexDirection: ROW_RTL, alignItems: "center", gap: 12 },
   epInfo: { flex: 1, alignItems: "flex-end", gap: 2 },

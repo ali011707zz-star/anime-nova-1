@@ -861,7 +861,7 @@ const STATIC_PICKER: Record<QualityKey, { site: string; name: string; tag: strin
 };
 /* 720p first: it is the default starting quality; 1080p stays one tap
    away. Server order inside each quality group is untouched. */
-const Q_KEYS: QualityKey[] = ["720p", "1080p", "480p", "360p"];
+const Q_KEYS: QualityKey[] = ["1080p", "720p", "480p", "360p"];
 
 type AvailabilityHintSlot = {
   serverCount: number;
@@ -1016,7 +1016,7 @@ function ServerScanAnimation() {
     <Animated.View style={[d.serverScanAnimation, { transform: [{ scale }], opacity }]}>
       <Ionicons name="radio-outline" size={42} color={colors.accent} />
       <View style={d.serverScanDots}>
-        <View style={[d.serverScanDot, { backgroundColor: "#D92D3A" }]} />
+        <View style={[d.serverScanDot, { backgroundColor: "#F4F5F8" }]} />
         <View style={[d.serverScanDot, { backgroundColor: colors.success }]} />
         <View style={[d.serverScanDot, { backgroundColor: colors.accent }]} />
       </View>
@@ -6124,7 +6124,7 @@ export default function WatchScreen() {
                         </View>
                       )}
                       {dlState === "done" && (
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 9, backgroundColor: "rgba(217, 45, 58, 0.16)", borderWidth: 1, borderColor: "rgba(52, 211, 153, 0.35)" }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 9, backgroundColor: "rgba(255, 255, 255, 0.10)", borderWidth: 1, borderColor: "rgba(52, 211, 153, 0.35)" }}>
                           <Ionicons name="checkmark-circle" size={14} color="#2E9E6B" />
                           <Text style={{ color: "#2E9E6B", fontSize: 10.5, fontFamily: "Cairo_700Bold" }} numberOfLines={1}>تم التنزيل</Text>
                         </View>

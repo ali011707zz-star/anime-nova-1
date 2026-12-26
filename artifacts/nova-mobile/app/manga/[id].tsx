@@ -1504,7 +1504,7 @@ export default function MangaDetailScreen() {
 
             <View style={styles.heroMeta}>
               <View style={[styles.typeBadge, { backgroundColor: colors.homeAccent }]}>
-                <Text style={styles.typeBadgeText}>
+                <Text style={[styles.typeBadgeText, { color: colors.buttonText }]}>
                   {originLabel(currentSource, manga?.countryOfOrigin)}
                 </Text>
               </View>
@@ -1591,14 +1591,14 @@ export default function MangaDetailScreen() {
                 ]}
               >
                 <View style={[styles.chaptersCtaRight, { gap: cta.gap }]}>
-                  <View style={[styles.chaptersCtaIcon, { width: cta.iconBoxSize, height: cta.iconBoxSize, borderRadius: cta.iconBoxRadius }]}>
-                    <Ionicons name="book" size={cta.iconSize} color="#FFFFFF" />
+                  <View style={[styles.chaptersCtaIcon, { width: cta.iconBoxSize, height: cta.iconBoxSize, borderRadius: cta.iconBoxRadius, backgroundColor: "rgba(11,12,16,0.12)" }]}>
+                    <Ionicons name="book" size={cta.iconSize} color={colors.buttonText} />
                   </View>
                   <View style={styles.chaptersCtaTextWrap}>
-                    <Text style={[styles.chaptersCtaTitle, { fontSize: cta.titleSize, lineHeight: cta.titleLineHeight }]}>
+                    <Text style={[styles.chaptersCtaTitle, { fontSize: cta.titleSize, lineHeight: cta.titleLineHeight, color: colors.buttonText }]}>
                       {lastReadChapter ? `متابعة القراءة (فصل ${formatChapterNumber(lastReadChapter)})` : "قراءة الفصول"}
                     </Text>
-                    <Text style={[styles.chaptersCtaSub, { fontSize: cta.subSize, lineHeight: cta.subLineHeight }]} numberOfLines={1}>
+                    <Text style={[styles.chaptersCtaSub, { fontSize: cta.subSize, lineHeight: cta.subLineHeight, color: colors.buttonText, opacity: 0.72 }]} numberOfLines={1}>
                       {loading && chaptersAsc.length === 0
                         ? "جاري تجهيز قائمة الفصول..."
                         : totalChaptersCount > 0
@@ -1701,7 +1701,7 @@ export default function MangaDetailScreen() {
         {trailerYT ? (
           <View style={styles.trailerSection}>
             <View style={[styles.sectionHeaderRight, { marginBottom: 10 }]}>
-              <View style={[styles.sectionBar, { backgroundColor: "#EF4444" }]} />
+              <View style={[styles.sectionBar, { backgroundColor: "#F4F5F8" }]} />
               <Text
                 style={[styles.sectionTitle, { color: colors.textPrimary, marginBottom: 0 }]}
               >

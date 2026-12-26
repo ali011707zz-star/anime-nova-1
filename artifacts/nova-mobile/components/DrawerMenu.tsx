@@ -39,12 +39,12 @@ const AUTH_KEY = "nova-mobile-user";
 const PROFILE_OVERRIDE_KEY = "nova-profile-override";
 
 const AVATAR_COLORS = [
-  ["#7c3aed", "#4c1d95"],
+  ["#2B2F3B", "#161820"],
   ["#2563eb", "#1e3a8a"],
   ["#db2777", "#831843"],
   ["#059669", "#064e3b"],
   ["#ea580c", "#78350f"],
-  ["#dc2626", "#7f1d1d"],
+  ["#334155", "#1E293B"],
   ["#0891b2", "#164e63"],
   ["#6d28d9", "#2e1065"],
 ];

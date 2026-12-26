@@ -97,7 +97,7 @@ function Modal({
 const REPORT_TYPES = [
   { id: "bug",        label: "خلل تقني",     icon: "bug" as const,        color: "#f87171",   bg: "rgba(239,68,68,0.12)",    border: "rgba(239,68,68,0.25)" },
   { id: "suggestion", label: "اقتراح",        icon: "bulb" as const,        color: "#D4AF37",   bg: "rgba(251,191,36,0.10)",   border: "rgba(251,191,36,0.22)" },
-  { id: "content",    label: "محتوى مفقود",   icon: "film" as const,        color: "#E4E6EB",   bg: "rgba(139,92,246,0.12)",   border: "rgba(139,92,246,0.25)" },
+  { id: "content",    label: "محتوى مفقود",   icon: "film" as const,        color: "#E4E6EB",   bg: "rgba(255,255,255,0.08)",  border: "rgba(255,255,255,0.20)" },
   { id: "other",      label: "أخرى",          icon: "chatbubble" as const,  color: "#F4F4F6",   bg: "rgba(56,189,248,0.10)",   border: "rgba(56,189,248,0.22)" },
 ];
 const OFFICIAL_SITE = "https://anime-nova.top/";
@@ -135,10 +135,10 @@ function ConfirmSheet({ open, title, desc, confirmLabel = "تأكيد", danger =
       <Pressable style={ts.overlay} onPress={onCancel} focusable={false} />
       <View style={ts.bottomSheet}>
         <LinearGradient
-          colors={["transparent", danger ? "rgba(239,68,68,0.0)" : "rgba(124,58,237,0.0)"]}
+          colors={["transparent", danger ? "rgba(239,68,68,0.0)" : "rgba(255,255,255,0.0)"]}
           style={ts.sheetAccentLine}
         />
-        <View style={[ts.sheetAccentBar, { backgroundColor: danger ? "#ef4444" : "#7C3AED" }]} />
+        <View style={[ts.sheetAccentBar, { backgroundColor: danger ? "#E5484D" : "#F4F5F8" }]} />
         <View style={ts.sheetHandle} />
         <Text style={ts.sheetTitle}>{title}</Text>
         {desc ? <Text style={ts.sheetDesc}>{desc}</Text> : null}
@@ -208,7 +208,7 @@ function ReportSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
     <Modal transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={ts.overlay} onPress={onClose} focusable={false} />
       <View style={[ts.bottomSheet, { maxHeight: "92%" }]}>
-        <View style={[ts.sheetAccentBar, { backgroundColor: "#7C3AED" }]} />
+        <View style={[ts.sheetAccentBar, { backgroundColor: "#F4F5F8" }]} />
         <View style={ts.sheetHandle} />
         {/* Header */}
         <View style={ts.reportHeader}>
@@ -245,7 +245,7 @@ function ReportSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
                     key={t.id}
                     onPress={() => setType(t.id)}
                     style={[ts.reportTypeBtn,
-                      { backgroundColor: t.bg, borderColor: type === t.id ? "rgba(139,92,246,0.55)" : t.border }
+                      { backgroundColor: t.bg, borderColor: type === t.id ? "rgba(255,255,255,0.50)" : t.border }
                     ]}
                   >
                     <Ionicons name={t.icon} size={14} color={type === t.id ? "#c4b5fd" : t.color} />
@@ -270,7 +270,7 @@ function ReportSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
                   "اكتب رسالتك هنا…"
                 }
                 placeholderTextColor="rgba(255,255,255,0.2)"
-                style={[ts.reportTextarea, { borderColor: msg.trim() ? "rgba(139,92,246,0.4)" : "rgba(255,255,255,0.08)" }]}
+                style={[ts.reportTextarea, { borderColor: msg.trim() ? "rgba(255,255,255,0.34)" : "rgba(255,255,255,0.10)" }]}
               />
               <Text style={[ts.reportCharCount, { color: msg.length > 900 ? "#f87171" : "rgba(255,255,255,0.2)" }]}>{msg.length}/1000</Text>
 
@@ -289,11 +289,11 @@ function ReportSheet({ open, onClose }: { open: boolean; onClose: () => void }) 
                 ]}
               >
                 {status === "sending" ? (
-                  <ActivityIndicator color="#fff" size="small" />
+                  <ActivityIndicator color="#0B0C10" size="small" />
                 ) : (
                   <>
-                    <Ionicons name="send" size={16} color={msg.trim() ? "#fff" : "rgba(255,255,255,0.25)"} />
-                    <Text style={[ts.reportSendText, !msg.trim() && { color: "rgba(255,255,255,0.25)" }]}>إرسال الرسالة</Text>
+                    <Ionicons name="send" size={16} color={msg.trim() ? "#0B0C10" : "rgba(255,255,255,0.38)"} />
+                    <Text style={[ts.reportSendText, !msg.trim() && { color: "rgba(255,255,255,0.38)" }]}>إرسال الرسالة</Text>
                   </>
                 )}
               </Pressable>
@@ -312,7 +312,7 @@ function SectionHeader({ title, icon }: { title: string; icon: string }) {
   return (
     <View style={ts.sectionHeader}>
       <View style={[ts.sectionLine, { backgroundColor: colors.border }]} />
-      <Text style={[ts.sectionTitle, { color: colors.textSecondary }]}>{icon} {title}</Text>
+      <Text style={[ts.sectionTitle, { color: colors.textSecondary }]}>{title}</Text>
       <View style={[ts.sectionLine, { backgroundColor: colors.border }]} />
     </View>
   );
@@ -429,8 +429,8 @@ class AuthErrorBoundary extends React.Component<
             <View style={{ backgroundColor: "#1e1e2d", padding: 24, borderRadius: 16, maxWidth: 360, width: "100%", alignItems: "center", gap: 12 }}>
               <Text style={{ color: "#fff", fontSize: 16, fontFamily: "Cairo_700Bold", textAlign: "center" }}>تعذر فتح تسجيل الدخول</Text>
               <Text style={{ color: "#a1a1aa", fontSize: 12, fontFamily: "Cairo_400Regular", textAlign: "center" }}>{this.state.errorMsg}</Text>
-              <Pressable onPress={this.props.onClose} style={{ marginTop: 8, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: "#D92D3A", borderRadius: 10 }}>
-                <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold" }}>إغلاق</Text>
+              <Pressable onPress={this.props.onClose} style={{ marginTop: 8, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: "#F4F5F8", borderRadius: 10 }}>
+                <Text style={{ color: "#0B0C10", fontFamily: "Cairo_700Bold" }}>إغلاق</Text>
               </Pressable>
             </View>
           </View>
@@ -752,7 +752,7 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
         ]}
       >
         <LinearGradient
-          colors={["#D92D3A", "#8B1E28"]}
+          colors={["#F4F5F8", "#9CA3AF"]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
           style={[ts.sheetAccentBar, { height: 3 }]}
@@ -787,14 +787,14 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
                   width: 42,
                   height: 42,
                   borderRadius: 14,
-                  backgroundColor: isWhite ? "rgba(124,58,237,0.12)" : "rgba(124,58,237,0.25)",
+                  backgroundColor: isWhite ? "rgba(20,22,29,0.08)" : "rgba(255,255,255,0.12)",
                   borderWidth: 1.5,
-                  borderColor: isWhite ? "rgba(124,58,237,0.30)" : "rgba(139,92,246,0.45)",
+                  borderColor: isWhite ? "rgba(20,22,29,0.20)" : "rgba(255,255,255,0.24)",
                   alignItems: "center",
                   justifyContent: "center",
                 }}
               >
-                <Ionicons name="sparkles" size={20} color={isWhite ? "#C81E2B" : "#E4E6EB"} />
+                <Ionicons name="sparkles" size={20} color={isWhite ? "#14161D" : "#F4F5F8"} />
               </View>
               <View style={{ alignItems: "flex-end" }}>
                 <Text style={{ fontSize: 17, fontFamily: "Cairo_800ExtraBold", color: isWhite ? "#0F172A" : "#FFFFFF" }}>
@@ -885,8 +885,8 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
                         paddingVertical: 14,
                         borderRadius: 16,
                         borderWidth: 2,
-                        borderColor: isWhite ? "#C81E2B" : "#D92D3A",
-                        backgroundColor: isWhite ? "#C81E2B" : "#D92D3A",
+                        borderColor: isWhite ? "#14161D" : "#F4F5F8",
+                        backgroundColor: isWhite ? "#14161D" : "#F4F5F8",
                         elevation: 6,
                       },
                       tvFocusStyle(focused),
@@ -894,12 +894,12 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
                     ]}
                   >
                     <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 10 }}>
-                      <Ionicons name="keypad" size={20} color="#FFFFFF" />
-                      <Text style={{ fontSize: 14.5, fontFamily: "Cairo_800ExtraBold", color: "#FFFFFF" }}>
+                      <Ionicons name="keypad" size={20} color={isWhite ? "#FFFFFF" : "#0B0C10"} />
+                      <Text style={{ fontSize: 14.5, fontFamily: "Cairo_800ExtraBold", color: isWhite ? "#FFFFFF" : "#0B0C10" }}>
                         إدخال رمز الربط (6 أرقام) الآن
                       </Text>
                     </View>
-                    <Ionicons name="arrow-back" size={18} color="#FFFFFF" style={{ transform: [{ scaleX: -1 }] }} />
+                    <Ionicons name="arrow-back" size={18} color={isWhite ? "#FFFFFF" : "#0B0C10"} style={{ transform: [{ scaleX: -1 }] }} />
                   </Pressable>
 
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 6 }}>
@@ -1046,7 +1046,7 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
                   onPress={() => { setFlow(t); setError(""); }}
                   style={[
                     { flex: 1, paddingVertical: 10, borderRadius: 12, alignItems: "center" },
-                    flow === t && { backgroundColor: "rgba(124,58,237,0.5)", borderWidth: 1, borderColor: "rgba(139,92,246,0.30)" },
+                    flow === t && { backgroundColor: "rgba(255,255,255,0.16)", borderWidth: 1, borderColor: "rgba(255,255,255,0.28)" },
                   ]}
                 >
                   <Text style={{ fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: flow === t ? "#fff" : "rgba(255,255,255,0.35)" }}>
@@ -1079,17 +1079,17 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
                 placeholderTextColor="rgba(255,255,255,0.2)"
                 keyboardType="numeric"
                 maxLength={6}
-                style={[ts.authCodeInput, code.length === 6 && { borderColor: "rgba(139,92,246,0.50)" }]}
+                style={[ts.authCodeInput, code.length === 6 && { borderColor: "rgba(255,255,255,0.42)" }]}
               />
               <Pressable
                 onPress={handleSignup}
                 disabled={loading || code.length < 6}
-                style={[ts.authSubmitBtn, code.length < 6 && { backgroundColor: "rgba(255,255,255,0.05)", borderColor: "rgba(255,255,255,0.06)" }]}
+                style={[ts.authSubmitBtn, code.length < 6 && { backgroundColor: "rgba(255,255,255,0.08)", borderColor: "rgba(255,255,255,0.12)" }]}
               >
-                {loading ? <ActivityIndicator color="#fff" size="small" /> : (
+                {loading ? <ActivityIndicator color="#0B0C10" size="small" /> : (
                   <>
-                    <Ionicons name="shield-checkmark" size={16} color="#fff" />
-                    <Text style={ts.authSubmitText}>تأكيد وإنشاء الحساب</Text>
+                    <Ionicons name="shield-checkmark" size={16} color={code.length < 6 ? "rgba(255,255,255,0.45)" : "#0B0C10"} />
+                    <Text style={[ts.authSubmitText, code.length < 6 && { color: "rgba(255,255,255,0.45)" }]}>تأكيد وإنشاء الحساب</Text>
                   </>
                 )}
               </Pressable>
@@ -1157,9 +1157,9 @@ function AuthSheetInner({ open, onClose, onLogin, onLinkDevice }: {
               </View>
 
               <Pressable onPress={isLogin ? handleLogin : handleSendCode} disabled={loading} style={ts.authSubmitBtn}>
-                {loading ? <ActivityIndicator color="#fff" size="small" /> : (
+                {loading ? <ActivityIndicator color="#0B0C10" size="small" /> : (
                   <>
-                    <Ionicons name={isLogin ? "log-in" : "mail"} size={16} color="#fff" />
+                    <Ionicons name={isLogin ? "log-in" : "mail"} size={16} color="#0B0C10" />
                     <Text style={ts.authSubmitText}>{isLogin ? "تسجيل الدخول" : "إرسال كود التحقق"}</Text>
                   </>
                 )}
@@ -1335,7 +1335,7 @@ function PremiumSheet({ open, onClose, user }: {
 }
 
 /* ══════════════════════ PROFILE SHEET ══════════════════════ */
-const AVATAR_COLORS = ["#7c3aed","#2563eb","#db2777","#ea580c","#16a34a","#ca8a04","#0891b2","#dc2626"];
+const AVATAR_COLORS = ["#2B2F3B","#2563eb","#db2777","#ea580c","#16a34a","#ca8a04","#0891b2","#334155"];
 
 function ProfileSheet({ open, onClose, user, onUpdate, onLogout, onLinkTv }: {
   open: boolean; onClose: () => void;
@@ -1505,7 +1505,7 @@ function ProfileSheet({ open, onClose, user, onUpdate, onLogout, onLinkTv }: {
                 <Text style={{ fontSize: 32, fontFamily: "Cairo_800ExtraBold", color: avatarColor }}>{letter}</Text>
               )}
               <View style={{ position: "absolute", right: -5, bottom: -5, width: 26, height: 26, borderRadius: 13, backgroundColor: colors.accent, borderWidth: 2, borderColor: colors.surface, alignItems: "center", justifyContent: "center" }}>
-                {uploadingImg ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="camera" size={13} color="#fff" />}
+                {uploadingImg ? <ActivityIndicator size="small" color={colors.buttonText} /> : <Ionicons name="camera" size={13} color={colors.buttonText} />}
               </View>
             </Pressable>
             <View style={{ flexDirection: "row", gap: 8, marginBottom: 8 }}>
@@ -1563,9 +1563,9 @@ function ProfileSheet({ open, onClose, user, onUpdate, onLogout, onLinkTv }: {
                 {/* Save */}
                 <Pressable onPress={handleSave} disabled={loading || !changed}
                   style={[ts.authSubmitBtn, { marginTop: 6, opacity: !changed ? 0.45 : 1 }]}>
-                  {loading ? <ActivityIndicator color="#fff" size="small" /> : (
+                  {loading ? <ActivityIndicator color="#0B0C10" size="small" /> : (
                     <>
-                      <Ionicons name="checkmark-circle" size={16} color="#fff" />
+                      <Ionicons name="checkmark-circle" size={16} color="#0B0C10" />
                       <Text style={ts.authSubmitText}>حفظ التغييرات</Text>
                     </>
                   )}
@@ -1748,9 +1748,9 @@ function TvLinkSheet({ open, onClose, initialTvCode }: { open: boolean; onClose:
                     }}
                   >
                     {approvingTv ? (
-                      <ActivityIndicator color="#fff" size="small" />
+                      <ActivityIndicator color={colors.buttonText} size="small" />
                     ) : (
-                      <Text style={{ color: "#fff", fontSize: 12.5, fontFamily: "Cairo_800ExtraBold" }}>تأكيد التلفاز</Text>
+                      <Text style={{ color: colors.buttonText, fontSize: 12.5, fontFamily: "Cairo_800ExtraBold" }}>تأكيد التلفاز</Text>
                     )}
                   </Pressable>
                   <TextInput
@@ -1850,16 +1850,16 @@ function TvLinkSheet({ open, onClose, initialTvCode }: { open: boolean; onClose:
                     loading && ts.linkActionLoading,
                   ]}
                 >
-                  <View style={ts.linkCreateIcon}>
+                  <View style={[ts.linkCreateIcon, { backgroundColor: "rgba(11,12,16,0.10)" }]}>
                     {loading
-                      ? <ActivityIndicator color="#fff" size="small" />
-                      : <Ionicons name="key-outline" size={19} color="#fff" />}
+                      ? <ActivityIndicator color="#0B0C10" size="small" />
+                      : <Ionicons name="key-outline" size={19} color="#0B0C10" />}
                   </View>
                   <View style={ts.linkActionCopy}>
-                    <Text style={ts.linkCreateTitle}>{loading ? "جارٍ إنشاء الرمز…" : "إنشاء رمز مؤقت"}</Text>
-                    <Text style={ts.linkCreateHint}>{loading ? "نتحقق من الحساب الآن" : "اضغط هنا لإظهاره الآن"}</Text>
+                    <Text style={[ts.linkCreateTitle, { color: "#0B0C10" }]}>{loading ? "جارٍ إنشاء الرمز…" : "إنشاء رمز مؤقت"}</Text>
+                    <Text style={[ts.linkCreateHint, { color: "rgba(11,12,16,0.68)" }]}>{loading ? "نتحقق من الحساب الآن" : "اضغط هنا لإظهاره الآن"}</Text>
                   </View>
-                  {!loading && <Ionicons name="chevron-back" size={18} color="rgba(255,255,255,0.76)" />}
+                  {!loading && <Ionicons name="chevron-back" size={18} color="rgba(11,12,16,0.72)" />}
                 </Pressable>
               )}
             </View>
@@ -1933,6 +1933,7 @@ export default function SettingsScreen() {
   const showAdmSetting = isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode });
 
   const { toast, show: showToast } = useToast();
+  const [settingsTab, setSettingsTab] = useState<"general" | "data" | "about">("general");
   const [notifs, setNotifs] = useState(true);
   const [autoNextSameServer, setAutoNextSameServerState] = useState(true);
   useEffect(() => {
@@ -2379,6 +2380,44 @@ export default function SettingsScreen() {
           </Pressable>
         </View>
 
+        {/* ── شريط تبويب الإعدادات المنظّم ── */}
+        <View style={ts.settingsSegmentWrap}>
+          {(
+            [
+              { id: "general" as const, label: "العام", icon: "options-outline" as const },
+              { id: "data" as const, label: "البيانات", icon: "server-outline" as const },
+              { id: "about" as const, label: "حول", icon: "information-circle-outline" as const },
+            ]
+          ).map((t) => {
+            const active = settingsTab === t.id;
+            return (
+              <Pressable
+                key={t.id}
+                onPress={() => setSettingsTab(t.id)}
+                focusable={tvMode}
+                unstable_pressDelay={0}
+                hitSlop={6}
+                style={({ pressed, focused }) => [
+                  ts.settingsSegmentBtn,
+                  {
+                    backgroundColor: active ? colors.button : colors.card,
+                    borderColor: active ? colors.button : colors.border,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                  tvMode && tvFocusStyle(focused),
+                ]}
+              >
+                <Ionicons name={t.icon} size={15} color={active ? colors.buttonText : colors.textSecondary} />
+                <Text style={[ts.settingsSegmentText, { color: active ? colors.buttonText : colors.textSecondary }]}>
+                  {t.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {settingsTab === "general" && (
+        <>
         {/* ══════ المظهر ══════ */}
         <SectionHeader title="المظهر" icon="المظهر" />
         <View style={{ paddingHorizontal: 16, gap: 12 }}>
@@ -2772,6 +2811,11 @@ export default function SettingsScreen() {
           </Card>
         </View>
 
+        </>
+        )}
+
+        {settingsTab === "about" && (
+        <>
         {/* ══════ عن التطبيق ══════ */}
         <SectionHeader title="عن التطبيق" icon="حول" />
         <View style={{ paddingHorizontal: 16 }}>
@@ -2807,6 +2851,11 @@ export default function SettingsScreen() {
           </Card>
         </View>
 
+        </>
+        )}
+
+        {settingsTab === "data" && (
+        <>
         {/* ══════ البيانات والكاش ══════ */}
         <SectionHeader title="البيانات والكاش" icon="البيانات" />
         <View style={{ paddingHorizontal: 16 }}>
@@ -2829,8 +2878,13 @@ export default function SettingsScreen() {
           </Card>
         </View>
 
+        </>
+        )}
+
+        {settingsTab === "about" && (
+        <>
         {/* ══════ أخرى — الروابط والمعلومات في نهاية الإعدادات ══════ */}
-        <SectionHeader title="أخرى" icon="المزيد" />
+        <SectionHeader title="الروابط والخصوصية" icon="المزيد" />
         <View style={{ paddingHorizontal: 16 }}>
           <Card>
             <NavRow
@@ -2884,6 +2938,9 @@ export default function SettingsScreen() {
             />
           </Card>
         </View>
+
+        </>
+        )}
 
         {/* ── Footer ── */}
         <View style={ts.footer}>
@@ -3098,7 +3155,7 @@ export default function SettingsScreen() {
                   onPress={() => void Linking.openURL("https://t.me/Anime_NOVA_0").catch(() => {})}
                   style={({ focused }) => [ts.donationGoTelegramBtn, tvMode && tvFocusStyle(focused)]}
                 >
-                  <Ionicons name="open-outline" size={16} color="#ffffff" />
+                  <Ionicons name="open-outline" size={16} color="#0B0C10" />
                   <Text style={ts.donationGoTelegramText}>اذهب إلى تلجرام</Text>
                 </Pressable>
               </View>
@@ -3185,9 +3242,9 @@ const ts = StyleSheet.create({
     flexDirection: "row",
     gap: 10,
     marginTop: 16,
-    backgroundColor: "#D92D3A",
+    backgroundColor: "#F4F5F8",
     borderWidth: 1,
-    borderColor: "rgba(221,214,254,0.28)",
+    borderColor: "rgba(255,255,255,0.34)",
     elevation: 5,
     shadowColor: "#000000",
     shadowOpacity: 0.28,
@@ -3252,7 +3309,7 @@ const ts = StyleSheet.create({
   /* Section Header */
   sectionHeader: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingTop: 28, paddingBottom: 12 },
   sectionLine: { flex: 1, height: 1, backgroundColor: "rgba(255,255,255,0.06)" },
-  sectionTitle: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", color: "rgba(255,255,255,0.30)", letterSpacing: 1.2 },
+  sectionTitle: { fontSize: 11.5, fontFamily: "Cairo_800ExtraBold", color: "rgba(220,224,234,0.88)", letterSpacing: 0.4 },
 
   /* Card */
   card: { borderRadius: 20, overflow: "hidden", backgroundColor: "rgba(17,17,22,0.95)", borderWidth: 1, borderColor: "rgba(255,255,255,0.06)" },
@@ -3262,8 +3319,8 @@ const ts = StyleSheet.create({
   navIcon: { width: 36, height: 36, borderRadius: 12, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255,255,255,0.08)" },
   navText: { flex: 1 },
   navLabel: { fontSize: 13.5, fontFamily: "Cairo_700Bold", color: "rgba(255,255,255,0.85)", textAlign: "right" },
-  navSub: { fontSize: 10, fontFamily: "Cairo_400Regular", color: "rgba(255,255,255,0.30)", marginTop: 2, textAlign: "right" },
-  navBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(217,45,58,0.16)", borderWidth: 1, borderColor: "rgba(217,45,58,0.32)" },
+  navSub: { fontSize: 10.5, fontFamily: "Cairo_400Regular", color: "rgba(184,190,206,0.86)", marginTop: 2, textAlign: "right" },
+  navBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(255,255,255,0.10)", borderWidth: 1, borderColor: "rgba(255,255,255,0.24)" },
   navBadgeText: { fontSize: 8, fontFamily: "Cairo_800ExtraBold", color: "#E4E6EB" },
 
   /* Danger Row */
@@ -3299,9 +3356,9 @@ const ts = StyleSheet.create({
   sheetBtns: { flexDirection: "row", gap: 12, paddingHorizontal: 20 },
   sheetCancelBtn: { flex: 1, paddingVertical: 11, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.06)", borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", alignItems: "center" },
   sheetCancelText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "rgba(255,255,255,0.55)" },
-  sheetConfirmBtn: { flex: 1, paddingVertical: 11, borderRadius: 14, backgroundColor: "#D92D3A", alignItems: "center", borderWidth: 1, borderColor: "rgba(217,45,58,0.45)" },
+  sheetConfirmBtn: { flex: 1, paddingVertical: 11, borderRadius: 14, backgroundColor: "#F4F5F8", alignItems: "center", borderWidth: 1, borderColor: "rgba(255,255,255,0.35)" },
   sheetConfirmDanger: { backgroundColor: "rgba(239,68,68,0.18)", borderColor: "rgba(239,68,68,0.30)" },
-  sheetConfirmText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
+  sheetConfirmText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#0B0C10" },
 
   /* Report Sheet */
   reportHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingVertical: 12 },
@@ -3312,19 +3369,19 @@ const ts = StyleSheet.create({
   reportTypeGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   reportTypeBtn: { flexDirection: "row", alignItems: "center", gap: 8, width: "48%", paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14, borderWidth: 1 },
   reportTypeBtnText: { fontSize: 12, fontFamily: "Cairo_700Bold" },
-  reportTypeDot: { marginRight: "auto", width: 6, height: 6, borderRadius: 3, backgroundColor: "#D92D3A" },
+  reportTypeDot: { marginRight: "auto", width: 6, height: 6, borderRadius: 3, backgroundColor: "#F4F5F8" },
   reportTextarea: { backgroundColor: "rgba(255,255,255,0.04)", borderWidth: 1.5, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 14, fontSize: 13, fontFamily: "Cairo_400Regular", color: "rgba(255,255,255,0.85)", minHeight: 120, textAlign: "right", lineHeight: 24 },
   reportCharCount: { fontSize: 10, fontFamily: "Cairo_400Regular", textAlign: "left", marginTop: 6 },
   reportError: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 14, backgroundColor: "rgba(239,68,68,0.10)", borderWidth: 1, borderColor: "rgba(239,68,68,0.25)", marginTop: 12 },
   reportErrorText: { fontSize: 12, fontFamily: "Cairo_400Regular", color: "rgba(252,165,165,0.80)" },
-  reportSendBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 12, borderRadius: 14, backgroundColor: "#D92D3A", borderWidth: 1, borderColor: "rgba(217,45,58,0.45)", marginTop: 16 },
-  reportSendText: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
+  reportSendBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 12, borderRadius: 14, backgroundColor: "#F4F5F8", borderWidth: 1, borderColor: "rgba(255,255,255,0.32)", marginTop: 16 },
+  reportSendText: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: "#0B0C10" },
   reportNote: { fontSize: 10, fontFamily: "Cairo_400Regular", color: "rgba(255,255,255,0.18)", textAlign: "center", marginTop: 12 },
   successIcon: { width: 80, height: 80, borderRadius: 40, backgroundColor: "rgba(16,185,129,0.14)", borderWidth: 2, borderColor: "rgba(16,185,129,0.35)", alignItems: "center", justifyContent: "center" },
   successTitle: { fontSize: 18, fontFamily: "Cairo_800ExtraBold", color: "rgba(255,255,255,0.9)" },
   successSub: { fontSize: 12, fontFamily: "Cairo_400Regular", color: "rgba(255,255,255,0.40)", textAlign: "center", lineHeight: 20 },
-  successBtn: { paddingHorizontal: 32, paddingVertical: 12, borderRadius: 20, backgroundColor: "#D92D3A", marginTop: 8 },
-  successBtnText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
+  successBtn: { paddingHorizontal: 32, paddingVertical: 12, borderRadius: 20, backgroundColor: "#F4F5F8", marginTop: 8 },
+  successBtnText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#0B0C10" },
 
   /* Disclaimer */
   disclaimer: { marginHorizontal: 16, marginTop: 28, borderRadius: 20, padding: 20, borderWidth: 1 },
@@ -3339,12 +3396,12 @@ const ts = StyleSheet.create({
   footerSub: { fontSize: 9, fontFamily: "Cairo_400Regular", color: "rgba(255,255,255,0.20)" },
 
   /* Auth Sheet */
-  authFieldLabel: { fontSize: 11, fontFamily: "Cairo_800ExtraBold", color: "rgba(255,255,255,0.35)", marginBottom: 8, textAlign: "right", letterSpacing: 0.8 },
+  authFieldLabel: { fontSize: 11.5, fontFamily: "Cairo_800ExtraBold", color: "rgba(220,224,234,0.88)", marginBottom: 8, textAlign: "right", letterSpacing: 0.4 },
   authFieldWrap: { flexDirection: "row", alignItems: "center", backgroundColor: "rgba(255,255,255,0.05)", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.08)", borderRadius: 18, paddingHorizontal: 16, paddingVertical: 4, marginBottom: 14, gap: 10 },
   authFieldInput: { flex: 1, paddingVertical: 12, fontSize: 13.5, fontFamily: "Cairo_400Regular", color: "#fff", textAlign: "right" },
   authCodeInput: { backgroundColor: "rgba(255,255,255,0.05)", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.08)", borderRadius: 18, paddingHorizontal: 20, paddingVertical: 12, fontSize: 18, fontFamily: "Cairo_800ExtraBold", color: "#F4F4F6", textAlign: "center", letterSpacing: 8, marginBottom: 20 },
-  authSubmitBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 12, borderRadius: 14, backgroundColor: "#D92D3A", borderWidth: 1, borderColor: "rgba(217,45,58,0.45)", marginTop: 4, marginBottom: 12 },
-  authSubmitText: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
+  authSubmitBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 12, borderRadius: 14, backgroundColor: "#F4F5F8", borderWidth: 1, borderColor: "rgba(255,255,255,0.32)", marginTop: 4, marginBottom: 12 },
+  authSubmitText: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: "#0B0C10" },
 
   /* Premium Sheet */
   premiumHeroCard: { borderRadius: 24, padding: 20, backgroundColor: "rgba(212,175,55,0.06)", borderWidth: 1, borderColor: "rgba(212,175,55,0.24)", marginBottom: 16 },
@@ -3367,9 +3424,9 @@ const ts = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 12,
-    backgroundColor: "rgba(217,45,58,0.14)",
+    backgroundColor: "rgba(255,255,255,0.10)",
     borderWidth: 1,
-    borderColor: "rgba(217,45,58,0.32)",
+    borderColor: "rgba(255,255,255,0.22)",
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
@@ -3410,9 +3467,9 @@ const ts = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 10,
-    backgroundColor: "rgba(217,45,58,0.14)",
+    backgroundColor: "rgba(255,255,255,0.10)",
     borderWidth: 1,
-    borderColor: "rgba(217,45,58,0.32)",
+    borderColor: "rgba(255,255,255,0.22)",
   },
   donationPillBtnText: {
     fontSize: 10.5,
@@ -3446,9 +3503,9 @@ const ts = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 14,
-    backgroundColor: "rgba(217,45,58,0.14)",
+    backgroundColor: "rgba(255,255,255,0.10)",
     borderWidth: 1,
-    borderColor: "rgba(217,45,58,0.35)",
+    borderColor: "rgba(255,255,255,0.24)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -3539,8 +3596,8 @@ const ts = StyleSheet.create({
     gap: 4,
   },
   donationTierCardActive: {
-    backgroundColor: "rgba(217,45,58,0.14)",
-    borderColor: "#D92D3A",
+    backgroundColor: "rgba(255,255,255,0.12)",
+    borderColor: "#F4F5F8",
   },
   donationTierPrice: {
     fontSize: 20,
@@ -3588,12 +3645,35 @@ const ts = StyleSheet.create({
     gap: 8,
     paddingVertical: 12,
     borderRadius: 14,
-    backgroundColor: "#D92D3A",
+    backgroundColor: "#F4F5F8",
   },
   donationGoTelegramText: {
     fontSize: 13,
     fontFamily: "Cairo_800ExtraBold",
-    color: "#ffffff",
+    color: "#0B0C10",
+  },
+  settingsSegmentWrap: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 16,
+    marginTop: 16,
+    marginBottom: 4,
+  },
+  settingsSegmentBtn: {
+    flex: 1,
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: 13,
+    borderWidth: 1,
+  },
+  settingsSegmentText: {
+    fontSize: 12.5,
+    fontFamily: "Cairo_800ExtraBold",
   },
   donationShareBtn: {
     paddingVertical: 13,

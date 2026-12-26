@@ -634,10 +634,10 @@ export default function DubbedDetailScreen() {
         : "كرتون مدبلج"
   );
   const sectionAccent = isCarateenEntry && carateenProvider === "sp"
-    ? "#D92D3A"
+    ? "#F4F5F8"
     : isSd2Entry
-      ? "#D92D3A"
-      : "#D92D3A";
+      ? "#F4F5F8"
+      : "#F4F5F8";
 
   const handleOpenEpisodesPage = useCallback(() => {
     const sid = setDubbedEpisodesSession({
@@ -762,8 +762,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   seasonPillActive: {
-    backgroundColor: "#D92D3A",
-    borderColor: "#E0313D",
+    backgroundColor: "#F4F5F8",
+    borderColor: "#F4F5F8",
   },
   seasonPillText: {
     fontSize: 12,

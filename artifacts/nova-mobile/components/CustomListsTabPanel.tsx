@@ -20,7 +20,7 @@ import { useApp, type CustomList, type CustomListItem } from "@/context/AppConte
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
 const LIST_COLORS = [
-  "#D92D3A", "#D92D3A", "#EC4899", "#D4AF37", "#10B981", "#EF4444", "#3B82F6", "#D92D3A",
+  "#E2E8F0", "#E2E8F0", "#EC4899", "#D4AF37", "#10B981", "#EF4444", "#3B82F6", "#E2E8F0",
 ];
 const LIST_ICONS: Array<keyof typeof Ionicons.glyphMap> = [
   "folder-outline", "heart-outline", "star-outline", "flame-outline",
@@ -270,11 +270,11 @@ export function CustomListsTabPanel() {
                   style={[s.folderCard, { backgroundColor: colors.card, borderColor: colors.border }]}
                 >
                   <View style={s.folderTop}>
-                    <View style={[s.folderIconBox, { backgroundColor: `${list.color || "#D92D3A"}22` }]}>
+                    <View style={[s.folderIconBox, { backgroundColor: `${list.color || "#E2E8F0"}22` }]}>
                       <Ionicons
                         name={(list.icon as any) || "folder-outline"}
                         size={22}
-                        color={list.color || "#D92D3A"}
+                        color={list.color || "#E2E8F0"}
                       />
                     </View>
                     <View style={{ flex: 1, alignItems: "flex-end" }}>

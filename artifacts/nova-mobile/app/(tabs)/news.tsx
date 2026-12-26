@@ -310,10 +310,10 @@ export default function NewsScreen() {
      Tab config
   ═══════════════════════════════════════ */
   const TABS: { id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap; color: string }[] = [
-    { id: "latestnews", label: "آخر الأخبار",      icon: "newspaper",    color: "#D92D3A" },
-    { id: "movies",     label: "أفلام الأنمي",      icon: "film",         color: "#D92D3A" },
+    { id: "latestnews", label: "آخر الأخبار",      icon: "newspaper",    color: "#F4F5F8" },
+    { id: "movies",     label: "أفلام الأنمي",      icon: "film",         color: "#F4F5F8" },
     { id: "airing",     label: "يُبث الآن",        icon: "radio",        color: "#22c55e" },
-    { id: "upcoming",   label: "قريباً",            icon: "time",         color: "#D92D3A" },
+    { id: "upcoming",   label: "قريباً",            icon: "time",         color: "#F4F5F8" },
     { id: "trending",   label: "تريندنج",           icon: "trending-up",  color: "#ef4444" },
   ];
 
@@ -451,7 +451,7 @@ export default function NewsScreen() {
       <View style={s.cardInfo}>
         <View style={s.tagRow}>
           <View style={[s.tag, { backgroundColor: "rgba(245,158,11,0.15)", borderColor: "rgba(245,158,11,0.25)" }]}>
-            <Text style={[s.tagText, { color: "#D92D3A" }]}>قريباً</Text>
+            <Text style={[s.tagText, { color: "#F4F5F8" }]}>قريباً</Text>
           </View>
         </View>
         {(() => {
@@ -474,7 +474,7 @@ export default function NewsScreen() {
           {item.startDate?.year && (
             <>
               <Ionicons name="calendar-outline" size={11} color={colors.textSecondary} />
-              <Text style={[s.metaText, { color: "#D92D3A" }]}>
+              <Text style={[s.metaText, { color: "#F4F5F8" }]}>
                 {item.startDate.month ? `${MONTHS_AR[item.startDate.month - 1]} ` : ""}{item.startDate.year}
               </Text>
             </>
@@ -662,7 +662,7 @@ export default function NewsScreen() {
         id: "sec-movie-news",
         title: "آخر أخبار أفلام الأنمي",
         icon: "newspaper-outline",
-        color: "#D92D3A",
+        color: "#F4F5F8",
         count: movieArticles.length,
       });
       for (const art of movieArticles) {
@@ -677,7 +677,7 @@ export default function NewsScreen() {
         id: "sec-upcoming-movies",
         title: "أفلام أنمي قادمة قريباً",
         icon: "time-outline",
-        color: "#D92D3A",
+        color: "#F4F5F8",
         count: upcomingMovies.length,
       });
       for (const m of upcomingMovies) {

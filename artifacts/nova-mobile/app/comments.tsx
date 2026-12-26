@@ -291,9 +291,9 @@ export default function CommentsPage() {
           s.commentCard,
           isReply && s.replyCard,
           isHighlighted && {
-            borderColor: "#D92D3A",
+            borderColor: "rgba(255,255,255,0.28)",
             borderWidth: 1.5,
-            backgroundColor: "rgba(217, 45, 58, 0.14)",
+            backgroundColor: "rgba(255, 255, 255, 0.10)",
           },
         ]}
       >
@@ -620,14 +620,14 @@ export default function CommentsPage() {
             ]}
           >
             {posting ? (
-              <ActivityIndicator size="small" color="#ffffff" />
+              <ActivityIndicator size="small" color="#0B0C10" />
             ) : (
               <>
                 <Text style={s.sendBtnLabel}>إرسال</Text>
                 <Ionicons
                   name="paper-plane"
                   size={14}
-                  color="#ffffff"
+                  color="#0B0C10"
                   style={{ transform: [{ scaleX: -1 }] }}
                 />
               </>
@@ -947,15 +947,15 @@ function createCommentStyles(colors: ThemePalette) {
       paddingHorizontal: 14,
       flexDirection: ROW_RTL,
       gap: 6,
-      backgroundColor: "#D92D3A",
+      backgroundColor: "#F4F5F8",
       borderRadius: 14,
       alignItems: "center",
       justifyContent: "center",
       borderWidth: 1,
-      borderColor: "rgba(196, 181, 253, 0.35)",
+      borderColor: "rgba(255, 255, 255, 0.28)",
     },
     sendBtnLabel: {
-      color: "#ffffff",
+      color: "#0B0C10",
       fontSize: 12,
       fontFamily: "Cairo_700Bold",
     },

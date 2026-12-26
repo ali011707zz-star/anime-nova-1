@@ -605,7 +605,7 @@ function AnimationList({ searchQ }: { searchQ: string }) {
         value={sortFilter}
         onChange={setSortFilter}
         countText={rows.length > 0 ? `${rows.length} أنيميشن مدبلج` : "أنيميشن مدبلج"}
-        accentColor="#D92D3A"
+        accentColor="#F4F5F8"
         tvMode={tvMode}
       />
       <FlatList
@@ -921,7 +921,7 @@ function CartoonList({ searchQ }: { searchQ: string }) {
         value={sortFilter}
         onChange={setSortFilter}
         countText={rows.length > 0 ? `${rows.length} كرتون مدبلج` : "كرتون مدبلج"}
-        accentColor="#D92D3A"
+        accentColor="#F4F5F8"
         tvMode={tvMode}
       />
       <FlatList
@@ -1184,7 +1184,7 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
         value={sortFilter}
         onChange={setSortFilter}
         countText={series.length > 0 ? `${series.length} عمل سبيستون` : "سبيستون"}
-        accentColor="#D92D3A"
+        accentColor="#F4F5F8"
         tvMode={tvMode}
       />
       <FlatList
@@ -2314,11 +2314,11 @@ const CARTOON_SUB_SOURCES: Array<{
   color: string;
   placeholder: string;
 }> = [
-  { key: "cartoon2", label: "كرتون مدبلج 2", color: "#D92D3A", placeholder: "ابحث في كرتون مدبلج 2..." },
-  { key: "animation", label: "أنيميشن مدبلج", color: "#D92D3A", placeholder: "ابحث في الأنيميشن المدبلج..." },
-  { key: "riyo_animation", label: "أنميشن", color: "#D92D3A", placeholder: "ابحث في قسم الأنميشن..." },
-  { key: "cartoon", label: "كرتون مدبلج", color: "#D92D3A", placeholder: "ابحث في الكرتون المدبلج..." },
-  { key: "cartoon3", label: "كرتون 3", color: "#D92D3A", placeholder: "ابحث في كرتون 3..." },
+  { key: "cartoon2", label: "كرتون مدبلج 2", color: "#F4F5F8", placeholder: "ابحث في كرتون مدبلج 2..." },
+  { key: "animation", label: "أنيميشن مدبلج", color: "#F4F5F8", placeholder: "ابحث في الأنيميشن المدبلج..." },
+  { key: "riyo_animation", label: "أنميشن", color: "#F4F5F8", placeholder: "ابحث في قسم الأنميشن..." },
+  { key: "cartoon", label: "كرتون مدبلج", color: "#F4F5F8", placeholder: "ابحث في الكرتون المدبلج..." },
+  { key: "cartoon3", label: "كرتون 3", color: "#F4F5F8", placeholder: "ابحث في كرتون 3..." },
 ];
 
 const WORLD_BOTTOM_TABS: Array<{
@@ -2341,10 +2341,10 @@ export default function DubbedTabScreen() {
   const overlayActive = useTvFullScreenOverlay();
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   const bottomInset = Platform.OS === "web" ? 0 : insets.bottom;
-  const bottomBarBaseHeight = tvMode ? 58 : Platform.OS === "web" ? 66 : isTablet ? 56 : 54;
+  const bottomBarBaseHeight = tvMode ? 64 : Platform.OS === "web" ? 72 : isTablet ? 64 : 62;
   const bottomBarHeight = bottomBarBaseHeight + bottomInset;
-  const tabIconSize = tvMode ? 18 : scaleSize(18, 19);
-  const tabLabelSize = tvMode ? 10.5 : isTablet ? 10 : 9;
+  const tabIconSize = tvMode ? 22 : scaleSize(21, 22);
+  const tabLabelSize = tvMode ? 11.5 : isTablet ? 11 : 10.5;
 
   const routeParams = useLocalSearchParams<{ tab?: string | string[] }>();
   const routeTab = Array.isArray(routeParams.tab) ? routeParams.tab[0] : routeParams.tab;
@@ -2520,16 +2520,17 @@ export default function DubbedTabScreen() {
               <Pressable
                 onPress={() => setDrawerOpen(true)}
                 focusable={tvMode}
-                hitSlop={8}
+                unstable_pressDelay={0}
+                hitSlop={12}
                 accessibilityRole="button"
                 accessibilityLabel="القائمة"
-                style={({ focused }) => [
+                style={({ pressed, focused }) => [
                   s.iconBtn,
-                  { backgroundColor: colors.input, borderColor: colors.border },
+                  { backgroundColor: colors.input, borderColor: colors.border, opacity: pressed ? 0.78 : 1 },
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
-                <Ionicons name="menu" size={18} color={colors.textSecondary} />
+                <Ionicons name="menu" size={23} color={colors.textPrimary} />
               </Pressable>
             </View>
           </View>
@@ -2631,17 +2632,21 @@ export default function DubbedTabScreen() {
         >
           {WORLD_BOTTOM_TABS.map((tab) => {
             const active = worldTab === tab.key;
-            const tint = active ? colors.textPrimary : colors.mutedForeground;
+            const tint = active ? colors.textPrimary : colors.textSecondary;
             return (
               <Pressable
                 key={tab.key}
                 testID={`dubbed-world-tab-${tab.key}`}
                 onPress={() => selectWorldTab(tab.key)}
                 focusable={tvMode}
+                unstable_pressDelay={0}
+                hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                android_ripple={{ color: "rgba(255,255,255,0.10)", borderless: true }}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
-                style={({ focused }) => [
+                style={({ pressed, focused }) => [
                   s.worldTabBtn,
+                  pressed && !tvMode && { opacity: 0.74 },
                   tvMode && s.tvTabButton,
                   tvMode && focused && (isNativeTvRingActive() ? s.tvTabDpadFocusedTintOnly : s.tvTabDpadFocused),
                 ]}
@@ -2708,7 +2713,7 @@ const s = StyleSheet.create({
     includeFontPadding: false,
   },
   iconBtn: {
-    width: 32, height: 32, borderRadius: 9,
+    width: 42, height: 42, borderRadius: 12,
     backgroundColor: "rgba(255,255,255,0.05)",
     borderWidth: 1, borderColor: "rgba(255,255,255,0.08)",
     alignItems: "center", justifyContent: "center",
@@ -2780,8 +2785,9 @@ const s = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    gap: 2,
+    gap: 3,
     height: "100%",
+    minHeight: 54,
     paddingHorizontal: 4,
     borderRadius: 10,
     position: "relative",
@@ -2818,7 +2824,7 @@ const shared = StyleSheet.create({
   grid:       { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 110, gap: 10 },
   center:     { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 60 },
   emptyText:  { color: "rgba(255,255,255,0.3)", fontFamily: "Cairo_400Regular" },
-  retryBtn:   { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 10, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 12, backgroundColor: "rgba(217,45,58,0.14)", borderWidth: 1, borderColor: "rgba(217,45,58,0.34)" },
+  retryBtn:   { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 10, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 12, backgroundColor: "rgba(255,255,255,0.10)", borderWidth: 1, borderColor: "rgba(255,255,255,0.24)" },
   retryText:  { color: "#F4F4F6", fontFamily: "Cairo_700Bold", fontSize: 12 },
 });
 
@@ -2826,8 +2832,8 @@ const card = StyleSheet.create({
   wrap:        { borderRadius: 12, overflow: "hidden" },
   poster:      { backgroundColor: "rgba(255,255,255,0.05)", borderRadius: 12, overflow: "hidden" },
   placeholder: { flex: 1, alignItems: "center", justifyContent: "center" },
-  badge:       { position: "absolute", top: 7, right: 7, maxWidth: "88%", paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6 },
-  badgeText:   { color: "#FFFFFF", fontSize: 9, fontFamily: "Cairo_700Bold" },
+  badge:       { position: "absolute", top: 6, right: 6, maxWidth: "93%", paddingHorizontal: 5.5, paddingVertical: 2.5, borderRadius: 6 },
+  badgeText:   { color: "#FFFFFF", fontSize: 8.5, fontFamily: "Cairo_700Bold" },
   sourceBadge: {
     position: "absolute", top: 7, left: 7, maxWidth: "45%",
     paddingHorizontal: 6, paddingVertical: 3, borderRadius: 6,

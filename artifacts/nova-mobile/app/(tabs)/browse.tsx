@@ -982,7 +982,7 @@ const createBrowseStyles = (colors: ThemePalette, s = 1, tvMode = false) => Styl
   mobileFilterButtonActive: { backgroundColor: colors.destructive, borderColor: colors.destructive },
   modeSwitch: { flexDirection: ROW_RTL, alignItems: "center", padding: 2, borderRadius: Math.round(9 * s), backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border },
   modeButton: { minHeight: Math.round(25 * s), flexDirection: ROW_RTL, alignItems: "center", justifyContent: "center", gap: 3, paddingHorizontal: Math.round(7 * s), borderRadius: Math.round(7 * s) },
-  modeButtonActive: { backgroundColor: "#D92D3A" },
+  modeButtonActive: { backgroundColor: colors.button },
   modeButtonText: { color: colors.textSecondary, fontFamily: "Cairo_700Bold", fontSize: Math.round(9 * s) },
   modeButtonTextActive: { color: "#ffffff" },
   mobileTitleGroup: { flex: 1, flexDirection: ROW_RTL, alignItems: "center", gap: 6, minWidth: 0 },

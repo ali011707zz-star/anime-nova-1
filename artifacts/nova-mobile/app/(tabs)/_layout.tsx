@@ -1,7 +1,8 @@
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
-import { Platform, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { isNativeTvRingActive, TvPressable, useTvFullScreenOverlay, useTvMetrics } from "@/utils/tv";
 
@@ -22,12 +23,17 @@ function TabIcon({ name, label, color, focused, tvMode = false, iconSize, fontSi
       <Text
         style={[
           styles.tabLabel,
-          { fontSize, lineHeight: Math.round(fontSize * 1.25), color, fontWeight: focused ? "700" : "400" },
+          {
+            fontSize,
+            lineHeight: Math.round(fontSize * 1.28),
+            color,
+            fontFamily: focused ? "Cairo_700Bold" : "Cairo_600SemiBold",
+          },
           tvMode && styles.tvTabLabel,
         ]}
         numberOfLines={1}
         adjustsFontSizeToFit
-        minimumFontScale={0.7}
+        minimumFontScale={0.75}
       >
         {label}
       </Text>
@@ -37,12 +43,15 @@ function TabIcon({ name, label, color, focused, tvMode = false, iconSize, fontSi
 
 export default function TabLayout() {
   const colors = useColors();
+  const insets = useSafeAreaInsets();
   const { tv: tvMode, isTablet, size: scaleSize } = useTvMetrics();
   const overlayActive = useTvFullScreenOverlay();
   const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
-  const iconSize = tvMode ? 17 : scaleSize(17, 18);
-  const labelSize = tvMode ? 10.5 : isTablet ? 9.5 : 8.5;
+  const bottomInset = isWeb ? 0 : Math.max(0, insets.bottom);
+  const iconSize = tvMode ? 22 : scaleSize(21, 22);
+  const labelSize = tvMode ? 11.5 : isTablet ? 11 : 10.5;
+  const baseHeight = tvMode ? 64 : isWeb ? 74 : isTablet ? 64 : 62;
 
   return (
     <Tabs
@@ -50,7 +59,7 @@ export default function TabLayout() {
         lazy: true,
         freezeOnBlur: true,
         tabBarActiveTintColor: colors.textPrimary,
-        tabBarInactiveTintColor: colors.mutedForeground,
+        tabBarInactiveTintColor: colors.textSecondary,
         headerShown: false,
         tabBarShowLabel: false,
         tabBarButton: tvMode
@@ -68,7 +77,22 @@ export default function TabLayout() {
                 />
               );
             }
-          : undefined,
+          : (props) => {
+              const rawStyle = props.style;
+              return (
+                <Pressable
+                  {...(props as any)}
+                  unstable_pressDelay={0}
+                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                  android_ripple={{ color: "rgba(255,255,255,0.10)", borderless: true }}
+                  style={({ pressed }) => [
+                    typeof rawStyle === "function" ? (rawStyle as any)({ pressed }) : rawStyle,
+                    styles.mobileTabButton,
+                    pressed && { opacity: 0.72 },
+                  ]}
+                />
+              );
+            },
         tabBarStyle: {
           display: overlayActive ? "none" : "flex",
           position: isIOS ? "absolute" : "relative",
@@ -76,13 +100,13 @@ export default function TabLayout() {
           borderTopWidth: 1,
           borderTopColor: colors.border,
           elevation: 0,
-          height: tvMode ? 54 : isWeb ? 72 : isTablet ? 54 : 50,
-          paddingBottom: tvMode ? 5 : isWeb ? 26 : isTablet ? 5 : 4,
-          paddingTop: tvMode ? 4 : isTablet ? 4 : 3,
+          height: baseHeight + bottomInset,
+          paddingBottom: isWeb ? 24 : Math.max(bottomInset, tvMode ? 7 : 6),
+          paddingTop: tvMode ? 6 : 6,
         },
         tabBarIconStyle: {
           width: "100%",
-          height: tvMode ? 42 : isTablet ? 42 : 38,
+          height: tvMode ? 48 : isTablet ? 48 : 46,
           overflow: "visible",
         },
         tabBarBackground: () => null,
@@ -159,9 +183,16 @@ const styles = StyleSheet.create({
   tabItem: {
     alignItems: "center",
     justifyContent: "center",
-    gap: 2,
+    gap: 3,
     width: "100%",
     paddingHorizontal: 2,
+    paddingVertical: 2,
+  },
+  mobileTabButton: {
+    flex: 1,
+    minHeight: 54,
+    alignItems: "center",
+    justifyContent: "center",
   },
   tvTabButton: {
     borderRadius: 11,
@@ -178,15 +209,15 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(250, 204, 21, 0.14)",
   },
   tabLabel: {
-    fontSize: 8.5,
+    fontSize: 10.5,
     fontFamily: "Cairo_600SemiBold",
-    lineHeight: 10.5,
+    lineHeight: 13.5,
     includeFontPadding: false,
     textAlign: "center",
     width: "100%",
   },
   tvTabLabel: {
-    fontSize: 10.5,
-    lineHeight: 13.5,
+    fontSize: 11.5,
+    lineHeight: 14.5,
   },
 });

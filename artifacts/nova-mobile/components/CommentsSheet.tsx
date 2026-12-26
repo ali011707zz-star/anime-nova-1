@@ -526,7 +526,7 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
           </View>
         ) : comments.length === 0 ? (
           <View style={cs.emptyWrap}>
-            <Ionicons name="chatbubble-ellipses" size={40} color="rgba(217,45,58,0.25)" />
+            <Ionicons name="chatbubble-ellipses" size={40} color="rgba(255,255,255,0.28)" />
             <Text style={[cs.emptyText, { color: colors.textSecondary }]}>لا توجد تعليقات بعد</Text>
             <Text style={[cs.emptySubtext, { color: colors.textMuted }]}>كن أول من يعلّق!</Text>
           </View>
@@ -621,11 +621,11 @@ export function CommentsSheet({ visible, onClose, animeId, tmdbId, episodeNumber
                 ]}
               >
                 {posting ? (
-                  <ActivityIndicator size="small" color="#fff" />
+                  <ActivityIndicator size="small" color={colors.buttonText} />
                 ) : (
                   <>
-                    <Text style={cs.sendBtnLabel}>إرسال</Text>
-                    <Ionicons name="paper-plane" size={14} color="#fff" style={{ transform: [{ scaleX: -1 }] }} />
+                    <Text style={[cs.sendBtnLabel, { color: colors.buttonText }]}>إرسال</Text>
+                    <Ionicons name="paper-plane" size={14} color={colors.buttonText} style={{ transform: [{ scaleX: -1 }] }} />
                   </>
                 )}
               </Pressable>
@@ -682,9 +682,9 @@ const cs = StyleSheet.create({
   headerLeft: { flexDirection: ROW_RTL, alignItems: "center", gap: 8 },
   headerTitle: { fontSize: 15, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
   countBadge: {
-    backgroundColor: "rgba(217,45,58,0.2)", borderRadius: 10,
+    backgroundColor: "rgba(255,255,255,0.14)", borderRadius: 10,
     paddingHorizontal: 7, paddingVertical: 2,
-    borderWidth: 1, borderColor: "rgba(217,45,58,0.3)",
+    borderWidth: 1, borderColor: "rgba(255,255,255,0.22)",
   },
   countBadgeText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: "#F4F4F6" },
   refreshBtn: { padding: 6 },
@@ -715,7 +715,7 @@ const cs = StyleSheet.create({
   commentUserGroup: { flexDirection: ROW_RTL, alignItems: "center", gap: 6, flexWrap: "wrap", flex: 1 },
   commentUser: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#e2e2e2" },
   handleTag: { fontSize: 10, color: "rgba(167,139,250,0.55)", fontFamily: "Cairo_400Regular" },
-  replyTag: { fontSize: 10, color: "rgba(217,45,58,0.85)", fontFamily: "Cairo_700Bold" },
+  replyTag: { fontSize: 10, color: "rgba(255,255,255,0.92)", fontFamily: "Cairo_700Bold" },
   commentTime: { fontSize: 10, color: "rgba(255,255,255,0.35)", fontFamily: "Cairo_400Regular" },
   commentText: {
     width: "100%",
@@ -730,7 +730,7 @@ const cs = StyleSheet.create({
   },
   actionBtnText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "rgba(255,255,255,0.45)" },
   repliesThreadWrap: { flexDirection: ROW_RTL, marginTop: 10, gap: 10, width: "100%" },
-  replyThreadBar: { width: 2, borderRadius: 1, backgroundColor: "rgba(217,45,58,0.35)", marginVertical: 4 },
+  replyThreadBar: { width: 2, borderRadius: 1, backgroundColor: "rgba(255,255,255,0.28)", marginVertical: 4 },
   repliesList: { flex: 1, gap: 8 },
   inputArea: {
     borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.06)",
@@ -738,12 +738,12 @@ const cs = StyleSheet.create({
   },
   replyBanner: {
     flexDirection: ROW_RTL, alignItems: "center", gap: 6,
-    backgroundColor: "rgba(217,45,58,0.08)", borderRadius: 10,
-    borderWidth: 1, borderColor: "rgba(217,45,58,0.2)",
+    backgroundColor: "rgba(255,255,255,0.07)", borderRadius: 10,
+    borderWidth: 1, borderColor: "rgba(255,255,255,0.14)",
     padding: 8,
   },
   replyBannerText: {
-    flex: 1, fontSize: 11, color: "rgba(217,45,58,0.8)",
+    flex: 1, fontSize: 11, color: "rgba(255,255,255,0.88)",
     fontFamily: "Cairo_400Regular", textAlign: "right",
   },
   inputRow: { flexDirection: ROW_RTL, alignItems: "flex-end", gap: 8 },
@@ -758,13 +758,13 @@ const cs = StyleSheet.create({
   sendBtn: {
     minHeight: 40, paddingHorizontal: 13,
     flexDirection: ROW_RTL, gap: 5,
-    backgroundColor: "#D92D3A", borderRadius: 14,
+    backgroundColor: "#F4F5F8", borderRadius: 14,
     alignItems: "center", justifyContent: "center",
   },
   sendBtnLabel: {
-    color: "#ffffff", fontSize: 11.5, fontFamily: "Cairo_700Bold",
+    color: "#0B0C10", fontSize: 11.5, fontFamily: "Cairo_700Bold",
   },
-  sendBtnDisabled: { backgroundColor: "rgba(217,45,58,0.3)" },
+  sendBtnDisabled: { backgroundColor: "rgba(255,255,255,0.22)" },
   errorBanner: {
     flexDirection: ROW_RTL, alignItems: "center", gap: 6,
     backgroundColor: "rgba(239,68,68,0.08)", borderRadius: 10,

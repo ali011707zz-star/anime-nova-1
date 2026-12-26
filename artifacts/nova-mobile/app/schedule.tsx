@@ -150,8 +150,8 @@ export default function ScheduleScreen() {
                 style={({ focused }) => [
                   styles.dayBtn,
                   {
-                    backgroundColor: isSelected ? "#D92D3A" : "rgba(39, 39, 42, 0.85)",
-                    borderColor: isSelected ? "#D92D3A" : "rgba(255, 255, 255, 0.12)",
+                    backgroundColor: isSelected ? "#F4F5F8" : "rgba(39, 39, 42, 0.85)",
+                    borderColor: isSelected ? "#F4F5F8" : "rgba(255, 255, 255, 0.12)",
                   },
                   tvMode && tvFocusStyle(focused),
                 ]}
@@ -177,7 +177,7 @@ export default function ScheduleScreen() {
       {/* ── Content Area ── */}
       {isLoading ? (
         <View style={styles.center}>
-          <ActivityIndicator color="#D92D3A" size="large" />
+          <ActivityIndicator color="#F4F5F8" size="large" />
         </View>
       ) : schedules.length === 0 ? (
         <View style={styles.center}>
@@ -323,7 +323,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   tabActive: {
-    backgroundColor: "#D92D3A",
+    backgroundColor: "#F4F5F8",
   },
   tabInactive: {
     backgroundColor: "rgba(24, 24, 27, 0.85)",
@@ -331,7 +331,7 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 255, 255, 0.08)",
   },
   tabActiveText: {
-    color: "#ffffff",
+    color: "#0B0C10",
     fontSize: 12,
     fontFamily: "Cairo_700Bold",
   },

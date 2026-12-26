@@ -52,7 +52,7 @@ export function ProfileShowcaseHeader({
   onEditPress,
   bannerSource,
   avatarUrl,
-  fallbackGradient = ["#D92D3A", "#4c1d95"],
+  fallbackGradient = ["#2B2F3B", "#161820"],
   displayName,
   username,
   rankTitle,

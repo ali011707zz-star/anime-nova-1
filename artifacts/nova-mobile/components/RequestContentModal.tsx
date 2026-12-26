@@ -24,7 +24,7 @@ type CategoryKey = "anime_sub" | "anime_dub" | "cartoon" | "manga";
 
 const CATEGORIES: Array<{ key: CategoryKey; label: string; icon: keyof typeof Ionicons.glyphMap; color: string }> = [
   { key: "anime_sub", label: "أنمي مترجم", icon: "sparkles-outline", color: "#E4E6EB" },
-  { key: "anime_dub", label: "أنمي مدبلج", icon: "mic-outline",      color: "#D92D3A" },
+  { key: "anime_dub", label: "أنمي مدبلج", icon: "mic-outline",      color: "#F4F5F8" },
   { key: "cartoon",   label: "كرتون",      icon: "film-outline",     color: "#D4AF37" },
   { key: "manga",     label: "مانجا",      icon: "book-outline",     color: "#10B981" },
 ];
@@ -206,7 +206,7 @@ export function RequestContentModalHost() {
                   ]}
                 >
                   <LinearGradient
-                    colors={["#D92D3A", "#D92D3A"]}
+                    colors={["#F4F5F8", "#E4E7EE"]}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 0 }}
                     style={styles.submitGrad}
