@@ -728,8 +728,8 @@ export default function StardimaServersScreen() {
           {qualityGroups.map(([quality, group], gIdx) => {
             const isFhd = /1080/i.test(quality);
             const qColor = isFhd
-              ? (isLightTheme ? "#D97706" : "#fbbf24")
-              : (isLightTheme ? "#059669" : "#34d399");
+              ? "#D4AF37"
+              : colors.textSecondary;
             return (
               <SmoothServerGroup key={quality} index={gIdx} tvMode={tvMode} style={styles.qualitySection}>
                 <View style={styles.qualityHeader}>
@@ -763,13 +763,13 @@ export default function StardimaServersScreen() {
                           tvMode && focused && tvFocusStyle(true),
                         ]}
                       >
-                        <View style={styles.playActionPill}>
+                        <View style={[styles.playActionPill, { backgroundColor: colors.textPrimary }]}>
                           {isOpening ? (
-                            <ActivityIndicator size={13} color="#fff" />
+                            <ActivityIndicator size={13} color={colors.background} />
                           ) : (
                             <>
-                              <Ionicons name="play" size={11} color="#fff" />
-                              <Text style={styles.playActionText}>تشغيل</Text>
+                              <Ionicons name="play" size={11} color={colors.background} />
+                              <Text style={[styles.playActionText, { color: colors.background }]}>تشغيل</Text>
                             </>
                           )}
                         </View>
@@ -781,7 +781,7 @@ export default function StardimaServersScreen() {
                           >
                             السيرفر {serverName}
                           </Text>
-                          <View style={[styles.statusDot, { backgroundColor: "#34d399" }]} />
+                          <View style={[styles.statusDot, { backgroundColor: "#2E9E6B" }]} />
                         </View>
                       </TvPressable>
                       </SmoothServerRow>
@@ -814,7 +814,7 @@ export default function StardimaServersScreen() {
                       },
                     ]}
                   >
-                    <Ionicons name="cloud-download-outline" size={18} color={isLightTheme ? "#0284C7" : "#22d3ee"} />
+                    <Ionicons name="cloud-download-outline" size={18} color={colors.textPrimary} />
                   </View>
                   <View style={styles.dlHeaderTexts}>
                     <Text style={[styles.dlSectionTitle, { color: colors.textPrimary }]} numberOfLines={1}>
@@ -834,7 +834,7 @@ export default function StardimaServersScreen() {
                     },
                   ]}
                 >
-                  <Text style={[styles.dlCountBadgeText, { color: isLightTheme ? "#0284C7" : "#22d3ee" }]}>
+                  <Text style={[styles.dlCountBadgeText, { color: colors.textSecondary }]}>
                     {servers.length} سيرفر
                   </Text>
                 </View>
@@ -854,8 +854,8 @@ export default function StardimaServersScreen() {
                   const prog = dlProgress[sId] ?? 0;
                   const isBusy = dlState === "fetching" || dlState === "downloading";
                   const qColor = /1080/i.test(qualityLabel)
-                    ? (isLightTheme ? "#D97706" : "#fbbf24")
-                    : (isLightTheme ? "#059669" : "#34d399");
+                    ? "#D4AF37"
+                    : colors.textSecondary;
 
                   return (
                     <TvPressable
@@ -928,7 +928,7 @@ export default function StardimaServersScreen() {
       <PosterZoomModal visible={posterZoomOpen} uri={poster || null} title={title} onClose={() => setPosterZoomOpen(false)} />
       {copiedTitleToast ? (
         <View style={{ position: "absolute", bottom: Math.max(insets.bottom, 20) + 20, alignSelf: "center", flexDirection: ROW_RTL, alignItems: "center", gap: 7, backgroundColor: "rgba(15,23,42,0.95)", borderWidth: 1, borderColor: "rgba(16,185,129,0.45)", paddingHorizontal: 14, paddingVertical: 9, borderRadius: 12 }}>
-          <Ionicons name="checkmark-circle" size={15} color="#10B981" />
+          <Ionicons name="checkmark-circle" size={15} color="#2E9E6B" />
           <Text style={{ color: "#fff", fontSize: 12, fontFamily: "Cairo_700Bold" }}>تم نسخ الاسم إلى الحافظة</Text>
         </View>
       ) : null}
@@ -1127,7 +1127,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: 9,
-    backgroundColor: "#10b981",
+    backgroundColor: "#F4F4F6",
     flexShrink: 0,
   },
   playActionText: {
@@ -1235,11 +1235,11 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: "#0284c7",
     borderWidth: 1,
-    borderColor: "#38bdf8",
+    borderColor: "rgba(255,255,255,0.22)",
   },
   dlActionBtnDone: {
     backgroundColor: "#059669",
-    borderColor: "#34d399",
+    borderColor: "rgba(46,158,107,0.45)",
   },
   dlActionBtnError: {
     backgroundColor: "#dc2626",

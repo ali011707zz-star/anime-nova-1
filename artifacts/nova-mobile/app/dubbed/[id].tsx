@@ -436,7 +436,7 @@ export default function DubbedDetailScreen() {
         onFocus={() => episodeFocusScroll.scrollToFocusedIndex(index)}
         style={({ pressed, focused }) => [
           styles.epRow,
-          { backgroundColor: colors.card, borderColor: isWatched ? "rgba(16,185,129,0.34)" : colors.border, opacity: pressed ? 0.78 : 1 },
+          { backgroundColor: colors.card, borderColor: isWatched ? "rgba(255,255,255,0.34)" : colors.border, opacity: pressed ? 0.78 : 1 },
           tvMode && tvFocusStyle(focused),
         ]}
       >
@@ -447,7 +447,7 @@ export default function DubbedDetailScreen() {
             fallbackUri={posterSrc}
           />
           <View style={styles.epPlayOverlay}>
-            <View style={[styles.epPlayBtn, isWatched && { backgroundColor: "#10B981" }]}>
+            <View style={[styles.epPlayBtn, isWatched && { backgroundColor: "#2E9E6B" }]}>
               <Ionicons name={isWatched ? "checkmark" : "play"} size={isWatched ? 14 : 12} color="#fff" style={isWatched ? undefined : { marginLeft: 1 }} />
             </View>
           </View>
@@ -483,7 +483,7 @@ export default function DubbedDetailScreen() {
           <Ionicons
             name={isWatched ? "eye" : "eye-outline"}
             size={18}
-            color={isWatched ? "#10B981" : colors.textMuted}
+            color={isWatched ? "#2E9E6B" : colors.textMuted}
           />
         </Pressable>
         <Ionicons name="chevron-back" size={16} color={colors.textMuted} />
@@ -634,10 +634,10 @@ export default function DubbedDetailScreen() {
         : "كرتون مدبلج"
   );
   const sectionAccent = isCarateenEntry && carateenProvider === "sp"
-    ? "#EC4899"
+    ? "#D92D3A"
     : isSd2Entry
-      ? "#F59E0B"
-      : "#8B5CF6";
+      ? "#D92D3A"
+      : "#D92D3A";
 
   const handleOpenEpisodesPage = useCallback(() => {
     const sid = setDubbedEpisodesSession({
@@ -744,10 +744,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     paddingHorizontal: 8, paddingVertical: 2,
-    backgroundColor: "rgba(16,185,129,0.16)",
-    borderRadius: 10, borderWidth: 1, borderColor: "rgba(16,185,129,0.35)",
+    backgroundColor: "rgba(255,255,255,0.16)",
+    borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.35)",
   },
-  badgeText: { color: "#10B981", fontSize: 10, fontFamily: "Cairo_700Bold" },
+  badgeText: { color: "#F4F4F6", fontSize: 10, fontFamily: "Cairo_700Bold" },
   epCount: { color: "rgba(255,255,255,0.5)", fontSize: 11, fontFamily: "Cairo_600SemiBold" },
   seasonTabsRow: {
     paddingHorizontal: 14,
@@ -762,8 +762,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   seasonPillActive: {
-    backgroundColor: "#10B981",
-    borderColor: "#10B981",
+    backgroundColor: "#D92D3A",
+    borderColor: "#E0313D",
   },
   seasonPillText: {
     fontSize: 12,
@@ -789,7 +789,7 @@ const styles = StyleSheet.create({
   epPlayOverlay: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.25)" },
   epPlayBtn: {
     width: 28, height: 28, borderRadius: 14,
-    backgroundColor: "rgba(16,185,129,0.92)", alignItems: "center", justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.92)", alignItems: "center", justifyContent: "center",
   },
   epNumBadge: {
     position: "absolute", bottom: 4, right: 5,
@@ -800,10 +800,10 @@ const styles = StyleSheet.create({
   epInfo: { flex: 1, alignItems: ALIGN_RIGHT },
   epTitle: { color: "#fff", fontSize: 14, fontWeight: "700", fontFamily: "Cairo_700Bold", textAlign: "right" },
   epSub: { fontSize: 11, fontFamily: "Cairo_400Regular", marginTop: 2, textAlign: "right" },
-  watchedBadge: { marginTop: 4, alignSelf: ALIGN_RIGHT, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(16,185,129,0.14)", borderWidth: 1, borderColor: "rgba(16,185,129,0.35)" },
-  watchedBadgeText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: "#10B981" },
+  watchedBadge: { marginTop: 4, alignSelf: ALIGN_RIGHT, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(255,255,255,0.14)", borderWidth: 1, borderColor: "rgba(255,255,255,0.35)" },
+  watchedBadgeText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: "#E4E6EB" },
   eyeBtn: { width: 34, height: 34, borderRadius: 17, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  eyeBtnWatched: { backgroundColor: "rgba(16,185,129,0.14)", borderColor: "rgba(16,185,129,0.4)" },
+  eyeBtnWatched: { backgroundColor: "rgba(255,255,255,0.14)", borderColor: "rgba(255,255,255,0.4)" },
   emptyText: {
     color: "rgba(255,255,255,0.3)", textAlign: "center",
     fontFamily: "Cairo_400Regular", paddingVertical: 32,

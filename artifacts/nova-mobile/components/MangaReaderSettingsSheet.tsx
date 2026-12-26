@@ -45,8 +45,8 @@ const SHEET_TOKENS = {
   textPrimary: "#F4F5F7",
   textSecondary: "#9CA3AF",
   textMuted: "#717886",
-  accent: "#F59E0B",
-  accentLight: "#FBBF24",
+  accent: "#D4AF37",
+  accentLight: "#D4AF37",
   accentSurface: "rgba(245, 158, 11, 0.13)",
   accentBorder: "rgba(251, 191, 36, 0.42)",
   switchOffTrack: "#262B38",
@@ -410,7 +410,7 @@ export function MangaReaderSettingsSheet({
                             <Ionicons
                               name="checkmark"
                               size={12}
-                              color={bg.value === "white" ? "#111318" : "#FBBF24"}
+                              color={bg.value === "white" ? "#111318" : "#D4AF37"}
                             />
                           ) : null}
                         </View>

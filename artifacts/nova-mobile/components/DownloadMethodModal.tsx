@@ -80,7 +80,7 @@ export function DownloadMethodModal({
             accessibilityLabel="التحميل داخل التطبيق"
           >
             <View style={[styles.optionIcon, { backgroundColor: "rgba(2, 132, 199, 0.16)", borderColor: "rgba(56, 189, 248, 0.4)" }]}>
-              <Ionicons name="download-outline" size={22} color="#38bdf8" />
+              <Ionicons name="download-outline" size={22} color="#E4E6EB" />
             </View>
             <View style={styles.optionTextWrap}>
               <Text style={[styles.optionTitle, { color: colors.textPrimary }]}>

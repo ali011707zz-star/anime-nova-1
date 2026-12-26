@@ -323,8 +323,8 @@ function isBlockedSource(src: Pick<Src, "site">): boolean {
 
 /* ── Quality helpers ── */
 const QUALITY_STYLE: Record<Quality, { dot: string; badge: string; border: string; text: string }> = {
-  "1080p FHD": { dot: "#fbbf24", badge: "rgba(251,191,36,0.10)", border: "rgba(251,191,36,0.26)", text: "rgba(253,224,71,0.95)" },
-  "720p HD":   { dot: "#34d399", badge: "rgba(52,211,153,0.09)", border: "rgba(52,211,153,0.24)", text: "rgba(110,231,183,0.92)" },
+  "1080p FHD": { dot: "#D4AF37", badge: "rgba(212,175,55,0.10)", border: "rgba(212,175,55,0.26)", text: "#E6C76B" },
+  "720p HD":   { dot: "#E4E6EB", badge: "rgba(255,255,255,0.07)", border: "rgba(255,255,255,0.16)", text: "#E4E6EB" },
   "480p SD":   { dot: "#60a5fa", badge: "rgba(96,165,250,0.09)", border: "rgba(96,165,250,0.22)", text: "rgba(147,197,253,0.92)" },
   "360p SD":   { dot: "#94a3b8", badge: "rgba(148,163,184,0.07)", border: "rgba(148,163,184,0.16)", text: "rgba(148,163,184,0.70)" },
 };
@@ -1016,7 +1016,7 @@ function ServerScanAnimation() {
     <Animated.View style={[d.serverScanAnimation, { transform: [{ scale }], opacity }]}>
       <Ionicons name="radio-outline" size={42} color={colors.accent} />
       <View style={d.serverScanDots}>
-        <View style={[d.serverScanDot, { backgroundColor: "#fbbf24" }]} />
+        <View style={[d.serverScanDot, { backgroundColor: "#D92D3A" }]} />
         <View style={[d.serverScanDot, { backgroundColor: colors.success }]} />
         <View style={[d.serverScanDot, { backgroundColor: colors.accent }]} />
       </View>
@@ -5328,9 +5328,9 @@ export default function WatchScreen() {
               paddingHorizontal: 12,
               paddingVertical: 10,
               borderRadius: 14,
-              backgroundColor: "rgba(6, 182, 212, 0.14)",
+              backgroundColor: "rgba(255, 255, 255, 0.14)",
               borderWidth: 1,
-              borderColor: "rgba(56, 189, 248, 0.42)",
+              borderColor: "rgba(255, 255, 255, 0.42)",
               flexDirection: ROW_RTL,
               alignItems: "center",
               justifyContent: "space-between",
@@ -5338,7 +5338,7 @@ export default function WatchScreen() {
             }}
           >
             <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 8, flex: 1 }}>
-              <ActivityIndicator size="small" color="#38BDF8" />
+              <ActivityIndicator size="small" color={colors.accent} />
               <Text style={{ fontFamily: "Cairo_700Bold", fontSize: tvMode ? 15 : 12, color: "#E0F2FE", textAlign: "right", flexShrink: 1 }}>
                 جارٍ تشغيل الحلقة التالية على نفس السيرفر...
               </Text>
@@ -5378,7 +5378,7 @@ export default function WatchScreen() {
               gap: 8,
             }}
           >
-            <Ionicons name="information-circle" size={17} color="#FBBF24" />
+            <Ionicons name="information-circle" size={17} color={colors.textSecondary} />
             <Text style={{ flex: 1, fontFamily: "Cairo_700Bold", fontSize: tvMode ? 14 : 11.5, color: "#FDE68A", textAlign: "right" }}>
               {autoNextNotice}
             </Text>
@@ -5465,16 +5465,16 @@ export default function WatchScreen() {
                       paddingHorizontal: tvMode ? 12 : 9,
                       paddingVertical: tvMode ? 5 : 3.5,
                       borderRadius: 10,
-                      backgroundColor: "rgba(56, 189, 248, 0.14)",
+                      backgroundColor: "rgba(255, 255, 255, 0.14)",
                       borderWidth: 1,
-                      borderColor: "rgba(56, 189, 248, 0.38)",
+                      borderColor: "rgba(255, 255, 255, 0.38)",
                     },
                     pressed && { opacity: 0.8 },
                     tvMode && tvFocusStyle(focused),
                   ]}
                 >
-                  <Ionicons name="information-circle-outline" size={tvMode ? 18 : 13} color="#38BDF8" />
-                  <Text style={{ fontFamily: "Cairo_700Bold", fontSize: tvMode ? 14 : 11, color: "#38BDF8" }}>
+                  <Ionicons name="information-circle-outline" size={tvMode ? 18 : 13} color={colors.textSecondary} />
+                  <Text style={{ fontFamily: "Cairo_700Bold", fontSize: tvMode ? 14 : 11, color: colors.textSecondary }}>
                     تفاصيل الأنمي
                   </Text>
                 </Pressable>
@@ -5687,7 +5687,7 @@ export default function WatchScreen() {
                       <Text style={{ fontSize: tvMode ? 18 : (compactTabs ? 13.5 : 15) }}>{isDonghuaOrigin ? "🇨🇳" : "🇯🇵"}</Text>
                       <Text
                         style={{
-                          color: effectiveAudioTab === "sub" ? "#10b981" : colors.textSecondary,
+                          color: effectiveAudioTab === "sub" ? colors.textPrimary : colors.textSecondary,
                           fontSize: tvMode ? 15 : (compactTabs ? 11.5 : 13),
                           fontFamily: "Cairo_700Bold",
                           flexShrink: 1,
@@ -5728,7 +5728,7 @@ export default function WatchScreen() {
                       <Text style={{ fontSize: tvMode ? 18 : (compactTabs ? 13.5 : 15) }}>🇸🇦</Text>
                       <Text
                         style={{
-                          color: effectiveAudioTab === "ar_dub" ? "#a78bfa" : colors.textSecondary,
+                          color: effectiveAudioTab === "ar_dub" ? colors.textPrimary : colors.textSecondary,
                           fontSize: tvMode ? 15 : (compactTabs ? 11.5 : 13),
                           fontFamily: "Cairo_700Bold",
                           flexShrink: 1,
@@ -5769,7 +5769,7 @@ export default function WatchScreen() {
                       <Text style={{ fontSize: tvMode ? 18 : (compactTabs ? 13.5 : 15) }}>🇬🇧</Text>
                       <Text
                         style={{
-                          color: effectiveAudioTab === "dub" ? "#38bdf8" : colors.textSecondary,
+                          color: effectiveAudioTab === "dub" ? colors.textPrimary : colors.textSecondary,
                           fontSize: tvMode ? 15 : (compactTabs ? 11.5 : 13),
                           fontFamily: "Cairo_700Bold",
                           flexShrink: 1,
@@ -5815,7 +5815,7 @@ export default function WatchScreen() {
                   });
                 const slots = dynamicSlots;
                 if (!slots.length) return null;
-                const dotColor = qk === "1080p" ? "#fbbf24" : qk === "720p" ? "#34d399" : "#94a3b8";
+                const dotColor = qk === "1080p" ? "#D4AF37" : qk === "720p" ? colors.textSecondary : colors.textMuted;
                 return (
                   <SmoothServerGroup key={qk} index={qIdx} tvMode={tvMode} style={{ gap: 6, marginBottom: 8 }}>
                     {/* رأس الجودة — محاذاة لليمين كما في الصورة */}
@@ -5891,9 +5891,9 @@ export default function WatchScreen() {
                               {isFetching ? (
                                 <SpinRing size={tvMode ? 26 : 18} />
                               ) : (
-                                <View style={[d.playBtnGreen, tvMode && d.tvPlayBtn, { backgroundColor: "#10b981", borderRadius: 9, paddingHorizontal: tvMode ? 15 : 11, paddingVertical: tvMode ? 7 : 5, flexDirection: "row", alignItems: "center", gap: 4 }]}>
-                                  <Ionicons name="play" size={tvMode ? 16 : 10.5} color="#ffffff" />
-                                  <Text style={[d.playBtnGreenText, tvMode && d.tvActionText, { color: "#ffffff", fontSize: tvMode ? 13.5 : 11.5, fontFamily: "Cairo_700Bold" }]}>تشغيل</Text>
+                                <View style={[d.playBtnGreen, tvMode && d.tvPlayBtn, { backgroundColor: colors.textPrimary, borderRadius: 9, paddingHorizontal: tvMode ? 15 : 12, paddingVertical: tvMode ? 7 : 5, flexDirection: "row", alignItems: "center", gap: 4 }]}>
+                                  <Ionicons name="play" size={tvMode ? 16 : 10.5} color={colors.background} />
+                                  <Text style={[d.playBtnGreenText, tvMode && d.tvActionText, { color: colors.background, fontSize: tvMode ? 13.5 : 11.5, fontFamily: "Cairo_800ExtraBold" }]}>تشغيل</Text>
                                 </View>
                               )}
                             </View>
@@ -5916,7 +5916,7 @@ export default function WatchScreen() {
                                   width: 8,
                                   height: 8,
                                   borderRadius: 4,
-                                  backgroundColor: isFailed ? colors.destructive : "#34d399",
+                                  backgroundColor: isFailed ? colors.destructive : "#2E9E6B",
                                 }]} />
                               </View>
                               {!isAwDubbed && (
@@ -5938,7 +5938,7 @@ export default function WatchScreen() {
                                       : isHardsub
                                         ? "rgba(16,185,129,0.34)"
                                         : "rgba(245,158,11,0.30)";
-                                  const badgeColor = isEngDub ? "#38bdf8" : isArDub ? "#a78bfa" : isHardsub ? "#10b981" : "#f59e0b";
+                                  const badgeColor = colors.textSecondary;
                                   const isHumanSub = Boolean(globalSubUrl?.includes("dl.opensubtitles.org"));
                                   const isDonghuaSite = slot.site === "donghua_ax" || slot.site === "donghua_ak" || slot.site === "donghua_ds";
                                   const badgeText = isEngDub
@@ -5991,11 +5991,11 @@ export default function WatchScreen() {
             })()}
 
         { downloadSlots.length > 0 && (
-          <View style={[d.downloadSection, { backgroundColor: "#0b111d", borderColor: "rgba(6, 182, 212, 0.22)", borderWidth: 1, borderRadius: 18, padding: 14, marginTop: 18 }]}>
+          <View style={[d.downloadSection, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, borderRadius: 18, padding: 14, marginTop: 18 }]}>
             <View style={[d.downloadHeader, { flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", gap: 10 }]}>
               <View style={{ flexDirection: "row-reverse", alignItems: "center", gap: 10, flex: 1 }}>
-                <View style={[d.downloadHeaderIcon, { width: 38, height: 38, borderRadius: 12, backgroundColor: "rgba(6, 182, 212, 0.14)", borderColor: "rgba(6, 182, 212, 0.35)" }]}>
-                  <Ionicons name="cloud-download-outline" size={20} color="#22d3ee" />
+                <View style={[d.downloadHeaderIcon, { width: 38, height: 38, borderRadius: 12, backgroundColor: "rgba(255, 255, 255, 0.14)", borderColor: "rgba(255, 255, 255, 0.35)" }]}>
+                  <Ionicons name="cloud-download-outline" size={20} color={colors.textPrimary} />
                 </View>
                 <View style={{ flex: 1, alignItems: "flex-end" }}>
                   <Text style={[d.downloadTitle, { color: "#f8fafc", fontSize: 14, fontFamily: "Cairo_800ExtraBold" }]}>سيرفرات التحميل المباشر</Text>
@@ -6006,8 +6006,8 @@ export default function WatchScreen() {
                   </Text>
                 </View>
               </View>
-              <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: "rgba(6, 182, 212, 0.14)", borderWidth: 1, borderColor: "rgba(6, 182, 212, 0.3)" }}>
-                <Text style={{ color: "#22d3ee", fontSize: 10, fontFamily: "Cairo_700Bold" }}>{downloadSlots.length} سيرفر</Text>
+              <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: "rgba(255, 255, 255, 0.14)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.3)" }}>
+                <Text style={{ color: colors.textSecondary, fontSize: 10, fontFamily: "Cairo_700Bold" }}>{downloadSlots.length} سيرفر</Text>
               </View>
             </View>
             {!isAwDubbed && downloadSlots.some((slot) => EXTERNAL_SUB_DOWNLOAD_SITES.has(slot.site)) && (
@@ -6025,7 +6025,7 @@ export default function WatchScreen() {
                   borderColor: "rgba(245, 158, 11, 0.28)",
                 }}
               >
-                <Ionicons name="information-circle-outline" size={14} color="#fbbf24" />
+                <Ionicons name="information-circle-outline" size={14} color={colors.textMuted} />
                 <Text style={{ flex: 1, color: "#fde68a", fontSize: 10, fontFamily: "Cairo_600SemiBold", textAlign: "right", lineHeight: 15 }}>
                   سيرفرات «ترجمة خارجية منفصلة» تحفظ الترجمة بملف منفصل وتعمل بلا إنترنت داخل مشغّل التطبيق فقط.
                 </Text>
@@ -6036,7 +6036,7 @@ export default function WatchScreen() {
                 const stateKey = `${slot.site}:${slot.quality}`;
                 const dlState = downloadStates[stateKey] || "idle";
                 const dlPct = Math.round((downloadProgress[stateKey] || 0) * 100);
-                const qColor = slot.quality === "1080p" ? "#fbbf24" : slot.quality === "720p" ? "#34d399" : "#60a5fa";
+                const qColor = slot.quality === "1080p" ? "#D4AF37" : colors.textSecondary;
                 const canTriggerDl = dlState === "idle" || dlState === "error";
                 return (
                   <Pressable
@@ -6076,7 +6076,7 @@ export default function WatchScreen() {
                               paddingHorizontal: tvMode ? 14 : 11,
                               borderRadius: 9,
                               backgroundColor: dlState === "error" ? "rgba(239, 68, 68, 0.18)" : "#0284c7",
-                              borderColor: dlState === "error" ? "rgba(239, 68, 68, 0.45)" : "#38bdf8",
+                              borderColor: dlState === "error" ? "rgba(239, 68, 68, 0.45)" : colors.border,
                             },
                           ]}
                         >
@@ -6096,17 +6096,17 @@ export default function WatchScreen() {
                       )}
                       {dlState === "downloading" && (
                         <View style={{ flexDirection: "row", alignItems: "center" }}>
-                          <View style={{ minWidth: 84, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 9, backgroundColor: "rgba(2, 132, 199, 0.18)", borderWidth: 1, borderColor: "rgba(56, 189, 248, 0.35)", alignItems: "center" }}>
-                            <Text style={{ color: "#38bdf8", fontSize: 10.5, fontFamily: "Cairo_800ExtraBold" }} numberOfLines={1}>
+                          <View style={{ minWidth: 84, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 9, backgroundColor: "rgba(2, 132, 199, 0.18)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.35)", alignItems: "center" }}>
+                            <Text style={{ color: colors.textPrimary, fontSize: 10.5, fontFamily: "Cairo_800ExtraBold" }} numberOfLines={1}>
                               {downloadQueuedKeys.has(stateKey) ? "بالانتظار" : `${dlPct}% · جاري`}
                             </Text>
                           </View>
                         </View>
                       )}
                       {dlState === "done" && (
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 9, backgroundColor: "rgba(16, 185, 129, 0.16)", borderWidth: 1, borderColor: "rgba(52, 211, 153, 0.35)" }}>
-                          <Ionicons name="checkmark-circle" size={14} color="#34d399" />
-                          <Text style={{ color: "#34d399", fontSize: 10.5, fontFamily: "Cairo_700Bold" }} numberOfLines={1}>تم التنزيل</Text>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 9, backgroundColor: "rgba(217, 45, 58, 0.16)", borderWidth: 1, borderColor: "rgba(52, 211, 153, 0.35)" }}>
+                          <Ionicons name="checkmark-circle" size={14} color="#2E9E6B" />
+                          <Text style={{ color: "#2E9E6B", fontSize: 10.5, fontFamily: "Cairo_700Bold" }} numberOfLines={1}>تم التنزيل</Text>
                         </View>
                       )}
                     </View>
@@ -6142,7 +6142,7 @@ export default function WatchScreen() {
                               : isEngDub
                                 ? "rgba(56,189,248,0.38)"
                                 : "rgba(16,185,129,0.32)";
-                          const bColor = isExternalSub ? "#fbbf24" : isArDub ? "#a78bfa" : isEngDub ? "#38bdf8" : "#34d399";
+                          const bColor = colors.textSecondary;
                           const bText = isExternalSub
                             ? (globalSubUrl?.includes("dl.opensubtitles.org") ? "ترجمة عربية بشرية (خارجية)" : "ترجمة خارجية منفصلة")
                             : isArDub
@@ -6169,8 +6169,8 @@ export default function WatchScreen() {
                           );
                         })()}
                       </View>
-                      <View style={{ width: 30, height: 30, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(6, 182, 212, 0.14)", borderWidth: 1, borderColor: "rgba(6, 182, 212, 0.32)", flexShrink: 0 }}>
-                        <Text style={{ color: "#22d3ee", fontSize: 9.5, fontFamily: "Cairo_800ExtraBold" }} numberOfLines={1}>{slot.tag}</Text>
+                      <View style={{ width: 30, height: 30, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255, 255, 255, 0.14)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.32)", flexShrink: 0 }}>
+                        <Text style={{ color: colors.textPrimary, fontSize: 9.5, fontFamily: "Cairo_800ExtraBold" }} numberOfLines={1}>{slot.tag}</Text>
                       </View>
                     </View>
                   </Pressable>
@@ -6231,14 +6231,14 @@ export default function WatchScreen() {
             borderRadius: 14,
             backgroundColor: "rgba(15, 23, 42, 0.94)",
             borderWidth: 1,
-            borderColor: "rgba(56, 189, 248, 0.55)",
+            borderColor: "rgba(255, 255, 255, 0.55)",
             flexDirection: ROW_RTL,
             alignItems: "center",
             gap: 8,
             zIndex: 50,
           }}
         >
-          <Ionicons name="checkmark-circle" size={16} color="#38BDF8" />
+          <Ionicons name="checkmark-circle" size={16} color={colors.accent} />
           <Text style={{ fontFamily: "Cairo_700Bold", fontSize: 12.5, color: "#F8FAFC" }}>
             {copyToastText}
           </Text>

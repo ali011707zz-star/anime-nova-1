@@ -1081,12 +1081,12 @@ export default function DownloadsScreen() {
                       <Text style={{ fontSize: 13, fontFamily: "Cairo_700Bold", color: colors.textPrimary }} numberOfLines={1}>
                         {act.chapterTitle}
                       </Text>
-                      <Text style={{ fontSize: 12, fontFamily: "Cairo_700Bold", color: "#F59E0B" }}>
+                      <Text style={{ fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.accent }}>
                         {act.progress}% ({act.downloadedPages}/{act.totalPages || "?"})
                       </Text>
                     </View>
                     <View style={{ height: 5, borderRadius: 4, backgroundColor: "rgba(245,158,11,0.18)", overflow: "hidden" }}>
-                      <View style={{ width: `${act.progress}%`, height: "100%", backgroundColor: "#F59E0B" }} />
+                      <View style={{ width: `${act.progress}%`, height: "100%", backgroundColor: colors.accent }} />
                     </View>
                   </View>
                 ))}

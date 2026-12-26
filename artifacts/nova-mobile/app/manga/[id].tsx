@@ -1580,7 +1580,7 @@ export default function MangaDetailScreen() {
                 style={[
                   styles.chaptersCtaBtn,
                   {
-                    backgroundColor: colors.homeAccent || "#0EA5E9",
+                    backgroundColor: colors.accent,
                     minHeight: cta.minHeight,
                     paddingVertical: cta.paddingVertical,
                     paddingHorizontal: cta.paddingHorizontal,
@@ -1650,7 +1650,7 @@ export default function MangaDetailScreen() {
           <View style={styles.synopsisHeaderRow}>
             <View style={styles.sectionHeaderRight}>
               <View
-                style={[styles.sectionBar, { backgroundColor: colors.homeAccent || "#0EA5E9" }]}
+                style={[styles.sectionBar, { backgroundColor: colors.accent }]}
               />
               <Text
                 style={[styles.sectionTitle, { color: colors.textPrimary, marginBottom: 0 }]}
@@ -1660,7 +1660,7 @@ export default function MangaDetailScreen() {
             </View>
 
             <View style={styles.arTag}>
-              <Ionicons name="language-outline" size={11} color="#FBBF24" />
+              <Ionicons name="language-outline" size={11} color={colors.textSecondary} />
               <Text style={styles.arTagText}>مترجمة بالعربية</Text>
             </View>
           </View>
@@ -1737,7 +1737,7 @@ export default function MangaDetailScreen() {
         >
           <View style={[styles.sectionHeaderRight, { marginBottom: 12 }]}>
             <View
-              style={[styles.sectionBar, { backgroundColor: colors.homeAccent || "#0EA5E9" }]}
+              style={[styles.sectionBar, { backgroundColor: colors.accent }]}
             />
             <Text style={[styles.sectionTitle, { color: colors.textPrimary, marginBottom: 0 }]}>
               معلومات العمل
@@ -1836,7 +1836,7 @@ export default function MangaDetailScreen() {
           <View style={[styles.synopsisHeaderRow, { marginBottom: 12 }]}>
             <View style={styles.sectionHeaderRight}>
               <View
-                style={[styles.sectionBar, { backgroundColor: colors.homeAccent || "#0EA5E9" }]}
+                style={[styles.sectionBar, { backgroundColor: colors.accent }]}
               />
               <Text
                 style={[styles.sectionTitle, { color: colors.textPrimary, marginBottom: 0 }]}
@@ -1847,7 +1847,7 @@ export default function MangaDetailScreen() {
 
             {characters.length > 0 && (
               <View style={styles.arTag}>
-                <Ionicons name="people-outline" size={11} color="#FBBF24" />
+                <Ionicons name="people-outline" size={11} color={colors.textSecondary} />
                 <Text style={styles.arTagText}>{characters.length} شخصية</Text>
               </View>
             )}
@@ -1877,7 +1877,7 @@ export default function MangaDetailScreen() {
                       style={[
                         styles.charImgWrap,
                         { width: charCardWidth, height: Math.round(charCardWidth * 1.32) },
-                        isMain && { borderColor: colors.homeAccent || "#0EA5E9", borderWidth: 1.5 },
+                        isMain && { borderColor: colors.accent, borderWidth: 1.5 },
                       ]}
                     >
                       {charImg ? (
@@ -2031,7 +2031,7 @@ export default function MangaDetailScreen() {
                     onPress={() => openChapterInApp(lastReadChapter || firstChapter!)}
                     style={[
                       styles.quickReadBtn,
-                      { backgroundColor: colors.homeAccent || "#0EA5E9" },
+                      { backgroundColor: colors.accent },
                     ]}
                   >
                     <Ionicons name="play" size={15} color="#09090B" />
@@ -2110,10 +2110,10 @@ export default function MangaDetailScreen() {
                           styles.pageRangePill,
                           {
                             backgroundColor: active
-                              ? colors.homeAccent || "#0EA5E9"
+                              ? colors.accent
                               : colors.background,
                             borderColor: active
-                              ? colors.homeAccent || "#0EA5E9"
+                              ? colors.accent
                               : colors.border,
                           },
                         ]}
@@ -2223,8 +2223,8 @@ export default function MangaDetailScreen() {
                       style={[
                         styles.pageStepBtn,
                         {
-                          backgroundColor: colors.homeAccent || "#0EA5E9",
-                          borderColor: colors.homeAccent || "#0EA5E9",
+                          backgroundColor: colors.accent,
+                          borderColor: colors.accent,
                           opacity: safeChapterPage < totalChapterPages - 1 ? 1 : 0.4,
                         },
                       ]}
@@ -2284,7 +2284,7 @@ export default function MangaDetailScreen() {
                         <Text
                           style={[
                             styles.chapterNumBadgeText,
-                            isCurrent && { color: "#FBBF24" },
+                            isCurrent && { color: colors.accent },
                             !isCurrent && isDownloaded && { color: "#10B981" },
                           ]}
                         >
@@ -2344,8 +2344,8 @@ export default function MangaDetailScreen() {
                       >
                         {activeDl ? (
                           <>
-                            <ActivityIndicator size={12} color="#F59E0B" />
-                            <Text style={{ fontSize: 10.5, fontFamily: "Cairo_700Bold", color: "#F59E0B" }}>
+                            <ActivityIndicator size={12} color={colors.accent} />
+                            <Text style={{ fontSize: 10.5, fontFamily: "Cairo_700Bold", color: colors.accent }}>
                               {activeDl.progress}%
                             </Text>
                           </>
@@ -2411,7 +2411,7 @@ export default function MangaDetailScreen() {
               style={[styles.pickerHeader, { borderBottomColor: "rgba(255,255,255,0.08)" }]}
             >
               <View style={styles.pickerHeaderRight}>
-                <Ionicons name="list" size={18} color="#FBBF24" />
+                <Ionicons name="list" size={18} color={colors.textSecondary} />
                 <Text style={[styles.pickerHeaderTitle, { color: "#fff" }]}>
                   اختر الفصل ({chaptersAsc.length})
                 </Text>
@@ -2488,14 +2488,14 @@ export default function MangaDetailScreen() {
                         backgroundColor: isSelected
                           ? "rgba(245, 158, 11, 0.16)"
                           : "rgba(255,255,255,0.04)",
-                        borderColor: isSelected ? "#F59E0B" : "rgba(255,255,255,0.08)",
+                        borderColor: isSelected ? colors.accent : "rgba(255,255,255,0.08)",
                       },
                     ]}
                   >
                     <Text
                       style={[
                         styles.pickerItemText,
-                        { color: isSelected ? "#FBBF24" : "#f4f4f5" },
+                        { color: isSelected ? colors.accent : "#f4f4f5" },
                       ]}
                     >
                       {item.title || `الفصل ${numLabel}`}
@@ -2503,7 +2503,7 @@ export default function MangaDetailScreen() {
                     <Ionicons
                       name={isSelected ? "checkmark-circle" : "book-outline"}
                       size={17}
-                      color={isSelected ? "#FBBF24" : "#9ca3af"}
+                      color={isSelected ? colors.accent : "#9ca3af"}
                     />
                   </Pressable>
                 );
@@ -2601,7 +2601,7 @@ export default function MangaDetailScreen() {
                     >
                       {actDl ? (
                         <>
-                          <ActivityIndicator size={11} color="#FBBF24" />
+                          <ActivityIndicator size={11} color={colors.textSecondary} />
                           <Text style={styles.qualityPillText}>{actDl.progress}%</Text>
                         </>
                       ) : (
@@ -2609,7 +2609,7 @@ export default function MangaDetailScreen() {
                           <Ionicons
                             name={isDl ? "checkmark-circle" : "download-outline"}
                             size={13}
-                            color={isDl ? "#34D399" : "#38BDF8"}
+                            color={isDl ? "#2E9E6B" : "#E4E6EB"}
                           />
                           <Text style={[styles.qualityPillText, isDl && { color: "#34D399" }]}>
                             {isDl ? "محمّل" : "تحميل"}
@@ -2624,7 +2624,7 @@ export default function MangaDetailScreen() {
                   onPress={() => setChapterPickerVisible(true)}
                   style={styles.qualityPill}
                 >
-                  <Ionicons name="list" size={13} color="#FBBF24" />
+                  <Ionicons name="list" size={13} color={colors.textSecondary} />
                   <Text style={styles.qualityPillText}>الفصول</Text>
                 </Pressable>
 
@@ -2658,7 +2658,7 @@ export default function MangaDetailScreen() {
                           : readerTheme.isLight
                             ? "rgba(217,119,6,0.12)"
                             : "rgba(255,255,255,0.09)",
-                        borderColor: readParty.session ? "#A78BFA" : readerTheme.border,
+                        borderColor: readParty.session ? colors.accent : readerTheme.border,
                       },
                       pressed && { opacity: 0.78 },
                     ]}
@@ -2666,7 +2666,7 @@ export default function MangaDetailScreen() {
                     <Ionicons
                       name={readParty.session ? "people" : "people-outline"}
                       size={17}
-                      color={readParty.session ? "#C4B5FD" : readerTheme.accent}
+                      color={readParty.session ? colors.accent : readerTheme.accent}
                     />
                   </Pressable>
                 )}
@@ -3007,7 +3007,7 @@ export default function MangaDetailScreen() {
                     }}
                     style={({ focused }) => [styles.readerChapterSelectBtn, tvFocusStyle(focused)]}
                   >
-                    <Ionicons name="chevron-up" size={17} color="#FBBF24" />
+                    <Ionicons name="chevron-up" size={17} color={colors.textSecondary} />
                   </Pressable>
                   <Pressable
                     focusable={true}
@@ -3018,7 +3018,7 @@ export default function MangaDetailScreen() {
                     }}
                     style={({ focused }) => [styles.readerChapterSelectBtn, tvFocusStyle(focused)]}
                   >
-                    <Ionicons name="chevron-down" size={17} color="#FBBF24" />
+                    <Ionicons name="chevron-down" size={17} color={colors.textSecondary} />
                   </Pressable>
                 </>
               )}
@@ -3028,7 +3028,7 @@ export default function MangaDetailScreen() {
                 onPress={() => setChapterPickerVisible(true)}
                 style={({ focused }) => [styles.readerChapterSelectBtn, tvMode && tvFocusStyle(focused)]}
               >
-                <Ionicons name="albums-outline" size={15} color="#FBBF24" />
+                <Ionicons name="albums-outline" size={15} color={colors.textSecondary} />
                 <Text style={styles.readerChapterSelectText}>
                   {activeChapter ? `فصل ${formatChapterNumber(activeChapter)}` : "الفصول"}
                 </Text>

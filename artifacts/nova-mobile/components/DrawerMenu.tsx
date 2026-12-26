@@ -60,30 +60,30 @@ type NavItem = {
 };
 
 const NAV_MAIN: NavItem[] = [
-  { icon: "home",            label: "الرئيسية",              route: "/(tabs)",             color: "#8B5CF6" },
-  { icon: "flame",           label: "أحدث الحلقات",          route: "/latest",             color: "#f97316" },
-  { icon: "search",          label: "البحث",                 route: "/(tabs)/search",      color: "#6366f1" },
-  { icon: "grid",            label: "تصفح الأنمي",           route: "/(tabs)/browse?tab=anime", color: "#3b82f6" },
-  { icon: "grid",            label: "الدونغهوا",             route: "/(tabs)/browse?tab=donghua", color: "#f59e0b" },
-  { icon: "layers",          label: "المواسم",                route: "/seasons",            color: "#f59e0b" },
-  { icon: "book",            label: "المانجا",                route: "/manga",              color: "#10b981" },
-  { icon: "stats-chart",     label: "الإحصائيات العالمية",   route: "/stats",              color: "#0ea5e9" },
-  { icon: "trophy",          label: "أبرز المستخدمين",       route: "/leaderboard",        badge: "جديد", color: "#F59E0B" },
-  { icon: "sparkles",        label: "قادم قريباً",            route: "/upcoming",           color: "#ec4899" },
-  { icon: "tv",              label: "الأنمي والكرتون المدبلج", route: "/aw-dubbed", badge: "جديد", color: "#06b6d4" },
-  { icon: "download",        label: "تنزيلاتي",              route: "/(tabs)/downloads",   color: "#8B5CF6" },
-  { icon: "calendar",        label: "جدول البث الأسبوعي",    route: "/schedule",           color: "#10b981" },
+  { icon: "home",            label: "الرئيسية",              route: "/(tabs)" },
+  { icon: "flame",           label: "أحدث الحلقات",          route: "/latest" },
+  { icon: "search",          label: "البحث",                 route: "/(tabs)/search" },
+  { icon: "grid",            label: "تصفح الأنمي",           route: "/(tabs)/browse?tab=anime" },
+  { icon: "grid",            label: "الدونغهوا",             route: "/(tabs)/browse?tab=donghua" },
+  { icon: "layers",          label: "المواسم",                route: "/seasons" },
+  { icon: "book",            label: "المانجا",                route: "/manga" },
+  { icon: "stats-chart",     label: "الإحصائيات العالمية",   route: "/stats" },
+  { icon: "trophy",          label: "أبرز المستخدمين",       route: "/leaderboard",        badge: "جديد" },
+  { icon: "sparkles",        label: "قادم قريباً",            route: "/upcoming" },
+  { icon: "tv",              label: "الأنمي والكرتون المدبلج", route: "/aw-dubbed", badge: "جديد" },
+  { icon: "download",        label: "تنزيلاتي",              route: "/(tabs)/downloads" },
+  { icon: "calendar",        label: "جدول البث الأسبوعي",    route: "/schedule" },
 ];
 
 const NAV_LIBRARY: NavItem[] = [
-  { icon: "heart",           label: "المفضلة",               route: "/(tabs)/library",     showChevron: false, color: "#f43f5e" },
-  { icon: "time",            label: "سجل المشاهدة",          route: "/(tabs)/library",     showChevron: false, color: "#f59e0b" },
-  { icon: "trophy",          label: "الأوسمة والإنجازات",    route: "/profile?tab=achievements", badge: "جديد", color: "#FACC15" },
-  { icon: "images",          label: "ألبوم لقطات المانهوا",  route: "/profile?tab=clips", badge: "جديد", color: "#38BDF8" },
+  { icon: "heart",           label: "المفضلة",               route: "/(tabs)/library",     showChevron: false },
+  { icon: "time",            label: "سجل المشاهدة",          route: "/(tabs)/library",     showChevron: false },
+  { icon: "trophy",          label: "الأوسمة والإنجازات",    route: "/profile?tab=achievements", badge: "جديد" },
+  { icon: "images",          label: "ألبوم لقطات المانهوا",  route: "/profile?tab=clips", badge: "جديد" },
 ];
 
 const NAV_OTHER: NavItem[] = [
-  { icon: "settings",        label: "الإعدادات",             route: "/settings",           color: "#64748b" },
+  { icon: "settings",        label: "الإعدادات",             route: "/settings" },
 ];
 
 type UserData = {
@@ -451,7 +451,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
               colors={
                 theme === "white"
                   ? [colors.surfaceElevated, colors.card]
-                  : ["rgba(30,27,58,0.95)", "rgba(17,19,32,0.98)"]
+                  : [colors.surfaceElevated, colors.card]
               }
               start={{ x: 1, y: 0 }}
               end={{ x: 0, y: 1 }}
@@ -494,7 +494,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
 
               {/* Left side: Action pill / chevron */}
               <View style={s.userChevronCircle}>
-                <Ionicons name="chevron-back" size={13} color="#38bdf8" />
+                <Ionicons name="chevron-back" size={13} color={colors.textSecondary} />
               </View>
             </LinearGradient>
           </Pressable>
@@ -514,7 +514,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
                 label: activeParty ? "غرفتي المشتركة (متصل)" : "الانضمام لغرفة مشاهدة",
                 route: "__join_party__",
                 badge: activeParty ? activeParty.code : "جديد",
-                color: activeParty ? "#22C55E" : "#A855F7",
+                color: activeParty ? "#22C55E" : undefined,
               }}
               tvMode={false}
               colors={colors}
@@ -553,7 +553,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
               route: "",
               badge: tvMode ? "TV" : undefined,
               showChevron: false,
-              color: tvMode ? "#06b6d4" : "#8B5CF6",
+              
             }}
             tvMode={tvMode && visible}
             colors={colors}
@@ -568,7 +568,6 @@ export function DrawerMenu({ visible, onClose }: Props) {
               route: "",
               badge: `v${CURRENT_APP_VERSION}`,
               showChevron: false,
-              color: "#0EA5E9",
             }}
             tvMode={tvMode && visible}
             colors={colors}
@@ -584,7 +583,6 @@ export function DrawerMenu({ visible, onClose }: Props) {
                 label: "طلب أنمي أو كرتون",
                 route: "",
                 showChevron: false,
-                color: "#06b6d4",
               }}
               tvMode={false}
               colors={colors}
@@ -667,8 +665,8 @@ const DrawerItem = React.memo(function DrawerItem({ item, onPress, tvMode, hasTV
         tvMode && tvFocusStyle(focused),
       ]}
     >
-      <View style={[s.navIcon, tvMode && s.tvNavIcon, { backgroundColor: (item.color || "#8B5CF6") + "18" }]}>
-        <Ionicons name={item.icon} size={tvMode ? 18 : 17} color={item.color || "#8B5CF6"} />
+      <View style={[s.navIcon, tvMode && s.tvNavIcon, { backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border }]}>
+        <Ionicons name={item.icon} size={tvMode ? 18 : 17} color={colors.textSecondary} />
       </View>
       <Text style={[s.navLabel, tvMode && s.tvNavLabel, { color: colors.textPrimary }]} numberOfLines={1}>{item.label}</Text>
       {badgeLabel && (
@@ -692,7 +690,7 @@ const s = StyleSheet.create({
     position: "absolute",
     top: 0, bottom: 0,
     width: DRAWER_W,
-    backgroundColor: "#0E0E12",
+    backgroundColor: "#0F1014",
     borderLeftWidth: 1,
     borderLeftColor: "rgba(255,255,255,0.07)",
     shadowColor: "#000",
@@ -715,7 +713,7 @@ const s = StyleSheet.create({
   logoAccent: {
     width: 3, height: 22, borderRadius: 2,
   },
-  logoText: { fontSize: 14.5, letterSpacing: 0.5, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
+  logoText: { fontSize: 14.5, letterSpacing: 0.5, fontFamily: "Cairo_800ExtraBold" },
   tvLogoText: { fontSize: 16 },
   logoSub: { fontSize: 8.5, fontFamily: "Cairo_400Regular", color: "rgba(255,255,255,0.3)", marginTop: -2, textAlign: "right" },
   tvLogoSub: { fontSize: 9.5, marginTop: -1 },
@@ -732,8 +730,8 @@ const s = StyleSheet.create({
     borderRadius: 14,
     overflow: "hidden",
     borderWidth: 1.5,
-    borderColor: "rgba(56,189,248,0.28)",
-    backgroundColor: "#141624",
+    borderColor: "rgba(255,255,255,0.10)",
+    backgroundColor: "#14151A",
   },
   tvUserCard: { marginHorizontal: 12, marginTop: 10, marginBottom: 6, borderRadius: 14 },
   userCardInner: {
@@ -749,9 +747,9 @@ const s = StyleSheet.create({
     height: 38,
     borderRadius: 12,
     borderWidth: 1.5,
-    borderColor: "#0ea5e9",
+    borderColor: "rgba(255,255,255,0.22)",
     padding: 1,
-    backgroundColor: "#0f172a",
+    backgroundColor: "#181920",
     flexShrink: 0,
   },
   userAvatar: {
@@ -775,9 +773,9 @@ const s = StyleSheet.create({
     borderRadius: 5,
     backgroundColor: "#10b981",
     borderWidth: 1.5,
-    borderColor: "#141624",
+    borderColor: "#14151A",
   },
-  userAvatarText: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
+  userAvatarText: { fontSize: 14, fontFamily: "Cairo_800ExtraBold" },
   userInfoCol: {
     flex: 1,
     alignItems: "flex-end",
@@ -790,28 +788,27 @@ const s = StyleSheet.create({
     gap: 5,
     flexWrap: "wrap",
   },
-  userName: { fontSize: 12.5, fontFamily: "Cairo_800ExtraBold", color: "#fff", textAlign: "right" },
+  userName: { fontSize: 12.5, fontFamily: "Cairo_800ExtraBold", textAlign: "right" },
   userHandlePill: {
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: 999,
-    backgroundColor: "rgba(14,165,233,0.16)",
+    backgroundColor: "rgba(255,255,255,0.08)",
     borderWidth: 1,
-    borderColor: "rgba(56,189,248,0.4)",
+    borderColor: "rgba(255,255,255,0.16)",
   },
   userHandlePillText: {
     fontSize: 8.5,
     fontFamily: "Cairo_700Bold",
-    color: "#38bdf8",
   },
   userSub: { fontSize: 9, fontFamily: "Cairo_600SemiBold", color: "rgba(255,255,255,0.48)", textAlign: "right" },
   userChevronCircle: {
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: "rgba(14,165,233,0.14)",
+    backgroundColor: "rgba(255,255,255,0.07)",
     borderWidth: 1,
-    borderColor: "rgba(56,189,248,0.3)",
+    borderColor: "rgba(255,255,255,0.14)",
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,

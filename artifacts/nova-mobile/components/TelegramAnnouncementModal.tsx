@@ -23,7 +23,7 @@ const TELEGRAM_URL = "https://t.me/Anime_NOVA_0";
 const CHANNEL_PERKS = [
   {
     icon: "flash-outline" as const,
-    color: "#38BDF8",
+    color: "#E4E6EB",
     text: "تحديثات فورية وإشعارات الحلقات الجديدة",
   },
   {
@@ -223,7 +223,7 @@ export function TelegramAnnouncementModal({
             {/* Compact mini video medallion */}
             <View style={styles.videoMedallionWrap}>
               <LinearGradient
-                colors={["#38BDF8", "#229ED9", "#A855F7"]}
+                colors={["#E4E6EB", "#229ED9", "#D92D3A"]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.videoGradientRing}
@@ -489,7 +489,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#38BDF8",
+    backgroundColor: "#E4E6EB",
   },
   handleText: {
     color: "#7DD3FC",

@@ -181,7 +181,7 @@ export default function AnimationEpisodesScreen() {
           tvMode && s.tvEpCard,
           {
             backgroundColor: colors.card,
-            borderColor: watched ? "rgba(16,185,129,0.28)" : colors.border,
+            borderColor: watched ? "rgba(255,255,255,0.28)" : colors.border,
           },
         ]}
       >
@@ -256,7 +256,7 @@ export default function AnimationEpisodesScreen() {
           <Ionicons
             name={watched ? "eye-outline" : "eye-off-outline"}
             size={tvMode ? 17 : 16}
-            color={watched ? "#10B981" : colors.textMuted}
+            color={watched ? "#2E9E6B" : colors.textMuted}
           />
         </Pressable>
       </View>
@@ -314,7 +314,7 @@ export default function AnimationEpisodesScreen() {
       {/* ── Episodes list ── */}
       {epLoading ? (
         <View style={s.center}>
-          <ActivityIndicator color="#10B981" size="large" />
+          <ActivityIndicator color="#D92D3A" size="large" />
           <Text style={s.loadingText}>جاري تحميل الحلقات…</Text>
         </View>
       ) : episodes.length === 0 ? (
@@ -357,8 +357,8 @@ return StyleSheet.create({
   headerInfo: { flex: 1, alignItems: "flex-end" },
   headerLabel: { fontSize: 9, color: colors.textMuted, fontFamily: "Cairo_400Regular" },
   headerTitle: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary, lineHeight: 18 },
-  epCountBadge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, backgroundColor: "rgba(16,185,129,0.16)", borderWidth: 1, borderColor: "rgba(16,185,129,0.35)" },
-  epCountText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: "#10B981" },
+  epCountBadge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10, backgroundColor: "rgba(255,255,255,0.16)", borderWidth: 1, borderColor: "rgba(255,255,255,0.35)" },
+  epCountText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: "#E4E6EB" },
 
   seasonTabs: { marginTop: 4 },
   seasonTabsContent: { paddingHorizontal: 14, gap: 8, paddingBottom: 12, flexDirection: ROW_RTL },
@@ -371,8 +371,8 @@ return StyleSheet.create({
     borderColor: colors.border,
   },
   seasonPillActive: {
-    backgroundColor: "#10B981",
-    borderColor: "#10B981",
+    backgroundColor: "#D92D3A",
+    borderColor: "#E0313D",
   },
   seasonName: { fontSize: 13, fontFamily: "Cairo_700Bold", color: colors.textSecondary },
   seasonNameActive: { color: "#fff" },
@@ -397,21 +397,21 @@ return StyleSheet.create({
   tvEpThumb: { width: 126, height: 74, borderRadius: 10 },
   epThumbPlaceholder: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center" },
   epThumbOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.25)", alignItems: "center", justifyContent: "center" },
-  epPlayCircle: { width: 28, height: 28, borderRadius: 14, backgroundColor: "rgba(16,185,129,0.92)", alignItems: "center", justifyContent: "center" },
+  epPlayCircle: { width: 28, height: 28, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.92)", alignItems: "center", justifyContent: "center" },
   epNumBadge: { position: "absolute", bottom: 4, right: 5, backgroundColor: "rgba(0,0,0,0.75)", borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1 },
   epNumText: { fontSize: 9, fontFamily: "Cairo_700Bold", color: "#fff" },
   progressBar: { position: "absolute", bottom: 0, left: 0, right: 0, height: 3, backgroundColor: "rgba(255,255,255,0.15)" },
-  progressFill: { height: "100%", backgroundColor: "#10B981" },
+  progressFill: { height: "100%", backgroundColor: "#D92D3A" },
 
   epMain: { flex: 1, flexDirection: ROW_RTL, alignItems: "center", gap: 12 },
   epInfo: { flex: 1, alignItems: "flex-end", gap: 2 },
   epTitleRow: { flexDirection: ROW_RTL, alignItems: "center", gap: 8 },
   tvEpInfo: { minHeight: 62, justifyContent: "center" },
   epTitle: { fontSize: 14, fontFamily: "Cairo_700Bold", color: colors.textPrimary, textAlign: "right" },
-  watchedBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(16,185,129,0.16)", borderWidth: 1, borderColor: "rgba(16,185,129,0.35)" },
-  watchedBadgeText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: "#10B981" },
+  watchedBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(255,255,255,0.16)", borderWidth: 1, borderColor: "rgba(255,255,255,0.35)" },
+  watchedBadgeText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: "#E4E6EB" },
   eyeBtn: { width: 36, height: 36, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border },
-  eyeBtnWatched: { backgroundColor: "rgba(16,185,129,0.16)", borderColor: "rgba(16,185,129,0.45)" },
+  eyeBtnWatched: { backgroundColor: "rgba(255,255,255,0.16)", borderColor: "rgba(255,255,255,0.45)" },
   tvEpTitle: { fontSize: 15, lineHeight: 22 },
   epSubTitle: { fontSize: 11, color: colors.textSecondary, fontFamily: "Cairo_400Regular", textAlign: "right", marginTop: 2 },
   tvEpOverview: { fontSize: 12, lineHeight: 18, marginTop: 4 },

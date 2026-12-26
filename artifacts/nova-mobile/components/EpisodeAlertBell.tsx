@@ -116,12 +116,12 @@ export function EpisodeAlertBell({
       ]}
     >
       {busy ? (
-        <ActivityIndicator size="small" color={enabled ? "#F59E0B" : colors.textPrimary} />
+        <ActivityIndicator size="small" color={enabled ? "#D4AF37" : colors.textPrimary} />
       ) : (
         <Ionicons
           name={enabled ? "notifications" : "notifications-outline"}
           size={compact ? 15 : 18}
-          color={enabled ? "#F59E0B" : colors.textPrimary}
+          color={enabled ? "#D4AF37" : colors.textPrimary}
         />
       )}
     </Pressable>

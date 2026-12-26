@@ -29,11 +29,11 @@ import { getTotalMangaChaptersReadCount, syncLocalMangaReadsToLeaderboard } from
 const ROW_RTL = (I18nManager.isRTL ? "row" : "row-reverse") as "row" | "row-reverse";
 
 const AVATAR_PALETTES = [
-  ["#06B6D4", "#3B82F6"],
-  ["#8B5CF6", "#EC4899"],
-  ["#F59E0B", "#EF4444"],
-  ["#10B981", "#06B6D4"],
-  ["#6366F1", "#A855F7"],
+  ["#D92D3A", "#3B82F6"],
+  ["#D92D3A", "#EC4899"],
+  ["#D4AF37", "#EF4444"],
+  ["#10B981", "#D92D3A"],
+  ["#D92D3A", "#D92D3A"],
   ["#EC4899", "#F97316"],
 ];
 

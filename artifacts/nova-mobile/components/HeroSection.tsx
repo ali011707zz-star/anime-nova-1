@@ -150,7 +150,7 @@ export const HeroSection = React.memo(function HeroSection({
                 <Text style={[styles.ratingText, { fontSize: Math.round(10.5 * s) }]}>
                   {(anime.averageScore / 10).toFixed(1)}
                 </Text>
-                <Ionicons name="star" size={Math.round(10.5 * s)} color="#FFD700" />
+                <Ionicons name="star" size={Math.round(10.5 * s)} color="#D4AF37" />
               </View>
             ) : <View />}
             <View
@@ -226,7 +226,7 @@ export const HeroSection = React.memo(function HeroSection({
                 {heroTitles.arabic}
               </Text>
             ) : null}
-            {heroTitles.original ? (
+            {!heroTitles.arabic && heroTitles.original ? (
               <Text
                 pointerEvents="none"
                 style={[
@@ -280,7 +280,7 @@ export const HeroSection = React.memo(function HeroSection({
                   },
                 ]}
               >
-                <Ionicons name="play" size={Math.round(13.5 * s)} color="#fff" />
+                <Ionicons name="play" size={Math.round(13.5 * s)} color="#090A0D" />
                 <Text style={[styles.watchBtnText, { fontSize: Math.round(11.5 * s) }]}>مشاهدة الآن</Text>
               </Pressable>
               <Pressable
@@ -429,7 +429,7 @@ export const HeroSection = React.memo(function HeroSection({
               style={[
                 styles.dot,
                 {
-                  backgroundColor: i === (safeIndex % 5) ? "#06b6d4" : "rgba(255,255,255,0.22)",
+                  backgroundColor: i === (safeIndex % 5) ? colors.accent : "rgba(255,255,255,0.24)",
                   width: i === (safeIndex % 5) ? Math.round(20 * s) : Math.round(10 * s),
                 },
               ]}
@@ -447,22 +447,22 @@ const styles = StyleSheet.create({
   heroTrack: { alignItems: "flex-start" },
   heroSlide: { overflow: "hidden", position: "relative" },
   topBadgesRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  ratingBadge: { flexDirection: "row", alignItems: "center", gap: 3, backgroundColor: "rgba(15, 23, 42, 0.85)", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.12)" },
+  ratingBadge: { flexDirection: "row", alignItems: "center", gap: 3, backgroundColor: "rgba(10, 11, 15, 0.82)", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.14)" },
   ratingText: { color: "#fff", fontSize: 10.5, fontFamily: "Cairo_700Bold" },
-  featuredBadge: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: "rgba(15, 23, 42, 0.85)", paddingHorizontal: 9, paddingVertical: 3, borderRadius: 10, borderWidth: 1, borderColor: "rgba(168, 85, 247, 0.35)" },
-  featuredDot: { width: 5.5, height: 5.5, borderRadius: 3, backgroundColor: "#a855f7" },
-  featuredText: { color: "#e9d5ff", fontSize: 9.5, fontFamily: "Cairo_700Bold" },
+  featuredBadge: { flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: "rgba(10, 11, 15, 0.82)", paddingHorizontal: 9, paddingVertical: 3, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.16)" },
+  featuredDot: { width: 5.5, height: 5.5, borderRadius: 3, backgroundColor: "#D92D3A" },
+  featuredText: { color: "#F4F4F6", fontSize: 9.5, fontFamily: "Cairo_700Bold" },
   genreRow: { flexDirection: "row", gap: 5, marginBottom: 4, flexWrap: "wrap", justifyContent: "flex-end" },
-  genreBadge: { backgroundColor: "rgba(30, 41, 59, 0.78)", paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: 7, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.10)" },
+  genreBadge: { backgroundColor: "rgba(10, 11, 15, 0.72)", paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: 7, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.14)" },
   genreText: { fontSize: 9.5, color: "rgba(255, 255, 255, 0.88)", fontFamily: "Cairo_600SemiBold" },
   heroTitleArabic: { color: "#fff", fontSize: 17, fontFamily: "Cairo_800ExtraBold", textAlign: "right", writingDirection: "rtl" },
   heroTitleEnglish: { color: "rgba(255, 255, 255, 0.75)", fontSize: 11, fontFamily: "Cairo_600SemiBold", textAlign: "right" },
   infoRow: { flexDirection: "row", justifyContent: "flex-end" },
   infoText: { color: "rgba(255, 255, 255, 0.72)", fontSize: 10, fontFamily: "Cairo_600SemiBold" },
   btnRow: { flexDirection: "row-reverse", gap: 8 },
-  watchBtn: { flexDirection: "row-reverse", alignItems: "center", gap: 5, backgroundColor: "#06b6d4", paddingHorizontal: 15, paddingVertical: 7, borderRadius: 11 },
-  detailBtn: { flexDirection: "row-reverse", alignItems: "center", gap: 5, backgroundColor: "rgba(15, 23, 42, 0.82)", paddingHorizontal: 13, paddingVertical: 7, borderRadius: 11, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.20)" },
-  watchBtnText: { color: "#fff", fontSize: 11.5, fontFamily: "Cairo_700Bold" },
+  watchBtn: { flexDirection: "row-reverse", alignItems: "center", gap: 5, backgroundColor: "#FFFFFF", paddingHorizontal: 16, paddingVertical: 7, borderRadius: 10 },
+  detailBtn: { flexDirection: "row-reverse", alignItems: "center", gap: 5, backgroundColor: "rgba(20, 21, 26, 0.78)", paddingHorizontal: 14, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.18)" },
+  watchBtnText: { color: "#090A0D", fontSize: 11.5, fontFamily: "Cairo_800ExtraBold" },
   detailBtnText: { color: "#fff", fontSize: 11.5, fontFamily: "Cairo_600SemiBold" },
   tvSlideNavRow: { flexDirection: "row-reverse", gap: 6, marginRight: 6 },
   tvSlideBtn: { width: 36, height: 36, borderRadius: 11, backgroundColor: "rgba(15, 23, 42, 0.82)", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.22)", alignItems: "center", justifyContent: "center" },

@@ -47,7 +47,7 @@ import {
 } from "@/utils/tv";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
-const HOME_CACHE_KEY = "nova:dubbed-world-home:v2";
+const HOME_CACHE_KEY = "nova:dubbed-world-home:v3";
 
 interface RailCardItem {
   uid: string;
@@ -106,7 +106,7 @@ function mapAnimeZidItems(raw: any[]): RailCardItem[] {
       title: String(item.title),
       poster: item.poster || null,
       badge: String(item.badge || "مدبلج"),
-      badgeColor: "#06B6D4",
+      badgeColor: "rgba(10, 11, 15, 0.84)",
       meta: item.episodesCount
         ? `${item.episodesCount} حلقة`
         : item.year
@@ -130,7 +130,7 @@ function mapSpacetoonItems(raw: any[]): RailCardItem[] {
       title: String(item.title),
       poster: item.image || null,
       badge: "سبيستون",
-      badgeColor: "#0284C7",
+      badgeColor: "rgba(10, 11, 15, 0.84)",
       meta: item.isMovie
         ? "فيلم"
         : item.episodeCount
@@ -159,7 +159,7 @@ function mapCartoon2Items(raw: any[]): RailCardItem[] {
       title: String(item.title),
       poster: item.image || null,
       badge: item.isMovie ? "فيلم" : "مدبلج",
-      badgeColor: "#F59E0B",
+      badgeColor: "rgba(10, 11, 15, 0.84)",
       meta: item.year ? String(item.year) : item.languageLabel || "كرتون مدبلج",
       pathname: "/dubbed/[id]",
       params: {
@@ -184,7 +184,7 @@ function mapAwAnimationItems(raw: any[]): RailCardItem[] {
       title: String(item.titleAr || item.title),
       poster: item.poster || null,
       badge: "أنيميشن",
-      badgeColor: "#10B981",
+      badgeColor: "rgba(10, 11, 15, 0.84)",
       meta: Array.isArray(item.seasons) && item.seasons.length > 1
         ? `${item.seasons.length} مواسم`
         : "أنيميشن مدبلج",
@@ -235,7 +235,7 @@ function mapCartoon1Items(raw: any[]): RailCardItem[] {
         title,
         poster,
         badge: "كرتون",
-        badgeColor: "#7C3AED",
+        badgeColor: "rgba(10, 11, 15, 0.84)",
         meta: Array.isArray(item.seasons) && item.seasons.length > 1
           ? `${item.seasons.length} مواسم`
           : "مدبلج عربي",
@@ -255,7 +255,7 @@ function toHeroSlide(card: RailCardItem, sectionLabel: string): DubbedHeroSlide 
     uid: card.uid,
     title: card.title,
     badge: card.badge || sectionLabel,
-    badgeColor: card.badgeColor || "#06B6D4",
+    badgeColor: "rgba(10, 11, 15, 0.84)",
     meta: card.meta,
     poster: card.poster || "",
     pathname: card.pathname,
@@ -357,7 +357,7 @@ export function DubbedWorldHome({
       const spacetoon = mapSpacetoonItems(spRes?.results || []);
       const cartoon2 = mapCartoon2Items(sd2Res?.results || []);
       const animation = mapAwAnimationItems(awRes?.results || []);
-      const riyoAnim = mapLarozaItems(riyoRes?.results || [], "riyo", "#10B981");
+      const riyoAnim = mapLarozaItems(riyoRes?.results || [], "riyo", "rgba(10, 11, 15, 0.84)");
       const cartoon1 = mapCartoon1Items(c1Res?.results || []);
 
       const heroSlides = buildDubbedHeroSlides(
@@ -549,12 +549,12 @@ export function DubbedWorldHome({
             hitSlop={8}
             style={({ focused }) => [
               styles.seeAllBtn,
-              { borderColor: `${accentColor}44`, backgroundColor: `${accentColor}14` },
+              { borderColor: colors.border, backgroundColor: colors.surface },
               tvMode && tvFocusStyle(focused),
             ]}
           >
-            <Text style={[styles.seeAllText, { color: accentColor }]}>عرض الكل</Text>
-            <Ionicons name="chevron-back" size={13} color={accentColor} />
+            <Text style={[styles.seeAllText, { color: colors.textSecondary }]}>عرض الكل</Text>
+            <Ionicons name="chevron-back" size={13} color={colors.textSecondary} />
           </Pressable>
         </View>
 
@@ -607,7 +607,7 @@ export function DubbedWorldHome({
                     <View
                       style={[
                         styles.cardBadge,
-                        { backgroundColor: item.badgeColor || accentColor },
+                        { backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.16)" },
                       ]}
                     >
                       <Text style={styles.cardBadgeText} numberOfLines={1}>
@@ -755,7 +755,7 @@ export function DubbedWorldHome({
                       <View
                         style={[
                           styles.cardBadge,
-                          { backgroundColor: item.badgeColor || "#06B6D4" },
+                          { backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.16)" },
                         ]}
                       >
                         <Text style={styles.cardBadgeText} numberOfLines={1}>
@@ -816,7 +816,7 @@ export function DubbedWorldHome({
               })}
               renderItem={({ item: slide }) => {
                 const heroUri = resolveDubbedPoster(slide.poster, tvMode, "hero");
-                const badgeTint = slide.badgeColor || "#06B6D4";
+                const badgeTint = colors.accent;
                 return (
                   <View style={{ width, height: heroHeight, position: "relative" }}>
                     {heroUri ? (
@@ -851,8 +851,8 @@ export function DubbedWorldHome({
                           style={[
                             styles.heroBadge,
                             {
-                              backgroundColor: badgeTint + "2E",
-                              borderColor: badgeTint + "85",
+                              backgroundColor: "rgba(10, 11, 15, 0.80)",
+                              borderColor: "rgba(255, 255, 255, 0.22)",
                             },
                           ]}
                         >
@@ -1103,7 +1103,7 @@ export function DubbedWorldHome({
           <View style={styles.sectionBlock}>
             <View style={styles.sectionHeader}>
               <View style={styles.sectionTitleWrap}>
-                <View style={[styles.sectionDot, { backgroundColor: "#10B981" }]} />
+                <View style={[styles.sectionDot, { backgroundColor: colors.accent }]} />
                 <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
                   أحدث الحلقات المدبلجة
                 </Text>
@@ -1166,7 +1166,7 @@ export function DubbedWorldHome({
                           <Ionicons name="tv-outline" size={26} color={colors.textMuted} />
                         </View>
                       )}
-                      <View style={[styles.cardBadge, { backgroundColor: badgeColor }]}>
+                      <View style={[styles.cardBadge, { backgroundColor: badgeColor, borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.16)" }]}>
                         <Text style={styles.cardBadgeText} numberOfLines={1}>
                           {ep.isMovie ? "فيلم" : `الحلقة ${ep.episode}`}
                         </Text>
@@ -1193,22 +1193,22 @@ export function DubbedWorldHome({
         ) : null}
 
         {/* ── Curated Dubbed Rails ── */}
-        {renderPosterRail("أنمي مدبلج رائج", "#06B6D4", snapshot.animezid, () =>
+        {renderPosterRail("أنمي مدبلج رائج", colors.accent, snapshot.animezid, () =>
           onOpenSection("anime"),
         )}
-        {renderPosterRail("كلاسيكيات سبيستون", "#0284C7", snapshot.spacetoon, () =>
+        {renderPosterRail("كلاسيكيات سبيستون", colors.accent, snapshot.spacetoon, () =>
           onOpenSection("spacetoon"),
         )}
-        {renderPosterRail("كرتون مدبلج مميز", "#F59E0B", snapshot.cartoon2, () =>
+        {renderPosterRail("كرتون مدبلج مميز", colors.accent, snapshot.cartoon2, () =>
           onOpenSection("cartoon", "cartoon2"),
         )}
-        {renderPosterRail("أنيميشن مدبلج", "#10B981", snapshot.animation, () =>
+        {renderPosterRail("أنيميشن مدبلج", colors.accent, snapshot.animation, () =>
           onOpenSection("cartoon", "animation"),
         )}
-        {renderPosterRail("أفلام أنميشن", "#34D399", snapshot.riyoAnim, () =>
+        {renderPosterRail("أفلام أنميشن", colors.accent, snapshot.riyoAnim, () =>
           onOpenSection("cartoon", "riyo_animation"),
         )}
-        {renderPosterRail("كرتون كلاسيكي ومنوّع", "#8B5CF6", snapshot.cartoon1, () =>
+        {renderPosterRail("كرتون كلاسيكي ومنوّع", colors.accent, snapshot.cartoon1, () =>
           onOpenSection("cartoon", "cartoon"),
         )}
       </ScrollView>

@@ -155,12 +155,12 @@ export default function StardimaTitleScreen() {
       paddingHorizontal: 10,
       paddingVertical: 4,
       borderRadius: 12,
-      backgroundColor: "rgba(16,185,129,0.16)",
+      backgroundColor: "rgba(255,255,255,0.16)",
       borderWidth: 1,
-      borderColor: "rgba(16,185,129,0.35)",
+      borderColor: "rgba(255,255,255,0.35)",
     },
     badgeText: {
-      color: "#10B981",
+      color: "#2E9E6B",
       fontFamily: "Cairo_700Bold",
       fontSize: 10,
     },
@@ -183,7 +183,7 @@ export default function StardimaTitleScreen() {
       borderColor: colors.border,
       backgroundColor: colors.surface,
     },
-    seasonActive: { borderColor: "#10B981", backgroundColor: "#10B981" },
+    seasonActive: { borderColor: "#E0313D", backgroundColor: "#D92D3A" },
     seasonText: { color: colors.textSecondary, fontFamily: "Cairo_700Bold", fontSize: 12 },
     seasonTextActive: { color: "#fff", fontFamily: "Cairo_700Bold" },
     episodeRow: {
@@ -217,7 +217,7 @@ export default function StardimaTitleScreen() {
       width: 28,
       height: 28,
       borderRadius: 14,
-      backgroundColor: "rgba(16,185,129,0.92)",
+      backgroundColor: "rgba(255,255,255,0.92)",
       alignItems: "center",
       justifyContent: "center",
     },
@@ -248,14 +248,14 @@ export default function StardimaTitleScreen() {
       paddingHorizontal: 8,
       paddingVertical: 2,
       borderRadius: 6,
-      backgroundColor: "rgba(16,185,129,0.14)",
+      backgroundColor: "rgba(255,255,255,0.14)",
       borderWidth: 1,
-      borderColor: "rgba(16,185,129,0.35)",
+      borderColor: "rgba(255,255,255,0.35)",
     },
     watchedBadgeText: {
       fontSize: 10,
       fontFamily: "Cairo_700Bold",
-      color: "#10B981",
+      color: "#2E9E6B",
     },
     eyeBtn: {
       width: 34,
@@ -268,8 +268,8 @@ export default function StardimaTitleScreen() {
       justifyContent: "center",
     },
     eyeBtnWatched: {
-      backgroundColor: "rgba(16,185,129,0.14)",
-      borderColor: "rgba(16,185,129,0.4)",
+      backgroundColor: "rgba(255,255,255,0.14)",
+      borderColor: "rgba(255,255,255,0.4)",
     },
     episodeMeta: {
       color: colors.textSecondary,
@@ -289,7 +289,7 @@ export default function StardimaTitleScreen() {
     progressFill: {
       height: "100%",
       borderRadius: 3,
-      backgroundColor: "#10B981",
+      backgroundColor: "#2E9E6B",
     },
     center: { alignItems: "center", justifyContent: "center", padding: 26, gap: 10 },
     stateText: {
@@ -495,7 +495,7 @@ export default function StardimaTitleScreen() {
         accessibilityLabel={isMovie ? "عرض روابط مشاهدة الفيلم" : `عرض روابط الحلقة ${episodeNumber}`}
         style={({ pressed, focused }) => [
           styles.episodeRow,
-          isWatched && { borderColor: "rgba(16,185,129,0.34)" },
+          isWatched && { borderColor: "rgba(255,255,255,0.34)" },
           { opacity: pressed ? 0.78 : 1 },
           tvMode && focused && tvFocusStyle(true),
         ]}
@@ -505,7 +505,7 @@ export default function StardimaTitleScreen() {
             <Image source={{ uri: title.poster_url }} style={StyleSheet.absoluteFill} resizeMode="cover" />
           ) : null}
           <View style={styles.episodePlayOverlay}>
-            <View style={[styles.episodePlayCircle, isWatched && { backgroundColor: "#10B981" }]}>
+            <View style={[styles.episodePlayCircle, isWatched && { backgroundColor: "#2E9E6B" }]}>
               <Ionicons name={isWatched ? "checkmark" : "play"} size={isWatched ? 14 : 12} color="#fff" style={isWatched ? undefined : { marginLeft: 1 }} />
             </View>
           </View>
@@ -550,7 +550,7 @@ export default function StardimaTitleScreen() {
           <Ionicons
             name={isWatched ? "eye" : "eye-outline"}
             size={18}
-            color={isWatched ? "#10B981" : colors.textMuted}
+            color={isWatched ? "#2E9E6B" : colors.textMuted}
           />
         </Pressable>
         <Ionicons name="chevron-back" size={16} color={colors.textMuted} />
@@ -649,7 +649,7 @@ export default function StardimaTitleScreen() {
     : isStardimaMovie
       ? "فيلم مدبلج"
       : "كرتون مدبلج";
-  const stardimaAccent = ((title as any)?.category === "animation" || (title as any)?.section === "animation") ? "#10B981" : "#7C3AED";
+  const stardimaAccent = "#D92D3A";
 
   const handleOpenStardimaEpisodes = useCallback(() => {
     const seasonList = seasons.length > 0 ? seasons : [1];

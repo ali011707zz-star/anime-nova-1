@@ -42,15 +42,15 @@ export function SectionHeader({
               minHeight: scaleSize(30, 44),
               paddingHorizontal: scaleSize(12, 18),
               paddingVertical: scaleSize(4, 8),
-              backgroundColor: "rgba(15, 23, 42, 0.92)",
-              borderColor: "rgba(255, 255, 255, 0.15)",
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
               opacity: pressed ? 0.78 : 1,
             },
             focused && tvFocusStyle(focused),
           ]}
         >
-          <Ionicons name="chevron-back" size={scaleSize(12, 18)} color="#cbd5e1" />
-          <Text style={[styles.seeAllText, { fontSize: scaleSize(11, 17), color: "#f8fafc" }]}>
+          <Ionicons name="chevron-back" size={scaleSize(12, 18)} color={colors.textSecondary} />
+          <Text style={[styles.seeAllText, { fontSize: scaleSize(11, 17), color: colors.textPrimary }]}>
             {seeAllLabel}
           </Text>
         </Pressable>

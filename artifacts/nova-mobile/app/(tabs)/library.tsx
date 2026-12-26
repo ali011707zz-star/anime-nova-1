@@ -250,7 +250,7 @@ export default function LibraryScreen() {
         <Ionicons
           name={item.kind === "anime" ? "tv" : "film"}
           size={9}
-          color={item.kind === "anime" ? "#c4b5fd" : "#93c5fd"}
+          color={colors.textSecondary}
         />
       </View>
       <View style={s.historyImgWrap}>
@@ -627,7 +627,7 @@ export default function LibraryScreen() {
                   })()}
                   {item.score ? (
                     <View style={[s.favScore, tvMode && s.tvFavScore]}>
-                      <Ionicons name="star" size={tvMode ? 11 : 9} color="#FBBF24" />
+                      <Ionicons name="star" size={tvMode ? 11 : 9} color="#D4AF37" />
                       <Text style={[s.favScoreText, tvMode && s.tvFavScoreText, { color: colors.mutedForeground }]}>
                         {(item.score > 10 ? item.score / 10 : item.score).toFixed(1)}
                       </Text>
@@ -832,7 +832,7 @@ const s = StyleSheet.create({
   filterChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 12, backgroundColor: "#18181B", borderWidth: 1, borderColor: "rgba(255,255,255,0.07)" },
   filterChipActive: { backgroundColor: "rgba(139,92,246,0.22)", borderColor: "rgba(139,92,246,0.5)" },
   filterChipText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "rgba(255,255,255,0.5)" },
-  filterChipTextActive: { color: "#c4b5fd" },
+  filterChipTextActive: { color: "#F4F4F6" },
   tvLibraryFilters: { gap: 0, marginBottom: 5 },
   tvFilterChips: { paddingHorizontal: 18, gap: 6 },
   tvFilterChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 9 },

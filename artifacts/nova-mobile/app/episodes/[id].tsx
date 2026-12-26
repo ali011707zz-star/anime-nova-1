@@ -310,7 +310,7 @@ const EpisodeRow = React.memo(function EpisodeRow({
     <View style={[
       ep_s.row,
       tvMode && ep_s.tvRow,
-      { backgroundColor: colors.card, borderColor: watched ? "rgba(16,185,129,0.28)" : colors.border },
+      { backgroundColor: colors.card, borderColor: watched ? "rgba(255,255,255,0.28)" : colors.border },
     ]}>
       <Pressable
         onPress={() => onWatch(n)}
@@ -403,7 +403,7 @@ const EpisodeRow = React.memo(function EpisodeRow({
           accessibilityRole="button"
           accessibilityLabel={watched ? `إلغاء مشاهدة الحلقة ${n}` : `تحديد الحلقة ${n} كمشاهدة`}
         >
-          <Ionicons name={watched ? "eye-outline" : "eye-off-outline"} size={tvMode ? 17 : 16} color={watched ? "#10B981" : colors.textMuted} />
+          <Ionicons name={watched ? "eye-outline" : "eye-off-outline"} size={tvMode ? 17 : 16} color={watched ? "#2E9E6B" : colors.textMuted} />
         </Pressable>
       </View>
     </View>
@@ -1027,7 +1027,7 @@ export default function EpisodeListScreen() {
         </Pressable>
       </View>
       <View style={ep_s.center}>
-        <ActivityIndicator color="#0EA5E9" size="large" />
+        <ActivityIndicator color="#D92D3A" size="large" />
       </View>
     </View>
   );
@@ -1194,7 +1194,7 @@ export default function EpisodeListScreen() {
                     </View>
                     {watchedCount > 0 ? (
                       <View style={[ep_s.heroPill, ep_s.heroPillWatched]}>
-                        <Text style={[ep_s.heroPillText, { color: "#10B981" }]}>تمت مشاهدة {watchedCount}</Text>
+                        <Text style={[ep_s.heroPillText, { color: "#2E9E6B" }]}>تمت مشاهدة {watchedCount}</Text>
                       </View>
                     ) : null}
                     {selectedAnime?.averageScore ? (
@@ -1458,7 +1458,7 @@ return StyleSheet.create({
   tvHeroArabicTitle: { fontSize: 17, lineHeight: 25 },
   heroBadgesRow: { flexDirection: ROW_RTL, alignItems: "center", gap: 7, flexWrap: "wrap" },
   heroPill: { flexDirection: ROW_RTL, alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: "rgba(24,24,27,0.78)", borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },
-  heroPillWatched: { backgroundColor: "rgba(16,185,129,0.16)", borderColor: "rgba(16,185,129,0.4)" },
+  heroPillWatched: { backgroundColor: "rgba(255,255,255,0.16)", borderColor: "rgba(255,255,255,0.4)" },
   heroPillText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "#fff" },
   heroProgress: { width: "100%", gap: 5, marginTop: 2 },
   heroProgressLabels: { flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between" },
@@ -1466,18 +1466,18 @@ return StyleSheet.create({
   heroProgressCount: { fontSize: 11, fontFamily: "Cairo_600SemiBold", color: "rgba(255,255,255,0.78)" },
   heroProgressTrack: { flex: 0, width: "100%", height: 6, marginBottom: 0, backgroundColor: "rgba(255,255,255,0.18)", flexDirection: ROW_RTL },
   progressTrack: { flex: 1, height: 6, backgroundColor: colors.surfaceElevated, borderRadius: 4, overflow: "hidden" },
-  progressFill: { height: "100%", backgroundColor: "#0EA5E9", borderRadius: 3 },
+  progressFill: { height: "100%", backgroundColor: "#D92D3A", borderRadius: 3 },
   controls: { backgroundColor: colors.background, borderBottomWidth: 1, borderBottomColor: colors.border, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10, gap: 10 },
   seasonSection: {},
   seasonTabs: { flexDirection: ROW_RTL, gap: 8, paddingHorizontal: 1 },
   seasonTab: { flexDirection: ROW_RTL, alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 22, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
-  seasonTabActive: { backgroundColor: "#0EA5E9", borderColor: "#38BDF8" },
+  seasonTabActive: { backgroundColor: "#D92D3A", borderColor: "#E0313D" },
   seasonTabTitle: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
   seasonTabTitleActive: { color: "#fff" },
   seasonTabCount: { fontSize: 11, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary },
   seasonTabCountActive: { color: "rgba(255,255,255,0.9)" },
   episodeQuickRow: { flexDirection: ROW_RTL, alignItems: "center", gap: 10 },
-  quickWatchBtn: { minHeight: 44, flexDirection: ROW_RTL, alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 16, borderRadius: 14, backgroundColor: "#0EA5E9", borderWidth: 1, borderColor: "#38BDF8" },
+  quickWatchBtn: { minHeight: 44, flexDirection: ROW_RTL, alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 16, borderRadius: 14, backgroundColor: "#D92D3A", borderWidth: 1, borderColor: "#E0313D" },
   quickWatchBtnText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
   searchBar: { flexDirection: ROW_RTL, alignItems: "center", gap: 8, backgroundColor: colors.card, borderRadius: 14, paddingHorizontal: 14, minHeight: 44, borderWidth: 1, borderColor: colors.border },
   quickSearchBar: { flex: 1, minWidth: 0 },
@@ -1485,7 +1485,7 @@ return StyleSheet.create({
   rangeControls: {},
   rangeChips: { flexDirection: ROW_RTL, gap: 8, paddingHorizontal: 1 },
   rangeChip: { minHeight: 36, alignItems: "center", justifyContent: "center", paddingHorizontal: 16, borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
-  rangeChipActive: { backgroundColor: "#0EA5E9", borderColor: "#38BDF8" },
+  rangeChipActive: { backgroundColor: "#D92D3A", borderColor: "#E0313D" },
   rangeChipText: { fontSize: 12, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
   rangeChipTextActive: { color: "#fff" },
   row: { flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 82, marginHorizontal: 16, marginVertical: 5, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 16, borderWidth: 1 },
@@ -1493,23 +1493,23 @@ return StyleSheet.create({
   episodeMain: { flex: 1, flexDirection: ROW_RTL, alignItems: "center", gap: 12 },
   thumbWrap: { width: 96, height: 58, borderRadius: 11, overflow: "hidden", backgroundColor: colors.surfaceElevated, position: "relative" },
   thumb: { width: "100%", height: "100%" },
-  thumbFallback: { backgroundColor: "rgba(14,165,233,0.12)" },
+  thumbFallback: { backgroundColor: "rgba(217,45,58,0.12)" },
   thumbOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.22)", alignItems: "center", justifyContent: "center" },
   thumbPlayCircle: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.65)" },
-  thumbPlayCircleDefault: { backgroundColor: "rgba(14,165,233,0.88)" },
-  thumbPlayCircleWatched: { backgroundColor: "rgba(16,185,129,0.9)" },
+  thumbPlayCircleDefault: { backgroundColor: "rgba(217,45,58,0.88)" },
+  thumbPlayCircleWatched: { backgroundColor: "rgba(255,255,255,0.9)" },
   epNumBadgeOverlay: { position: "absolute", bottom: 4, right: 5, backgroundColor: "rgba(0,0,0,0.72)", borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
   epNumBadgeText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
   info: { flex: 1, alignItems: "flex-end", gap: 2 },
   episodeActions: { flexDirection: "row", alignItems: "center", gap: 8 },
   epNumRow: { flexDirection: ROW_RTL, alignItems: "center", gap: 8, flexWrap: "wrap", rowGap: 4 },
   epNum: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
-  watchedBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(16,185,129,0.16)", borderWidth: 1, borderColor: "rgba(16,185,129,0.35)" },
-  watchedBadgeText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: "#10B981" },
+  watchedBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(255,255,255,0.16)", borderWidth: 1, borderColor: "rgba(255,255,255,0.35)" },
+  watchedBadgeText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: "#E4E6EB" },
   fillerBadge: { backgroundColor: "#df2f39", color: "#fff", fontSize: 9, lineHeight: 16, paddingHorizontal: 7, borderRadius: 5, fontFamily: "Cairo_700Bold", overflow: "hidden" },
   mixedFillerBadge: { backgroundColor: "#d97706", color: "#fff", fontSize: 9, lineHeight: 16, paddingHorizontal: 7, borderRadius: 5, fontFamily: "Cairo_700Bold", overflow: "hidden" },
   mangaChapterBadge: { backgroundColor: "rgba(245,158,11,0.16)", borderWidth: 1, borderColor: "rgba(245,158,11,0.42)", borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 },
-  mangaChapterBadgeText: { fontSize: 10, lineHeight: 15, color: "#FBBF24", fontFamily: "Cairo_800ExtraBold" },
+  mangaChapterBadgeText: { fontSize: 10, lineHeight: 15, color: "#D4AF37", fontFamily: "Cairo_800ExtraBold" },
   tvMangaChapterBadge: { paddingHorizontal: 9, paddingVertical: 3 },
   tvMangaChapterBadgeText: { fontSize: 11, lineHeight: 17 },
   epTitleAr: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textPrimary, textAlign: "right" },
@@ -1521,7 +1521,7 @@ return StyleSheet.create({
   },
   commentCountBadge: {
     position: "absolute", top: -5, right: -5,
-    minWidth: 16, height: 16, backgroundColor: "#0EA5E9", borderRadius: 8,
+    minWidth: 16, height: 16, backgroundColor: "#D92D3A", borderRadius: 8,
     alignItems: "center", justifyContent: "center", paddingHorizontal: 3,
   },
   commentCount: {
@@ -1530,7 +1530,7 @@ return StyleSheet.create({
   },
   tvCommentCount: { minWidth: 20, height: 20, borderRadius: 10, fontSize: 10, lineHeight: 20, top: -6, right: -6 },
   eyeBtn: { width: 36, height: 36, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border },
-  eyeBtnWatched: { backgroundColor: "rgba(16,185,129,0.16)", borderColor: "rgba(16,185,129,0.45)" },
+  eyeBtnWatched: { backgroundColor: "rgba(255,255,255,0.16)", borderColor: "rgba(255,255,255,0.45)" },
   tvContainer: { paddingHorizontal: 28 },
   tvFocusGuide: { flex: 1 },
   tvControls: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 8, gap: 7 },
