@@ -4,6 +4,7 @@ import {
   Platform, Dimensions, Animated, Easing, ActivityIndicator, Alert, I18nManager,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { ServerSkeletonList, SmoothServerGroup, SmoothServerRow, useSmoothServerListLayout } from "@/components/SmoothServerReveal";
 import { LinearGradient } from "expo-linear-gradient";
 import { HiddenResolverWebView, ResolvedStream } from "@/components/HiddenResolverWebView";
 import { RiftPlayer, PlayerSource } from "@/components/RiftPlayer";
@@ -1235,13 +1236,17 @@ export default function AnimationWatchScreen() {
         </Pressable>
 
 
+        {loading && totalDirect === 0 && embedSrcs.length === 0 && (
+          <ServerSkeletonList rows={3} label="جارٍ تجهيز السيرفرات المتاحة…" />
+        )}
+
         {/* Sources — grouped by quality */}
-        {(["720p HD", "1080p FHD", "360p SD"] as Quality[]).map(tier => {
+        {(["720p HD", "1080p FHD", "360p SD"] as Quality[]).map((tier, tIdx) => {
           const srcs = grouped[tier];
           if (!srcs.length) return null;
           const qs = QUALITY_STYLE[tier];
           return (
-            <View key={tier} style={w.tierSection}>
+            <SmoothServerGroup key={tier} index={tIdx} tvMode={tvMode} style={w.tierSection}>
               <View style={w.tierHeader}>
                 <View style={[w.tierDot, { backgroundColor: qs.dot }]} />
                 <Text style={[w.tierTitle, { color: qs.text }]}>{qs.label}</Text>
@@ -1252,10 +1257,14 @@ export default function AnimationWatchScreen() {
               <View style={w.srcSection}>
                 {srcs.map((src, i) => {
                   const idx = globalIdx++;
-                  return <SrcRow key={idx} src={src} idx={idx} isBusy={busySrcKey === getAnimSrcKey(src)} onPlay={playSrc} />;
+                  return (
+                    <SmoothServerRow key={idx} index={i} tvMode={tvMode}>
+                      <SrcRow src={src} idx={idx} isBusy={busySrcKey === getAnimSrcKey(src)} onPlay={playSrc} />
+                    </SmoothServerRow>
+                  );
                 })}
               </View>
-            </View>
+            </SmoothServerGroup>
           );
         })}
 

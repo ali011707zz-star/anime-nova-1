@@ -8,6 +8,17 @@ export function resolveDubbedWorldTarget(
   routeTab?: string | string[] | null,
 ): { worldTab: DubbedWorldTab; cartoonSubTab: CartoonSubTab };
 
+export function upgradeDubbedPosterUrl(
+  rawUrl: string | null | undefined,
+  options?: {
+    surface?: "hero" | "card";
+    tvMode?: boolean;
+    baseUrl?: string;
+  },
+): string | null;
+
+export function scoreDubbedHeroPoster(poster: string | null | undefined): number;
+
 export interface DubbedContinueEntry<T = any> {
   item: T;
   progressPercent: number;

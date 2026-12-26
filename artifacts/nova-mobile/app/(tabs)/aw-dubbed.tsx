@@ -43,6 +43,7 @@ import { DubbedWorldHome } from "@/components/DubbedWorldHome";
 import {
   resolveDubbedWorldBackAction,
   resolveDubbedWorldTarget,
+  upgradeDubbedPosterUrl,
   type CartoonSubTab,
   type DubbedWorldTab,
 } from "@/utils/dubbedWorldLogic.mjs";
@@ -216,31 +217,12 @@ const SPACETOON_CATALOG_CACHE_LIMIT = 6;
 const spacetoonCatalogCache = new Map<string, SpacetoonCatalogCacheEntry>();
 
 function posterRequestUri(uri: string | null, tvMode = false): string | null {
-  if (!uri) return null;
-  const base = getBaseUrl().replace(/\/+$/, "");
-  if (uri.startsWith("/api/")) return upgradePosterUrl(`${base}${uri}`, { tvMode });
-  const match = uri.match(
-    /^https?:\/\/image\.tmdb\.org\/t\/p\/(w\d+|original)\/([A-Za-z0-9_-]+\.(?:jpe?g|png|webp))(?:\?[^#]*)?(?:#.*)?$/i,
-  );
-  if (match) {
-    const size = resolveTmdbPosterSize(match[1], tvMode);
-    return `${base}/api/source-catalog/tmdb-poster/${size}/${match[2]}?v=2`;
-  }
-  if (/^https?:\/\/watch-\d+\.stardima\.com\.im\/storage\//i.test(uri)) {
-    return `${base}/api/dubbed/sd2/poster?url=${encodeURIComponent(uri)}&v=2`;
-  }
-  if (/^https?:\/\/(?:(?:www\.)?carateen\.tv|cdn\.spacetoongo\.com)\//i.test(uri)) {
-    return `${base}/api/dubbed/carateen/poster?url=${encodeURIComponent(uri)}&v=2`;
-  }
-  if (/^https?:\/\/(?:www\.)?animezid\.org\/uploads\//i.test(uri)) {
-    return `${base}/api/dubbed/animezid/poster?url=${encodeURIComponent(uri)}&v=2`;
-  }
-  if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:laroza(?:1|-tv)?|larooza)\.(?:cyou|now|asia|live|net)\//i.test(uri)) {
-    return `${base}/api/dubbed/laroza/poster?url=${encodeURIComponent(uri)}&v=2`;
-  }
-  return upgradePosterUrl(uri, { tvMode });
+  return upgradeDubbedPosterUrl(uri, {
+    surface: "card",
+    tvMode,
+    baseUrl: getBaseUrl(),
+  });
 }
-
 function spacetoonQueryKey(searchQ: string): string {
   const query = searchQ.trim();
   return query.length >= 2 ? query.toLocaleLowerCase("ar") : "";
@@ -390,7 +372,7 @@ const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, b
             source={{ uri: imageUri! }}
             style={{ width: "100%", height: "100%" }}
             resizeMode="cover"
-            resizeMethod={getPosterResizeMethod(tvMode)}
+            resizeMethod={tvMode ? "resize" : "auto"}
             fadeDuration={0}
             onError={() => {
               if (imageRetry < 2) {

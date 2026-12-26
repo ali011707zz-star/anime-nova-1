@@ -14,6 +14,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
+import { ServerSkeletonList, SmoothServerGroup, SmoothServerRow, useSmoothServerListLayout } from "@/components/SmoothServerReveal";
+import { createTimedServerCache } from "@/utils/serverSmoothLogic.mjs";
+
+const stardimaServersCache = createTimedServerCache<{ servers: CatalogServer[]; omitted: number }>(120_000, 24);
 import { TvPressable, isTvDevice, tvFocusStyle, useTvMetrics } from "@/utils/tv";
 import { getBaseUrl } from "@/utils/api";
 import { reconcileDownloadButtonStates } from "@/utils/downloadIntegrityLogic.mjs";
@@ -178,6 +182,7 @@ export default function StardimaServersScreen() {
     ? "الفيلم"
     : `الموسم ${seasonNumber || "1"} · ${episodeLabel}`;
   const [servers, setServers] = useState<CatalogServer[]>([]);
+  useSmoothServerListLayout(servers.length, !tvMode);
   const [omittedServerCount, setOmittedServerCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -232,7 +237,14 @@ export default function StardimaServersScreen() {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    const cached = stardimaServersCache.get(episodeId);
+    if (cached && cached.servers.length > 0) {
+      setServers(cached.servers);
+      setOmittedServerCount(cached.omitted);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError("");
     setActionError("");
     try {
@@ -249,8 +261,10 @@ export default function StardimaServersScreen() {
       const usable = (Array.isArray(data.servers) ? data.servers : [])
         .filter((server) => /^\d+$/.test(String(server.id || "")) && Boolean(safePageUrl(server.page_url)))
         .filter((server) => String(server.health_state || "").toLowerCase() !== "source_removed");
+      const omittedCount = Math.max(0, Number(data.omittedServerCount) || 0);
       setServers(usable);
-      setOmittedServerCount(Math.max(0, Number(data.omittedServerCount) || 0));
+      setOmittedServerCount(omittedCount);
+      if (usable.length > 0) stardimaServersCache.set(episodeId, { servers: usable, omitted: omittedCount });
       if (!usable.length) {
         setError(
           Number(data.omittedServerCount) > 0
@@ -640,12 +654,7 @@ export default function StardimaServersScreen() {
         </View>
       </View>
 
-      {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={colors.accent} />
-          <Text style={[styles.message, { color: colors.textSecondary }]}>جارٍ الاستعلام عن خوادم الحلقة وجوداتها...</Text>
-        </View>
-      ) : error ? (
+      {error && !loading && servers.length === 0 ? (
         <View style={styles.center}>
           <Ionicons name="cloud-offline-outline" size={34} color={colors.textMuted} />
           <Text style={[styles.message, { color: colors.textSecondary }]}>{error}</Text>
@@ -713,13 +722,16 @@ export default function StardimaServersScreen() {
             التوفر مؤشر أولي وليس تأكيداً للتشغيل. عند الاختيار يُستخرج رابط الحلقة المباشر فوراً ويُفتح داخل المشغل.
           </Text>
 
-          {qualityGroups.map(([quality, group]) => {
+          {loading && servers.length === 0 && (
+            <ServerSkeletonList rows={4} label="جارٍ تجهيز سيرفرات الحلقة وجوداتها…" />
+          )}
+          {qualityGroups.map(([quality, group], gIdx) => {
             const isFhd = /1080/i.test(quality);
             const qColor = isFhd
               ? (isLightTheme ? "#D97706" : "#fbbf24")
               : (isLightTheme ? "#059669" : "#34d399");
             return (
-              <View key={quality} style={styles.qualitySection}>
+              <SmoothServerGroup key={quality} index={gIdx} tvMode={tvMode} style={styles.qualitySection}>
                 <View style={styles.qualityHeader}>
                   <Text style={[styles.qualityHeading, { color: qColor }, tvMode && { fontSize: 18 }]}>
                     {quality.toUpperCase()}
@@ -738,8 +750,8 @@ export default function StardimaServersScreen() {
                     const serverName = String(server.server_name || server.source_host || (idx + 1));
                     const isOpening = openingServerId === String(server.id || "");
                     return (
+                      <SmoothServerRow key={serverId || serverName} index={idx} tvMode={tvMode}>
                       <TvPressable
-                        key={serverId || serverName}
                         onPress={() => void chooseServer(server)}
                         accessibilityRole="button"
                         accessibilityLabel={`فحص وتشغيل ${serverName} بجودة ${quality}`}
@@ -772,10 +784,11 @@ export default function StardimaServersScreen() {
                           <View style={[styles.statusDot, { backgroundColor: "#34d399" }]} />
                         </View>
                       </TvPressable>
+                      </SmoothServerRow>
                     );
                   })}
                 </View>
-              </View>
+              </SmoothServerGroup>
             );
           })}
 

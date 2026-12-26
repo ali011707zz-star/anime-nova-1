@@ -124,7 +124,7 @@ export default function HomeScreen() {
   const scrollMangaRailIntoView = mangaFocusScroll.scrollToFocusedIndex;
   type LatestHomeTab = "episodes" | "cartoon" | "manga";
   const [activeLatestTab, setActiveLatestTab] = useState<LatestHomeTab>("episodes");
-  type AnimeUnifiedHomeTab = "airing" | "topRated" | "popular" | "movies";
+  type AnimeUnifiedHomeTab = "airing" | "topRated" | "popular" | "movies" | "isekai";
   const [activeAnimeTab, setActiveAnimeTab] = useState<AnimeUnifiedHomeTab>("airing");
   type DubbedHomeTab = "anime" | "animation" | "spacetoon" | "cartoon" | "cartoon2";
   const [activeDubbedTab, setActiveDubbedTab] = useState<DubbedHomeTab>("anime");
@@ -485,13 +485,6 @@ export default function HomeScreen() {
       sections.push(
         { kind: "animeUnified", key: "animeUnified" },
         { kind: "latestNews" as const, key: "latestNews" },
-        {
-          kind: "anilist",
-          key: "isekai",
-          title: "إيسيكاي",
-          items: isekaiList,
-          onSeeAll: () => router.push({ pathname: "/browse", params: { genre: "Isekai", genreAr: "إيسيكاي", sort: "POPULARITY_DESC" } } as any),
-        },
       );
     }
     return sections;
@@ -1140,6 +1133,14 @@ export default function HomeScreen() {
               color: "#a855f7",
               items: moviesList,
               onSeeAll: () => router.push({ pathname: "/browse", params: { format: "MOVIE", sort: "POPULARITY_DESC" } } as any),
+            },
+            {
+              key: "isekai" as const,
+              label: "إيسيكاي",
+              icon: "🌀",
+              color: "#ec4899",
+              items: isekaiList,
+              onSeeAll: () => router.push({ pathname: "/browse", params: { genre: "Isekai", genreAr: "إيسيكاي", sort: "POPULARITY_DESC" } } as any),
             },
           ];
           const currentTab = animeTabs.find((t) => t.key === activeAnimeTab) || animeTabs[0];
