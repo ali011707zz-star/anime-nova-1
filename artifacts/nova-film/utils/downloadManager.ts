@@ -31,6 +31,7 @@ import {
   type SequentialPartWriter,
 } from "./nextFileBridge.mjs";
 import { isFirstPartyVpsUrl } from "./hybridStreamLogic.mjs";
+import { computeIdleTimeoutMs } from "./downloadProbeLogic.mjs";
 import {
   buildHlsManifestCandidates,
   buildRefererHeaders,
@@ -1828,24 +1829,48 @@ async function fetchBinaryWithRetry(
   signal: AbortSignal,
 ): Promise<Uint8Array> {
   let lastErr: unknown;
-  for (let attempt = 0; attempt < HLS_SEGMENT_RETRIES; attempt += 1) {
+  const maxAttempts = Math.max(HLS_SEGMENT_RETRIES, 8);
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     if (signal.aborted) throw new Error("aborted");
-    const timeoutMs = attempt === 0 ? 9_000 : 14_000;
+    const idleTimeoutMs = computeIdleTimeoutMs("hls", attempt);
     const localCtrl = new AbortController();
     const onParentAbort = () => localCtrl.abort();
     signal.addEventListener("abort", onParentAbort);
-    const timer = setTimeout(() => localCtrl.abort(), timeoutMs);
+    let timer = setTimeout(() => localCtrl.abort(), idleTimeoutMs);
+    const resetIdle = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => localCtrl.abort(), idleTimeoutMs);
+    };
     try {
       const res = await fetch(url, { headers, signal: localCtrl.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const reader = (res as any).body?.getReader?.();
+      if (reader) {
+        const chunks: Uint8Array[] = [];
+        let received = 0;
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value?.byteLength) {
+            resetIdle();
+            chunks.push(value);
+            received += value.byteLength;
+          }
+        }
+        if (received === 0) throw new Error("empty segment");
+        const out = new Uint8Array(received);
+        let off = 0;
+        for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+        return out;
+      }
       const buf = await res.arrayBuffer();
       if (!buf || buf.byteLength === 0) throw new Error("empty segment");
       return new Uint8Array(buf);
     } catch (err) {
       lastErr = err;
       if (signal.aborted) throw err;
-      if (attempt < HLS_SEGMENT_RETRIES - 1) {
-        await wait(150 * (attempt + 1));
+      if (attempt < maxAttempts - 1) {
+        await wait(Math.min(12_000, 600 * 2 ** attempt));
       }
     } finally {
       clearTimeout(timer);
@@ -1922,22 +1947,46 @@ async function downloadHlsDirectToPhone(
       const concurrency = computeHlsSegmentConcurrency(candidate.mode, directSegsConfirmed);
 
       await ensureDirectoryFor(finalUri);
-      await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
-      handle = openSequentialPartWriter(partUri);
+      const partStateUri = partUri + ".json";
+      let resumedIdx = 0;
+      let resumedBytes = 0;
+      try {
+        const savedRaw = await FileSystem.readAsStringAsync(partStateUri);
+        const saved = JSON.parse(savedRaw) as { nextWriteIdx?: number; bytesWritten?: number; total?: number };
+        const diskSize = await readDiskFileSize(partUri);
+        if (
+          saved &&
+          saved.total === media.segments.length &&
+          typeof saved.nextWriteIdx === "number" &&
+          saved.nextWriteIdx > 0 &&
+          saved.nextWriteIdx < media.segments.length &&
+          typeof saved.bytesWritten === "number" &&
+          saved.bytesWritten > 0 &&
+          diskSize >= saved.bytesWritten
+        ) {
+          resumedIdx = saved.nextWriteIdx;
+          resumedBytes = saved.bytesWritten;
+        }
+      } catch {}
+      if (resumedBytes <= 0) {
+        await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
+        await FileSystem.deleteAsync(partStateUri, { idempotent: true }).catch(() => {});
+      }
+      handle = openSequentialPartWriter(partUri, resumedBytes);
       if (!handle) return "fallback";
 
       entry.hlsDirect = true;
       entry.pauseSupported = true;
-      entry.bytesWritten = 0;
-      entry.segmentsDone = 0;
+      entry.bytesWritten = resumedBytes;
+      entry.segmentsDone = resumedIdx;
       entry.segmentsTotal = media.segments.length;
-      entry.totalBytes = 0;
-      entry.progress = 0.02;
+      entry.totalBytes = resumedIdx > 0 ? Math.round((resumedBytes / resumedIdx) * media.segments.length) : 0;
+      entry.progress = resumedIdx > 0 ? Math.max(0.02, Math.min(resumedIdx / media.segments.length, 0.99)) : 0.02;
       notifyListeners();
       updateDownloadNotification(entry, true);
 
-      let firstMediaBytes: Uint8Array | null = null;
-      if (media.initUri) {
+      let firstMediaBytes: Uint8Array | null = resumedBytes > 0 ? readFileHeadBytes(partUri, 512) : null;
+      if (media.initUri && resumedBytes === 0) {
         const initHdrs = requestHeaders(entry.params, media.initUri, segExtraHeaders);
         const initBytes = await fetchBinaryWithRetry(media.initUri, initHdrs, ctrl.signal);
         firstMediaBytes = initBytes.subarray(0, Math.min(512, initBytes.byteLength));
@@ -1948,11 +1997,18 @@ async function downloadHlsDirectToPhone(
       const total = media.segments.length;
       const buffered = new Map<number, Uint8Array>();
       let bufferedBytes = 0;
-      let nextFetchIdx = 0;
-      let nextWriteIdx = 0;
-      let finishedChunks = 0;
+      let nextFetchIdx = resumedIdx;
+      let nextWriteIdx = resumedIdx;
+      let finishedChunks = resumedIdx;
       let writeBytesTotal = entry.bytesWritten;
       let workerErr: unknown = null;
+      const persistPartState = () => {
+        if (nextWriteIdx <= 0 || writeBytesTotal <= 0) return;
+        FileSystem.writeAsStringAsync(
+          partStateUri,
+          JSON.stringify({ nextWriteIdx, bytesWritten: writeBytesTotal, total }),
+        ).catch(() => {});
+      };
 
       const flushOrdered = () => {
         while (handle && buffered.has(nextWriteIdx)) {
@@ -2029,14 +2085,14 @@ async function downloadHlsDirectToPhone(
       if (!active.has(entry.id) || isPaused(entry)) {
         try { handle.close(); } catch {}
         handle = null;
-        await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
+        persistPartState();
         return "interrupted";
       }
 
       if (workerErr || nextWriteIdx < total) {
         try { handle.close(); } catch {}
         handle = null;
-        await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
+        persistPartState();
         continue;
       }
 
@@ -2053,6 +2109,7 @@ async function downloadHlsDirectToPhone(
         await FileSystem.deleteAsync(targetFinalUri, { idempotent: true }).catch(() => {});
       }
       await FileSystem.moveAsync({ from: partUri, to: targetFinalUri });
+      await FileSystem.deleteAsync(partUri + ".json", { idempotent: true }).catch(() => {});
       entry.localPath = targetFinalUri;
       entry.totalBytes = entry.bytesWritten;
       entry.hlsAbortController = undefined;
@@ -2066,7 +2123,6 @@ async function downloadHlsDirectToPhone(
         try { handle.close(); } catch {}
         handle = null;
       }
-      await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
       if (!active.has(entry.id) || isPaused(entry)) {
         return "interrupted";
       }
@@ -2140,15 +2196,30 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
       if (!active.has(entry.id) || isPaused(entry)) return;
       if (!result || result.status < 200 || result.status >= 300) {
         const status = result?.status ?? 0;
-        // If resuming returned 416/400/401/403 or server rejected Range, reset cleanly & retry from byte 0
-        if (resumeState && (status === 416 || status === 400 || status === 401 || status === 403 || status === 404)) {
-          resumeState = undefined;
-          entry.resumeState = undefined;
-          entry.bytesWritten = 0;
-          await FileSystem.deleteAsync(localFileUri(entry.localPath), { idempotent: true }).catch(() => {});
-          if (status === 401 || status === 403) {
-            const [freshAuth, freshDl] = await Promise.all([getAuthToken(), getDownloadToken()]);
-            entry.params = { ...entry.params, authToken: freshAuth, downloadToken: freshDl };
+        // On 401/403 refresh credentials & preserve on-disk partial bytes so we NEVER restart from 0%
+        if (status === 401 || status === 403) {
+          const [freshAuth, freshDl] = await Promise.all([getAuthToken(), getDownloadToken()]);
+          entry.params = { ...entry.params, authToken: freshAuth, downloadToken: freshDl };
+          const diskBytes = await readDiskFileSize(entry.localPath);
+          if (diskBytes > 0) {
+            entry.bytesWritten = Math.max(entry.bytesWritten, diskBytes);
+            resumeState = {
+              url: entry.params.url,
+              fileUri: localFileUri(entry.localPath),
+              options: {
+                headers: requestHeaders(entry.params, entry.params.url, undefined, true),
+                sessionType: FileSystem.FileSystemSessionType.BACKGROUND,
+              },
+              resumeData: String(entry.bytesWritten),
+            };
+            entry.resumeState = resumeState;
+          }
+        } else if (resumeState && (status === 416 || status === 400)) {
+          const diskBytes = await readDiskFileSize(entry.localPath);
+          if (diskBytes <= 0) {
+            resumeState = undefined;
+            entry.resumeState = undefined;
+            entry.bytesWritten = 0;
           }
         }
         throw new Error(`HTTP ${result?.status ?? "?"}`);
@@ -2163,12 +2234,20 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
       if (!active.has(entry.id)) return;
       if (isPaused(entry)) return;
 
-      if (resumeState) {
-        // Keep the partial file + resume state: a transient network error
-        // must not throw away downloaded bytes. A rejected Range/expired
-        // link is handled above (reset) or by server fallback below.
+      const diskBytesAfterDrop = await readDiskFileSize(entry.localPath);
+      if (diskBytesAfterDrop > 0) {
+        entry.bytesWritten = Math.max(entry.bytesWritten, diskBytesAfterDrop);
+        resumeState = {
+          url: entry.params.url,
+          fileUri: localFileUri(entry.localPath),
+          options: {
+            headers: requestHeaders(entry.params, entry.params.url, undefined, true),
+            sessionType: FileSystem.FileSystemSessionType.BACKGROUND,
+          },
+          resumeData: String(entry.bytesWritten),
+        };
         entry.resumeState = resumeState;
-      } else {
+      } else if (!resumeState) {
         try {
           const paused = await entry.resumable.pauseAsync();
           resumeState = paused;
@@ -2188,7 +2267,7 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
       entry.retryCount = attempt + 1;
       notifyListeners();
       updateDownloadNotification(entry, true);
-      await wait(1000 * (attempt + 1));
+      await wait(Math.min(15_000, 1000 * 2 ** attempt));
     }
   }
 }

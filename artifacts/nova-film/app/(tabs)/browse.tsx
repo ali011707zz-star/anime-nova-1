@@ -823,7 +823,7 @@ export default function BrowseScreen() {
           keyExtractor={(item) => item.genre}
           numColumns={genreColumns}
           contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 88 }}
-          columnWrapperStyle={{ gap: 10, marginBottom: 10 }}
+          columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 10 }}
           showsVerticalScrollIndicator={false}
           overScrollMode="never"
           initialNumToRender={12}
@@ -860,7 +860,7 @@ export default function BrowseScreen() {
               keyExtractor={(item) => `${item.tmdbType}-${item.id}`}
               numColumns={gridColumns}
               contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 88 }}
-              columnWrapperStyle={{ gap: 10, marginBottom: 10 }}
+              columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 10 }}
               showsVerticalScrollIndicator={false}
               overScrollMode="never"
               initialNumToRender={15}

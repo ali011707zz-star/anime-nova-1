@@ -5,6 +5,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  DeviceEventEmitter,
   findNodeHandle,
   FlatList,
   I18nManager,
@@ -71,6 +72,7 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
   onSeeAll,
   colors,
   seeAllRef,
+  firstTabRef,
   nextFocusUpTag,
 }: {
   section: TabbedSectionSpec;
@@ -80,6 +82,7 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
   onSeeAll: (browseType: string, browseSort: string) => void;
   colors: ReturnType<typeof useColors>;
   seeAllRef?: (node: View | null) => void;
+  firstTabRef?: (node: View | null) => void;
   nextFocusUpTag?: number;
 }) {
   const [activeKey, setActiveKey] = useState<string>(section.tabs[0]?.key || "");
@@ -117,11 +120,13 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
           alignItems: "center",
         }}
       >
-        {section.tabs.map((tabOpt) => {
+        {section.tabs.map((tabOpt, tabIdx) => {
           const isActive = activeTab.key === tabOpt.key;
           return (
             <Pressable
               key={tabOpt.key}
+              ref={tabIdx === 0 ? firstTabRef : undefined}
+              nextFocusUp={nextFocusUpTag}
               focusable={isTv}
               nativeFocusOnly
               onPress={() => {
@@ -170,10 +175,10 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
         showsHorizontalScrollIndicator={false}
         overScrollMode="never"
         nestedScrollEnabled
-        initialNumToRender={isTv ? 8 : 4}
-        maxToRenderPerBatch={isTv ? 6 : 4}
-        updateCellsBatchingPeriod={40}
-        windowSize={5}
+        initialNumToRender={isTv ? 24 : 4}
+        maxToRenderPerBatch={isTv ? 16 : 4}
+        updateCellsBatchingPeriod={30}
+        windowSize={isTv ? 21 : 3}
         removeClippedSubviews={false}
         onViewableItemsChanged={isTv ? focusScroll.onViewableItemsChanged : undefined}
         viewabilityConfig={isTv ? focusScroll.viewabilityConfig : undefined}
@@ -207,19 +212,74 @@ export default function NovaFilmHomeScreen() {
   const { tv: isTv, size: scaleSize } = useTvMetrics();
 
   const { ready: homeFocusReady } = useTvFocusMemory("home");
-  const heroInitialFocusDoneRef = useRef(false);
-  // Explicit hero<->first-row D-pad wiring (Anime Nova geometry plus a hard
-  // nextFocusDown/Up link, so Down from the hero can never be trapped).
+  const [heroInitialFocusDone, setHeroInitialFocusDone] = useState(false);
+  const homeListRef = useRef<FlatList<TabbedSectionSpec>>(null);
+  const heroFocusedRef = useRef(false);
+  const heroBlurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const continueFirstCardRef = useRef<View | null>(null);
+  const firstSectionTabRef = useRef<View | null>(null);
+  const firstSectionSeeAllRef = useRef<View | null>(null);
+  // Explicit hero<->first-row D-pad wiring + authoritative DPAD_DOWN failsafe
   const [heroWatchTag, setHeroWatchTag] = useState<number | undefined>(undefined);
-  const [continueSeeAllTag, setContinueSeeAllTag] = useState<number | undefined>(undefined);
+  const [continueTargetTag, setContinueTargetTag] = useState<number | undefined>(undefined);
+  const [firstSectionTargetTag, setFirstSectionTargetTag] = useState<number | undefined>(undefined);
   const [firstSectionSeeAllTag, setFirstSectionSeeAllTag] = useState<number | undefined>(undefined);
   const tagOf = useCallback((node: View | null, set: (v: number | undefined) => void) => {
     const tag = node ? findNodeHandle(node) : null;
     set(typeof tag === "number" ? tag : undefined);
   }, []);
   const heroWatchNode = useCallback((n: View | null) => tagOf(n, setHeroWatchTag), [tagOf]);
-  const continueSeeAllNode = useCallback((n: View | null) => tagOf(n, setContinueSeeAllTag), [tagOf]);
-  const firstSectionSeeAllNode = useCallback((n: View | null) => tagOf(n, setFirstSectionSeeAllTag), [tagOf]);
+  const continueFirstCardNode = useCallback((n: View | null) => {
+    continueFirstCardRef.current = n;
+    tagOf(n, setContinueTargetTag);
+  }, [tagOf]);
+  const firstSectionTabNode = useCallback((n: View | null) => {
+    firstSectionTabRef.current = n;
+    tagOf(n, setFirstSectionTargetTag);
+  }, [tagOf]);
+  const firstSectionSeeAllNode = useCallback((n: View | null) => {
+    firstSectionSeeAllRef.current = n;
+    tagOf(n, setFirstSectionSeeAllTag);
+  }, [tagOf]);
+  const handleHeroFocusChange = useCallback((focused: boolean) => {
+    if (heroBlurTimerRef.current) {
+      clearTimeout(heroBlurTimerRef.current);
+      heroBlurTimerRef.current = null;
+    }
+    if (focused) {
+      heroFocusedRef.current = true;
+    } else {
+      heroBlurTimerRef.current = setTimeout(() => {
+        heroFocusedRef.current = false;
+      }, 80);
+    }
+  }, []);
+  useEffect(() => {
+    if (!isTv || Platform.OS !== "android") return;
+    const sub = DeviceEventEmitter.addListener("novaTvKeyEvent", (evt: any) => {
+      const rawAction = evt?.action ?? evt?.eventKeyAction;
+      const actionNum = rawAction !== undefined && rawAction !== null ? Number(rawAction) : 0;
+      const keyCode = Number(evt?.keyCode ?? evt?.keycode ?? 0);
+      const eventType = String(evt?.eventType ?? evt?.key ?? "").toLowerCase();
+      if (actionNum !== 0) return;
+      if (keyCode !== 20 && eventType !== "down") return;
+      if (!heroFocusedRef.current) return;
+      const target = continueFirstCardRef.current || firstSectionTabRef.current || firstSectionSeeAllRef.current;
+      if (!target) return;
+      try { homeListRef.current?.scrollToOffset({ offset: 150, animated: true }); } catch {}
+      const tryMove = () => {
+        try { (target as any)?.focus?.(); } catch {}
+      };
+      setTimeout(tryMove, 16);
+      setTimeout(() => {
+        if (heroFocusedRef.current) tryMove();
+      }, 95);
+    });
+    return () => {
+      sub.remove();
+      if (heroBlurTimerRef.current) clearTimeout(heroBlurTimerRef.current);
+    };
+  }, [isTv]);
   const continueListRef = useRef<FlatList<{ rec: FilmPlaybackRecord; title: FilmSummary }>>(null);
   const {
     onViewableItemsChanged: onContinueViewable,
@@ -483,10 +543,7 @@ export default function NovaFilmHomeScreen() {
     [router],
   );
 
-  const renderListHeader = useCallback(
-    () => (
-      <>
-        {/* Top App Bar: Menu on TOP-LEFT, Search + | NOVA FILM Logo on TOP-RIGHT */}
+  const topAppBar = (
         <View style={[s.header, { paddingTop: topPad + 4 }]}>
           <Pressable
             accessibilityLabel="فتح القائمة"
@@ -598,7 +655,11 @@ export default function NovaFilmHomeScreen() {
             </View>
           </View>
         </View>
+  );
 
+  const listHeaderElement = useMemo(
+    () => (
+      <>
         {isLoading && !effectiveHome ? (
           <View style={s.skeletonWrap}>
             <View style={[s.skeletonHero, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -653,12 +714,13 @@ export default function NovaFilmHomeScreen() {
             <AnnouncementBanner />
             <FilmHeroSection
               items={heroItems}
-              initialTVFocus={isTv && homeFocusReady && !heroInitialFocusDoneRef.current}
+              initialTVFocus={isTv && homeFocusReady && !heroInitialFocusDone}
               tvFocusable={isTv}
-              nextFocusDownTag={isTv ? (continueItems.length > 0 ? continueSeeAllTag : firstSectionSeeAllTag) : undefined}
+              nextFocusDownTag={isTv ? (continueItems.length > 0 ? continueTargetTag : (firstSectionTargetTag ?? firstSectionSeeAllTag)) : undefined}
               onWatchNode={heroWatchNode}
+              onHeroFocusChange={handleHeroFocusChange}
               onInitialFocus={() => {
-                heroInitialFocusDoneRef.current = true;
+                setHeroInitialFocusDone(true);
               }}
             />
             <View style={{ height: 10 }} />
@@ -673,7 +735,7 @@ export default function NovaFilmHomeScreen() {
                   seeAllLabel="السجل الكامل"
                   onSeeAll={() => router.push("/(tabs)/library" as any)}
                   focusable={isTv}
-                  seeAllRef={continueSeeAllNode}
+                  seeAllRef={undefined}
                   nextFocusUpTag={isTv ? heroWatchTag : undefined}
                 />
                 <FlatList
@@ -684,10 +746,10 @@ export default function NovaFilmHomeScreen() {
                   showsHorizontalScrollIndicator={false}
                   overScrollMode="never"
                   nestedScrollEnabled
-                  initialNumToRender={isTv ? 8 : 3}
-                  maxToRenderPerBatch={isTv ? 6 : 3}
-                  updateCellsBatchingPeriod={40}
-                  windowSize={isTv ? 5 : 3}
+                  initialNumToRender={isTv ? 24 : 3}
+                  maxToRenderPerBatch={isTv ? 16 : 3}
+                  updateCellsBatchingPeriod={30}
+                  windowSize={isTv ? 21 : 3}
                   removeClippedSubviews={false}
                   onViewableItemsChanged={isTv ? onContinueViewable : undefined}
                   viewabilityConfig={isTv ? continueViewability : undefined}
@@ -701,6 +763,8 @@ export default function NovaFilmHomeScreen() {
                     const imgSrc = getImageSource(title.backdropUrl || title.posterUrl);
                     return (
                       <Pressable
+                        ref={index === 0 ? continueFirstCardNode : undefined}
+                        nextFocusUp={isTv ? heroWatchTag : undefined}
                         focusable={isTv}
                         nativeFocusOnly
                         hasTVPreferredFocus={false}
@@ -800,11 +864,14 @@ export default function NovaFilmHomeScreen() {
       continueViewability,
       scrollContinueToFocus,
       homeFocusReady,
-      continueSeeAllTag,
+      heroInitialFocusDone,
+      continueTargetTag,
+      firstSectionTargetTag,
       firstSectionSeeAllTag,
       heroWatchTag,
       heroWatchNode,
-      continueSeeAllNode,
+      continueFirstCardNode,
+      handleHeroFocusChange,
     ],
   );
 
@@ -821,7 +888,9 @@ export default function NovaFilmHomeScreen() {
           the list header, sections as items. On TV initialNumToRender=3
           mounts all three film sections at once, so D-pad Down from the
           hero always has a real laid-out target below it. */}
+      {topAppBar}
       <FlatList
+        ref={homeListRef}
         data={sections}
         keyExtractor={(item) => item.key}
         renderItem={({ item, index }) => (
@@ -833,10 +902,11 @@ export default function NovaFilmHomeScreen() {
             onSeeAll={handleSeeAll}
             colors={colors}
             seeAllRef={index === 0 ? firstSectionSeeAllNode : undefined}
+            firstTabRef={index === 0 ? firstSectionTabNode : undefined}
             nextFocusUpTag={isTv && index === 0 && continueItems.length === 0 ? heroWatchTag : undefined}
           />
         )}
-        ListHeaderComponent={renderListHeader()}
+        ListHeaderComponent={listHeaderElement}
         ListFooterComponent={<View style={{ height: 90 }} />}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -846,10 +916,10 @@ export default function NovaFilmHomeScreen() {
           )
         }
         removeClippedSubviews={false}
-        initialNumToRender={isTv ? 3 : 2}
-        maxToRenderPerBatch={isTv ? 2 : 2}
-        updateCellsBatchingPeriod={40}
-        windowSize={5}
+        initialNumToRender={isTv ? 6 : 2}
+        maxToRenderPerBatch={isTv ? 4 : 2}
+        updateCellsBatchingPeriod={30}
+        windowSize={isTv ? 11 : 5}
       />
 
       <DrawerMenu visible={drawerVisible} onClose={closeDrawer} />

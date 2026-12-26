@@ -83,6 +83,7 @@ import { getLastNativeTvFocusTag, hasNativeTvKeyBridge, isNativeTvRingActive, Tv
 import { useColors } from "@/hooks/useColors";
 import {
   buildSkipScopeKey,
+  computeEffectiveSkipTarget,
   decideSkipConfirmation,
   isDuplicateSkipPress,
   isSkipInRange,
@@ -4193,8 +4194,9 @@ function RiftPlayerInner({
      ignored seek is retried, and if it still fails the optimistic position
      is rolled back so the pill reappears in range. */
   const performSkip = useCallback((segment: "intro" | "outro", interval: { start: number; end: number } | undefined) => {
-    if (!interval || !Number.isFinite(interval.end) || interval.end <= 0) return;
-    const press = { key: skipScopeKey, segment, end: interval.end, at: Date.now() };
+    const effectiveEnd = computeEffectiveSkipTarget(interval, durationRef.current);
+    if (!interval || !Number.isFinite(effectiveEnd) || effectiveEnd <= 0) return;
+    const press = { key: skipScopeKey, segment, end: effectiveEnd, at: Date.now() };
     if (isDuplicateSkipPress(skipPressGuardRef.current, press)) return;
     skipPressGuardRef.current = press;
     if (skipConfirmTimerRef.current) clearTimeout(skipConfirmTimerRef.current);
@@ -4205,18 +4207,21 @@ function RiftPlayerInner({
         intro: segment === "intro" ? true : (current.key === skipScopeKey ? current.intro : false),
         outro: segment === "outro" ? true : (current.key === skipScopeKey ? current.outro : false),
       }));
+      if (tvMode && controlsVisibleRef.current) {
+        fadeIn();
+        setTimeout(() => { try { (tvProgressRef.current as any)?.focus?.(); } catch {} }, 60);
+      }
     };
     const confirm = (attempt: number) => {
       skipConfirmTimerRef.current = setTimeout(() => {
         skipConfirmTimerRef.current = null;
         if (!aliveRef.current) return;
-        /* A newer seek (manual scrub, source switch) supersedes this skip. */
         const pending = pendingSeekRef.current;
-        if (pending && Math.abs(pending.target - interval.end) > 0.01) return;
+        if (pending && Math.abs(pending.target - effectiveEnd) > 0.6) return;
         const raw = Number((player as any)?.currentTime);
         const decision = decideSkipConfirmation({
           rawPosition: raw,
-          end: interval.end,
+          end: effectiveEnd,
           duration: durationRef.current,
           attempt,
         });
@@ -4225,13 +4230,13 @@ function RiftPlayerInner({
           return;
         }
         if (decision === "retry") {
-          seekSilent(interval.end);
+          try { (player as any).currentTime = effectiveEnd; } catch {}
+          seekSilent(effectiveEnd);
+          try { if (isPlayingRef.current) (player as any)?.play?.(); } catch {}
           confirm(attempt + 1);
           return;
         }
-        /* Seek never landed: roll the optimistic position back to reality so
-           the pill reappears and can be pressed again. */
-        if (pending && Math.abs(pending.target - interval.end) <= 0.01) {
+        if (pending && Math.abs(pending.target - effectiveEnd) <= 0.6) {
           pendingSeekRef.current = null;
           setPostSeekPct(null);
         }
@@ -4242,22 +4247,11 @@ function RiftPlayerInner({
         if (tvMode) {
           try { (skipBtnRef.current as any)?.focus?.(); } catch {}
         }
-      }, attempt === 1 ? 900 : 1400);
+      }, attempt === 1 ? 1000 : 1400);
     };
 
-    seekSilent(interval.end);
+    seekSilent(effectiveEnd);
     confirm(1);
-    if (tvMode) {
-      /* Return focus to the controls instead of leaving it on an unmounted
-         pill; if the seek fails and the pill reappears, its focus effect
-         below takes focus back. */
-      fadeIn();
-      const focusProgress = () => {
-        try { (tvProgressRef.current as any)?.focus?.(); } catch {}
-      };
-      setTimeout(focusProgress, 90);
-      setTimeout(focusProgress, 260);
-    }
   }, [fadeIn, player, seekSilent, skipScopeKey, tvMode]);
 
   const doSkipIntro = useCallback(() => {
