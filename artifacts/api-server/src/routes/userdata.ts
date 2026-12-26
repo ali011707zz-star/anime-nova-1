@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { sbSelect, sbSelectAll, sbCount, sbInsert, sbUpsert, sbDelete, sbPatch } from "../lib/supabaseClient.js";
 import { getMobileUserId, getMobileUserAuth, getRequestAppScope } from "../lib/security.js";
 import { scopedTable, type AppScope } from "../lib/accountScope.js";
+import { invalidateLeaderboardCache } from "./leaderboard.js";
 
 const router = Router();
 
@@ -170,6 +171,7 @@ router.post("/user/history", async (req: Request, res: Response) => {
         id:             `neq.${row.id}`,
       }).catch(() => {});
     }
+    invalidateLeaderboardCache(scope);
     return res.status(201).json({ entry: unpackHistoryRow(row) });
   } catch (err) {
     console.error("[userdata] history POST:", err);
@@ -184,6 +186,7 @@ router.delete("/user/history/:id", async (req: Request, res: Response) => {
 
   try {
     await sbDelete(scopedTable(scope, "watch_history"), { id: `eq.${req.params.id}`, user_id: `eq.${userId}` });
+    invalidateLeaderboardCache(scope);
     return res.json({ ok: true });
   } catch (err) {
     console.error("[userdata] history DELETE:", err);
@@ -204,6 +207,7 @@ router.delete("/user/history/anime/:animeId", async (req: Request, res: Response
       user_id: `eq.${userId}`,
       anime_id: `eq.${Number(req.params.animeId)}`,
     });
+    invalidateLeaderboardCache(scope);
     return res.json({ ok: true });
   } catch (err) {
     console.error("[userdata] history DELETE anime:", err);
@@ -218,6 +222,7 @@ router.delete("/user/history", async (req: Request, res: Response) => {
 
   try {
     await sbDelete(scopedTable(scope, "watch_history"), { user_id: `eq.${userId}` });
+    invalidateLeaderboardCache(scope);
     return res.json({ ok: true });
   } catch (err) {
     console.error("[userdata] history DELETE all:", err);

@@ -804,28 +804,32 @@ export default function BrowseScreen() {
           <Ionicons name="chevron-down" size={tvMode ? 17 : 16} color={colors.textSecondary} />
         </Pressable>
 
-        <TvFocusGuideView autoFocus={false} style={{ overflow: "visible" }}>
-          <ScrollView
-            focusable={false}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={g.mobileGenreRail}
-            contentContainerStyle={[g.mobileGenreRailContent, tvMode && { paddingVertical: 6 }]}
-          >
-            {GENRES_WITH_COVERS.map((item) => (
-              <GenreCard
-                key={item.genre}
-                item={item}
-                liveCoverUrl={genreCovers[item.genre]}
-                columns={genreColumns}
-                horizontal
-                g={g}
-                tvMode={tvMode}
-                onPress={() => openGenre(item.genre, item.ar)}
-              />
-            ))}
-          </ScrollView>
-        </TvFocusGuideView>
+        {browseSection === "anime" && view === "list" ? (
+          <TvFocusGuideView autoFocus={false} style={{ overflow: "visible" }}>
+            <ScrollView
+              focusable={false}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={g.mobileGenreRail}
+              contentContainerStyle={[g.mobileGenrePillRow, tvMode && { paddingVertical: 4 }]}
+            >
+              {GENRES_WITH_COVERS.map((item) => (
+                <Pressable
+                  key={item.genre}
+                  onPress={() => openGenre(item.genre, item.ar)}
+                  focusable={tvMode}
+                  style={({ focused, pressed }) => [
+                    g.mobileGenrePill,
+                    tvMode && tvFocusStyle(focused),
+                    pressed && { opacity: 0.8 },
+                  ]}
+                >
+                  <Text style={g.mobileGenrePillText}>{item.ar}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </TvFocusGuideView>
+        ) : null}
       </View>
 
       {/* ── Genre grid ── */}
@@ -990,8 +994,11 @@ const createBrowseStyles = (colors: ThemePalette, s = 1, tvMode = false) => Styl
   mobileBackButton: { width: Math.round(30 * s), height: Math.round(30 * s), borderRadius: Math.round(9 * s), alignItems: "center", justifyContent: "center", backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border, flexShrink: 0 },
   mobileSortButton: { minHeight: Math.round(28 * s), flexDirection: ROW_RTL, alignItems: "center", gap: 6, marginTop: 4, paddingHorizontal: 10, borderRadius: Math.round(9 * s), backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border },
   mobileSortText: { flex: 1, color: colors.textPrimary, fontSize: Math.round(10.5 * s), fontFamily: "Cairo_700Bold", textAlign: "right", writingDirection: "rtl" },
-  mobileGenreRail: { marginTop: 4, marginHorizontal: -Math.round(10 * s) },
+  mobileGenreRail: { marginTop: 6, marginHorizontal: -Math.round(10 * s) },
   mobileGenreRailContent: { flexDirection: ROW_RTL, gap: 6, paddingHorizontal: Math.round(10 * s), paddingTop: 2, paddingBottom: 2 },
+  mobileGenrePillRow: { flexDirection: ROW_RTL, gap: 7, paddingHorizontal: Math.round(10 * s), paddingVertical: 2, alignItems: "center" },
+  mobileGenrePill: { paddingHorizontal: 13, height: 34, borderRadius: 17, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" },
+  mobileGenrePillText: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
   resultsHeading: { paddingTop: 0, paddingBottom: 6, alignItems: "flex-end" },
   resultsHeadingText: { color: colors.textSecondary, fontSize: Math.round(10.5 * s), fontFamily: "Cairo_700Bold", textAlign: "right", writingDirection: "rtl" },
   headerRow: { flexDirection: "row", alignItems: "center", marginBottom: 6 },

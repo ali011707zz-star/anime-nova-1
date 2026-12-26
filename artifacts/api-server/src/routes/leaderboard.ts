@@ -12,7 +12,8 @@ import {
 } from "../lib/leaderboardLogic.mjs";
 
 const router = Router();
-const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes — zero Supabase egress pressure
+const CACHE_TTL_MS = 3 * 60 * 1000; // 3 minutes — fresh rankings with minimal Supabase load
+const MANUAL_REFRESH_COOLDOWN_MS = 15 * 1000; // 15s per-scope guard for ?refresh=1
 const MAX_STORED_CHAPTERS_PER_USER = 5000;
 
 interface RankedPair {
@@ -31,6 +32,16 @@ interface CachedSnapshot {
 // only, anime keeps its existing tables/keys. Nothing crosses scopes.
 const cachedSnapshots: Record<AppScope, CachedSnapshot | null> = { anime: null, film: null };
 const inflightRefreshes: Record<AppScope, Promise<CachedSnapshot> | null> = { anime: null, film: null };
+const lastManualRefreshAt: Record<AppScope, number> = { anime: 0, film: 0 };
+
+export function invalidateLeaderboardCache(scope?: AppScope): void {
+  if (scope) {
+    cachedSnapshots[scope] = null;
+  } else {
+    cachedSnapshots.anime = null;
+    cachedSnapshots.film = null;
+  }
+}
 
 function getScope(req: Request): AppScope {
   return getMobileUserAuth(req)?.scope || ((req.session as any)?.appScope === "film" ? "film" : getRequestAppScope(req));
@@ -51,7 +62,7 @@ async function computeFreshSnapshot(scope: AppScope): Promise<CachedSnapshot> {
       { order: "watched_at.desc" },
       {
         select: "user_id,anime_id,anime_type,season_number,episode_number,anime_cover,watched_at",
-        maxRows: 35000,
+        maxRows: 60000,
         pageSize: 1000,
       },
     ).catch((err) => {
@@ -187,7 +198,10 @@ router.post("/leaderboard/manga-read", async (req: Request, res: Response) => {
         const comp = sanitizeChapterCompositeKey(item?.mangaId, item?.chapterKey);
         if (!comp) continue;
         const rawTs = Number(item?.readAt);
-        const ts = Number.isFinite(rawTs) && rawTs > 1_577_836_800_000 && rawTs <= now + 60_000 ? rawTs : now;
+        // Preserve verified timestamps; store 0 for legacy batch chapters without readAt
+        // so historical reads count accurately all-time without hitting the hourly burst cap
+        // or falsely inflating the weekly leaderboard.
+        const ts = Number.isFinite(rawTs) && rawTs > 1_577_836_800_000 && rawTs <= now + 60_000 ? rawTs : 0;
         incoming.push({ key: comp, ts });
       }
     } else {
@@ -280,7 +294,13 @@ router.get("/leaderboard", async (req: Request, res: Response) => {
     const rawLimit = Number(req.query.limit || 50);
     const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.floor(rawLimit), 5), 50) : 50;
 
-    const snapshot = await getLeaderboardSnapshot(scope);
+    const wantsRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+    const nowMs = Date.now();
+    const allowForce = wantsRefresh && nowMs - lastManualRefreshAt[scope] >= MANUAL_REFRESH_COOLDOWN_MS;
+    if (allowForce) {
+      lastManualRefreshAt[scope] = nowMs;
+    }
+    const snapshot = await getLeaderboardSnapshot(scope, allowForce);
     const categoryData = category === "manga" ? snapshot.manga : snapshot.watch;
     const ranksList = category === "manga" ? MANGA_LEADERBOARD_RANKS : scope === "film" ? FILM_LEADERBOARD_RANKS : LEADERBOARD_RANKS;
     const activeBundle = period === "weekly" ? categoryData.weekly : categoryData.allTime;

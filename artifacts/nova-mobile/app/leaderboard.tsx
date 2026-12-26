@@ -1,16 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  View,
-  Text,
-  FlatList,
-  Image,
-  StyleSheet,
   ActivityIndicator,
-  Modal,
-  ScrollView,
+  FlatList,
   I18nManager,
+  Image,
+  Modal,
   Platform,
   RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -28,16 +28,18 @@ import { getTotalMangaChaptersReadCount, syncLocalMangaReadsToLeaderboard } from
 // Guarantees child[0] is ALWAYS on the physical RIGHT side of the screen regardless of OS RTL flag.
 const ROW_RTL = (I18nManager.isRTL ? "row" : "row-reverse") as "row" | "row-reverse";
 
-const AVATAR_PALETTES = [
-  ["#334155", "#3B82F6"],
-  ["#334155", "#EC4899"],
-  ["#D4AF37", "#475569"],
-  ["#10B981", "#334155"],
-  ["#334155", "#334155"],
-  ["#EC4899", "#F97316"],
+// Refined neutral/cinema avatar fallback palettes
+const AVATAR_PALETTES: [string, string][] = [
+  ["#2B303D", "#171922"],
+  ["#3B3228", "#1C1814"],
+  ["#263238", "#141A1F"],
+  ["#2E2A38", "#181620"],
+  ["#2B3530", "#161C19"],
+  ["#382D2B", "#1E1716"],
 ];
 
 type LeaderboardCategory = "watch" | "manga";
+type LeaderboardPeriod = "all" | "weekly";
 
 interface RankTier {
   id: string;
@@ -83,6 +85,23 @@ interface SelfRank {
   progress: number;
 }
 
+interface CachedBoardData {
+  fetchedAt: number;
+  userId: string | null;
+  unitLabel: string;
+  entries: LeaderboardEntry[];
+  ranks: RankTier[];
+  myRank: SelfRank | null;
+  totalUsers: number;
+}
+
+const CLIENT_CACHE_TTL_MS = 2 * 60 * 1000;
+const boardCache = new Map<string, CachedBoardData>();
+
+function cacheKeyOf(cat: LeaderboardCategory, per: LeaderboardPeriod): string {
+  return `${cat}:${per}`;
+}
+
 function formatNum(n: number): string {
   try {
     return Number(n || 0).toLocaleString("en-US");
@@ -91,13 +110,14 @@ function formatNum(n: number): string {
   }
 }
 
-function AvatarCircle({
+const AvatarCircle = React.memo(function AvatarCircle({
   uri,
   name,
   colorIdx = 0,
   size = 44,
-  ringColor = "rgba(56, 189, 248, 0.45)",
+  ringColor = "rgba(255,255,255,0.18)",
   ringWidth = 1.5,
+  cardBg,
 }: {
   uri?: string | null;
   name: string;
@@ -105,8 +125,8 @@ function AvatarCircle({
   size?: number;
   ringColor?: string;
   ringWidth?: number;
+  cardBg: string;
 }) {
-  const colors = useColors();
   const [failed, setFailed] = useState(false);
   const palette = AVATAR_PALETTES[Math.abs(colorIdx || 0) % AVATAR_PALETTES.length];
   const initial = (name || "N").trim().charAt(0).toUpperCase();
@@ -121,7 +141,7 @@ function AvatarCircle({
         borderColor: ringColor,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: colors.card,
+        backgroundColor: cardBg,
       }}
     >
       {uri && !failed ? (
@@ -133,7 +153,7 @@ function AvatarCircle({
         />
       ) : (
         <LinearGradient
-          colors={[palette[0], palette[1]]}
+          colors={palette}
           style={{
             width: size,
             height: size,
@@ -149,7 +169,100 @@ function AvatarCircle({
       )}
     </View>
   );
-}
+});
+
+const LeaderboardRow = React.memo(function LeaderboardRow({
+  item,
+  isMe,
+  isWhite,
+  unitLabel,
+  tvMode,
+  colors,
+  styles,
+  onSelect,
+}: {
+  item: LeaderboardEntry;
+  isMe: boolean;
+  isWhite: boolean;
+  unitLabel: string;
+  tvMode: boolean;
+  colors: ThemePalette;
+  styles: ReturnType<typeof createStyles>;
+  onSelect: (entry: LeaderboardEntry) => void;
+}) {
+  const medalColor =
+    item.position === 1
+      ? isWhite
+        ? "#B45309"
+        : "#D4AF37"
+      : item.position === 2
+        ? isWhite
+          ? "#64748B"
+          : "#CBD5E1"
+        : item.position === 3
+          ? isWhite
+            ? "#B45309"
+            : "#D97706"
+          : colors.textMuted;
+
+  return (
+    <Pressable
+      onPress={() => onSelect(item)}
+      focusable={tvMode}
+      style={({ pressed, focused }) => [
+        styles.rowCard,
+        isMe && styles.rowCardMe,
+        pressed && { opacity: 0.86 },
+        tvMode && tvFocusStyle(focused),
+      ]}
+    >
+      {/* Physical RIGHT: Rank number + Avatar */}
+      <View style={styles.rowRightCluster}>
+        <View
+          style={[
+            styles.rankNumBox,
+            item.position <= 3 && { borderColor: `${medalColor}66`, backgroundColor: `${medalColor}1A` },
+          ]}
+        >
+          <Text style={[styles.rankNumText, item.position <= 3 && { color: medalColor }]}>{item.position}</Text>
+        </View>
+        <AvatarCircle
+          uri={item.avatarUrl}
+          name={item.displayName}
+          colorIdx={item.avatarColor}
+          size={42}
+          ringColor={isMe ? colors.textPrimary : colors.border}
+          cardBg={colors.card}
+        />
+      </View>
+
+      {/* Center: Name + Rank badge */}
+      <View style={styles.rowCenter}>
+        <View style={styles.rowNameLine}>
+          <Text style={styles.rowName} numberOfLines={1}>
+            {item.displayName}
+          </Text>
+          {isMe ? (
+            <View style={styles.meTag}>
+              <Text style={styles.meTagText}>أنت</Text>
+            </View>
+          ) : null}
+        </View>
+        <View style={[styles.rowRankPill, { backgroundColor: `${item.rankColor}18`, borderColor: `${item.rankColor}3A` }]}>
+          <Text style={[styles.rowRankText, { color: item.rankColor }]} numberOfLines={1}>
+            {item.rankIcon} {item.rankTitle}
+          </Text>
+        </View>
+      </View>
+
+      {/* Physical LEFT: Episode / Chapter count */}
+      <View style={styles.rowScoreBox}>
+        <Text style={styles.rowScoreVal}>{formatNum(item.episodesCount)}</Text>
+        <Text style={styles.rowScoreUnit}>{unitLabel}</Text>
+      </View>
+    </Pressable>
+  );
+});
 
 export default function LeaderboardScreen() {
   const router = useRouter();
@@ -161,214 +274,268 @@ export default function LeaderboardScreen() {
   const styles = useMemo(() => createStyles(colors, isWhite), [colors, isWhite]);
 
   const [category, setCategory] = useState<LeaderboardCategory>("watch");
-  const [period, setPeriod] = useState<"all" | "weekly">("all");
-  const [unitLabel, setUnitLabel] = useState<string>("حلقة");
-  const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
-  const [ranks, setRanks] = useState<RankTier[]>([]);
-  const [myRank, setMyRank] = useState<SelfRank | null>(null);
-  const [totalUsers, setTotalUsers] = useState(0);
+  const [period, setPeriod] = useState<LeaderboardPeriod>("all");
+
+  const initialCached = boardCache.get(cacheKeyOf("watch", "all"));
+  const [unitLabel, setUnitLabel] = useState<string>(initialCached?.unitLabel || "حلقة");
+  const [entries, setEntries] = useState<LeaderboardEntry[]>(initialCached?.entries || []);
+  const [ranks, setRanks] = useState<RankTier[]>(initialCached?.ranks || []);
+  const [myRank, setMyRank] = useState<SelfRank | null>(initialCached?.myRank || null);
+  const [totalUsers, setTotalUsers] = useState<number>(initialCached?.totalUsers || 0);
   const [localMangaChapters, setLocalMangaChapters] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCached);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [helpVisible, setHelpVisible] = useState(false);
   const [selectedUser, setSelectedUser] = useState<LeaderboardEntry | null>(null);
 
+  const reqSeqRef = useRef(0);
+  const syncedMangaSessionRef = useRef(false);
+  const currentUserId = currentUser?.id ? String(currentUser.id) : null;
+
   const topPad = Platform.OS === "web" ? 10 : Math.max(insets.top, 12);
   const bottomPad = Platform.OS === "web" ? 12 : Math.max(insets.bottom, 10);
 
+  const fetchBoardFromApi = useCallback(
+    async (cat: LeaderboardCategory, per: LeaderboardPeriod, forceRefresh = false): Promise<CachedBoardData> => {
+      const url = `${getBaseUrl()}/api/leaderboard?category=${cat}&period=${per}&limit=50${forceRefresh ? "&refresh=1" : ""}`;
+      const res = await secureFetch(url);
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || "تعذر تحميل القائمة");
+      }
+      const next: CachedBoardData = {
+        fetchedAt: Date.now(),
+        userId: currentUserId,
+        unitLabel: data.unitLabel || (cat === "manga" ? "فصل" : "حلقة"),
+        entries: Array.isArray(data.entries) ? data.entries : [],
+        ranks: Array.isArray(data.ranks) ? data.ranks : [],
+        myRank: data.myRank || null,
+        totalUsers: Number(data.totalRankedUsers || 0),
+      };
+      boardCache.set(cacheKeyOf(cat, per), next);
+      return next;
+    },
+    [currentUserId],
+  );
+
+  const applyBoardData = useCallback((d: CachedBoardData) => {
+    setUnitLabel(d.unitLabel);
+    setEntries(d.entries);
+    setRanks(d.ranks);
+    setMyRank(d.myRank);
+    setTotalUsers(d.totalUsers);
+  }, []);
+
   const loadLeaderboard = useCallback(
-    async (targetCategory: LeaderboardCategory, targetPeriod: "all" | "weekly", isRefresh = false) => {
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+    async (targetCategory: LeaderboardCategory, targetPeriod: LeaderboardPeriod, isRefresh = false) => {
+      const seq = ++reqSeqRef.current;
+      const key = cacheKeyOf(targetCategory, targetPeriod);
+      const cached = boardCache.get(key);
+      const cacheFresh =
+        !isRefresh &&
+        Boolean(cached) &&
+        cached!.userId === currentUserId &&
+        Date.now() - cached!.fetchedAt < CLIENT_CACHE_TTL_MS;
+
       setError(null);
+
+      // Instant 0ms render from cache when switching tabs
+      if (cached && cached.userId === currentUserId) {
+        applyBoardData(cached);
+        setLoading(false);
+        if (isRefresh) setRefreshing(true);
+      } else if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+
+      if (targetCategory === "manga") {
+        void getTotalMangaChaptersReadCount().then(setLocalMangaChapters).catch(() => {});
+      }
+
       try {
-        if (targetCategory === "manga") {
-          void getTotalMangaChaptersReadCount().then(setLocalMangaChapters).catch(() => {});
-          if (currentUser) {
-            await syncLocalMangaReadsToLeaderboard(true).catch(() => {});
+        // Only refetch if cache is stale/missing or explicit pull-to-refresh
+        if (!cacheFresh) {
+          const fresh = await fetchBoardFromApi(targetCategory, targetPeriod, isRefresh);
+          if (reqSeqRef.current !== seq) return;
+          applyBoardData(fresh);
+        }
+
+        // Background non-blocking manga chapter sync -> silently refreshes manga board only if new chapters were added
+        if (currentUserId && (targetCategory === "manga" || !syncedMangaSessionRef.current)) {
+          syncedMangaSessionRef.current = true;
+          void syncLocalMangaReadsToLeaderboard(isRefresh)
+            .then(async (added) => {
+              if (added > 0) {
+                boardCache.delete(cacheKeyOf("manga", "all"));
+                boardCache.delete(cacheKeyOf("manga", "weekly"));
+                const updated = await fetchBoardFromApi("manga", targetPeriod, true).catch(() => null);
+                if (updated && targetCategory === "manga" && reqSeqRef.current === seq) {
+                  applyBoardData(updated);
+                }
+              }
+            })
+            .catch(() => {});
+        }
+
+        // Silent sibling prefetch so switching between Watch/Manga and All/Weekly is instant
+        const siblingCat: LeaderboardCategory = targetCategory === "watch" ? "manga" : "watch";
+        const siblingPer: LeaderboardPeriod = targetPeriod === "all" ? "weekly" : "all";
+        const prefetchTargets: Array<[LeaderboardCategory, LeaderboardPeriod]> = [
+          [targetCategory, siblingPer],
+          [siblingCat, targetPeriod],
+        ];
+        for (const [pCat, pPer] of prefetchTargets) {
+          const pCached = boardCache.get(cacheKeyOf(pCat, pPer));
+          if (!pCached || pCached.userId !== currentUserId || Date.now() - pCached.fetchedAt >= CLIENT_CACHE_TTL_MS) {
+            void fetchBoardFromApi(pCat, pPer, false).catch(() => {});
           }
         }
-        const res = await secureFetch(
-          `${getBaseUrl()}/api/leaderboard?category=${targetCategory}&period=${targetPeriod}&limit=50`,
-        );
-        const data = await res.json();
-        if (!res.ok || !data?.ok) {
-          throw new Error(data?.error || "تعذر تحميل القائمة");
-        }
-        setUnitLabel(data.unitLabel || (targetCategory === "manga" ? "فصل" : "حلقة"));
-        setEntries(Array.isArray(data.entries) ? data.entries : []);
-        setRanks(Array.isArray(data.ranks) ? data.ranks : []);
-        setMyRank(data.myRank || null);
-        setTotalUsers(Number(data.totalRankedUsers || 0));
       } catch (e: any) {
-        setError(e?.message || "تعذر تحميل أبرز المستخدمين حالياً");
+        if (reqSeqRef.current !== seq) return;
+        if (!cached) {
+          setError(e?.message || "تعذر تحميل أبرز المستخدمين حالياً");
+        }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (reqSeqRef.current === seq) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [currentUser],
+    [applyBoardData, currentUserId, fetchBoardFromApi],
   );
 
   useEffect(() => {
-    void loadLeaderboard(category, period);
+    void loadLeaderboard(category, period, false);
   }, [category, period, loadLeaderboard]);
 
+  const handleSelectUser = useCallback((entry: LeaderboardEntry) => {
+    setSelectedUser(entry);
+  }, []);
+
   const isManga = category === "manga";
-  const topThree = entries.slice(0, 3);
-  const restEntries = entries.length >= 3 ? entries.slice(3) : entries;
+  const topThree = useMemo(() => entries.slice(0, 3), [entries]);
+  const restEntries = useMemo(() => (entries.length >= 3 ? entries.slice(3) : entries), [entries]);
   const showPodium = entries.length >= 3;
-  const activeAccent = isManga ? colors.accent : colors.homeAccent;
+  const goldAccent = isWhite ? "#B45309" : "#D4AF37";
 
-  const renderPodiumCard = (item: LeaderboardEntry, place: 1 | 2 | 3) => {
-    const isFirst = place === 1;
-    const accent = place === 1 ? (isWhite ? "#B45309" : "#FACC15") : place === 2 ? (isWhite ? "#64748B" : "#E2E8F0") : (isWhite ? "#C2410C" : "#FB923C");
-    const gradColors: [string, string] =
-      place === 1
-        ? ["rgba(250, 204, 21, 0.22)", colors.card]
-        : place === 2
-          ? ["rgba(148, 163, 184, 0.16)", colors.card]
-          : ["rgba(251, 146, 60, 0.16)", colors.card];
+  const renderPodiumCard = useCallback(
+    (item: LeaderboardEntry, place: 1 | 2 | 3) => {
+      const isFirst = place === 1;
+      const accent =
+        place === 1
+          ? isWhite
+            ? "#B45309"
+            : "#D4AF37"
+          : place === 2
+            ? isWhite
+              ? "#64748B"
+              : "#CBD5E1"
+            : isWhite
+              ? "#B45309"
+              : "#D97706";
+      const gradColors: [string, string] =
+        place === 1
+          ? ["rgba(212, 175, 55, 0.20)", colors.card]
+          : place === 2
+            ? ["rgba(203, 213, 225, 0.14)", colors.card]
+            : ["rgba(217, 119, 6, 0.14)", colors.card];
 
-    const podiumRankLabel = item.rankShortTitle || item.rankTitle;
+      const podiumRankLabel = item.rankShortTitle || item.rankTitle;
 
-    return (
-      <Pressable
-        key={item.userId}
-        onPress={() => setSelectedUser(item)}
-        focusable={tvMode}
-        style={({ pressed, focused }) => [
-          styles.podiumSlot,
-          isFirst ? styles.podiumFirst : styles.podiumSide,
-          pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] },
-          tvMode && tvFocusStyle(focused),
-        ]}
-      >
-        <LinearGradient
-          colors={gradColors}
-          style={[
-            styles.podiumCard,
-            {
-              borderColor: isFirst ? "rgba(217, 164, 32, 0.65)" : colors.border,
-              paddingTop: isFirst ? 14 : 11,
-            },
+      return (
+        <Pressable
+          key={item.userId}
+          onPress={() => handleSelectUser(item)}
+          focusable={tvMode}
+          style={({ pressed, focused }) => [
+            styles.podiumSlot,
+            isFirst ? styles.podiumFirst : styles.podiumSide,
+            pressed && { opacity: 0.86, transform: [{ scale: 0.98 }] },
+            tvMode && tvFocusStyle(focused),
           ]}
         >
-          <View style={[styles.placeBadge, { backgroundColor: `${accent}24`, borderColor: `${accent}66` }]}>
-            <Text style={[styles.placeBadgeText, { color: accent }]}>
-              {place === 1 ? "👑 #1" : place === 2 ? "🥈 #2" : "🥉 #3"}
-            </Text>
-          </View>
-
-          <AvatarCircle
-            uri={item.avatarUrl}
-            name={item.displayName}
-            colorIdx={item.avatarColor}
-            size={isFirst ? 60 : 48}
-            ringColor={accent}
-            ringWidth={isFirst ? 2.5 : 1.8}
-          />
-
-          <Text style={[styles.podiumName, isFirst && { fontSize: 13.5 }]} numberOfLines={1}>
-            {item.displayName}
-          </Text>
-
-          <View style={[styles.podiumRankPill, { backgroundColor: `${item.rankColor}22`, borderColor: `${item.rankColor}44` }]}>
-            <Text style={[styles.podiumRankText, { color: item.rankColor }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
-              {item.rankIcon} {podiumRankLabel}
-            </Text>
-          </View>
-
-          <Text style={[styles.podiumScore, { color: accent }]}>{formatNum(item.episodesCount)}</Text>
-          <Text style={styles.podiumUnit}>{unitLabel}</Text>
-        </LinearGradient>
-      </Pressable>
-    );
-  };
-
-  const renderRow = ({ item }: { item: LeaderboardEntry }) => {
-    const isMe = currentUser?.id && String(currentUser.id) === String(item.userId);
-    const medalColor =
-      item.position === 1 ? (isWhite ? "#B45309" : "#FACC15") : item.position === 2 ? (isWhite ? "#64748B" : "#E2E8F0") : item.position === 3 ? (isWhite ? "#C2410C" : "#FB923C") : colors.textMuted;
-
-    return (
-      <Pressable
-        onPress={() => setSelectedUser(item)}
-        focusable={tvMode}
-        style={({ pressed, focused }) => [
-          styles.rowCard,
-          isMe && (isManga ? styles.rowCardMeManga : styles.rowCardMe),
-          pressed && { opacity: 0.85 },
-          tvMode && tvFocusStyle(focused),
-        ]}
-      >
-        {/* Physical RIGHT: Rank number + Avatar */}
-        <View style={styles.rowRightCluster}>
-          <View
+          <LinearGradient
+            colors={gradColors}
             style={[
-              styles.rankNumBox,
-              item.position <= 3 && { borderColor: `${medalColor}66`, backgroundColor: `${medalColor}1A` },
+              styles.podiumCard,
+              {
+                borderColor: isFirst ? "rgba(212, 175, 55, 0.58)" : colors.border,
+                paddingTop: isFirst ? 14 : 11,
+              },
             ]}
           >
-            <Text style={[styles.rankNumText, item.position <= 3 && { color: medalColor }]}>{item.position}</Text>
-          </View>
-          <AvatarCircle
-            uri={item.avatarUrl}
-            name={item.displayName}
-            colorIdx={item.avatarColor}
-            size={42}
-            ringColor={isMe ? activeAccent : colors.border}
-          />
-        </View>
+            <View style={[styles.placeBadge, { backgroundColor: `${accent}20`, borderColor: `${accent}55` }]}>
+              <Text style={[styles.placeBadgeText, { color: accent }]}>
+                {place === 1 ? "👑 #1" : place === 2 ? "🥈 #2" : "🥉 #3"}
+              </Text>
+            </View>
 
-        {/* Center: Name + Rank badge */}
-        <View style={styles.rowCenter}>
-          <View style={styles.rowNameLine}>
-            <Text style={styles.rowName} numberOfLines={1}>
+            <AvatarCircle
+              uri={item.avatarUrl}
+              name={item.displayName}
+              colorIdx={item.avatarColor}
+              size={isFirst ? 60 : 48}
+              ringColor={accent}
+              ringWidth={isFirst ? 2.5 : 1.8}
+              cardBg={colors.card}
+            />
+
+            <Text style={[styles.podiumName, isFirst && { fontSize: 13.5 }]} numberOfLines={1}>
               {item.displayName}
             </Text>
-            {isMe ? (
-              <View style={[styles.meTag, { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }]}>
-                <Text style={[styles.meTagText, { color: activeAccent }]}>أنت</Text>
-              </View>
-            ) : null}
-          </View>
-          <View style={[styles.rowRankPill, { backgroundColor: `${item.rankColor}1C`, borderColor: `${item.rankColor}40` }]}>
-            <Text style={[styles.rowRankText, { color: item.rankColor }]} numberOfLines={1}>
-              {item.rankIcon} {item.rankTitle}
-            </Text>
-          </View>
-        </View>
 
-        {/* Physical LEFT: Episode / Chapter count */}
-        <View style={styles.rowScoreBox}>
-          <Text style={[styles.rowScoreVal, { color: activeAccent }]}>
-            {formatNum(item.episodesCount)}
-          </Text>
-          <Text style={styles.rowScoreUnit}>{unitLabel}</Text>
-        </View>
-      </Pressable>
-    );
-  };
+            <View style={[styles.podiumRankPill, { backgroundColor: `${item.rankColor}1C`, borderColor: `${item.rankColor}40` }]}>
+              <Text style={[styles.podiumRankText, { color: item.rankColor }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                {item.rankIcon} {podiumRankLabel}
+              </Text>
+            </View>
+
+            <Text style={[styles.podiumScore, { color: accent }]}>{formatNum(item.episodesCount)}</Text>
+            <Text style={styles.podiumUnit}>{unitLabel}</Text>
+          </LinearGradient>
+        </Pressable>
+      );
+    },
+    [colors.border, colors.card, handleSelectUser, isWhite, styles, tvMode, unitLabel],
+  );
+
+  const renderRow = useCallback(
+    ({ item }: { item: LeaderboardEntry }) => (
+      <LeaderboardRow
+        item={item}
+        isMe={Boolean(currentUserId && String(item.userId) === currentUserId)}
+        isWhite={isWhite}
+        unitLabel={unitLabel}
+        tvMode={tvMode}
+        colors={colors}
+        styles={styles}
+        onSelect={handleSelectUser}
+      />
+    ),
+    [colors, currentUserId, handleSelectUser, isWhite, styles, tvMode, unitLabel],
+  );
+
+  const keyExtractor = useCallback(
+    (item: LeaderboardEntry) => `${category}-${period}-${item.userId}`,
+    [category, period],
+  );
 
   return (
     <View style={styles.root}>
-      <LinearGradient
-        colors={isWhite ? [colors.background, colors.surface, colors.background] : isManga ? ["#110B22", "#130D24", "#080B14"] : ["#090D1A", "#0C1224", "#070912"]}
-        style={StyleSheet.absoluteFill}
-      />
-
-      {/* Ambient top glow */}
+      {/* Subtle monochrome top sheen */}
       <View
         pointerEvents="none"
         style={[
           styles.ambientGlow,
-          { backgroundColor: isManga ? "rgba(168, 85, 247, 0.14)" : "rgba(56, 189, 248, 0.12)" },
+          { backgroundColor: isWhite ? "rgba(180, 83, 9, 0.06)" : "rgba(212, 175, 55, 0.08)" },
         ]}
       />
 
-      {/* Header: Physical TOP-RIGHT back arrow (ROW_RTL child[0]), Title center, Help (?) physical LEFT */}
+      {/* Header */}
       <View style={[styles.header, { paddingTop: topPad }]}>
         <Pressable
           onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)" as any))}
@@ -385,15 +552,15 @@ export default function LeaderboardScreen() {
         </Pressable>
 
         <View style={styles.headerTitleWrap}>
-          <Text style={styles.headerTitle}>أبرز المستخدمين 🏆</Text>
+          <Text style={styles.headerTitle}>لوحة الشرف</Text>
           <Text style={styles.headerSub} numberOfLines={1}>
             {isManga
               ? totalUsers > 0
                 ? `${formatNum(totalUsers)} قارئ · فصول المانجا والمانهوا`
-                : "لوحة شرف قراء المانجا والمانهوا"
+                : "قراء المانجا والمانهوا"
               : totalUsers > 0
-                ? `${formatNum(totalUsers)} متابع · كل أقسام الأنمي والكرتون والمدبلج`
-                : "تشمل كل أقسام الأنمي والكرتون والأنيميشن"}
+                ? `${formatNum(totalUsers)} متابع · كل أقسام الأنمي والكرتون`
+                : "جميع أقسام الأنمي والكرتون والمدبلج"}
           </Text>
         </View>
 
@@ -408,24 +575,28 @@ export default function LeaderboardScreen() {
             tvMode && tvFocusStyle(focused),
           ]}
         >
-          <Ionicons name="help-circle-outline" size={22} color={activeAccent} />
+          <Ionicons name="ribbon-outline" size={20} color={goldAccent} />
         </Pressable>
       </View>
 
-      {/* Category Switcher: Watch (All Video Sections) vs Manga & Manhwa */}
+      {/* Category Switcher: Watch vs Manga */}
       <View style={styles.categoryWrap}>
         <Pressable
           onPress={() => setCategory("watch")}
           focusable={tvMode}
           style={({ focused }) => [
             styles.catBtn,
-            category === "watch" && styles.catBtnWatchActive,
+            category === "watch" && styles.catBtnActive,
             tvMode && tvFocusStyle(focused),
           ]}
         >
-          <Ionicons name="tv-outline" size={16} color={category === "watch" ? colors.homeAccent : colors.textMuted} />
-          <Text style={[styles.catBtnText, category === "watch" && { color: colors.homeAccent }]}>
-            المشاهدة (كل الأقسام)
+          <Ionicons
+            name={category === "watch" ? "tv" : "tv-outline"}
+            size={16}
+            color={category === "watch" ? colors.buttonText : colors.textSecondary}
+          />
+          <Text style={[styles.catBtnText, category === "watch" && styles.catBtnTextActive]}>
+            الأنمي والمشاهدة
           </Text>
         </Pressable>
 
@@ -434,12 +605,16 @@ export default function LeaderboardScreen() {
           focusable={tvMode}
           style={({ focused }) => [
             styles.catBtn,
-            category === "manga" && styles.catBtnMangaActive,
+            category === "manga" && styles.catBtnActive,
             tvMode && tvFocusStyle(focused),
           ]}
         >
-          <Ionicons name="book-outline" size={16} color={category === "manga" ? colors.accent : colors.textMuted} />
-          <Text style={[styles.catBtnText, category === "manga" && { color: colors.accent }]}>
+          <Ionicons
+            name={category === "manga" ? "book" : "book-outline"}
+            size={16}
+            color={category === "manga" ? colors.buttonText : colors.textSecondary}
+          />
+          <Text style={[styles.catBtnText, category === "manga" && styles.catBtnTextActive]}>
             المانجا والمانهوا
           </Text>
         </Pressable>
@@ -456,7 +631,7 @@ export default function LeaderboardScreen() {
             tvMode && tvFocusStyle(focused),
           ]}
         >
-          <Text style={[styles.segmentText, period === "all" && styles.segmentTextActive]}>🏆 الإجمالي</Text>
+          <Text style={[styles.segmentText, period === "all" && styles.segmentTextActive]}>الإجمالي</Text>
         </Pressable>
         <Pressable
           onPress={() => setPeriod("weekly")}
@@ -467,14 +642,14 @@ export default function LeaderboardScreen() {
             tvMode && tvFocusStyle(focused),
           ]}
         >
-          <Text style={[styles.segmentText, period === "weekly" && styles.segmentTextActive]}>🔥 نجوم الأسبوع</Text>
+          <Text style={[styles.segmentText, period === "weekly" && styles.segmentTextActive]}>نجوم الأسبوع</Text>
         </Pressable>
       </View>
 
       {/* Main Content */}
       {loading && entries.length === 0 ? (
         <View style={styles.centerState}>
-          <ActivityIndicator size="large" color={activeAccent} />
+          <ActivityIndicator size="large" color={colors.textPrimary} />
           <Text style={styles.stateText}>جاري تجهيز لوحة الشرف...</Text>
         </View>
       ) : error && entries.length === 0 ? (
@@ -482,7 +657,7 @@ export default function LeaderboardScreen() {
           <Ionicons name="cloud-offline-outline" size={44} color={colors.textMuted} />
           <Text style={styles.stateText}>{error}</Text>
           <Pressable
-            onPress={() => void loadLeaderboard(category, period)}
+            onPress={() => void loadLeaderboard(category, period, true)}
             focusable={tvMode}
             style={({ focused }) => [styles.retryBtn, tvMode && tvFocusStyle(focused)]}
           >
@@ -492,19 +667,23 @@ export default function LeaderboardScreen() {
       ) : (
         <FlatList
           data={restEntries}
-          keyExtractor={(item) => `${category}-${period}-${item.userId}`}
+          keyExtractor={keyExtractor}
           renderItem={renderRow}
           showsVerticalScrollIndicator={false}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === "android"}
           contentContainerStyle={{
             paddingHorizontal: tvMode ? 36 : 16,
-            paddingBottom: myRank ? bottomPad + 140 : bottomPad + 30,
+            paddingBottom: myRank ? bottomPad + 144 : bottomPad + 30,
           }}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => void loadLeaderboard(category, period, true)}
-              tintColor={activeAccent}
-              colors={[activeAccent]}
+              tintColor={colors.textPrimary}
+              colors={[colors.textPrimary]}
             />
           }
           ListHeaderComponent={
@@ -518,7 +697,7 @@ export default function LeaderboardScreen() {
                 </View>
                 <View style={styles.dividerRow}>
                   <View style={styles.dividerLine} />
-                  <Text style={styles.dividerLabel}>المراكز المتقدمة</Text>
+                  <Text style={styles.dividerLabel}>بقية المتصدرين</Text>
                   <View style={styles.dividerLine} />
                 </View>
               </View>
@@ -526,11 +705,11 @@ export default function LeaderboardScreen() {
           }
           ListEmptyComponent={
             <View style={styles.centerState}>
-              <Text style={{ fontSize: 38 }}>{isManga ? "📚" : "🌟"}</Text>
+              <Ionicons name={isManga ? "book-outline" : "trophy-outline"} size={44} color={colors.textMuted} />
               <Text style={styles.stateText}>
                 {isManga
                   ? period === "weekly"
-                    ? "لا توجد فصول مانجا أو مانهوا مقروءة هذا الأسبوع بعد — ابدأ القراءة الآن وتصدّر!"
+                    ? "لا توجد فصول مانجا مقروءة هذا الأسبوع بعد — ابدأ القراءة الآن وتصدّر!"
                     : "كن أول من يتصدّر لوحة شرف المانجا والمانهوا! افتح أي فصل ليُحسب تلقائياً في رصيدك."
                   : period === "weekly"
                     ? "لا توجد مشاهدات مسجلة هذا الأسبوع بعد — كن أول المتصدرين!"
@@ -541,26 +720,14 @@ export default function LeaderboardScreen() {
         />
       )}
 
-      {/* Sticky Bottom Self-Rank Card — Solid Opaque Surface so rows never bleed through */}
+      {/* Sticky Bottom Self-Rank Card */}
       {myRank ? (
         <View style={[styles.selfBarWrap, { paddingBottom: bottomPad }]}>
-          <View
-            style={[
-              styles.selfBar,
-              {
-                borderColor: activeAccent,
-              },
-            ]}
-          >
+          <View style={styles.selfBar}>
             <View style={styles.selfBarTop}>
               <View style={styles.rowRightCluster}>
-                <View
-                  style={[
-                    styles.selfRankPos,
-                    { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder },
-                  ]}
-                >
-                  <Text style={[styles.selfRankPosText, { color: activeAccent }]}>
+                <View style={styles.selfRankPos}>
+                  <Text style={styles.selfRankPosText}>
                     {myRank.position ? `#${myRank.position}` : "—"}
                   </Text>
                 </View>
@@ -570,6 +737,7 @@ export default function LeaderboardScreen() {
                   colorIdx={myRank.avatarColor}
                   size={38}
                   ringColor={myRank.rankColor}
+                  cardBg={colors.card}
                 />
               </View>
 
@@ -583,7 +751,7 @@ export default function LeaderboardScreen() {
               </View>
 
               <View style={styles.rowScoreBox}>
-                <Text style={[styles.rowScoreVal, { color: isWhite ? "#B45309" : "#FACC15" }]}>{formatNum(myRank.episodesCount)}</Text>
+                <Text style={[styles.rowScoreVal, { color: goldAccent }]}>{formatNum(myRank.episodesCount)}</Text>
                 <Text style={styles.rowScoreUnit}>{unitLabel}</Text>
               </View>
             </View>
@@ -600,14 +768,14 @@ export default function LeaderboardScreen() {
                       styles.progressFill,
                       {
                         width: `${Math.max(4, Math.round((myRank.progress || 0) * 100))}%`,
-                        backgroundColor: myRank.nextRank.color || activeAccent,
+                        backgroundColor: myRank.nextRank.color || goldAccent,
                       },
                     ]}
                   />
                 </View>
               </View>
             ) : (
-              <Text style={[styles.progressHint, { color: colors.homeAccent, marginTop: 6 }]}>
+              <Text style={[styles.progressHint, { color: goldAccent, marginTop: 6 }]}>
                 💎 وصلت لأعلى رتبة في Anime NOVA!
               </Text>
             )}
@@ -615,18 +783,18 @@ export default function LeaderboardScreen() {
         </View>
       ) : isManga && localMangaChapters > 0 ? (
         <View style={[styles.selfBarWrap, { paddingBottom: bottomPad }]}>
-          <View style={[styles.selfBar, { borderColor: colors.accent }]}>
+          <View style={styles.selfBar}>
             <View style={styles.selfBarTop}>
               <View style={styles.rowCenter}>
                 <Text style={styles.rowName} numberOfLines={1}>
                   تقدمك المحفوظ على الجهاز
                 </Text>
-                <Text style={[styles.selfRankSub, { color: colors.accent }]} numberOfLines={1}>
-                  {currentUser ? "جارٍ مزامنة فصولك مع القائمة" : "سجّل دخولك لربط فصولك وترتيبك"}
+                <Text style={[styles.selfRankSub, { color: colors.textSecondary }]} numberOfLines={1}>
+                  {currentUser ? "جارٍ مزامنة فصولك مع القائمة..." : "سجّل دخولك لربط فصولك وترتيبك"}
                 </Text>
               </View>
               <View style={styles.rowScoreBox}>
-                <Text style={[styles.rowScoreVal, { color: isWhite ? "#B45309" : "#FACC15" }]}>{formatNum(localMangaChapters)}</Text>
+                <Text style={[styles.rowScoreVal, { color: goldAccent }]}>{formatNum(localMangaChapters)}</Text>
                 <Text style={styles.rowScoreUnit}>{unitLabel}</Text>
               </View>
             </View>
@@ -634,7 +802,7 @@ export default function LeaderboardScreen() {
         </View>
       ) : null}
 
-      {/* Ranks Guide Modal (?) */}
+      {/* Ranks Guide Modal */}
       <Modal visible={helpVisible} transparent animationType="fade" onRequestClose={() => setHelpVisible(false)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
@@ -647,21 +815,21 @@ export default function LeaderboardScreen() {
                 <Ionicons name="close" size={20} color={colors.textPrimary} />
               </Pressable>
               <Text style={styles.modalTitle}>
-                {isManga ? "دليل رتب المانجا والمانهوا 📚" : "دليل رتب المشاهدة 🏅"}
+                {isManga ? "دليل رتب المانجا والمانهوا" : "دليل رتب المشاهدة"}
               </Text>
-              <View style={{ width: 36 }} />
+              <View style={{ width: 34 }} />
             </View>
 
             <Text style={styles.modalDesc}>
               {isManga
-                ? "كل فصل فريد تقرؤه من المانجا أو المانهوا يُحسب تلقائياً في لوحة الشرف ويُرقّي رتبتك في قراءة المانجا!"
-                : "كل حلقة حقيقية تشاهدها من أي قسم في التطبيق (الأنمي، الأنمي المدبلج، الكرتون، الأنيميشن، سبيستون) تُحسب معاً في رصيدك وتُرقّي رتبتك!"}
+                ? "كل فصل فريد تقرؤه من المانجا أو المانهوا يُحسب تلقائياً في لوحة الشرف ويُرقّي رتبتك."
+                : "كل حلقة حقيقية تشاهدها من أي قسم في التطبيق (الأنمي، المدبلج، الكرتون، الأنيميشن) تُحسب معاً في رصيدك."}
             </Text>
 
             <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 360 }}>
               {ranks.map((r) => (
                 <View key={r.id} style={styles.rankGuideRow}>
-                  <View style={[styles.rankGuideIconBox, { backgroundColor: `${r.color}20`, borderColor: `${r.color}55` }]}>
+                  <View style={[styles.rankGuideIconBox, { backgroundColor: `${r.color}1C`, borderColor: `${r.color}4A` }]}>
                     <Text style={{ fontSize: 18 }}>{r.icon}</Text>
                   </View>
                   <View style={{ flex: 1, alignItems: "flex-end" }}>
@@ -693,331 +861,323 @@ export default function LeaderboardScreen() {
 
 function createStyles(colors: ThemePalette, isWhite: boolean) {
   return StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.background },
-  ambientGlow: {
-    position: "absolute",
-    top: -80,
-    alignSelf: "center",
-    width: 340,
-    height: 220,
-    borderRadius: 170,
-  },
-  header: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingBottom: 10,
-    gap: 10,
-  },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerTitleWrap: { flex: 1, alignItems: "center" },
-  headerTitle: {
-    fontSize: 19,
-    fontFamily: "Cairo_800ExtraBold",
-    color: colors.textPrimary,
-    textAlign: "center",
-  },
-  headerSub: {
-    fontSize: 11,
-    fontFamily: "Cairo_600SemiBold",
-    color: colors.textSecondary,
-    marginTop: -2,
-    textAlign: "center",
-  },
-  categoryWrap: {
-    flexDirection: ROW_RTL,
-    marginHorizontal: 16,
-    marginBottom: 8,
-    gap: 8,
-  },
-  catBtn: {
-    flex: 1,
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    paddingVertical: 9,
-    paddingHorizontal: 10,
-    borderRadius: 13,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  catBtnWatchActive: {
-    backgroundColor: colors.accentSurface,
-    borderColor: colors.homeAccent,
-  },
-  catBtnMangaActive: {
-    backgroundColor: colors.accentSurface,
-    borderColor: colors.accent,
-  },
-  catBtnText: {
-    fontSize: 12.5,
-    fontFamily: "Cairo_800ExtraBold",
-    color: colors.textSecondary,
-  },
-  segmentWrap: {
-    flexDirection: ROW_RTL,
-    marginHorizontal: 16,
-    marginBottom: 12,
-    backgroundColor: colors.card,
-    borderRadius: 14,
-    padding: 4,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: 6,
-  },
-  segmentBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  segmentBtnActive: {
-    backgroundColor: "rgba(250, 204, 21, 0.18)",
-    borderWidth: 1,
-    borderColor: "rgba(217, 164, 32, 0.55)",
-  },
-  segmentText: {
-    fontSize: 13,
-    fontFamily: "Cairo_700Bold",
-    color: colors.textSecondary,
-  },
-  segmentTextActive: {
-    color: isWhite ? "#92400E" : "#FACC15",
-  },
-  podiumSection: { marginTop: 4, marginBottom: 10 },
-  podiumRow: {
-    flexDirection: ROW_RTL,
-    alignItems: "flex-end",
-    justifyContent: "space-between",
-    gap: 8,
-    paddingTop: 8,
-  },
-  podiumSlot: { flex: 1 },
-  podiumFirst: { marginBottom: 12 },
-  podiumSide: { marginBottom: 0 },
-  podiumCard: {
-    borderRadius: 16,
-    borderWidth: 1,
-    paddingHorizontal: 6,
-    paddingBottom: 12,
-    alignItems: "center",
-    gap: 5,
-  },
-  placeBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-    borderWidth: 1,
-    marginBottom: 2,
-  },
-  placeBadgeText: { fontSize: 11, fontFamily: "Cairo_800ExtraBold" },
-  podiumName: {
-    fontSize: 12,
-    fontFamily: "Cairo_800ExtraBold",
-    color: colors.textPrimary,
-    textAlign: "center",
-    marginTop: 2,
-  },
-  podiumRankPill: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 7,
-    borderWidth: 1,
-    maxWidth: "100%",
-  },
-  podiumRankText: { fontSize: 10, fontFamily: "Cairo_700Bold", textAlign: "center" },
-  podiumScore: { fontSize: 16, fontFamily: "Cairo_800ExtraBold", marginTop: 2 },
-  podiumUnit: { fontSize: 10, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, marginTop: -5 },
-  dividerRow: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 10,
-    marginTop: 14,
-    marginBottom: 4,
-  },
-  dividerLine: { flex: 1, height: 1, backgroundColor: colors.border },
-  dividerLabel: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textSecondary },
-  rowCard: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 15,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 8,
-    gap: 10,
-  },
-  rowCardMe: {
-    borderColor: colors.homeAccent,
-    backgroundColor: colors.accentSurface,
-  },
-  rowCardMeManga: {
-    borderColor: colors.accent,
-    backgroundColor: colors.accentSurface,
-  },
-  rowRightCluster: { flexDirection: ROW_RTL, alignItems: "center", gap: 10 },
-  rankNumBox: {
-    minWidth: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 5,
-  },
-  rankNumText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
-  rowCenter: { flex: 1, alignItems: "flex-end", gap: 3 },
-  rowNameLine: { flexDirection: ROW_RTL, alignItems: "center", gap: 6 },
-  rowName: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary, textAlign: "right" },
-  meTag: {
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 6,
-    backgroundColor: colors.accentSurface,
-    borderWidth: 1,
-    borderColor: colors.accentBorder,
-  },
-  meTagText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", color: colors.homeAccent },
-  rowRankPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 7,
-    borderWidth: 1,
-  },
-  rowRankText: { fontSize: 11, fontFamily: "Cairo_700Bold" },
-  rowScoreBox: { alignItems: "center", minWidth: 52 },
-  rowScoreVal: { fontSize: 16, fontFamily: "Cairo_800ExtraBold" },
-  rowScoreUnit: { fontSize: 10, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, marginTop: -3 },
-  selfBarWrap: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    backgroundColor: colors.background,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  selfBar: {
-    borderRadius: 16,
-    borderWidth: 1,
-    backgroundColor: colors.card,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    shadowColor: "#000",
-    shadowOpacity: 0.45,
-    shadowRadius: 12,
-    elevation: 10,
-  },
-  selfBarTop: { flexDirection: ROW_RTL, alignItems: "center", gap: 10 },
-  selfRankPos: {
-    minWidth: 36,
-    height: 32,
-    borderRadius: 9,
-    backgroundColor: colors.accentSurface,
-    borderWidth: 1,
-    borderColor: colors.accentBorder,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 6,
-  },
-  selfRankPosText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.homeAccent },
-  selfRankSub: { fontSize: 11.5, fontFamily: "Cairo_700Bold" },
-  progressSection: { marginTop: 8, gap: 4 },
-  progressHint: { fontSize: 11, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, textAlign: "right" },
-  progressTrack: {
-    height: 5,
-    borderRadius: 4,
-    backgroundColor: colors.surfaceElevated,
-    overflow: "hidden",
-    flexDirection: ROW_RTL,
-  },
-  progressFill: { height: "100%", borderRadius: 4 },
-  centerState: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 },
-  stateText: { fontSize: 14, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, textAlign: "center", lineHeight: 22 },
-  retryBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: colors.accentSurface,
-    borderWidth: 1,
-    borderColor: colors.accentBorder,
-  },
-  retryBtnText: { fontSize: 13, fontFamily: "Cairo_700Bold", color: colors.homeAccent },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: colors.overlay,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 20,
-  },
-  modalCard: {
-    width: "100%",
-    maxWidth: 420,
-    backgroundColor: colors.card,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 18,
-  },
-  modalHeader: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 8,
-  },
-  modalCloseBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: colors.surfaceElevated,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modalTitle: { fontSize: 17, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
-  modalDesc: {
-    fontSize: 12.5,
-    fontFamily: "Cairo_600SemiBold",
-    color: colors.textSecondary,
-    textAlign: "right",
-    lineHeight: 20,
-    marginBottom: 14,
-  },
-  rankGuideRow: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 12,
-    paddingVertical: 9,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  rankGuideIconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  rankGuideTitle: { fontSize: 14, fontFamily: "Cairo_800ExtraBold" },
-  rankGuideReq: { fontSize: 11.5, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary },
+    root: { flex: 1, backgroundColor: colors.background },
+    ambientGlow: {
+      position: "absolute",
+      top: -90,
+      alignSelf: "center",
+      width: 340,
+      height: 210,
+      borderRadius: 170,
+    },
+    header: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 16,
+      paddingBottom: 10,
+      gap: 10,
+    },
+    iconBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 12,
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    headerTitleWrap: { flex: 1, alignItems: "center" },
+    headerTitle: {
+      fontSize: 19,
+      fontFamily: "Cairo_800ExtraBold",
+      color: colors.textPrimary,
+      textAlign: "center",
+    },
+    headerSub: {
+      fontSize: 11,
+      fontFamily: "Cairo_600SemiBold",
+      color: colors.textSecondary,
+      marginTop: -2,
+      textAlign: "center",
+    },
+    categoryWrap: {
+      flexDirection: ROW_RTL,
+      marginHorizontal: 16,
+      marginBottom: 8,
+      gap: 8,
+    },
+    catBtn: {
+      flex: 1,
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      height: 42,
+      paddingHorizontal: 10,
+      borderRadius: 13,
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    catBtnActive: {
+      backgroundColor: colors.button,
+      borderColor: colors.button,
+    },
+    catBtnText: {
+      fontSize: 12.5,
+      fontFamily: "Cairo_800ExtraBold",
+      color: colors.textSecondary,
+    },
+    catBtnTextActive: {
+      color: colors.buttonText,
+    },
+    segmentWrap: {
+      flexDirection: ROW_RTL,
+      marginHorizontal: 16,
+      marginBottom: 12,
+      backgroundColor: colors.card,
+      borderRadius: 13,
+      padding: 4,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 6,
+    },
+    segmentBtn: {
+      flex: 1,
+      height: 36,
+      borderRadius: 10,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    segmentBtnActive: {
+      backgroundColor: isWhite ? "rgba(180,83,9,0.12)" : "rgba(212,175,55,0.16)",
+      borderWidth: 1,
+      borderColor: isWhite ? "rgba(180,83,9,0.35)" : "rgba(212,175,55,0.42)",
+    },
+    segmentText: {
+      fontSize: 12.5,
+      fontFamily: "Cairo_700Bold",
+      color: colors.textSecondary,
+    },
+    segmentTextActive: {
+      color: isWhite ? "#92400E" : "#E8C864",
+    },
+    podiumSection: { marginTop: 4, marginBottom: 10 },
+    podiumRow: {
+      flexDirection: ROW_RTL,
+      alignItems: "flex-end",
+      justifyContent: "space-between",
+      gap: 8,
+      paddingTop: 8,
+    },
+    podiumSlot: { flex: 1 },
+    podiumFirst: { marginBottom: 12 },
+    podiumSide: { marginBottom: 0 },
+    podiumCard: {
+      borderRadius: 16,
+      borderWidth: 1,
+      paddingHorizontal: 6,
+      paddingBottom: 12,
+      alignItems: "center",
+      gap: 5,
+    },
+    placeBadge: {
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 8,
+      borderWidth: 1,
+      marginBottom: 2,
+    },
+    placeBadgeText: { fontSize: 11, fontFamily: "Cairo_800ExtraBold" },
+    podiumName: {
+      fontSize: 12,
+      fontFamily: "Cairo_800ExtraBold",
+      color: colors.textPrimary,
+      textAlign: "center",
+      marginTop: 2,
+    },
+    podiumRankPill: {
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 7,
+      borderWidth: 1,
+      maxWidth: "100%",
+    },
+    podiumRankText: { fontSize: 10, fontFamily: "Cairo_700Bold", textAlign: "center" },
+    podiumScore: { fontSize: 16, fontFamily: "Cairo_800ExtraBold", marginTop: 2, fontVariant: ["tabular-nums"] },
+    podiumUnit: { fontSize: 10, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, marginTop: -5 },
+    dividerRow: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 10,
+      marginTop: 14,
+      marginBottom: 4,
+    },
+    dividerLine: { flex: 1, height: 1, backgroundColor: colors.border },
+    dividerLabel: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textSecondary },
+    rowCard: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 15,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      marginBottom: 8,
+      gap: 10,
+    },
+    rowCardMe: {
+      borderColor: "rgba(255,255,255,0.34)",
+      backgroundColor: colors.surfaceElevated,
+    },
+    rowRightCluster: { flexDirection: ROW_RTL, alignItems: "center", gap: 10 },
+    rankNumBox: {
+      minWidth: 32,
+      height: 32,
+      borderRadius: 10,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: 5,
+    },
+    rankNumText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary, fontVariant: ["tabular-nums"] },
+    rowCenter: { flex: 1, alignItems: "flex-end", gap: 3 },
+    rowNameLine: { flexDirection: ROW_RTL, alignItems: "center", gap: 6 },
+    rowName: { fontSize: 14, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary, textAlign: "right" },
+    meTag: {
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+      borderRadius: 6,
+      backgroundColor: colors.button,
+    },
+    meTagText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", color: colors.buttonText },
+    rowRankPill: {
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 7,
+      borderWidth: 1,
+    },
+    rowRankText: { fontSize: 11, fontFamily: "Cairo_700Bold" },
+    rowScoreBox: { alignItems: "center", minWidth: 52 },
+    rowScoreVal: { fontSize: 16, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary, fontVariant: ["tabular-nums"] },
+    rowScoreUnit: { fontSize: 10, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, marginTop: -3 },
+    selfBarWrap: {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      bottom: 0,
+      paddingHorizontal: 14,
+      paddingTop: 10,
+      backgroundColor: colors.background,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+    },
+    selfBar: {
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: "rgba(255,255,255,0.22)",
+      backgroundColor: colors.card,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      shadowColor: "#000",
+      shadowOpacity: 0.45,
+      shadowRadius: 12,
+      elevation: 10,
+    },
+    selfBarTop: { flexDirection: ROW_RTL, alignItems: "center", gap: 10 },
+    selfRankPos: {
+      minWidth: 36,
+      height: 32,
+      borderRadius: 9,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: 6,
+    },
+    selfRankPosText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary, fontVariant: ["tabular-nums"] },
+    selfRankSub: { fontSize: 11.5, fontFamily: "Cairo_700Bold" },
+    progressSection: { marginTop: 8, gap: 4 },
+    progressHint: { fontSize: 11, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, textAlign: "right" },
+    progressTrack: {
+      height: 5,
+      borderRadius: 4,
+      backgroundColor: colors.surfaceElevated,
+      overflow: "hidden",
+      flexDirection: ROW_RTL,
+    },
+    progressFill: { height: "100%", borderRadius: 4 },
+    centerState: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 12 },
+    stateText: { fontSize: 14, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary, textAlign: "center", lineHeight: 22 },
+    retryBtn: {
+      paddingHorizontal: 20,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: colors.button,
+    },
+    retryBtnText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.buttonText },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: colors.overlay,
+      alignItems: "center",
+      justifyContent: "center",
+      padding: 20,
+    },
+    modalCard: {
+      width: "100%",
+      maxWidth: 420,
+      backgroundColor: colors.card,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 18,
+    },
+    modalHeader: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: 8,
+    },
+    modalCloseBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 10,
+      backgroundColor: colors.surfaceElevated,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    modalTitle: { fontSize: 17, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
+    modalDesc: {
+      fontSize: 12.5,
+      fontFamily: "Cairo_600SemiBold",
+      color: colors.textSecondary,
+      textAlign: "right",
+      lineHeight: 20,
+      marginBottom: 14,
+    },
+    rankGuideRow: {
+      flexDirection: ROW_RTL,
+      alignItems: "center",
+      gap: 12,
+      paddingVertical: 9,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    rankGuideIconBox: {
+      width: 40,
+      height: 40,
+      borderRadius: 12,
+      borderWidth: 1,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    rankGuideTitle: { fontSize: 14, fontFamily: "Cairo_800ExtraBold" },
+    rankGuideReq: { fontSize: 11.5, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary },
   });
 }

@@ -725,6 +725,7 @@ export default function ProfileScreen() {
           moviesWatched={mergedStats.moviesWatched}
           mangaChaptersRead={mergedStats.mangaChaptersRead}
           mangaCount={mergedStats.mangaCount}
+          favoritesCount={realFavorites.length}
           tvMode={tvMode}
         />
 
@@ -744,18 +745,18 @@ export default function ProfileScreen() {
                 onPress={() => router.push("/settings" as any)}
                 style={[s.guestLoginBtn, { backgroundColor: colors.button }]}
               >
-                <Text style={s.guestLoginBtnText}>تسجيل الدخول</Text>
+                <Text style={[s.guestLoginBtnText, { color: colors.buttonText }]}>تسجيل الدخول</Text>
               </Pressable>
             </View>
           </View>
         ) : null}
 
-        {/* Clean Horizontal Underline Tabs */}
+        {/* Clean Cinema Pill Tabs */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={[s.tabBarScroll, { borderBottomColor: colors.border }]}
-          style={{ marginTop: 18 }}
+          contentContainerStyle={s.tabBarScroll}
+          style={{ marginTop: 14 }}
         >
           {tabs.map((tab) => {
             const active = activeTab === tab.id;
@@ -766,20 +767,23 @@ export default function ProfileScreen() {
                 focusable={tvMode}
                 style={({ focused }) => [
                   s.tabItemBtn,
-                  active && { borderBottomColor: colors.accent, borderBottomWidth: 2.5 },
+                  {
+                    backgroundColor: active ? colors.button : colors.card,
+                    borderColor: active ? colors.button : colors.border,
+                  },
                   tvMode && tvFocusStyle(focused),
                 ]}
               >
                 <Ionicons
                   name={tab.icon}
-                  size={15}
-                  color={active ? colors.accent : colors.textMuted}
+                  size={14}
+                  color={active ? colors.buttonText : colors.textSecondary}
                 />
                 <Text
                   numberOfLines={1}
                   style={[
                     s.tabItemText,
-                    { color: active ? colors.accent : colors.textSecondary },
+                    { color: active ? colors.buttonText : colors.textSecondary },
                   ]}
                 >
                   {tab.label}
@@ -1526,16 +1530,18 @@ const s = StyleSheet.create({
   },
   tabBarScroll: {
     flexDirection: ROW_RTL,
-    paddingHorizontal: 14,
-    borderBottomWidth: 1,
-    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
+    gap: 8,
   },
   tabItemBtn: {
     flexDirection: ROW_RTL,
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
+    paddingHorizontal: 14,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
   },
   tabItemText: {
     fontSize: 13,

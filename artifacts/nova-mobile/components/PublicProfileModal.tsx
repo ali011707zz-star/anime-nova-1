@@ -215,7 +215,9 @@ export function PublicProfileModal({
               watchTime={watchTime}
               episodesWatched={profile.stats?.episodesWatched ?? 0}
               moviesWatched={profile.stats?.moviesWatched ?? 0}
+              mangaChaptersRead={profile.stats?.mangaChaptersRead ?? 0}
               mangaCount={profile.stats?.mangaCount ?? 0}
+              favoritesCount={profile.stats?.favoritesCount ?? (profile.favorites?.length || 0)}
               tvMode={tvMode}
             />
 
@@ -307,26 +309,26 @@ export function PublicProfileModal({
                     </View>
                   ) : null}
 
-                  {/* ── Clean Underline Tabs (Favorites first, matching reference) ── */}
-                  <View style={[st.tabBar, { borderBottomColor: colors.border }]}>
+                  {/* ── Clean Segmented Cinema Pill Tabs ── */}
+                  <View style={[st.tabBar, { backgroundColor: colors.card, borderColor: colors.border }]}>
                     <Pressable
                       onPress={() => setActiveTab("favorites")}
                       focusable={tvMode}
                       style={({ focused }) => [
                         st.tabBtn,
-                        activeTab === "favorites" && { borderBottomColor: colors.accent, borderBottomWidth: 2.5 },
+                        activeTab === "favorites" && { backgroundColor: colors.button },
                         tvMode && tvFocusStyle(focused),
                       ]}
                     >
                       <Ionicons
-                        name="heart-outline"
+                        name={activeTab === "favorites" ? "heart" : "heart-outline"}
                         size={15}
-                        color={activeTab === "favorites" ? colors.accent : colors.textMuted}
+                        color={activeTab === "favorites" ? colors.buttonText : colors.textSecondary}
                       />
                       <Text
                         style={[
                           st.tabText,
-                          { color: activeTab === "favorites" ? colors.accent : colors.textSecondary },
+                          { color: activeTab === "favorites" ? colors.buttonText : colors.textSecondary },
                         ]}
                       >
                         المفضلة ({profile.favorites?.length || 0})
@@ -338,19 +340,19 @@ export function PublicProfileModal({
                       focusable={tvMode}
                       style={({ focused }) => [
                         st.tabBtn,
-                        activeTab === "watched" && { borderBottomColor: colors.accent, borderBottomWidth: 2.5 },
+                        activeTab === "watched" && { backgroundColor: colors.button },
                         tvMode && tvFocusStyle(focused),
                       ]}
                     >
                       <Ionicons
-                        name="time-outline"
+                        name={activeTab === "watched" ? "time" : "time-outline"}
                         size={15}
-                        color={activeTab === "watched" ? colors.accent : colors.textMuted}
+                        color={activeTab === "watched" ? colors.buttonText : colors.textSecondary}
                       />
                       <Text
                         style={[
                           st.tabText,
-                          { color: activeTab === "watched" ? colors.accent : colors.textSecondary },
+                          { color: activeTab === "watched" ? colors.buttonText : colors.textSecondary },
                         ]}
                       >
                         شاهدها مؤخراً ({profile.watched?.length || 0})
@@ -498,7 +500,7 @@ const st = StyleSheet.create({
     height: 138,
     borderRadius: 12,
     overflow: "hidden",
-    backgroundColor: "#1e293b",
+    backgroundColor: "#14161D",
   },
   shelfPoster: {
     width: "100%",
@@ -555,7 +557,10 @@ const st = StyleSheet.create({
   },
   tabBar: {
     flexDirection: ROW_RTL,
-    borderBottomWidth: 1,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 4,
+    gap: 4,
   },
   tabBtn: {
     flex: 1,
@@ -563,7 +568,8 @@ const st = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingVertical: 11,
+    paddingVertical: 10,
+    borderRadius: 11,
   },
   tabText: {
     fontSize: 13,
@@ -596,7 +602,7 @@ const st = StyleSheet.create({
     aspectRatio: 0.68,
     borderRadius: 14,
     overflow: "hidden",
-    backgroundColor: "#1e293b",
+    backgroundColor: "#14161D",
   },
   gridPoster: {
     width: "100%",

@@ -1,20 +1,19 @@
 import React from "react";
-import {
-  I18nManager,
-  Image,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { I18nManager, Image, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useColors } from "@/hooks/useColors";
 import { tvFocusStyle, TvPressable as Pressable } from "@/utils/tv";
 import type { ResolvedBannerSource } from "@/utils/profileBannerPresets";
-import type { WatchTimeBreakdown } from "@/utils/profileWatchStats";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
+
+export interface WatchTimeBreakdown {
+  months: number;
+  days: number;
+  hours: number;
+  totalHours: number;
+}
 
 function pad2(n: number): string {
   const safe = Math.max(0, Math.floor(Number(n) || 0));
@@ -42,6 +41,7 @@ interface Props {
   moviesWatched: number;
   mangaChaptersRead?: number;
   mangaCount?: number;
+  favoritesCount?: number;
   tvMode?: boolean;
 }
 
@@ -66,6 +66,7 @@ export function ProfileShowcaseHeader({
   moviesWatched,
   mangaChaptersRead = 0,
   mangaCount = 0,
+  favoritesCount,
   tvMode = false,
 }: Props) {
   const colors = useColors();
@@ -75,23 +76,37 @@ export function ProfileShowcaseHeader({
   const trimmedCountry = (country || "").trim();
   const trimmedBirth = (birthDate || "").trim();
 
+  const hasFriendAbout = Boolean(trimmedBio || trimmedCountry || trimmedBirth);
+  const showBioCard = isOwnProfile || hasFriendAbout;
+  const thirdStatValue = typeof favoritesCount === "number" ? favoritesCount : mangaCount;
+  const thirdStatLabel = typeof favoritesCount === "number" ? "المفضلة" : "أعمال المانجا";
+  const thirdStatIcon: keyof typeof Ionicons.glyphMap =
+    typeof favoritesCount === "number" ? "heart-outline" : "library-outline";
+
+  const showWatchStrip =
+    isOwnProfile ||
+    watchTime.months > 0 ||
+    watchTime.days > 0 ||
+    watchTime.hours > 0 ||
+    moviesWatched > 0;
+
   return (
     <View>
       {/* ── Top Cover Banner ── */}
-      <View style={[st.bannerWrap, { height: 186 + topInset }]}>
+      <View style={[st.bannerWrap, { height: 204 + topInset }]}>
         <Image
           source={bannerSource.kind === "local" ? bannerSource.source : { uri: bannerSource.uri }}
           style={StyleSheet.absoluteFill}
           resizeMode="cover"
         />
         <LinearGradient
-          colors={["rgba(9,10,12,0.16)", "rgba(9,10,12,0.52)", colors.background]}
-          locations={[0, 0.58, 1]}
+          colors={["rgba(11,12,16,0.22)", "rgba(11,12,16,0.56)", colors.background]}
+          locations={[0, 0.62, 1]}
           style={StyleSheet.absoluteFill}
         />
 
         {/* Top Floating Controls */}
-        <View style={[st.bannerTopBar, { paddingTop: topInset + 8 }]}>
+        <View style={[st.bannerTopBar, { paddingTop: topInset + 10 }]}>
           <Pressable
             onPress={onBack}
             accessibilityRole="button"
@@ -119,11 +134,11 @@ export function ProfileShowcaseHeader({
               focusable={tvMode}
               style={({ pressed, focused }) => [
                 st.floatingEditBtn,
-                pressed && { opacity: 0.82 },
+                pressed && { opacity: 0.84 },
                 tvMode && tvFocusStyle(focused),
               ]}
             >
-              <Ionicons name="create-outline" size={16} color="#FFFFFF" />
+              <Ionicons name="create-outline" size={15} color="#FFFFFF" />
               <Text style={st.floatingEditText}>تعديل الملف</Text>
             </Pressable>
           ) : (
@@ -132,24 +147,32 @@ export function ProfileShowcaseHeader({
         </View>
       </View>
 
-      {/* ── Centered Overlapping Circular Avatar + Name ── */}
+      {/* ── Centered Overlapping Circular Avatar + Name + Rank Pill ── */}
       <View style={st.identityWrap}>
         <Pressable
           disabled={!isOwnProfile || !onEditPress}
           onPress={onEditPress}
+          accessibilityRole={isOwnProfile ? "button" : "image"}
+          accessibilityLabel={isOwnProfile ? "تغيير الصورة الشخصية" : displayName}
           style={({ pressed }) => [
-            st.avatarRing,
-            { backgroundColor: colors.surface },
-            pressed && isOwnProfile && { opacity: 0.9 },
+            st.avatarOuterHalo,
+            pressed && isOwnProfile && { opacity: 0.9, transform: [{ scale: 0.98 }] },
           ]}
         >
-          {avatarUrl ? (
-            <Image source={{ uri: avatarUrl }} style={st.avatarImg} />
-          ) : (
-            <LinearGradient colors={fallbackGradient} style={st.avatarImg}>
-              <Text style={st.avatarLetter}>{initialLetter}</Text>
-            </LinearGradient>
-          )}
+          <View style={[st.avatarRing, { borderColor: colors.background, backgroundColor: colors.surface }]}>
+            {avatarUrl ? (
+              <Image source={{ uri: avatarUrl }} style={st.avatarImg} />
+            ) : (
+              <LinearGradient colors={fallbackGradient} style={st.avatarImg}>
+                <Text style={st.avatarLetter}>{initialLetter}</Text>
+              </LinearGradient>
+            )}
+          </View>
+          {isOwnProfile && onEditPress ? (
+            <View style={[st.avatarCameraBadge, { backgroundColor: colors.button, borderColor: colors.background }]}>
+              <Ionicons name="camera" size={13} color={colors.buttonText} />
+            </View>
+          ) : null}
         </Pressable>
 
         <Text numberOfLines={1} style={[st.displayName, { color: colors.textPrimary }]}>
@@ -163,13 +186,10 @@ export function ProfileShowcaseHeader({
                 {cleanHandle}
               </Text>
             ) : null}
-            {cleanHandle && rankTitle ? (
-              <Text style={[st.subMetaDot, { color: colors.textMuted }]}>·</Text>
-            ) : null}
             {rankTitle ? (
-              <View style={st.rankInline}>
-                <Ionicons name="ribbon" size={13} color={colors.accent} />
-                <Text numberOfLines={1} style={[st.subMetaRank, { color: colors.accent }]}>
+              <View style={st.rankPill}>
+                <Ionicons name="ribbon" size={12} color="#D4AF37" />
+                <Text numberOfLines={1} style={st.rankPillText}>
                   {rankTitle}
                 </Text>
               </View>
@@ -179,218 +199,131 @@ export function ProfileShowcaseHeader({
       </View>
 
       {showPrivateStats ? (
-        <>
-          {/* ── Bio & Metadata Card ("نبذة تعريفية") ── */}
-          <View style={st.sectionPad}>
+        <View style={st.statsAndBioWrap}>
+          {/* ── Clean 3-Stat Cinema Bar (Always visible, zero horizontal scroll) ── */}
+          <View style={[st.coreStatsGrid, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={st.coreStatCell}>
+              <View style={st.coreStatHeader}>
+                <Ionicons name="play-circle-outline" size={14} color={colors.textSecondary} />
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={[st.coreStatLabel, { color: colors.textSecondary }]}>
+                  الحلقات
+                </Text>
+              </View>
+              <Text maxFontSizeMultiplier={1.15} style={[st.coreStatValue, { color: colors.textPrimary }]}>
+                {episodesWatched.toLocaleString("en-US")}
+              </Text>
+            </View>
+
+            <View style={[st.coreStatDivider, { backgroundColor: colors.border }]} />
+
+            <View style={st.coreStatCell}>
+              <View style={st.coreStatHeader}>
+                <Ionicons name="book-outline" size={14} color={colors.textSecondary} />
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={[st.coreStatLabel, { color: colors.textSecondary }]}>
+                  فصول المانجا
+                </Text>
+              </View>
+              <Text maxFontSizeMultiplier={1.15} style={[st.coreStatValue, { color: colors.textPrimary }]}>
+                {mangaChaptersRead.toLocaleString("en-US")}
+              </Text>
+            </View>
+
+            <View style={[st.coreStatDivider, { backgroundColor: colors.border }]} />
+
+            <View style={st.coreStatCell}>
+              <View style={st.coreStatHeader}>
+                <Ionicons name={thirdStatIcon} size={14} color={colors.textSecondary} />
+                <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={[st.coreStatLabel, { color: colors.textSecondary }]}>
+                  {thirdStatLabel}
+                </Text>
+              </View>
+              <Text maxFontSizeMultiplier={1.15} style={[st.coreStatValue, { color: colors.textPrimary }]}>
+                {thirdStatValue.toLocaleString("en-US")}
+              </Text>
+            </View>
+          </View>
+
+          {/* ── Compact Watch Time + Movies Strip ── */}
+          {showWatchStrip ? (
+            <View style={[st.watchStrip, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={st.watchStripLeft}>
+                <Ionicons name="time-outline" size={15} color="#D4AF37" />
+                <Text style={[st.watchStripLabel, { color: colors.textSecondary }]}>وقت المشاهدة</Text>
+              </View>
+              <View style={st.watchStripValues}>
+                {watchTime.months > 0 ? (
+                  <Text style={[st.watchStripMetric, { color: colors.textPrimary }]}>
+                    {pad2(watchTime.months)} <Text style={[st.watchStripUnit, { color: colors.textMuted }]}>شهر</Text>
+                  </Text>
+                ) : null}
+                <Text style={[st.watchStripMetric, { color: colors.textPrimary }]}>
+                  {pad2(watchTime.days)} <Text style={[st.watchStripUnit, { color: colors.textMuted }]}>يوم</Text>
+                </Text>
+                <Text style={[st.watchStripMetric, { color: colors.textPrimary }]}>
+                  {pad2(watchTime.hours)} <Text style={[st.watchStripUnit, { color: colors.textMuted }]}>ساعة</Text>
+                </Text>
+                {moviesWatched > 0 ? (
+                  <View style={st.movieChip}>
+                    <Ionicons name="film-outline" size={11} color={colors.textSecondary} />
+                    <Text style={[st.movieChipText, { color: colors.textPrimary }]}>{moviesWatched} فيلم</Text>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
+
+          {/* ── Clean Simplified Bio & Info Card (Hidden on friends if completely empty) ── */}
+          {showBioCard ? (
             <Pressable
               disabled={!isOwnProfile || !onEditPress}
               onPress={onEditPress}
               style={({ pressed }) => [
                 st.bioCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                },
-                pressed && isOwnProfile && { opacity: 0.92 },
+                { backgroundColor: colors.card, borderColor: colors.border },
+                pressed && isOwnProfile && { opacity: 0.9 },
               ]}
             >
               <View style={st.bioHeaderRow}>
-                <View style={st.bioTitleGroup}>
-                  <Ionicons name="sparkles" size={14} color={colors.textSecondary} />
-                  <Text style={[st.bioHeaderTitle, { color: colors.textPrimary }]}>
-                    نبذة تعريفية
-                  </Text>
-                </View>
+                <Text style={[st.bioHeaderTitle, { color: colors.textPrimary }]}>نبذة عني</Text>
                 {isOwnProfile && onEditPress ? (
-                  <Ionicons name="pencil-outline" size={14} color={colors.textMuted} />
+                  <View style={st.bioEditHint}>
+                    <Ionicons name="pencil-outline" size={12} color={colors.textMuted} />
+                    <Text style={[st.bioEditHintText, { color: colors.textMuted }]}>تعديل</Text>
+                  </View>
                 ) : null}
               </View>
 
-              <Text
-                style={[
-                  st.bioBody,
-                  {
-                    color: trimmedBio ? colors.textSecondary : colors.textMuted,
-                  },
-                ]}
-              >
-                {trimmedBio
-                  ? trimmedBio
-                  : isOwnProfile
-                    ? "أضف نبذة قصيرة تعرّف بها عن ذوقك في الأنمي..."
-                    : "لم يضف نبذة تعريفية بعد."}
-              </Text>
+              {trimmedBio ? (
+                <Text style={[st.bioBody, { color: colors.textSecondary }]}>{trimmedBio}</Text>
+              ) : isOwnProfile ? (
+                <Text style={[st.bioBody, { color: colors.textMuted }]}>
+                  أضف نبذة قصيرة تعرّف بها عن ذوقك في الأنمي والمانجا...
+                </Text>
+              ) : null}
 
-              <View style={[st.bioHorizontalDivider, { backgroundColor: colors.border }]} />
-
-              <View style={st.metaTwoColRow}>
-                {/* Right Column: Country */}
-                <View style={st.metaCol}>
-                  <View style={st.metaColInner}>
-                    <View style={[st.metaIconCircle, { backgroundColor: colors.surfaceElevated }]}>
-                      <Ionicons name="earth" size={18} color="#E4E6EB" />
-                    </View>
-                    <View style={st.metaTextCol}>
-                      <Text style={[st.metaLabel, { color: colors.textMuted }]}>البلد</Text>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          st.metaValue,
-                          { color: trimmedCountry ? colors.textPrimary : colors.textMuted },
-                        ]}
-                      >
-                        {trimmedCountry || "غير محدد"}
+              {(trimmedCountry || trimmedBirth) ? (
+                <View style={st.metaChipsRow}>
+                  {trimmedCountry ? (
+                    <View style={[st.metaPill, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
+                      <Ionicons name="location-outline" size={13} color={colors.textSecondary} />
+                      <Text numberOfLines={1} style={[st.metaPillText, { color: colors.textPrimary }]}>
+                        {trimmedCountry}
                       </Text>
                     </View>
-                  </View>
+                  ) : null}
+                  {trimmedBirth ? (
+                    <View style={[st.metaPill, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
+                      <Ionicons name="calendar-outline" size={13} color="#D4AF37" />
+                      <Text numberOfLines={1} style={[st.metaPillText, { color: colors.textPrimary }]}>
+                        {trimmedBirth}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
-
-                <View style={[st.metaVerticalDivider, { backgroundColor: colors.border }]} />
-
-                {/* Left Column: Birth Date */}
-                <View style={st.metaCol}>
-                  <View style={st.metaColInner}>
-                    <View style={[st.metaIconCircle, { backgroundColor: colors.surfaceElevated }]}>
-                      <Ionicons name="calendar-outline" size={17} color="#D4AF37" />
-                    </View>
-                    <View style={st.metaTextCol}>
-                      <Text style={[st.metaLabel, { color: colors.textMuted }]}>
-                        تاريخ الميلاد
-                      </Text>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          st.metaValue,
-                          { color: trimmedBirth ? colors.textPrimary : colors.textMuted },
-                        ]}
-                      >
-                        {trimmedBirth || "غير محدد"}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              </View>
+              ) : null}
             </Pressable>
-          </View>
-
-          {/* ── Horizontal Scrollable Stat Cards ── */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={st.statsScrollContent}
-            style={{ marginTop: 14 }}
-          >
-            {/* Card 1: Watch Time (Month / Day / Hour) */}
-            <View
-              style={[
-                st.statCard,
-                st.statCardWide,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-            >
-              <Text style={[st.statCardTitle, { color: colors.textSecondary }]}>
-                وقت المشاهدة
-              </Text>
-              <View style={st.watchTimeCols}>
-                <View style={st.watchTimeCell}>
-                  <Text style={[st.statBigNum, { color: colors.textPrimary }]}>
-                    {pad2(watchTime.months)}
-                  </Text>
-                  <Text style={[st.watchTimeUnit, { color: colors.textMuted }]}>شهر</Text>
-                </View>
-                <View style={st.watchTimeCell}>
-                  <Text style={[st.statBigNum, { color: colors.textPrimary }]}>
-                    {pad2(watchTime.days)}
-                  </Text>
-                  <Text style={[st.watchTimeUnit, { color: colors.textMuted }]}>يوم</Text>
-                </View>
-                <View style={st.watchTimeCell}>
-                  <Text style={[st.statBigNum, { color: colors.textPrimary }]}>
-                    {pad2(watchTime.hours)}
-                  </Text>
-                  <Text style={[st.watchTimeUnit, { color: colors.textMuted }]}>ساعة</Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Card 2: Episodes Watched */}
-            <View
-              style={[
-                st.statCard,
-                st.statCardCompact,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-            >
-              <Text numberOfLines={1} style={[st.statCardTitle, { color: colors.textSecondary }]}>
-                حلقات تم مشاهدتها
-              </Text>
-              <Text style={[st.statBigNum, st.statSoloNum, { color: colors.textPrimary }]}>
-                {episodesWatched}
-              </Text>
-            </View>
-
-            {/* Card 3: Movies Watched */}
-            <View
-              style={[
-                st.statCard,
-                st.statCardCompact,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-            >
-              <Text numberOfLines={1} style={[st.statCardTitle, { color: colors.textSecondary }]}>
-                أفلام تم مشاهدتها
-              </Text>
-              <Text style={[st.statBigNum, st.statSoloNum, { color: colors.textPrimary }]}>
-                {moviesWatched}
-              </Text>
-            </View>
-
-            {/* Card 4: Manga Chapters Read */}
-            <View
-              style={[
-                st.statCard,
-                st.statCardCompact,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-            >
-              <Text
-                numberOfLines={1}
-                maxFontSizeMultiplier={1.15}
-                style={[st.statCardTitle, { color: colors.textSecondary }]}
-              >
-                فصول المانجا
-              </Text>
-              <Text
-                maxFontSizeMultiplier={1.15}
-                style={[st.statBigNum, st.statSoloNum, { color: colors.textPrimary }]}
-              >
-                {mangaChaptersRead}
-              </Text>
-            </View>
-            {/* Card 5: Manga Works */}
-            <View
-              style={[
-                st.statCard,
-                st.statCardCompact,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-            >
-              <Text
-                numberOfLines={1}
-                maxFontSizeMultiplier={1.15}
-                style={[st.statCardTitle, { color: colors.textSecondary }]}
-              >
-                أعمال المانجا
-              </Text>
-              <Text
-                maxFontSizeMultiplier={1.15}
-                style={[st.statBigNum, st.statSoloNum, { color: colors.textPrimary }]}
-              >
-                {mangaCount}
-              </Text>
-            </View>
-          </ScrollView>
-        </>
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
@@ -401,7 +334,7 @@ const st = StyleSheet.create({
     width: "100%",
     overflow: "hidden",
     justifyContent: "flex-start",
-    backgroundColor: "#090A0C",
+    backgroundColor: "#0B0C10",
   },
   bannerTopBar: {
     flexDirection: ROW_RTL,
@@ -413,9 +346,9 @@ const st = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: "rgba(9,10,12,0.52)",
+    backgroundColor: "rgba(11,12,16,0.58)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
+    borderColor: "rgba(255,255,255,0.18)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -423,12 +356,12 @@ const st = StyleSheet.create({
     flexDirection: ROW_RTL,
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: 13,
+    paddingHorizontal: 14,
     height: 38,
     borderRadius: 19,
-    backgroundColor: "rgba(9,10,12,0.56)",
+    backgroundColor: "rgba(11,12,16,0.62)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.18)",
+    borderColor: "rgba(255,255,255,0.22)",
   },
   floatingEditText: {
     color: "#FFFFFF",
@@ -437,22 +370,31 @@ const st = StyleSheet.create({
   },
   identityWrap: {
     alignItems: "center",
-    marginTop: -54,
+    marginTop: -58,
     paddingHorizontal: 16,
+  },
+  avatarOuterHalo: {
+    width: 114,
+    height: 114,
+    borderRadius: 57,
+    padding: 3,
+    backgroundColor: "rgba(255,255,255,0.22)",
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+    shadowColor: "#000000",
+    shadowOpacity: 0.48,
+    shadowRadius: 14,
+    elevation: 8,
   },
   avatarRing: {
     width: 108,
     height: 108,
     borderRadius: 54,
     borderWidth: 3.5,
-    borderColor: "#F8FAFC",
     overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#000000",
-    shadowOpacity: 0.42,
-    shadowRadius: 12,
-    elevation: 8,
   },
   avatarImg: {
     width: "100%",
@@ -465,6 +407,17 @@ const st = StyleSheet.create({
     fontSize: 38,
     fontFamily: "Cairo_800ExtraBold",
   },
+  avatarCameraBadge: {
+    position: "absolute",
+    bottom: 2,
+    left: 2,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 2.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   displayName: {
     fontSize: 22,
     fontFamily: "Cairo_800ExtraBold",
@@ -475,152 +428,162 @@ const st = StyleSheet.create({
     flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
-    marginTop: 2,
+    gap: 8,
+    marginTop: 4,
     flexWrap: "wrap",
   },
   subMetaHandle: {
     fontSize: 12.5,
     fontFamily: "Cairo_600SemiBold",
   },
-  subMetaDot: {
-    fontSize: 13,
+  rankPill: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 12,
+    backgroundColor: "rgba(212,175,55,0.14)",
+    borderWidth: 1,
+    borderColor: "rgba(212,175,55,0.34)",
+  },
+  rankPillText: {
+    color: "#E8C864",
+    fontSize: 11.5,
     fontFamily: "Cairo_700Bold",
   },
-  rankInline: {
+  statsAndBioWrap: {
+    paddingHorizontal: 16,
+    marginTop: 16,
+    gap: 10,
+  },
+  coreStatsGrid: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+  },
+  coreStatCell: {
+    flex: 1,
+    alignItems: "center",
+    gap: 4,
+  },
+  coreStatHeader: {
     flexDirection: ROW_RTL,
     alignItems: "center",
     gap: 4,
   },
-  subMetaRank: {
-    fontSize: 12.5,
+  coreStatLabel: {
+    fontSize: 11.5,
     fontFamily: "Cairo_700Bold",
   },
-  sectionPad: {
-    paddingHorizontal: 16,
-    marginTop: 16,
+  coreStatValue: {
+    fontSize: 20,
+    fontFamily: "Cairo_800ExtraBold",
+    fontVariant: ["tabular-nums"],
+  },
+  coreStatDivider: {
+    width: 1,
+    height: 36,
+    opacity: 0.7,
+  },
+  watchStrip: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  watchStripLeft: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 6,
+  },
+  watchStripLabel: {
+    fontSize: 12,
+    fontFamily: "Cairo_700Bold",
+  },
+  watchStripValues: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 10,
+    flexWrap: "wrap",
+  },
+  watchStripMetric: {
+    fontSize: 13.5,
+    fontFamily: "Cairo_800ExtraBold",
+    fontVariant: ["tabular-nums"],
+  },
+  watchStripUnit: {
+    fontSize: 11,
+    fontFamily: "Cairo_600SemiBold",
+  },
+  movieChip: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+    backgroundColor: "rgba(255,255,255,0.06)",
+  },
+  movieChipText: {
+    fontSize: 11,
+    fontFamily: "Cairo_700Bold",
   },
   bioCard: {
-    borderRadius: 20,
+    borderRadius: 18,
     borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 14,
+    paddingHorizontal: 15,
+    paddingVertical: 13,
+    gap: 8,
   },
   bioHeaderRow: {
     flexDirection: ROW_RTL,
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 8,
-  },
-  bioTitleGroup: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 7,
   },
   bioHeaderTitle: {
-    fontSize: 15,
+    fontSize: 13.5,
     fontFamily: "Cairo_800ExtraBold",
+  },
+  bioEditHint: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 4,
+  },
+  bioEditHintText: {
+    fontSize: 11,
+    fontFamily: "Cairo_600SemiBold",
   },
   bioBody: {
-    fontSize: 13.5,
+    fontSize: 13,
     fontFamily: "Cairo_600SemiBold",
-    lineHeight: 22,
+    lineHeight: 21,
     textAlign: "right",
   },
-  bioHorizontalDivider: {
-    height: 1,
-    opacity: 0.65,
-    marginVertical: 14,
+  metaChipsRow: {
+    flexDirection: ROW_RTL,
+    flexWrap: "wrap",
+    gap: 8,
+    paddingTop: 2,
   },
-  metaTwoColRow: {
+  metaPill: {
     flexDirection: ROW_RTL,
     alignItems: "center",
-  },
-  metaCol: {
-    flex: 1,
-    alignItems: "center",
-  },
-  metaColInner: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    gap: 10,
-  },
-  metaTextCol: {
-    alignItems: I18nManager.isRTL ? "flex-start" : "flex-end",
-  },
-  metaLabelRight: {},
-  metaLabel: {
-    fontSize: 11.5,
-    fontFamily: "Cairo_600SemiBold",
-    textAlign: "right",
-  },
-  metaValue: {
-    fontSize: 13.5,
-    fontFamily: "Cairo_800ExtraBold",
-    marginTop: 1,
-    textAlign: "right",
-  },
-  metaIconCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  metaVerticalDivider: {
-    width: 1,
-    height: 36,
-    opacity: 0.65,
-    marginHorizontal: 8,
-  },
-  statsScrollContent: {
-    paddingHorizontal: 16,
-    gap: 12,
-    flexDirection: ROW_RTL,
-  },
-  statCard: {
-    borderRadius: 20,
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
     borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    justifyContent: "space-between",
-    minHeight: 104,
   },
-  statCardWide: {
-    minWidth: 236,
-  },
-  statCardCompact: {
-    minWidth: 158,
-    alignItems: "center",
-  },
-  statCardTitle: {
-    fontSize: 13.5,
-    fontFamily: "Cairo_700Bold",
-    textAlign: "center",
-  },
-  watchTimeCols: {
-    flexDirection: ROW_RTL,
-    alignItems: "center",
-    justifyContent: "space-around",
-    marginTop: 8,
-    gap: 14,
-  },
-  watchTimeCell: {
-    alignItems: "center",
-  },
-  statBigNum: {
-    fontSize: 22,
-    fontFamily: "Cairo_800ExtraBold",
-    fontVariant: ["tabular-nums"],
-  },
-  statSoloNum: {
-    marginTop: 6,
-    fontSize: 24,
-  },
-  watchTimeUnit: {
+  metaPillText: {
     fontSize: 11.5,
-    fontFamily: "Cairo_600SemiBold",
-    marginTop: -2,
+    fontFamily: "Cairo_700Bold",
   },
 });
