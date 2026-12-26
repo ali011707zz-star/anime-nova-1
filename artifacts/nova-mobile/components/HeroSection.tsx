@@ -270,18 +270,19 @@ export const HeroSection = React.memo(function HeroSection({
                 style={({ focused, pressed }) => [
                   styles.watchBtn,
                   {
-                    paddingHorizontal: Math.round(15 * s),
-                    paddingVertical: Math.round(7 * s),
-                    borderRadius: Math.round(11 * s),
-                    gap: Math.round(5 * s),
+                    paddingHorizontal: Math.round((tvMode ? 26 : 22) * s),
+                    paddingVertical: Math.round((tvMode ? 11 : 10) * s),
+                    minHeight: Math.round((tvMode ? 48 : 42) * s),
+                    borderRadius: Math.round(12 * s),
+                    gap: Math.round(7 * s),
                     borderWidth: 2,
                     borderColor: focused ? "#FACC15" : "transparent",
                     opacity: pressed ? 0.78 : 1,
                   },
                 ]}
               >
-                <Ionicons name="play" size={Math.round(13.5 * s)} color="#090A0D" />
-                <Text style={[styles.watchBtnText, { fontSize: Math.round(11.5 * s) }]}>مشاهدة الآن</Text>
+                <Ionicons name="play" size={Math.round((tvMode ? 17 : 16) * s)} color="#090A0D" />
+                <Text style={[styles.watchBtnText, { fontSize: Math.round((tvMode ? 15 : 13.5) * s) }]}>مشاهدة الآن</Text>
               </Pressable>
               <Pressable
                 unstable_pressDelay={0}
@@ -297,18 +298,19 @@ export const HeroSection = React.memo(function HeroSection({
                 style={({ focused, pressed }) => [
                   styles.detailBtn,
                   {
-                    paddingHorizontal: Math.round(13 * s),
-                    paddingVertical: Math.round(7 * s),
-                    borderRadius: Math.round(11 * s),
-                    gap: Math.round(5 * s),
+                    paddingHorizontal: Math.round((tvMode ? 20 : 17) * s),
+                    paddingVertical: Math.round((tvMode ? 11 : 10) * s),
+                    minHeight: Math.round((tvMode ? 48 : 42) * s),
+                    borderRadius: Math.round(12 * s),
+                    gap: Math.round(6 * s),
                     borderWidth: 2,
                     borderColor: focused ? "#FACC15" : "rgba(255, 255, 255, 0.22)",
                     opacity: pressed ? 0.78 : 1,
                   },
                 ]}
               >
-                <Ionicons name="information-circle-outline" size={Math.round(14.5 * s)} color="#fff" />
-                <Text style={[styles.detailBtnText, { fontSize: Math.round(11.5 * s) }]}>تفاصيل</Text>
+                <Ionicons name="information-circle-outline" size={Math.round((tvMode ? 18 : 16.5) * s)} color="#fff" />
+                <Text style={[styles.detailBtnText, { fontSize: Math.round((tvMode ? 14.5 : 13) * s) }]}>تفاصيل</Text>
               </Pressable>
               {tvMode && items.length > 1 && (
                 <View style={styles.tvSlideNavRow}>

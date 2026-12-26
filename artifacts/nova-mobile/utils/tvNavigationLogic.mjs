@@ -50,31 +50,26 @@ export function computeTvRailScrollPlan({
       ? viewableIndices.has(index)
       : viewableIndices.includes(index);
 
-  // Outside current fully viewable window -> always scroll into safe comfortable edge
+  // Outside current fully viewable window -> gently bring into view (~1 card step, never jarring jump)
   if (!isViewable) {
     if (index > maxViewable) {
-      return { shouldScroll: true, viewPosition: 0.72 };
+      return { shouldScroll: true, viewPosition: 0.82 };
     }
     if (index < minViewable) {
-      return { shouldScroll: true, viewPosition: 0.25 };
+      return { shouldScroll: true, viewPosition: 0.18 };
     }
     return { shouldScroll: true, viewPosition: defaultViewPosition };
   }
 
-  // Proactive lookahead when stepping horizontally toward the leading edge (far-left in RTL):
-  // focusing the last visible card scrolls it slightly inward so the NEXT card mounts & peeks on screen!
-  // Landing on an edge card from ANY direction (including vertically from
-  // another row, prevIndex === -1) must also pull it inward: otherwise the
-  // focus ring sits clipped at the screen edge and looks invisible, and the
-  // next left/right press has no mounted neighbour to move to.
+  // Proactive gentle lookahead when stepping horizontally toward the leading edge (far-left in RTL):
+  // keeps the focused card comfortably inside the leading third while peeking the next card (~1 card advance).
   if (index >= maxViewable && index > 0 && (isMovingForward || prevIndex === -1 || prevIndex === undefined)) {
-    return { shouldScroll: true, viewPosition: 0.62 };
+    return { shouldScroll: true, viewPosition: 0.78 };
   }
 
-  // Proactive lookahead when stepping back toward index 0, and the same
-  // edge-landing protection at the trailing (far-right in RTL) edge:
+  // Proactive gentle lookahead when stepping back toward index 0:
   if (index <= minViewable && index > 0 && (isMovingBackward || prevIndex === -1 || prevIndex === undefined)) {
-    return { shouldScroll: true, viewPosition: 0.32 };
+    return { shouldScroll: true, viewPosition: 0.22 };
   }
   if (index === 0 && minViewable > 0) {
     return { shouldScroll: true, viewPosition: 0 };
@@ -266,13 +261,13 @@ export function computeTvGridScrollPlan({ index, prevIndex, columns, viewableInd
   const maxRow = Math.max(...rows);
   const rowStart = row * cols;
   const rowFullyViewable = Array.from({ length: cols }, (_, k) => rowStart + k).every((v) => viewable.has(v));
-  if (row > maxRow) return { shouldScroll: true, row, viewPosition: 0.85 };
-  if (row < minRow) return { shouldScroll: true, row, viewPosition: 0.15 };
+  if (row > maxRow) return { shouldScroll: true, row, viewPosition: 0.04 };
+  if (row < minRow) return { shouldScroll: true, row, viewPosition: 0.04 };
   if (!rowFullyViewable && row === maxRow && prev >= 0 && Math.floor(prev / cols) < row) {
-    return { shouldScroll: true, row, viewPosition: 0.85 };
+    return { shouldScroll: true, row, viewPosition: 0.04 };
   }
   if (!rowFullyViewable && row === minRow && prev >= 0 && Math.floor(prev / cols) > row) {
-    return { shouldScroll: true, row, viewPosition: 0.15 };
+    return { shouldScroll: true, row, viewPosition: 0.04 };
   }
   return { shouldScroll: false, row, viewPosition: 0.35 };
 }

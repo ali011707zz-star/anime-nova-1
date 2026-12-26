@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   View, Text, Image, ScrollView, StyleSheet,
-  Platform, Dimensions, Animated, Easing, ActivityIndicator, Alert, I18nManager,
+  Platform, Dimensions, Animated, Easing, ActivityIndicator, Alert, I18nManager, InteractionManager,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { ServerSkeletonList, SmoothServerGroup, SmoothServerRow, useSmoothServerListLayout } from "@/components/SmoothServerReveal";
@@ -920,9 +920,11 @@ export default function AnimationWatchScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen, animHlsSources]);
 
+  const hasReturnedFromPlayerRef = useRef(false);
   /* ── Handle back ── */
   const handleBack = useCallback(() => {
     if (screen === "native" || screen === "embed" || screen === "webplayer") {
+      hasReturnedFromPlayerRef.current = true;
       setScreen("picker");
       return;
     }
@@ -974,13 +976,16 @@ export default function AnimationWatchScreen() {
         episodeTitle={epTitle}
         initialPosition={resumeTime}
         onBack={() => {
+          hasReturnedFromPlayerRef.current = true;
           const cur = lastTimeRef.current;
-          if (cur > 3) {
-            setResumeTime(Math.floor(cur));
-            AsyncStorage.setItem(progressKey, String(Math.floor(cur))).catch(() => {});
-          }
-          handleTimeUpdate(cur);
           setScreen("picker");
+          InteractionManager.runAfterInteractions(() => {
+            if (cur > 3) {
+              setResumeTime(Math.floor(cur));
+              AsyncStorage.setItem(progressKey, String(Math.floor(cur))).catch(() => {});
+            }
+            handleTimeUpdate(cur);
+          });
         }}
         onProgress={handleTimeUpdate}
         onError={() => {
@@ -1039,13 +1044,16 @@ export default function AnimationWatchScreen() {
         initialPosition={resumeTime}
         onToggleOrientation={onToggleOrientation}
         onBack={() => {
+          hasReturnedFromPlayerRef.current = true;
           const cur = lastTimeRef.current;
-          if (cur > 3) {
-            setResumeTime(Math.floor(cur));
-            AsyncStorage.setItem(progressKey, String(Math.floor(cur))).catch(() => {});
-          }
-          handleTimeUpdate(cur);
           setScreen("picker");
+          InteractionManager.runAfterInteractions(() => {
+            if (cur > 3) {
+              setResumeTime(Math.floor(cur));
+              AsyncStorage.setItem(progressKey, String(Math.floor(cur))).catch(() => {});
+            }
+            handleTimeUpdate(cur);
+          });
         }}
         onProgress={(pos, _dur) => handleTimeUpdate(pos)}
         onError={() => {
@@ -1246,7 +1254,7 @@ export default function AnimationWatchScreen() {
           if (!srcs.length) return null;
           const qs = QUALITY_STYLE[tier];
           return (
-            <SmoothServerGroup key={tier} index={tIdx} tvMode={tvMode} style={w.tierSection}>
+            <SmoothServerGroup key={tier} index={tIdx} tvMode={tvMode} animate={!hasReturnedFromPlayerRef.current} style={w.tierSection}>
               <View style={w.tierHeader}>
                 <View style={[w.tierDot, { backgroundColor: qs.dot }]} />
                 <Text style={[w.tierTitle, { color: qs.text }]}>{qs.label}</Text>
@@ -1258,7 +1266,7 @@ export default function AnimationWatchScreen() {
                 {srcs.map((src, i) => {
                   const idx = globalIdx++;
                   return (
-                    <SmoothServerRow key={idx} index={i} tvMode={tvMode}>
+                    <SmoothServerRow key={idx} index={i} tvMode={tvMode} animate={!hasReturnedFromPlayerRef.current}>
                       <SrcRow src={src} idx={idx} isBusy={busySrcKey === getAnimSrcKey(src)} onPlay={playSrc} />
                     </SmoothServerRow>
                   );

@@ -732,9 +732,9 @@ export default function HomeScreen() {
               onScrollToIndexFailed={({ index }) => {
                 continueListRef.current?.scrollToOffset({ offset: Math.max(0, index * (historyCardWidth + 10)), animated: true });
               }}
-              initialNumToRender={isTvLayout ? 24 : 5}
-              maxToRenderPerBatch={isTvLayout ? 16 : 5}
-              windowSize={isTvLayout ? 21 : 3}
+              initialNumToRender={isTvLayout ? 7 : 5}
+              maxToRenderPerBatch={isTvLayout ? 5 : 4}
+              windowSize={isTvLayout ? 5 : 3}
               removeClippedSubviews={false}
             />
           </View>
@@ -901,12 +901,9 @@ export default function HomeScreen() {
                             paddingHorizontal: 6,
                             paddingVertical: 2,
                             borderRadius: 6,
-                            backgroundColor:
-                              ep.dubbedKind === "dubbed-anime"
-                                ? "rgba(16, 185, 129, 0.92)"
-                                : ep.dubbedKind === "aw-dubbed"
-                                  ? "rgba(139, 92, 246, 0.92)"
-                                  : "rgba(245, 158, 11, 0.92)",
+                            backgroundColor: "rgba(11, 12, 16, 0.84)",
+                            borderWidth: 1,
+                            borderColor: "rgba(255, 255, 255, 0.16)",
                           }}
                         >
                           <Text style={{ color: "#fff", fontSize: 8.5, fontFamily: "Cairo_700Bold" }} numberOfLines={1}>
@@ -980,9 +977,9 @@ export default function HomeScreen() {
                       })()}
                     </Pressable>
                   )}
-                  initialNumToRender={isTvLayout ? 24 : 5}
-                  maxToRenderPerBatch={isTvLayout ? 16 : 5}
-                  windowSize={isTvLayout ? 21 : 3}
+                  initialNumToRender={isTvLayout ? 7 : 5}
+                  maxToRenderPerBatch={isTvLayout ? 5 : 4}
+                  windowSize={isTvLayout ? 5 : 3}
                   removeClippedSubviews={false}
                 />
               )
@@ -1046,7 +1043,7 @@ export default function HomeScreen() {
                           <Ionicons name="book-outline" size={28} color="rgba(255,255,255,0.25)" />
                         </View>
                       )}
-                      <View style={[styles.historyBadge, { backgroundColor: "rgba(245, 158, 11, 0.94)" }]}>
+                      <View style={[styles.historyBadge, { backgroundColor: "rgba(11, 12, 16, 0.84)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)" }]}>
                         <Text style={[styles.historyBadgeText, { color: "#F4F4F6" }]}>
                           {item.latestChapter ? `الفصل ${item.latestChapter}` : "جديد"}
                         </Text>
@@ -1059,7 +1056,7 @@ export default function HomeScreen() {
                           paddingHorizontal: 6,
                           paddingVertical: 2,
                           borderRadius: 6,
-                          backgroundColor: isManhwa ? "rgba(14, 165, 233, 0.92)" : "rgba(236, 72, 153, 0.92)",
+                          backgroundColor: "rgba(11, 12, 16, 0.84)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.16)",
                         }}
                       >
                         <Text style={{ color: "#fff", fontSize: 8.5, fontFamily: "Cairo_700Bold" }}>
@@ -1090,9 +1087,9 @@ export default function HomeScreen() {
                     </Pressable>
                   );
                 }}
-                initialNumToRender={isTvLayout ? 24 : 5}
-                maxToRenderPerBatch={isTvLayout ? 16 : 5}
-                windowSize={isTvLayout ? 21 : 3}
+                initialNumToRender={isTvLayout ? 7 : 5}
+                maxToRenderPerBatch={isTvLayout ? 5 : 4}
+                windowSize={isTvLayout ? 5 : 3}
                 removeClippedSubviews={false}
               />
             )}
@@ -1246,9 +1243,9 @@ export default function HomeScreen() {
                   onScrollToIndexFailed={({ index }) => {
                     animeUnifiedListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
                   }}
-                  initialNumToRender={isTvLayout ? 24 : 4}
-                  maxToRenderPerBatch={isTvLayout ? 16 : 3}
-                  windowSize={isTvLayout ? 21 : 3}
+                  initialNumToRender={isTvLayout ? 6 : 4}
+                  maxToRenderPerBatch={isTvLayout ? 4 : 3}
+                  windowSize={isTvLayout ? 5 : 3}
                   removeClippedSubviews={false}
                 />
                 </TvFocusGuideView>
@@ -1416,9 +1413,9 @@ export default function HomeScreen() {
               onScrollToIndexFailed={({ index }) => {
                 newsRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * (isTvLayout ? 356 : 288)), animated: true });
               }}
-              initialNumToRender={isTvLayout ? 24 : 4}
-              maxToRenderPerBatch={isTvLayout ? 16 : 4}
-              windowSize={isTvLayout ? 21 : 3}
+              initialNumToRender={isTvLayout ? 6 : 4}
+              maxToRenderPerBatch={isTvLayout ? 4 : 4}
+              windowSize={isTvLayout ? 5 : 3}
               removeClippedSubviews={false}
             />
             )}
@@ -1570,9 +1567,9 @@ export default function HomeScreen() {
                   onScrollToIndexFailed={({ index }) => {
                     dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
                   }}
-                  initialNumToRender={isTvLayout ? 24 : 5}
-                  maxToRenderPerBatch={isTvLayout ? 16 : 5}
-                  windowSize={isTvLayout ? 21 : 3}
+                  initialNumToRender={isTvLayout ? 7 : 5}
+                  maxToRenderPerBatch={isTvLayout ? 5 : 4}
+                  windowSize={isTvLayout ? 5 : 3}
                   removeClippedSubviews={false}
                 />
               ) : dubbedTabLoading ? (
@@ -1672,9 +1669,9 @@ export default function HomeScreen() {
                   onScrollToIndexFailed={({ index }) => {
                     dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
                   }}
-                  initialNumToRender={isTvLayout ? 24 : 5}
-                  maxToRenderPerBatch={isTvLayout ? 16 : 5}
-                  windowSize={isTvLayout ? 21 : 3}
+                  initialNumToRender={isTvLayout ? 7 : 5}
+                  maxToRenderPerBatch={isTvLayout ? 5 : 4}
+                  windowSize={isTvLayout ? 5 : 3}
                   removeClippedSubviews={false}
                 />
               ) : (dubbedTabLoading || stardimaAnimation.loading) ? (
@@ -1746,9 +1743,9 @@ export default function HomeScreen() {
                   onScrollToIndexFailed={({ index }) => {
                     dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
                   }}
-                  initialNumToRender={isTvLayout ? 24 : 5}
-                  maxToRenderPerBatch={isTvLayout ? 16 : 5}
-                  windowSize={isTvLayout ? 21 : 3}
+                  initialNumToRender={isTvLayout ? 7 : 5}
+                  maxToRenderPerBatch={isTvLayout ? 5 : 4}
+                  windowSize={isTvLayout ? 5 : 3}
                   removeClippedSubviews={false}
                 />
               ) : dubbedTabLoading ? (
@@ -1832,9 +1829,9 @@ export default function HomeScreen() {
                   onScrollToIndexFailed={({ index }) => {
                     dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
                   }}
-                  initialNumToRender={isTvLayout ? 24 : 5}
-                  maxToRenderPerBatch={isTvLayout ? 16 : 5}
-                  windowSize={isTvLayout ? 21 : 3}
+                  initialNumToRender={isTvLayout ? 7 : 5}
+                  maxToRenderPerBatch={isTvLayout ? 5 : 4}
+                  windowSize={isTvLayout ? 5 : 3}
                   removeClippedSubviews={false}
                 />
               ) : (dubbedTabLoading || stardimaCartoon.loading) ? (
@@ -1911,9 +1908,9 @@ export default function HomeScreen() {
                   onScrollToIndexFailed={({ index }) => {
                     dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
                   }}
-                  initialNumToRender={isTvLayout ? 24 : 5}
-                  maxToRenderPerBatch={isTvLayout ? 16 : 5}
-                  windowSize={isTvLayout ? 21 : 3}
+                  initialNumToRender={isTvLayout ? 7 : 5}
+                  maxToRenderPerBatch={isTvLayout ? 5 : 4}
+                  windowSize={isTvLayout ? 5 : 3}
                   removeClippedSubviews={false}
                 />
               ) : dubbedTabLoading ? (
@@ -2086,9 +2083,9 @@ export default function HomeScreen() {
                     </LinearGradient>
                   </Pressable>
                 )}
-                initialNumToRender={isTvLayout ? 24 : 8}
-                maxToRenderPerBatch={isTvLayout ? 16 : 6}
-                windowSize={isTvLayout ? 21 : 5}
+                initialNumToRender={isTvLayout ? 8 : 6}
+                maxToRenderPerBatch={isTvLayout ? 5 : 5}
+                windowSize={isTvLayout ? 5 : 5}
                 removeClippedSubviews={false}
               />
               </TvFocusGuideView>
@@ -2276,10 +2273,10 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
         refreshControl={isTvLayout ? undefined : <RefreshControl refreshing={false} onRefresh={refresh} tintColor={colors.primary} />}
         removeClippedSubviews={false}
-        initialNumToRender={isTvLayout ? 6 : 6}
+        initialNumToRender={isTvLayout ? 4 : 4}
         maxToRenderPerBatch={isTvLayout ? 4 : 4}
         updateCellsBatchingPeriod={30}
-        windowSize={isTvLayout ? 11 : 11}
+        windowSize={isTvLayout ? 5 : 7}
       />
       <DrawerMenu visible={showDrawer} onClose={() => setShowDrawer(false)} />
       <RandomPickerModal visible={showRandomPicker} onClose={() => setShowRandomPicker(false)} />

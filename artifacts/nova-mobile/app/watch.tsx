@@ -2,7 +2,7 @@ import { SafePosterImage } from "@/components/SafePosterImage";
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   View, Text, Image, ScrollView, ActivityIndicator,
-  StyleSheet, Platform, Animated, AppState, Easing, Alert, I18nManager, BackHandler,
+  StyleSheet, Platform, Animated, AppState, Easing, Alert, I18nManager, BackHandler, InteractionManager,
 } from "react-native";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
@@ -1535,8 +1535,12 @@ export default function WatchScreen() {
   const [availableSlots, setAvailableSlots] = useState<Record<string, Partial<Record<QualityKey, AvailableSlot>>>>({});
   const availableSlotsRef = useRef(availableSlots);
   useEffect(() => { availableSlotsRef.current = availableSlots; }, [availableSlots]);
+  const hasReturnedFromPlayerRef = useRef(false);
+  useEffect(() => {
+    hasReturnedFromPlayerRef.current = false;
+  }, [anime, epNum]);
   const smoothAvailableCount = Object.values(availableSlots).reduce((sum, tiers) => sum + Object.keys(tiers || {}).length, 0);
-  useSmoothServerListLayout(smoothAvailableCount, screen === "picker" && !tvMode);
+  useSmoothServerListLayout(smoothAvailableCount, screen === "picker" && !tvMode && !hasReturnedFromPlayerRef.current);
   const [audioModeTab, setAudioModeTab] = useState<"sub" | "ar_dub" | "dub">("sub");
   useEffect(() => {
     setAudioModeTab("sub");
@@ -4356,17 +4360,32 @@ export default function WatchScreen() {
     else router.replace(`/episodes/${anime}` as any);
   }, [saveProgress, router, anime, isAwDubbed, awKey, titleStr, titleArStr, coverUrl, awSeasons]);
 
+  const deferSaveProgressAfterExit = useCallback(() => {
+    let ran = false;
+    const run = () => {
+      if (ran) return;
+      ran = true;
+      void saveProgress();
+    };
+    const fallback = setTimeout(run, 160);
+    InteractionManager.runAfterInteractions(() => {
+      clearTimeout(fallback);
+      run();
+    });
+  }, [saveProgress]);
+
   /* ── Handle back ── */
   const handleBack = useCallback(() => {
     /* الخروج من المشغل يرجع أولاً إلى منتقي المصادر حتى لو دخل المستخدم
        من بطاقة أحدث الحلقات. */
     if (screen === "native" || screen === "embed") {
-      saveProgress();
+      hasReturnedFromPlayerRef.current = true;
       setScreen("picker");
+      deferSaveProgressAfterExit();
       return;
     }
     leaveWatch();
-  }, [screen, saveProgress, leaveWatch]);
+  }, [screen, deferSaveProgressAfterExit, leaveWatch]);
 
   useEffect(() => {
     if (Platform.OS !== "android" || screen === "native") return;
@@ -4379,9 +4398,10 @@ export default function WatchScreen() {
 
   /* ── Memoized RiftPlayer callbacks — يمنع إعادة render المشغّل عند كل تغيير في الـ parent ── */
   const onRiftBack = useCallback(() => {
-    saveProgress();
+    hasReturnedFromPlayerRef.current = true;
     setScreen("picker");
-  }, [saveProgress]);
+    deferSaveProgressAfterExit();
+  }, [deferSaveProgressAfterExit]);
 
   const onRiftError = useCallback(() => {
     if (isAwDubbed) {
@@ -5182,7 +5202,7 @@ export default function WatchScreen() {
             <Ionicons name="tv-outline" size={36} color="rgba(139,92,246,0.7)" />
           </View>
           <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: 16, textAlign: "center" }}>هذا المصدر يحتاج التطبيق الأصلي</Text>
-          <Pressable onPress={() => setScreen("picker")} focusable={tvMode} nativeFocusOnly
+          <Pressable onPress={() => { hasReturnedFromPlayerRef.current = true; setScreen("picker"); }} focusable={tvMode} nativeFocusOnly
             style={({ focused }) => [tvMode && tvFocusStyle(focused)]}>
             <Text style={{ color: "rgba(255,255,255,0.35)", fontFamily: "Cairo_400Regular", fontSize: 13 }}>العودة للمصادر</Text>
           </Pressable>
@@ -5196,7 +5216,7 @@ export default function WatchScreen() {
           <Ionicons name="arrow-back" size={18} color="#fff" style={{ transform: [{ scaleX: -1 }] }} />
         </Pressable>
         <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: 16, textAlign: "center" }}>تعذّر تشغيل هذا السيرفر، اختر سيرفراً آخر</Text>
-        <Pressable onPress={() => { saveProgress(); setPlayingSrc(null); setScreen("picker"); }} focusable={tvMode} nativeFocusOnly
+        <Pressable onPress={() => { hasReturnedFromPlayerRef.current = true; setPlayingSrc(null); setScreen("picker"); deferSaveProgressAfterExit(); }} focusable={tvMode} nativeFocusOnly
           style={({ focused }) => [{ paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10, backgroundColor: "rgba(139,92,246,0.2)" }, tvMode && tvFocusStyle(focused)]}>
           <Text style={{ color: "#fff", fontFamily: "Cairo_600SemiBold", fontSize: 13 }}>العودة للمصادر</Text>
         </Pressable>
@@ -5817,7 +5837,7 @@ export default function WatchScreen() {
                 if (!slots.length) return null;
                 const dotColor = qk === "1080p" ? "#D4AF37" : qk === "720p" ? colors.textSecondary : colors.textMuted;
                 return (
-                  <SmoothServerGroup key={qk} index={qIdx} tvMode={tvMode} style={{ gap: 6, marginBottom: 8 }}>
+                  <SmoothServerGroup key={qk} index={qIdx} tvMode={tvMode} animate={!hasReturnedFromPlayerRef.current} style={{ gap: 6, marginBottom: 8 }}>
                     {/* رأس الجودة — محاذاة لليمين كما في الصورة */}
                     <View style={[d.qPill, tvMode && d.tvQPill, { justifyContent: "flex-end", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 }]}>
                       <Text style={[d.qPillText, tvMode && d.tvQPillText, { color: dotColor, fontSize: 13, fontFamily: "Cairo_700Bold" }]}>
@@ -5853,7 +5873,7 @@ export default function WatchScreen() {
                             : firstAvailableKey === slotKey)
                         );
                         return (
-                          <SmoothServerRow key={slot.site} index={idx} tvMode={tvMode}>
+                          <SmoothServerRow key={slot.site} index={idx} tvMode={tvMode} animate={!hasReturnedFromPlayerRef.current}>
                           <Pressable
                             testID={shouldPreferTvFocus ? "nova-tv-preferred-focus" : undefined}
                             onPress={() => handlePickSite(slot.site, qk)}
