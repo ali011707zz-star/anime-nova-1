@@ -684,6 +684,7 @@ export default function AnimationsTabScreen() {
             paddingBottom: Math.max(insets.bottom + 84, 100),
           }}
           columnWrapperStyle={{
+            flexDirection: ROW_RTL,
             gap: 10,
             marginBottom: 14,
             justifyContent: "flex-start",

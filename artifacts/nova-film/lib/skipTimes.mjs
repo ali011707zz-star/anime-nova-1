@@ -183,3 +183,22 @@ export function isDuplicateSkipPress(last, next, windowMs = 900) {
 export function shouldRemoteOkSkip({ showControls, inSkipRange, isSelect } = {}) {
   return Boolean(isSelect && inSkipRange && !showControls);
 }
+
+/**
+ * Clamp a skip interval end time against known media duration BEFORE calling
+ * applySeek/seekSilent so Outro skips (whose AniSkip end often exceeds video
+ * duration by 0.5-3s) match the exact target clamped by applySeek and never
+ * trigger the activeSkipRef/pendingSeek mismatch cancellation.
+ */
+export function computeEffectiveSkipTarget(interval, duration) {
+  if (!interval || !Number.isFinite(interval.end) || interval.end <= 0) return 0;
+  const dur = Number(duration);
+  const start = Number.isFinite(interval.start) && interval.start >= 0 ? interval.start : 0;
+  if (Number.isFinite(dur) && dur > 2) {
+    const maxSafe = Math.max(0, dur - 0.5);
+    if (interval.end > maxSafe) {
+      return Math.max(Math.min(start + 1, maxSafe), maxSafe);
+    }
+  }
+  return interval.end;
+}

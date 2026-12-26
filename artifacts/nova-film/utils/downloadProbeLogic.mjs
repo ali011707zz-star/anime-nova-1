@@ -242,3 +242,25 @@ export function isDownloadStalled({ lastProgressAt, now, stallMs = 50_000 } = {}
   const current = Number(now) || 0;
   return last > 0 && current - last >= stallMs;
 }
+
+export function computeIdleTimeoutMs(kind = "mp4", attempt = 0) {
+  const a = Math.max(0, Number(attempt) || 0);
+  if (kind === "hls") {
+    return Math.min(60_000, 35_000 + a * 5_000);
+  }
+  return Math.min(75_000, 45_000 + a * 7_500);
+}
+
+export function shouldTriggerInPlaceLinkRefresh(status, message = "") {
+  const s = Number(status) || 0;
+  if (s === 401 || s === 403 || s === 410) return true;
+  return /expired|انتهت صلاحية|رفضها السيرفر|HTTP (401|403|410)/i.test(String(message || ""));
+}
+
+export function computeAdaptiveMp4ChunkBytes(totalBytes, failedAttempts = 0) {
+  const total = Math.max(0, Number(totalBytes) || 0);
+  const fails = Math.max(0, Number(failedAttempts) || 0);
+  if (fails >= 2) return 768 * 1024;
+  if (total > 0 && total < 300 * 1024 * 1024) return 1536 * 1024;
+  return MP4_CHUNK_BYTES;
+}

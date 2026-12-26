@@ -1,8 +1,16 @@
 import { File } from "expo-file-system/next";
 
-export function openSequentialPartWriter(partUri) {
+export function openSequentialPartWriter(partUri, appendBytes = 0) {
   if (!File) return null;
   const outFile = new File(partUri);
+  if (appendBytes > 0 && outFile.exists) {
+    const handle = outFile.open();
+    handle.offset = appendBytes;
+    return {
+      writeBytes: (bytes) => handle.writeBytes(bytes),
+      close: () => handle.close(),
+    };
+  }
   if (outFile.exists) outFile.delete();
   outFile.create();
   const handle = outFile.open();

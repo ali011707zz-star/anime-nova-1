@@ -27,9 +27,10 @@ type Props = {
   // by the home screen exactly so Down can never be trapped on the hero.
   nextFocusDownTag?: number;
   onWatchNode?: (node: View | null) => void;
+  onHeroFocusChange?: (focused: boolean) => void;
 };
 
-export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = true, onInitialFocus, nextFocusDownTag, onWatchNode }: Props) {
+export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = true, onInitialFocus, nextFocusDownTag, onWatchNode, onHeroFocusChange }: Props) {
   const router = useRouter();
   const [isFocused, setIsFocused] = useState(true);
   useFocusEffect(
@@ -50,7 +51,7 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
   const heroHeight = tvMode
     ? // Same TV hero height as Anime Nova (250-316) so the first row below
       // peeks into the viewport and D-pad Down has a visible target.
-      Math.max(250, Math.min(316, Math.round(slideWidth * 0.34)))
+      Math.max(218, Math.min(262, Math.round(slideWidth * 0.27)))
     : Math.min(315, Math.max(isNarrowPhone ? 278 : 262, Math.round(slideWidth * 0.72)));
 
   const [idx, setIdx] = useState(0);
@@ -80,7 +81,15 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
     : items.map((item, slideIdx) => ({ item, slideIdx }));
 
   const lastHeroNavAtRef = useRef(0);
-  const initialFocusDoneRef = useRef(false);
+  const [initialFocusDone, setInitialFocusDone] = useState(false);
+  const handleBtnFocus = useCallback(() => {
+    setInitialFocusDone((prev) => (prev ? prev : true));
+    onInitialFocus?.();
+    onHeroFocusChange?.(true);
+  }, [onInitialFocus, onHeroFocusChange]);
+  const handleBtnBlur = useCallback(() => {
+    onHeroFocusChange?.(false);
+  }, [onHeroFocusChange]);
   const openDetails = (item: FilmSummary) => {
     const now = Date.now();
     if (now - lastHeroNavAtRef.current < 750) return;
@@ -205,11 +214,9 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                     onPress={() => quickWatch(item)}
                     focusable={tvMode && tvFocusable && slideIdx === safeIdx}
                     nativeFocusOnly
-                    hasTVPreferredFocus={tvMode && initialTVFocus && slideIdx === safeIdx && !initialFocusDoneRef.current}
-                    onFocus={() => {
-                      initialFocusDoneRef.current = true;
-                      onInitialFocus?.();
-                    }}
+                    hasTVPreferredFocus={tvMode && initialTVFocus && slideIdx === safeIdx && !initialFocusDone}
+                    onFocus={handleBtnFocus}
+                    onBlur={handleBtnBlur}
                     style={({ focused, pressed }) => [
                       styles.watchBtn,
                       {
@@ -240,10 +247,8 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                     onPress={() => openDetails(item)}
                     focusable={tvMode && tvFocusable && slideIdx === safeIdx}
                     nativeFocusOnly
-                    onFocus={() => {
-                      initialFocusDoneRef.current = true;
-                      onInitialFocus?.();
-                    }}
+                    onFocus={handleBtnFocus}
+                    onBlur={handleBtnBlur}
                     style={({ focused, pressed }) => [
                       styles.detailBtn,
                       {
@@ -278,6 +283,8 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                         nextFocusDown={nextFocusDownTag}
                         onPress={() => { const n = (safeIdx - 1 + items.length) % items.length; idxRef.current = n; setIdx(n); }}
                         focusable={tvFocusable}
+                        onFocus={handleBtnFocus}
+                        onBlur={handleBtnBlur}
                         accessibilityLabel="العمل السابق"
                         style={({ focused }) => [
                           styles.tvSlideBtn,
@@ -290,6 +297,8 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                         nextFocusDown={nextFocusDownTag}
                         onPress={() => { const n = (safeIdx + 1) % items.length; idxRef.current = n; setIdx(n); }}
                         focusable={tvFocusable}
+                        onFocus={handleBtnFocus}
+                        onBlur={handleBtnBlur}
                         accessibilityLabel="العمل التالي"
                         style={({ focused }) => [
                           styles.tvSlideBtn,
@@ -413,11 +422,9 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                     onPress={() => quickWatch(item)}
                     focusable={tvMode && tvFocusable && slideIdx === safeIdx}
                     nativeFocusOnly
-                    hasTVPreferredFocus={tvMode && initialTVFocus && slideIdx === safeIdx && !initialFocusDoneRef.current}
-                    onFocus={() => {
-                      initialFocusDoneRef.current = true;
-                      onInitialFocus?.();
-                    }}
+                    hasTVPreferredFocus={tvMode && initialTVFocus && slideIdx === safeIdx && !initialFocusDone}
+                    onFocus={handleBtnFocus}
+                    onBlur={handleBtnBlur}
                     style={({ focused, pressed }) => [
                       styles.watchBtn,
                       {
@@ -444,10 +451,8 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                     onPress={() => openDetails(item)}
                     focusable={tvMode && tvFocusable && slideIdx === safeIdx}
                     nativeFocusOnly
-                    onFocus={() => {
-                      initialFocusDoneRef.current = true;
-                      onInitialFocus?.();
-                    }}
+                    onFocus={handleBtnFocus}
+                    onBlur={handleBtnBlur}
                     style={({ focused, pressed }) => [
                       styles.detailBtn,
                       {

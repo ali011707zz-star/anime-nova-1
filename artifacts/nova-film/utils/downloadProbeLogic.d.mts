@@ -34,3 +34,7 @@ export function classifyFetchFailure(input: { status?: number; errorName?: strin
 export function retryDelayMs(attempt: number, opts?: { baseMs?: number; capMs?: number; retryAfterSec?: number }): number;
 export function validateSegmentBytes(bytes: Uint8Array | null | undefined, opts?: { expectInit?: boolean }): { ok: boolean; reason: string };
 export function isDownloadStalled(input: { lastProgressAt?: number; now?: number; stallMs?: number }): boolean;
+
+export function computeIdleTimeoutMs(kind?: "mp4" | "hls", attempt?: number): number;
+export function shouldTriggerInPlaceLinkRefresh(status?: number, message?: string): boolean;
+export function computeAdaptiveMp4ChunkBytes(totalBytes: number, failedAttempts?: number): number;

@@ -7,6 +7,7 @@ import {
   parseAniSkipTimes,
   resolveSkipTimes,
   validateSkipInterval,
+  computeEffectiveSkipTarget,
 } from "./skipTimes.mjs";
 
 test("case 1: uses independent intro and outro timings together", () => {
@@ -248,4 +249,11 @@ test("remote OK skips only when chrome is hidden and the pill is in range", () =
   assert.equal(isDuplicateSkipPress(press, { ...press, at: 1400 }), true);
   assert.equal(isDuplicateSkipPress(press, { ...press, at: 2500 }), false);
   assert.equal(isDuplicateSkipPress(press, { ...press, segment: "outro", at: 1100 }), false);
+});
+
+test("computeEffectiveSkipTarget clamps Outro end > duration to dur - 0.5 safely", () => {
+  assert.equal(computeEffectiveSkipTarget({ start: 1320, end: 1425 }, 1419.5), 1419);
+  assert.equal(computeEffectiveSkipTarget({ start: 85, end: 175 }, 1419.5), 175);
+  assert.equal(computeEffectiveSkipTarget({ start: 85, end: 175 }, 0), 175);
+  assert.equal(computeEffectiveSkipTarget(undefined, 1419.5), 0);
 });

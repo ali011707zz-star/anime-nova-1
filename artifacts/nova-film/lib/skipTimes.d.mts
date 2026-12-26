@@ -59,3 +59,5 @@ export function shouldRemoteOkSkip(input?: {
   inSkipRange?: boolean;
   isSelect?: boolean;
 }): boolean;
+
+export function computeEffectiveSkipTarget(interval: { start: number; end: number } | undefined, duration: number): number;
