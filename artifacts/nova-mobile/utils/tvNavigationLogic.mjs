@@ -298,3 +298,13 @@ export function computeTvGridFocusTargets({ index, count, columns, rtl = true } 
     ? { right: visuallyRight, left: visuallyLeft, up, down }
     : { right: visuallyLeft, left: visuallyRight, up, down };
 }
+
+/**
+ * Returns the React Native flexDirection for FlatList columnWrapperStyle so
+ * cards ALWAYS lay out visually Right-to-Left (matching useTvGridFocus rtl=true)
+ * regardless of whether the Android TV OS locale is Arabic (isRTL=true) or
+ * English (isRTL=false).
+ */
+export function resolveGridColumnDirection(isSystemRtl) {
+  return isSystemRtl ? "row" : "row-reverse";
+}

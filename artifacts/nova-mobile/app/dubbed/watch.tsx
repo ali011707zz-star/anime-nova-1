@@ -2006,6 +2006,20 @@ export default function DubbedWatchScreen() {
       setDlProgress((p) => ({ ...p, [slot.key]: 0 }));
 
       try {
+        const parsedServerIdx = Number.parseInt(String(slot.serverId || "0").replace(/[^0-9]/g, ""), 10) || 0;
+        const dubbedResolveContext = isAzSource
+          ? { section: "animezid" as const, vid: requestedVideoId || episodeId || "", serverIndex: parsedServerIdx }
+          : isSd2Source
+            ? { section: "sd2" as const, watchUrl: requestedWatchUrl || epUrl || "" }
+            : isCarateenSource
+              ? { section: "carateen" as const, pageUrl: epUrl || "" }
+              : isLarozaSource
+                ? { section: "laroza" as const, embedUrl: slot.serverId || epUrl || "" }
+                : (epUrl && epUrl.includes("arabic-toons.com"))
+                  ? { section: "arabic-toons" as const, pageUrl: epUrl }
+                  : (series && !series.includes("://"))
+                    ? { section: "aw-dubbed" as const, seriesSlug: series }
+                    : undefined;
         await startGlobalDownload({
           animeId: numericAnimeId,
           ep: episodeNumber,
@@ -2018,6 +2032,7 @@ export default function DubbedWatchScreen() {
           downloadToken: downloadToken ?? undefined,
           headers: downloadHeaders,
           hlsManifestUrl,
+          resolveContext: dubbedResolveContext,
         });
       } finally {
         startingDlKeysRef.current.delete(slot.key);
@@ -2069,7 +2084,7 @@ export default function DubbedWatchScreen() {
       outcome: "source-fail",
     });
     const nextSlot = pickDowngradeFirstSlot(slotsRef.current, failedSlotKeysRef.current, failedSlot);
-    if (autoRetryCountRef.current >= 3 || (!nextSlot && autoRetryCountRef.current >= 1)) {
+    if (autoRetryCountRef.current >= 6 || (!nextSlot && autoRetryCountRef.current >= 1)) {
       setSources([]);
       setScreen("picker");
       setError("تعذّر تشغيل الحلقة على السيرفر المختار — جرب سيرفر آخر");
@@ -2085,43 +2100,52 @@ export default function DubbedWatchScreen() {
       if (!mountedRef.current) return;
       const ctrl = new AbortController();
       ctrlRef.current = ctrl;
-      const candidate = nextSlot ?? slotsRef.current[0];
-      if (candidate) {
+      let candidate: DubbedServerSlot | undefined = nextSlot ?? slotsRef.current[0];
+      let hops = 0;
+      while (candidate && hops < 4 && mountedRef.current && !ctrl.signal.aborted) {
+        hops += 1;
         setSelectedSlotKey(candidate.key);
         selectedSlotKeyRef.current = candidate.key;
+        const fresh = await extractPlayableSource(
+          candidate.mode || "api",
+          ctrl.signal,
+          true,
+          candidate.serverId,
+          false,
+        );
+        if (!mountedRef.current || ctrl.signal.aborted) return;
+        if (fresh && (fresh as any).pendingClientExtract?.embedUrl) {
+          setResolvingClientExtract({
+            slot: candidate,
+            descriptor: (fresh as any).pendingClientExtract,
+            fallbackType: fresh.contentType,
+          });
+          return;
+        }
+        if (fresh && fresh.url) {
+          setSources([
+            buildDeterministicPlayerSource({
+              url: fresh.url,
+              contentType: fresh.contentType,
+              headers: (fresh as any).headers,
+              baseUrl: getBaseUrl(),
+              deliveryMode: (fresh as any).deliveryMode,
+              site: candidate.site,
+              provider: isAzSource ? "az" : isSd2Source ? "sd2" : isCarateenSource ? provider : "arabic-toons",
+              label: candidate.label || "مدبلج عربي عبر الخادم",
+              quality: candidate.quality === "1080p" ? "1080p FHD" : "720p HD",
+            }),
+          ]);
+          return;
+        }
+        failedSlotKeysRef.current.add(candidate.key);
+        candidate = pickDowngradeFirstSlot(slotsRef.current, failedSlotKeysRef.current, candidate);
       }
-      const fresh = await extractPlayableSource(
-        candidate?.mode || "api",
-        ctrl.signal,
-        true,
-        candidate?.serverId,
-        false,
-      );
-      if (fresh && (fresh as any).pendingClientExtract?.embedUrl && mountedRef.current && candidate) {
-        setResolvingClientExtract({
-          slot: candidate,
-          descriptor: (fresh as any).pendingClientExtract,
-          fallbackType: fresh.contentType,
-        });
-      } else if (fresh && fresh.url && mountedRef.current) {
-        setSources([
-          buildDeterministicPlayerSource({
-            url: fresh.url,
-            contentType: fresh.contentType,
-            headers: (fresh as any).headers,
-            baseUrl: getBaseUrl(),
-            deliveryMode: (fresh as any).deliveryMode,
-            site: candidate?.site,
-            provider: isAzSource ? "az" : isSd2Source ? "sd2" : isCarateenSource ? provider : "arabic-toons",
-            label: candidate?.label || "مدبلج عربي عبر الخادم",
-            quality: candidate?.quality === "1080p" ? "1080p FHD" : "720p HD",
-          }),
-        ]);
-      } else if (mountedRef.current) {
+      if (mountedRef.current) {
         setScreen("picker");
         setError("تعذّر تشغيل الحلقة — اختر سيرفر آخر");
       }
-    }, 500);
+    }, 150);
   }, [extractPlayableSource, isSd2Source]);
 
   const saveProgress = useCallback(async (forceStart = false) => {

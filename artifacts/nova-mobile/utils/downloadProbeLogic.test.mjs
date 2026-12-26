@@ -4,6 +4,9 @@ import {
   evaluateMp4Probe, planMp4Multipart, multipartDoneBytes, cappedProgress,
   downloadDedupeKey, findDuplicateDownload, checkFreeSpace,
   classifyFetchFailure, retryDelayMs, validateSegmentBytes, parseContentRange,
+  computeIdleTimeoutMs,
+  shouldTriggerInPlaceLinkRefresh,
+  computeAdaptiveMp4ChunkBytes,
 } from "./downloadProbeLogic.mjs";
 
 const ftyp = new Uint8Array([0,0,0,24,102,116,121,112,105,115,111,109,0,0,2,0]);
@@ -104,4 +107,26 @@ test("probe: proven 206 range without head bytes is ok, protection page is not",
   assert.equal(planStallRecovery({ attempts: 2 }), "resume_same_engine");
   assert.equal(planStallRecovery({ attempts: 3 }), "fallback_keep_partial");
   assert.equal(planStallRecovery({ attempts: 99 }), "fallback_keep_partial");
+});
+
+
+test("computeIdleTimeoutMs grows gracefully with retries and caps reasonably", () => {
+  assert.equal(computeIdleTimeoutMs("hls", 0), 35_000);
+  assert.equal(computeIdleTimeoutMs("hls", 10), 60_000);
+  assert.equal(computeIdleTimeoutMs("mp4", 0), 45_000);
+  assert.equal(computeIdleTimeoutMs("mp4", 10), 75_000);
+});
+
+test("shouldTriggerInPlaceLinkRefresh catches 401/403/410 and expired messages only", () => {
+  assert.equal(shouldTriggerInPlaceLinkRefresh(403), true);
+  assert.equal(shouldTriggerInPlaceLinkRefresh(401), true);
+  assert.equal(shouldTriggerInPlaceLinkRefresh(410), true);
+  assert.equal(shouldTriggerInPlaceLinkRefresh(502), false);
+  assert.equal(shouldTriggerInPlaceLinkRefresh(0, "انتهت صلاحية الرابط"), true);
+});
+
+test("computeAdaptiveMp4ChunkBytes shrinks chunks on flaky networks", () => {
+  assert.equal(computeAdaptiveMp4ChunkBytes(120 * 1024 * 1024, 0), 1536 * 1024);
+  assert.equal(computeAdaptiveMp4ChunkBytes(500 * 1024 * 1024, 0), 2 * 1024 * 1024);
+  assert.equal(computeAdaptiveMp4ChunkBytes(500 * 1024 * 1024, 2), 768 * 1024);
 });

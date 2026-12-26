@@ -9,6 +9,7 @@ import {
   selectBestTvFocusTarget,
   computeTvGridFocusTargets,
   computeTvGridScrollPlan,
+  resolveGridColumnDirection,
 } from "./tvNavigationLogic.mjs";
 
 test("computeTvRailScrollPlan proactively scrolls when stepping onto the leading edge (far-left in RTL)", () => {
@@ -233,4 +234,9 @@ test("remote simulation: donghua grid left presses stay in row 0 with zero verti
   }
   assert.equal(index, 4); // edge stays put, never drops to row below
   assert.equal(scrolls, 0);
+});
+
+test("resolveGridColumnDirection keeps visual RTL on both English and Arabic TVs", () => {
+  assert.equal(resolveGridColumnDirection(false), "row-reverse");
+  assert.equal(resolveGridColumnDirection(true), "row");
 });

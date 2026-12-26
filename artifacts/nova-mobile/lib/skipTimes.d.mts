@@ -66,3 +66,5 @@ export function shouldRemoteOkSkip(input?: {
   userNavigated?: boolean;
   menuOpen?: boolean;
 }): boolean;
+
+export function computeEffectiveSkipTarget(interval: { start: number; end: number } | undefined, duration: number): number;

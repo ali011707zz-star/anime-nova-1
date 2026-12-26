@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  I18nManager,
   Image,
   StyleSheet,
   Text,
@@ -545,7 +546,7 @@ export function MediaCatalogGrid({
 const styles = StyleSheet.create({
   grid: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 110 },
   emptyGrid: { flexGrow: 1, justifyContent: "center" },
-  row: { justifyContent: "space-between", marginBottom: 18 },
+  row: { flexDirection: I18nManager.isRTL ? "row" : "row-reverse", justifyContent: "space-between", marginBottom: 18 },
   card: { marginBottom: 18 },
   poster: { width: "100%", overflow: "hidden", borderRadius: 13, borderWidth: 1, position: "relative" },
   posterPlaceholder: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center" },

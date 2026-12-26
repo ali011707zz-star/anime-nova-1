@@ -7,6 +7,7 @@ import {
   parseAniSkipTimes,
   resolveSkipTimes,
   validateSkipInterval,
+  computeEffectiveSkipTarget,
 } from "./skipTimes.mjs";
 
 test("case 1: uses independent intro and outro timings together", () => {
@@ -314,4 +315,11 @@ test("skip confirmation waits while seek is in flight and accepts keyframe landi
     }),
     "restore",
   );
+});
+
+test("computeEffectiveSkipTarget clamps Outro end > duration to dur - 0.5 safely", () => {
+  assert.equal(computeEffectiveSkipTarget({ start: 1320, end: 1425 }, 1419.5), 1419);
+  assert.equal(computeEffectiveSkipTarget({ start: 85, end: 175 }, 1419.5), 175);
+  assert.equal(computeEffectiveSkipTarget({ start: 85, end: 175 }, 0), 175);
+  assert.equal(computeEffectiveSkipTarget(undefined, 1419.5), 0);
 });

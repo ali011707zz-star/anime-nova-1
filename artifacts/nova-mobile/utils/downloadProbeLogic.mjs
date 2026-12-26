@@ -257,3 +257,38 @@ export function planStallRecovery({ attempts = 0 } = {}) {
     ? "resume_same_engine"
     : "fallback_keep_partial";
 }
+
+
+/**
+ * Activity/idle timeout (ms) that resets whenever bytes arrive on the socket.
+ * Replaces fixed total request timeouts that killed healthy slow-network chunks.
+ */
+export function computeIdleTimeoutMs(kind = "mp4", attempt = 0) {
+  const a = Math.max(0, Number(attempt) || 0);
+  if (kind === "hls") {
+    return Math.min(60_000, 35_000 + a * 5_000);
+  }
+  return Math.min(75_000, 45_000 + a * 7_500);
+}
+
+/**
+ * True when an HTTP error or message indicates a signed link/token expired
+ * mid-download and should be refreshed IN-PLACE without wiping partial bytes.
+ */
+export function shouldTriggerInPlaceLinkRefresh(status, message = "") {
+  const s = Number(status) || 0;
+  if (s === 401 || s === 403 || s === 410) return true;
+  return /expired|انتهت صلاحية|رفضها السيرفر|HTTP (401|403|410)/i.test(String(message || ""));
+}
+
+/**
+ * Build adaptive multipart chunk size for weak vs fast connections while
+ * keeping persisted .mpart state compatible when chunkBytes matches saved state.
+ */
+export function computeAdaptiveMp4ChunkBytes(totalBytes, failedAttempts = 0) {
+  const total = Math.max(0, Number(totalBytes) || 0);
+  const fails = Math.max(0, Number(failedAttempts) || 0);
+  if (fails >= 2) return 768 * 1024; // 768 KiB on flaky networks
+  if (total > 0 && total < 300 * 1024 * 1024) return 1536 * 1024; // 1.5 MiB
+  return MP4_CHUNK_BYTES; // 2 MiB
+}
