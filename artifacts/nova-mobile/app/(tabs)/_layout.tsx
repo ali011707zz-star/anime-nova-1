@@ -123,6 +123,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="aw-dubbed"
         options={{
+          tabBarStyle: { display: "none" },
           tabBarIcon: ({ color, focused }) => (
             <TabIcon name="film" label="مدبلج" color={color} focused={focused} tvMode={tvMode} iconSize={iconSize} fontSize={labelSize} />
           ),
