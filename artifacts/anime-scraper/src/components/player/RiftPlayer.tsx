@@ -1528,7 +1528,7 @@ export default function RiftPlayer({
               <motion.div initial={{ scale: 0.88, y: 12 }} animate={{ scale: 1, y: 0 }} transition={{ delay: 0.08 }}
                 className="flex flex-col items-center gap-5">
                 <div className="w-16 h-16 rounded-full flex items-center justify-center"
-                  style={{ background: "rgba(139,92,246,0.18)", border: "1px solid rgba(167,139,250,0.35)" }}>
+                  style={{ background: "rgba(244,63,94,0.18)", border: "1px solid rgba(167,139,250,0.35)" }}>
                   <span className="text-3xl">✓</span>
                 </div>
                 <div className="text-center px-8">
@@ -1553,7 +1553,7 @@ export default function RiftPlayer({
                     <button
                       onPointerDown={e => { e.stopPropagation(); setAutoPlayCountdown(0); onNextEp?.(); }}
                       className="relative flex items-center gap-2 px-5 py-3 rounded-2xl text-[13px] font-black font-['Cairo'] active:scale-95 transition-transform overflow-hidden"
-                      style={{ background: "rgba(139,92,246,0.92)", border: "1px solid rgba(167,139,250,0.55)", color: "white", boxShadow: "0 4px 20px rgba(139,92,246,0.4)" }}>
+                      style={{ background: "rgba(244,63,94,0.92)", border: "1px solid rgba(167,139,250,0.55)", color: "white", boxShadow: "0 4px 20px rgba(244,63,94,0.4)" }}>
                       {autoPlayCountdown > 0 && (
                         <motion.div className="absolute inset-0 origin-left"
                           style={{ background: "rgba(255,255,255,0.15)" }}
@@ -1612,7 +1612,7 @@ export default function RiftPlayer({
                   top: "50%", translateY: "-50%",
                   background: dblTap.side === "L"
                     ? "radial-gradient(circle, rgba(251,146,60,0.30) 0%, transparent 70%)"
-                    : "radial-gradient(circle, rgba(139,92,246,0.30) 0%, transparent 70%)",
+                    : "radial-gradient(circle, rgba(244,63,94,0.30) 0%, transparent 70%)",
                 }}
                 initial={{ scale: 0.4, opacity: 0.9 }}
                 animate={{ scale: 2.2, opacity: 0 }}
@@ -1628,7 +1628,7 @@ export default function RiftPlayer({
               >
                 {dblTap.side === "L"
                   ? <RotateCcw className="w-8 h-8 text-orange-300/90" strokeWidth={1.6} />
-                  : <RotateCw  className="w-8 h-8 text-violet-300/90" strokeWidth={1.6} />}
+                  : <RotateCw  className="w-8 h-8 text-rose-300/90" strokeWidth={1.6} />}
                 <span className="font-black font-mono text-[13px]"
                   style={{ color: dblTap.side === "L" ? "rgba(253,186,116,0.95)" : "rgba(196,181,253,0.95)", textShadow: "0 1px 8px rgba(0,0,0,0.9)" }}>
                   {dblTap.side === "L" ? "-" : "+"}{dblTap.secs}ث
@@ -1838,7 +1838,7 @@ export default function RiftPlayer({
                       <span
                         className="shrink-0 px-2 py-[2px] rounded-md text-[11px] font-black font-['Cairo'] tracking-wide"
                         style={{
-                          background: "linear-gradient(135deg,rgba(139,92,246,0.32),rgba(109,40,217,0.22))",
+                          background: "linear-gradient(135deg,rgba(244,63,94,0.32),rgba(109,40,217,0.22))",
                           border: "1px solid rgba(167,139,250,0.3)",
                           color: "rgba(221,214,254,0.95)",
                           textShadow: "0 1px 6px rgba(109,40,217,0.5)",
@@ -1870,36 +1870,17 @@ export default function RiftPlayer({
                         onClick={() => onSubtitleClick()}
                         className="w-9 h-9 rounded-full flex items-center justify-center active:scale-90 transition-all duration-150 relative"
                         style={subEnabled
-                          ? { background: "rgba(139,92,246,0.30)", border: "1px solid rgba(139,92,246,0.50)" }
+                          ? { background: "rgba(244,63,94,0.30)", border: "1px solid rgba(244,63,94,0.50)" }
                           : { background: "rgba(255,255,255,0.10)", border: "1px solid rgba(255,255,255,0.15)" }
                         }
                       >
                         <SubtitleIcon className="w-[15px] h-[15px]"
-                          style={{ color: subEnabled ? "#c4b5fd" : "rgba(255,255,255,0.65)" }} />
+                          style={{ color: subEnabled ? "#fda4af" : "rgba(255,255,255,0.65)" }} />
                         {/* Loading spinner ring — shown while subtitle is being fetched/translated */}
                         {!subEnabled && subNote && subNote !== "لا تتوفر ترجمة" && (
-                          <span className="absolute inset-0 rounded-full border border-t-violet-400 border-violet-400/0 animate-spin pointer-events-none" />
+                          <span className="absolute inset-0 rounded-full border border-t-rose-400 border-rose-400/0 animate-spin pointer-events-none" />
                         )}
                       </button>
-                    )}
-                    {/* Flip screen — مخفي في وضع hideExtraButtons */}
-                    {!hideExtraButtons && (
-                    <button onClick={toggleRotation}
-                      className="w-9 h-9 rounded-full flex items-center justify-center active:scale-90 transition-all duration-150"
-                      style={isPortrait
-                        ? { background: "rgba(139,92,246,0.30)", border: "1px solid rgba(139,92,246,0.55)" }
-                        : { background: "rgba(255,255,255,0.10)", border: "1px solid rgba(255,255,255,0.15)" }}>
-                      <FlipScreenIcon className="w-[16px] h-[16px]"
-                        style={{ color: isPortrait ? "#c4b5fd" : "rgba(255,255,255,0.65)" }} />
-                    </button>
-                    )}
-                    {/* Screenshot — مخفي في وضع hideExtraButtons */}
-                    {!hideExtraButtons && (
-                    <button onClick={takeScreenshot}
-                      className="w-9 h-9 rounded-full flex items-center justify-center active:scale-90 transition-all duration-150"
-                      style={{ background: "rgba(255,255,255,0.10)", border: "1px solid rgba(255,255,255,0.15)" }}>
-                      <Camera className="w-[15px] h-[15px] text-white/65" />
-                    </button>
                     )}
                     {/* Close */}
                     <button onClick={onBack}
@@ -1983,10 +1964,10 @@ export default function RiftPlayer({
                           className="flex items-center gap-1.5 px-4 py-2 rounded-2xl font-black font-['Cairo'] active:scale-90 transition-transform"
                           style={{
                             fontSize: 12,
-                            background: "rgba(139,92,246,0.92)",
+                            background: "rgba(244,63,94,0.92)",
                             border: "1px solid rgba(167,139,250,0.65)",
                             color: "#fff",
-                            boxShadow: "0 2px 16px rgba(139,92,246,0.35)",
+                            boxShadow: "0 2px 16px rgba(244,63,94,0.35)",
                             touchAction: "manipulation",
                           }}>
                           <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor"><path d="M3 3.5v9l5.5-4.5L3 3.5zm6 0v9l5.5-4.5L9 3.5z"/></svg>
@@ -2048,12 +2029,12 @@ export default function RiftPlayer({
                       <div className="absolute inset-0" style={{ background: "rgba(255,255,255,0.14)" }} />
                       {/* Buffered */}
                       <div className="absolute top-0 left-0 h-full"
-                        style={{ width: `${bufPct}%`, background: "rgba(139,92,246,0.28)", transition: "width 0.5s" }} />
+                        style={{ width: `${bufPct}%`, background: "rgba(244,63,94,0.28)", transition: "width 0.5s" }} />
                       {/* Progress — glowing gradient */}
                       <div className="absolute top-0 left-0 h-full"
                         style={{
                           width: `${pct}%`,
-                          background: "linear-gradient(90deg, #7c3aed 0%, #a78bfa 100%)",
+                          background: "linear-gradient(90deg, #e11d48 0%, #a78bfa 100%)",
                           boxShadow: prgHover ? "0 0 10px rgba(167,139,250,0.70)" : "0 0 4px rgba(167,139,250,0.35)",
                           transition: (seekDrag.current || touchScrubbing.current) ? "none" : "width 0.12s, box-shadow 0.18s",
                         }} />
@@ -2137,12 +2118,12 @@ export default function RiftPlayer({
                               <button key={s} onClick={() => changeSpeed(s)}
                                 className="w-full flex items-center justify-between px-4 py-2.5 transition-colors"
                                 style={{
-                                  background: s === speed ? "rgba(139,92,246,0.18)" : "transparent",
+                                  background: s === speed ? "rgba(244,63,94,0.18)" : "transparent",
                                   borderBottom: i < SPEEDS.length - 1 ? `1px solid ${GLASS_BORDER}` : "none",
                                 }}>
                                 <span className="text-[12px] font-black font-mono"
-                                  style={{ color: s === speed ? "#c4b5fd" : "rgba(255,255,255,0.40)" }}>×{s}</span>
-                                {s === speed && <div className="w-1.5 h-1.5 rounded-full bg-violet-400" />}
+                                  style={{ color: s === speed ? "#fda4af" : "rgba(255,255,255,0.40)" }}>×{s}</span>
+                                {s === speed && <div className="w-1.5 h-1.5 rounded-full bg-rose-400" />}
                               </button>
                             ))}
                           </motion.div>
@@ -2174,12 +2155,12 @@ export default function RiftPlayer({
                     <button
                       onPointerDown={e => { e.stopPropagation(); togglePlay(); showControls(); }}
                       className="flex items-center justify-center rounded-2xl active:scale-90 transition-all"
-                      style={{ width: 56, height: 56, background: isEnded ? "rgba(124,58,237,0.35)" : "rgba(139,92,246,0.22)", border: "1px solid rgba(139,92,246,0.50)", boxShadow: "0 4px 16px rgba(124,58,237,0.28)" }}>
+                      style={{ width: 56, height: 56, background: isEnded ? "rgba(225,29,72,0.35)" : "rgba(244,63,94,0.22)", border: "1px solid rgba(244,63,94,0.50)", boxShadow: "0 4px 16px rgba(225,29,72,0.28)" }}>
                       {isEnded
-                        ? <RotateCcw className="w-[23px] h-[23px] text-violet-200" />
+                        ? <RotateCcw className="w-[23px] h-[23px] text-rose-200" />
                         : playing
-                        ? <Pause className="w-[23px] h-[23px] text-violet-200" />
-                        : <Play  className="w-[23px] h-[23px] text-violet-200 mr-[-2px]" />}
+                        ? <Pause className="w-[23px] h-[23px] text-rose-200" />
+                        : <Play  className="w-[23px] h-[23px] text-rose-200 mr-[-2px]" />}
                     </button>
                     <button
                       onPointerDown={e => { e.stopPropagation(); skip(-10); showControls(); }}
@@ -2200,13 +2181,13 @@ export default function RiftPlayer({
                       className="w-9 h-9 flex items-center justify-center rounded-xl active:scale-90 transition-all duration-150"
                       title="وضع العرض"
                       style={showViewMode || isZoomed || isFs
-                        ? { background: "rgba(139,92,246,0.22)", border: "1px solid rgba(139,92,246,0.45)" }
+                        ? { background: "rgba(244,63,94,0.22)", border: "1px solid rgba(244,63,94,0.45)" }
                         : { background: "rgba(20,20,40,0.65)", border: "1px solid rgba(255,255,255,0.14)" }}
                     >
                       {isFs
-                        ? <Minimize2  className="w-[16px] h-[16px] text-violet-300" />
+                        ? <Minimize2  className="w-[16px] h-[16px] text-rose-300" />
                         : isZoomed
-                        ? <Scan       className="w-[16px] h-[16px] text-violet-300" />
+                        ? <Scan       className="w-[16px] h-[16px] text-rose-300" />
                         : <Maximize2  className="w-[16px] h-[16px] text-white/65" />}
                     </button>
 
@@ -2243,10 +2224,10 @@ export default function RiftPlayer({
                 maxWidth: "calc(100% - 28px)",
                 background: "rgba(4,4,14,0.97)",
                 backdropFilter: "blur(40px) saturate(200%)",
-                border: "1px solid rgba(139,92,246,0.25)",
+                border: "1px solid rgba(244,63,94,0.25)",
                 borderRadius: 18,
                 overflow: "hidden",
-                boxShadow: "0 24px 64px rgba(0,0,0,0.85), 0 0 0 1px rgba(139,92,246,0.08) inset",
+                boxShadow: "0 24px 64px rgba(0,0,0,0.85), 0 0 0 1px rgba(244,63,94,0.08) inset",
               }}
               onClick={e => e.stopPropagation()}
               onTouchStart={e => e.stopPropagation()}
@@ -2254,11 +2235,11 @@ export default function RiftPlayer({
             >
               {/* Header */}
               <div className="flex items-center justify-between px-4 py-2.5"
-                style={{ borderBottom: "1px solid rgba(139,92,246,0.14)", background: "rgba(139,92,246,0.10)" }}>
+                style={{ borderBottom: "1px solid rgba(244,63,94,0.14)", background: "rgba(244,63,94,0.10)" }}>
                 <div className="flex items-center gap-2">
                   <div className="w-5 h-5 rounded-lg flex items-center justify-center"
-                    style={{ background: "rgba(139,92,246,0.30)", border: "1px solid rgba(139,92,246,0.50)" }}>
-                    <Maximize2 className="w-2.5 h-2.5 text-violet-300" />
+                    style={{ background: "rgba(244,63,94,0.30)", border: "1px solid rgba(244,63,94,0.50)" }}>
+                    <Maximize2 className="w-2.5 h-2.5 text-rose-300" />
                   </div>
                   <span className="text-white text-[12px] font-black font-['Cairo']">وضع العرض</span>
                 </div>
@@ -2298,15 +2279,15 @@ export default function RiftPlayer({
                   <button key={label} onClick={action}
                     className="w-full flex items-center gap-3 px-4 py-3 transition-all active:bg-white/5"
                     style={{
-                      background: active ? "rgba(139,92,246,0.16)" : "transparent",
+                      background: active ? "rgba(244,63,94,0.16)" : "transparent",
                       borderBottom: i < arr.length - 1 ? "1px solid rgba(255,255,255,0.06)" : "none",
                     }}>
                     <div className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0"
                       style={{
-                        background: active ? "rgba(139,92,246,0.28)" : "rgba(255,255,255,0.06)",
-                        border: active ? "1px solid rgba(139,92,246,0.55)" : "1px solid rgba(255,255,255,0.10)",
+                        background: active ? "rgba(244,63,94,0.28)" : "rgba(255,255,255,0.06)",
+                        border: active ? "1px solid rgba(244,63,94,0.55)" : "1px solid rgba(255,255,255,0.10)",
                       }}>
-                      <Icon className="w-3.5 h-3.5" style={{ color: active ? "#c4b5fd" : "rgba(255,255,255,0.50)" }} />
+                      <Icon className="w-3.5 h-3.5" style={{ color: active ? "#fda4af" : "rgba(255,255,255,0.50)" }} />
                     </div>
                     <div className="flex-1 min-w-0 text-right">
                       <p className="text-[12px] font-black font-['Cairo'] leading-snug"
@@ -2342,7 +2323,7 @@ export default function RiftPlayer({
               style={{
                 background: "rgba(5,5,18,0.98)",
                 backdropFilter: "blur(44px) saturate(220%)",
-                borderTop: "1.5px solid rgba(139,92,246,0.22)",
+                borderTop: "1.5px solid rgba(244,63,94,0.22)",
                 borderRadius: "22px 22px 0 0",
                 paddingBottom: "max(20px, env(safe-area-inset-bottom))",
                 maxHeight: "85vh",
@@ -2364,8 +2345,8 @@ export default function RiftPlayer({
               <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/[0.07]">
                 <div className="flex items-center gap-2.5">
                   <div className="w-7 h-7 rounded-xl flex items-center justify-center"
-                    style={{ background: "rgba(139,92,246,0.28)", border: "1px solid rgba(139,92,246,0.40)" }}>
-                    <SubtitleIcon className="w-3.5 h-3.5 text-violet-300" />
+                    style={{ background: "rgba(244,63,94,0.28)", border: "1px solid rgba(244,63,94,0.40)" }}>
+                    <SubtitleIcon className="w-3.5 h-3.5 text-rose-300" />
                   </div>
                   <span className="text-white/90 text-[15px] font-black font-['Cairo']">إعدادات الترجمة</span>
                 </div>
@@ -2420,7 +2401,7 @@ export default function RiftPlayer({
                       >
                         <div className="flex items-center gap-3">
                           <span className="w-7 h-7 rounded-xl flex items-center justify-center text-[13px] shrink-0"
-                            style={{ background: "rgba(139,92,246,0.18)", border: "1px solid rgba(139,92,246,0.28)" }}>⚙</span>
+                            style={{ background: "rgba(244,63,94,0.18)", border: "1px solid rgba(244,63,94,0.28)" }}>⚙</span>
                           <span className="text-[13px] font-black font-['Cairo'] text-white/75">عام</span>
                           <span className="w-2 h-2 rounded-full shrink-0"
                             style={{ background: subEnabled ? "#22c55e" : "rgba(255,255,255,0.20)" }} />
@@ -2450,7 +2431,7 @@ export default function RiftPlayer({
                                 <button
                                   onPointerDown={e => { e.stopPropagation(); onSubtitleClick?.(); }}
                                   className="px-4 py-1.5 rounded-xl text-[11px] font-black font-['Cairo'] active:scale-95 transition-transform"
-                                  style={{ background: "rgba(139,92,246,0.28)", border: "1px solid rgba(139,92,246,0.45)", color: "#c4b5fd" }}>
+                                  style={{ background: "rgba(244,63,94,0.28)", border: "1px solid rgba(244,63,94,0.45)", color: "#fda4af" }}>
                                   {subNote ? "إعادة" : "تحميل"}
                                 </button>
                               )}
@@ -2506,7 +2487,7 @@ export default function RiftPlayer({
 
                             {/* حجم الخط */}
                             <div>
-                              <p className="text-[9px] font-black font-['Cairo'] mb-2.5 tracking-wider uppercase" style={{ color: "rgba(139,92,246,0.75)" }}>حجم الخط</p>
+                              <p className="text-[9px] font-black font-['Cairo'] mb-2.5 tracking-wider uppercase" style={{ color: "rgba(244,63,94,0.75)" }}>حجم الخط</p>
                               <div className="flex gap-2">
                                 {FONT_SIZES.map(f => {
                                   const active = subSettings.fontSize === f.sz;
@@ -2515,11 +2496,11 @@ export default function RiftPlayer({
                                       onPointerDown={e => { e.stopPropagation(); updateSub({ fontSize: f.sz }); }}
                                       className="flex-1 py-2.5 rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all active:scale-90"
                                       style={{
-                                        background: active ? "rgba(124,58,237,0.28)" : "rgba(255,255,255,0.04)",
-                                        border: `1px solid ${active ? "rgba(139,92,246,0.55)" : "rgba(255,255,255,0.07)"}`,
+                                        background: active ? "rgba(225,29,72,0.28)" : "rgba(255,255,255,0.04)",
+                                        border: `1px solid ${active ? "rgba(244,63,94,0.55)" : "rgba(255,255,255,0.07)"}`,
                                       }}>
                                       <span className="font-black font-['Cairo'] leading-none"
-                                        style={{ fontSize: Math.min(f.sz * 0.52 + 5, 18), color: active ? "#c4b5fd" : "rgba(255,255,255,0.30)" }}>
+                                        style={{ fontSize: Math.min(f.sz * 0.52 + 5, 18), color: active ? "#fda4af" : "rgba(255,255,255,0.30)" }}>
                                         أ
                                       </span>
                                       <span className="text-[8.5px] font-['Cairo']"
@@ -2534,7 +2515,7 @@ export default function RiftPlayer({
 
                             {/* لون النص */}
                             <div>
-                              <p className="text-[9px] font-black font-['Cairo'] mb-2.5 tracking-wider uppercase" style={{ color: "rgba(139,92,246,0.75)" }}>لون النص</p>
+                              <p className="text-[9px] font-black font-['Cairo'] mb-2.5 tracking-wider uppercase" style={{ color: "rgba(244,63,94,0.75)" }}>لون النص</p>
                               <div className="flex gap-2">
                                 {SUB_COLORS.map(c => {
                                   const active = subSettings.color === c.v;
@@ -2543,14 +2524,14 @@ export default function RiftPlayer({
                                       onPointerDown={e => { e.stopPropagation(); updateSub({ color: c.v }); }}
                                       className="flex-1 py-2.5 rounded-2xl flex flex-col items-center gap-1.5 transition-all active:scale-90"
                                       style={{
-                                        background: active ? "rgba(124,58,237,0.18)" : "rgba(255,255,255,0.04)",
-                                        border: `1.5px solid ${active ? "rgba(139,92,246,0.55)" : "rgba(255,255,255,0.07)"}`,
+                                        background: active ? "rgba(225,29,72,0.18)" : "rgba(255,255,255,0.04)",
+                                        border: `1.5px solid ${active ? "rgba(244,63,94,0.55)" : "rgba(255,255,255,0.07)"}`,
                                       }}>
                                       <span className="rounded-full block"
                                         style={{
                                           width: 18, height: 18,
                                           background: c.v,
-                                          boxShadow: active ? `0 0 0 2.5px rgba(139,92,246,0.7), 0 0 10px ${c.v}88` : "none",
+                                          boxShadow: active ? `0 0 0 2.5px rgba(244,63,94,0.7), 0 0 10px ${c.v}88` : "none",
                                         }} />
                                       <span className="text-[8px] font-['Cairo']"
                                         style={{ color: active ? "rgba(196,181,253,0.80)" : "rgba(255,255,255,0.22)" }}>
@@ -2564,17 +2545,17 @@ export default function RiftPlayer({
 
                             {/* الخلفية والسُمك */}
                             <div>
-                              <p className="text-[9px] font-black font-['Cairo'] mb-2.5 tracking-wider uppercase" style={{ color: "rgba(139,92,246,0.75)" }}>الخلفية والسُمك</p>
+                              <p className="text-[9px] font-black font-['Cairo'] mb-2.5 tracking-wider uppercase" style={{ color: "rgba(244,63,94,0.75)" }}>الخلفية والسُمك</p>
                               <div className="flex gap-2">
                                 <button
                                   onPointerDown={e => { e.stopPropagation(); updateSub({ bold: !subSettings.bold }); }}
                                   className="flex-1 py-2.5 rounded-2xl flex flex-col items-center gap-1.5 transition-all active:scale-90"
                                   style={{
-                                    background: subSettings.bold ? "rgba(124,58,237,0.28)" : "rgba(255,255,255,0.04)",
-                                    border: `1px solid ${subSettings.bold ? "rgba(139,92,246,0.55)" : "rgba(255,255,255,0.07)"}`,
+                                    background: subSettings.bold ? "rgba(225,29,72,0.28)" : "rgba(255,255,255,0.04)",
+                                    border: `1px solid ${subSettings.bold ? "rgba(244,63,94,0.55)" : "rgba(255,255,255,0.07)"}`,
                                   }}>
                                   <span className="text-[15px] font-['Cairo'] leading-none"
-                                    style={{ fontWeight: subSettings.bold ? 800 : 400, color: subSettings.bold ? "#c4b5fd" : "rgba(255,255,255,0.30)" }}>ع</span>
+                                    style={{ fontWeight: subSettings.bold ? 800 : 400, color: subSettings.bold ? "#fda4af" : "rgba(255,255,255,0.30)" }}>ع</span>
                                   <span className="text-[8.5px] font-['Cairo']"
                                     style={{ color: subSettings.bold ? "rgba(196,181,253,0.70)" : "rgba(255,255,255,0.22)" }}>
                                     {subSettings.bold ? "عريض" : "عادي"}
@@ -2587,10 +2568,10 @@ export default function RiftPlayer({
                                       onPointerDown={e => { e.stopPropagation(); updateSub({ bgOpacity: v }); }}
                                       className="flex-1 py-2.5 rounded-2xl flex flex-col items-center gap-1.5 transition-all active:scale-90"
                                       style={{
-                                        background: active ? "rgba(124,58,237,0.28)" : "rgba(255,255,255,0.04)",
-                                        border: `1px solid ${active ? "rgba(139,92,246,0.55)" : "rgba(255,255,255,0.07)"}`,
+                                        background: active ? "rgba(225,29,72,0.28)" : "rgba(255,255,255,0.04)",
+                                        border: `1px solid ${active ? "rgba(244,63,94,0.55)" : "rgba(255,255,255,0.07)"}`,
                                       }}>
-                                      <span className="text-[13px] leading-none" style={{ color: active ? "#c4b5fd" : "rgba(255,255,255,0.28)" }}>{l}</span>
+                                      <span className="text-[13px] leading-none" style={{ color: active ? "#fda4af" : "rgba(255,255,255,0.28)" }}>{l}</span>
                                       <span className="text-[8.5px] font-['Cairo']" style={{ color: active ? "rgba(196,181,253,0.70)" : "rgba(255,255,255,0.22)" }}>{name}</span>
                                     </button>
                                   );
@@ -2646,12 +2627,12 @@ export default function RiftPlayer({
                                     onPointerDown={e => { e.stopPropagation(); updateSub({ position: p.v }); }}
                                     className="flex-1 py-3 rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-90"
                                     style={{
-                                      background: active ? "rgba(124,58,237,0.28)" : "rgba(255,255,255,0.04)",
-                                      border: `1px solid ${active ? "rgba(139,92,246,0.55)" : "rgba(255,255,255,0.07)"}`,
+                                      background: active ? "rgba(225,29,72,0.28)" : "rgba(255,255,255,0.04)",
+                                      border: `1px solid ${active ? "rgba(244,63,94,0.55)" : "rgba(255,255,255,0.07)"}`,
                                     }}>
                                     <span className="text-[16px] leading-none">{p.icon}</span>
                                     <span className="text-[12px] font-['Cairo'] font-bold"
-                                      style={{ color: active ? "#c4b5fd" : "rgba(255,255,255,0.30)" }}>
+                                      style={{ color: active ? "#fda4af" : "rgba(255,255,255,0.30)" }}>
                                       {p.label}
                                     </span>
                                   </button>
@@ -2791,7 +2772,7 @@ export default function RiftPlayer({
         >
           <div
             className="rounded-2xl p-6 max-w-sm w-full mx-4"
-            style={{ background: "rgba(18,14,30,0.95)", border: "1px solid rgba(139,92,246,0.22)" }}
+            style={{ background: "rgba(18,14,30,0.95)", border: "1px solid rgba(244,63,94,0.22)" }}
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-5">
@@ -2813,7 +2794,7 @@ export default function RiftPlayer({
                   <span className="text-white/55 text-[11px] font-['Cairo']">{label}</span>
                   <kbd
                     className="text-[10px] font-mono px-2 py-0.5 rounded-md shrink-0"
-                    style={{ background: "rgba(139,92,246,0.15)", border: "1px solid rgba(139,92,246,0.30)", color: "#c4b5fd" }}
+                    style={{ background: "rgba(244,63,94,0.15)", border: "1px solid rgba(244,63,94,0.30)", color: "#fda4af" }}
                   >
                     {key}
                   </kbd>

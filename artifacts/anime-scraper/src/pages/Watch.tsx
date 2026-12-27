@@ -488,6 +488,27 @@ const SCRAPER_DEFS: {
   },
   // ── ترجمة عربية مدمجة (الأولوية العليا) ──
   {
+    site: "animerift_cr2",
+    name: "AX",
+    desc: "ترجمة عربية مدمجة · سريع ومباشر",
+    tag: "AX",
+    isArabic: true,
+  },
+  {
+    site: "animerift_bbz",
+    name: "NV",
+    desc: "ترجمة عربية مدمجة · مباشر HLS",
+    tag: "NV",
+    isArabic: true,
+  },
+  {
+    site: "animerift_cr2_dub",
+    name: "AX (مدبلج عربي)",
+    desc: "دبلجة عربية · مباشر",
+    tag: "AX",
+    isArabic: true,
+  },
+  {
     site: "animewitcher",
     name: "AnimeWitcher",
     desc: "ترجمة عربية مدمجة · مباشر",
@@ -573,6 +594,9 @@ const STATIC_PICKER_WEB: Record<
   "1080p": [
     { site: "nova_tg", tag: "VIP" },
     { site: "nova_tg_dub", tag: "VIP EN" },
+    { site: "animerift_cr2", tag: "AX" },
+    { site: "animerift_bbz", tag: "NV" },
+    { site: "animerift_cr2_dub", tag: "AX" },
     { site: "animewitcher", tag: "AW" },
     { site: "animeify", tag: "AF" },
     { site: "sanime", tag: "SA" },
@@ -588,6 +612,9 @@ const STATIC_PICKER_WEB: Record<
   "720p": [
     { site: "nova_tg", tag: "VIP" },
     { site: "nova_tg_dub", tag: "VIP EN" },
+    { site: "animerift_cr2", tag: "AX" },
+    { site: "animerift_bbz", tag: "NV" },
+    { site: "animerift_cr2_dub", tag: "AX" },
     { site: "animewitcher", tag: "AW" },
     { site: "animeify", tag: "AF" },
     { site: "sanime", tag: "SA" },
@@ -602,6 +629,9 @@ const STATIC_PICKER_WEB: Record<
   "480p": [
     { site: "nova_tg", tag: "VIP" },
     { site: "nova_tg_dub", tag: "VIP EN" },
+    { site: "animerift_cr2", tag: "AX" },
+    { site: "animerift_bbz", tag: "NV" },
+    { site: "animerift_cr2_dub", tag: "AX" },
     { site: "animewitcher", tag: "AW" },
     { site: "animeify", tag: "AF" },
     { site: "sanime", tag: "SA" },
@@ -616,6 +646,9 @@ const STATIC_PICKER_WEB: Record<
   "360p": [
     { site: "nova_tg", tag: "VIP" },
     { site: "nova_tg_dub", tag: "VIP EN" },
+    { site: "animerift_cr2", tag: "AX" },
+    { site: "animerift_bbz", tag: "NV" },
+    { site: "animerift_cr2_dub", tag: "AX" },
     { site: "animewitcher", tag: "AW" },
     { site: "animeify", tag: "AF" },
     { site: "sanime", tag: "SA" },
@@ -646,6 +679,8 @@ const PICKER_QMAP: Record<WebQualityKey, Quality> = {
 const PRIORITY_FETCH_SITES = new Set([
   "kawaii",
   "megaplay",
+  "animerift_cr2",
+  "animerift_bbz",
   "animewitcher",
   "dulo_anim",
   // animeify/sanime/anifox: معطّلة حالياً مع FX/AD 2/SA/AF
