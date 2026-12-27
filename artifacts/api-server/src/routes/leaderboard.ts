@@ -278,6 +278,124 @@ router.post("/leaderboard/manga-read", async (req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/leaderboard/manga-reads
+ * Returns the authenticated user's recorded manga/manhwa chapters so they can
+ * inspect and delete unwanted entries directly from the Library History tab.
+ */
+router.get("/leaderboard/manga-reads", async (req: Request, res: Response) => {
+  if (getScope(req) === "film") return res.status(403).json({ ok: false, error: "فئة المانجا غير متاحة في نوفا فيلم" });
+  const authUid = getAuthUserId(req);
+  if (!authUid) {
+    return res.status(401).json({ ok: false, error: "يجب تسجيل الدخول لعرض سجل المانجا" });
+  }
+  const allowed = checkRateLimit(`leaderboard:manga-reads-get:${authUid}`, 60, 60_000);
+  if (!allowed) {
+    return res.status(429).json({ ok: false, error: "طلبات كثيرة جداً، حاول بعد قليل" });
+  }
+  try {
+    const cfgKey = `user_manga_reads:${authUid}`;
+    const existingRows = await sbSelect(
+      "app_config",
+      { key: `eq.${cfgKey}` },
+      { select: "key,value", limit: 1 },
+    ).catch(() => []);
+
+    let chaptersMap: Record<string, number> = {};
+    if (existingRows?.[0]?.value) {
+      try {
+        const parsed =
+          typeof existingRows[0].value === "string"
+            ? JSON.parse(existingRows[0].value)
+            : existingRows[0].value;
+        if (parsed?.chapters && typeof parsed.chapters === "object") {
+          chaptersMap = { ...parsed.chapters };
+        }
+      } catch {}
+    }
+
+    const chapters = Object.entries(chaptersMap)
+      .map(([key, ts]) => {
+        const sepIdx = key.indexOf("::");
+        const mangaId = sepIdx >= 0 ? key.slice(0, sepIdx) : key;
+        const chapterKey = sepIdx >= 0 ? key.slice(sepIdx + 2) : "";
+        return { key, mangaId, chapterKey, readAt: Number(ts) || 0 };
+      })
+      .sort((a, b) => b.readAt - a.readAt);
+
+    return res.json({ ok: true, count: chapters.length, chapters });
+  } catch (err: any) {
+    console.error("[leaderboard] manga-reads GET error:", err?.message || err);
+    return res.status(500).json({ ok: false, error: "تعذر تحميل سجل المانجا" });
+  }
+});
+
+/**
+ * DELETE /api/leaderboard/manga-reads
+ * Deletes a single manga chapter entry (?key=... or body.key) or clears the
+ * entire user_manga_reads record for the authenticated user.
+ */
+router.delete("/leaderboard/manga-reads", async (req: Request, res: Response) => {
+  if (getScope(req) === "film") return res.status(403).json({ ok: false, error: "فئة المانجا غير متاحة في نوفا فيلم" });
+  const authUid = getAuthUserId(req);
+  if (!authUid) {
+    return res.status(401).json({ ok: false, error: "يجب تسجيل الدخول لحذف سجل المانجا" });
+  }
+  const allowed = checkRateLimit(`leaderboard:manga-reads-del:${authUid}`, 60, 60_000);
+  if (!allowed) {
+    return res.status(429).json({ ok: false, error: "طلبات كثيرة جداً، حاول بعد قليل" });
+  }
+  try {
+    const cfgKey = `user_manga_reads:${authUid}`;
+    const targetKey = String((req.query?.key ?? (req.body as any)?.key ?? "")).trim();
+    const now = Date.now();
+    let chaptersMap: Record<string, number> = {};
+
+    if (targetKey) {
+      const existingRows = await sbSelect(
+        "app_config",
+        { key: `eq.${cfgKey}` },
+        { select: "key,value", limit: 1 },
+      ).catch(() => []);
+      if (existingRows?.[0]?.value) {
+        try {
+          const parsed =
+            typeof existingRows[0].value === "string"
+              ? JSON.parse(existingRows[0].value)
+              : existingRows[0].value;
+          if (parsed?.chapters && typeof parsed.chapters === "object") {
+            chaptersMap = { ...parsed.chapters };
+          }
+        } catch {}
+      }
+      delete chaptersMap[targetKey];
+    }
+
+    await sbUpsert(
+      "app_config",
+      {
+        key: cfgKey,
+        value: JSON.stringify({
+          chapters: chaptersMap,
+          count: Object.keys(chaptersMap).length,
+          updatedAt: now,
+        }),
+      },
+      "key",
+    );
+    cachedSnapshots.anime = null;
+
+    return res.json({
+      ok: true,
+      clearedAll: !targetKey,
+      totalChapters: Object.keys(chaptersMap).length,
+    });
+  } catch (err: any) {
+    console.error("[leaderboard] manga-reads DELETE error:", err?.message || err);
+    return res.status(500).json({ ok: false, error: "تعذر حذف سجل المانجا" });
+  }
+});
+
+/**
  * GET /api/leaderboard?category=watch|manga&period=all|weekly&limit=50
  */
 router.get("/leaderboard", async (req: Request, res: Response) => {

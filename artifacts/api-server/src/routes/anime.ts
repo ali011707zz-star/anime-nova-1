@@ -8238,10 +8238,18 @@ async function getKawaiiAnimeSources(
           sawMalformedPayload = true;
           return null;
         }
+        let sawOnlyOpaqueTokens = true;
         const trustedSources = urlSources.flatMap(source => {
           if (typeof source?.url !== "string" || !source.url.trim()) return [];
+          const rawUrl = source.url.trim();
+          // Opaque encrypted tokens (e.g. "v1.xxxx...") are not URLs — do not
+          // resolve them against `base` or raise a fake untrusted-host alert.
+          if (!/^https?:\/\//i.test(rawUrl) && !rawUrl.startsWith("/")) {
+            return [];
+          }
+          sawOnlyOpaqueTokens = false;
           try {
-            const url = new URL(source.url, base).toString();
+            const url = new URL(rawUrl, base).toString();
             if (isTrustedKawaiiCdnUrl(url)) return [{ ...source, url }];
             untrustedMediaHosts.add(new URL(url).hostname.toLowerCase());
             return [];
@@ -8250,7 +8258,8 @@ async function getKawaiiAnimeSources(
           }
         });
         if (trustedSources.length === 0) {
-          sawUntrustedMediaHost = true;
+          if (sawOnlyOpaqueTokens) sawMalformedPayload = true;
+          else sawUntrustedMediaHost = true;
         }
         if (!trustedSources.length) return null;
         return {
