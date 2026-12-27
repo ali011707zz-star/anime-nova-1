@@ -1530,9 +1530,10 @@ function RiftPlayerInner({
      أعلى من سطوع النظام الحالي (خاصة مع السطوع التلقائي) بعد الخروج. */
   const brightnessReadyRef = useRef(false);
   useEffect(() => {
+    if (tvMode) return;
     Brightness.getSystemBrightnessAsync()
       .then(b => {
-        if (!aliveRef.current) return;
+        if (!aliveRef.current || tvModeRef.current) return;
         const clamped = Math.max(0.05, Math.min(1, b));
         setBrightness(clamped);
         brightnessRef.current = clamped;
@@ -1543,7 +1544,7 @@ function RiftPlayerInner({
     /* اقرأ مستوى الصوت الحالي للوسائط من النظام */
     VolumeManager.getVolume("music")
       .then((res: any) => {
-        if (!aliveRef.current) return;
+        if (!aliveRef.current || tvModeRef.current) return;
         const v = typeof res === "number" ? res : (res?.volume ?? 1);
         setVolume(v);
         volumeRef.current = v;
@@ -1552,7 +1553,7 @@ function RiftPlayerInner({
       .catch(() => {});
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [tvMode]);
 
   /* استمع لأزرار الصوت الفيزيائية على الهاتف فقط — يُحدّث الـ UI عند الضغط.
      على التلفاز لا نشترك أصلاً: صوت الريموت للنظام ومؤشره، وعبور كل ضغطة
@@ -3677,7 +3678,9 @@ function RiftPlayerInner({
       setIsTvProgressFocused(false);
     } else {
       controlsShownAtRef.current = Date.now();
-      lastNativeFocusTagRef.current = null;
+      if (!skipBtnFocusedRef.current) {
+        lastNativeFocusTagRef.current = null;
+      }
     }
   }, [showControls]);
 
@@ -4051,6 +4054,8 @@ function RiftPlayerInner({
          stop auto-focus stealing and let OK belong to the chosen control. */
       if (
         actionNum === 0
+        && showControls
+        && !menuOpenRef.current
         && inSkipRangeRef.current
         && (keyCode === 19 || keyCode === 20 || keyCode === 21 || keyCode === 22
           || eventType === "up" || eventType === "down" || eventType === "left" || eventType === "right")
@@ -4735,10 +4740,12 @@ function RiftPlayerInner({
           Math.abs(pending.target - effectiveEnd) <= 0.6 &&
           Date.now() < pending.expiresAt,
         );
+        const stuckNearStart =
+          Number.isFinite(raw) && Math.abs(raw - startPos) < 1.5;
         const isSeekingInFlight =
           playerStatus === "loading" ||
           Boolean(seekRecoveryRef.current?.restorePending) ||
-          (attempt === 1 && hasPendingSeek);
+          (attempt === 1 && hasPendingSeek && !stuckNearStart);
         const decision = decideSkipConfirmation({
           rawPosition: raw,
           end: effectiveEnd,
@@ -6903,6 +6910,9 @@ function RiftPlayerInner({
               onFocus={() => {
                 skipBtnFocusedRef.current = true;
                 skipFocusedSegmentRef.current = "intro";
+                skipUserNavRef.current = false;
+                const tag = findNodeHandle(skipBtnRef.current);
+                if (tag != null) lastNativeFocusTagRef.current = tag;
               }}
               onBlur={() => {
                 if (skipFocusedSegmentRef.current === "intro") {
@@ -6916,8 +6926,7 @@ function RiftPlayerInner({
                 tvMode && s.tvSkipPill,
                 tvMode &&
                   focused && {
-                    borderColor: "#fbbf24",
-                    borderWidth: 2.5,
+                    ...(isNativeTvRingActive() ? null : { borderColor: "#fbbf24", borderWidth: 2.5 }),
                     backgroundColor: "rgba(38, 28, 12, 0.94)",
                     transform: [{ scale: 1.05 }],
                   },
@@ -6949,6 +6958,9 @@ function RiftPlayerInner({
               onFocus={() => {
                 skipBtnFocusedRef.current = true;
                 skipFocusedSegmentRef.current = "outro";
+                skipUserNavRef.current = false;
+                const tag = findNodeHandle(skipOutroBtnRef.current);
+                if (tag != null) lastNativeFocusTagRef.current = tag;
               }}
               onBlur={() => {
                 if (skipFocusedSegmentRef.current === "outro") {
@@ -6962,8 +6974,7 @@ function RiftPlayerInner({
                 tvMode && s.tvSkipPill,
                 tvMode &&
                   focused && {
-                    borderColor: "#c4b5fd",
-                    borderWidth: 2.5,
+                    ...(isNativeTvRingActive() ? null : { borderColor: "#c4b5fd", borderWidth: 2.5 }),
                     backgroundColor: "rgba(36, 20, 68, 0.94)",
                     transform: [{ scale: 1.05 }],
                   },

@@ -67,17 +67,14 @@ function SeriesCard({ s, onPress, tvGridFocusProps }: { s: Series; onPress: () =
         <View style={styles.badge}>
           <Text style={styles.badgeText}>مدبلج</Text>
         </View>
-        <LinearGradient
-          colors={["transparent", "rgba(0,0,0,0.85)"]}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
-        <View style={styles.cardLabel}>
-          <Text style={styles.cardTitle} numberOfLines={2}>{s.title}</Text>
-          {s.seasons.length > 1 && (
-            <Text style={styles.cardSeasons}>{s.seasons.length} مواسم</Text>
-          )}
-        </View>
+      </View>
+      <View style={styles.cardInfo}>
+        <Text style={[styles.cardTitle, { color: colors.textPrimary }]} numberOfLines={2}>{s.title}</Text>
+        {s.seasons.length > 1 ? (
+          <Text style={[styles.cardSeasons, { color: colors.textMuted }]}>{s.seasons.length} مواسم</Text>
+        ) : (
+          <Text style={[styles.cardSeasons, { color: colors.textMuted }]}>مدبلج عربي</Text>
+        )}
       </View>
     </Pressable>
   );
@@ -300,12 +297,12 @@ const styles = StyleSheet.create({
     backgroundColor: "#35B955",
   },
   badgeText: { color: "#fff", fontSize: 9, fontFamily: "Cairo_700Bold" },
-  cardLabel: { position: "absolute", bottom: 0, left: 0, right: 0, padding: 6 },
+  cardInfo: { paddingHorizontal: 3, paddingTop: 5, gap: 1 },
   cardTitle: {
-    color: "#fff", fontSize: 10, fontWeight: "700",
-    fontFamily: "Cairo_700Bold", lineHeight: 14,
+    color: "#fff", fontSize: 10.5, fontWeight: "700",
+    fontFamily: "Cairo_700Bold", lineHeight: 14.5, textAlign: "right", writingDirection: "rtl",
   },
-  cardSeasons: { color: "rgba(255,255,255,0.5)", fontSize: 9, fontFamily: "Cairo_400Regular" },
+  cardSeasons: { color: "rgba(255,255,255,0.55)", fontSize: 9.5, fontFamily: "Cairo_600SemiBold", textAlign: "right", writingDirection: "rtl" },
   center: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 60 },
   emptyText: { color: "rgba(255,255,255,0.3)", fontFamily: "Cairo_400Regular" },
 });

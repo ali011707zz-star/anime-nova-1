@@ -14,7 +14,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SafePosterImage } from "@/components/SafePosterImage";
@@ -66,11 +66,13 @@ export default function DubbedEpisodesScreen() {
   const episodeListRef = useRef<FlatList<UnifiedDubbedEpisode>>(null);
   const { scrollToFocusedIndex } = useTvListFocusScroll(episodeListRef, 0.35);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!session) return;
+    let active = true;
     const key = session.getWatchedStorageKey(selectedSeason);
     AsyncStorage.getItem(key)
       .then((raw) => {
+        if (!active) return;
         if (!raw) {
           setWatchedSet(new Set());
           return;
@@ -80,8 +82,9 @@ export default function DubbedEpisodesScreen() {
           setWatchedSet(new Set(arr.map((x: any) => String(x))));
         }
       })
-      .catch(() => setWatchedSet(new Set()));
-  }, [session, selectedSeason]);
+      .catch(() => { if (active) setWatchedSet(new Set()); });
+    return () => { active = false; };
+  }, [session, selectedSeason]));
 
   const handleSelectSeason = useCallback(
     async (idx: number) => {

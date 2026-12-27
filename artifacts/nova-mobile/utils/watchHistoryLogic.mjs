@@ -53,3 +53,26 @@ export function prependHistoryItem(items, item, limit = 100) {
   return [item, ...(Array.isArray(items) ? items : []).filter((entry) => historyEpisodeKey(entry) !== key)]
     .slice(0, Math.max(0, limit));
 }
+
+export function parseWatchedSeasonNumber(seasonLabel) {
+  const match = String(seasonLabel ?? "").match(/(\d+)/);
+  const parsed = match ? Number(match[1]) : 1;
+  return Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : 1;
+}
+
+export function appendUniqueWatchedValue(existing, value) {
+  const list = Array.isArray(existing) ? [...existing] : [];
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value <= 0) return { list, changed: false };
+    const exists = list.some((item) => Number(item) === value);
+    if (exists) return { list, changed: false };
+    list.push(value);
+    return { list, changed: true };
+  }
+  const str = String(value ?? "").trim();
+  if (!str) return { list, changed: false };
+  const exists = list.some((item) => String(item) === str);
+  if (exists) return { list, changed: false };
+  list.push(str);
+  return { list, changed: true };
+}

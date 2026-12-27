@@ -273,8 +273,10 @@ function getGridMetrics(width: number, tvMode = false) {
     : Math.min(Math.max(width - 24, 280), 900);
   const gap = tvMode ? 12 : 10;
   const cardWidth = Math.max(88, Math.floor((gridWidth - 24 - gap * (columns - 1)) / columns));
-  const cardHeight = Math.round(cardWidth * 1.44);
-  return { tvMode, columns, gridWidth, gap, cardWidth, cardHeight };
+  const posterHeight = Math.round(cardWidth * 1.42);
+  const titleAreaHeight = tvMode ? 52 : 48;
+  const cardHeight = posterHeight + titleAreaHeight;
+  return { tvMode, columns, gridWidth, gap, cardWidth, cardHeight, posterHeight, titleAreaHeight };
 }
 
 // ─────────────────────────────────────────────────────────
@@ -362,8 +364,10 @@ const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, b
       <View
         style={[
           card.poster,
-          cardWidth && cardHeight ? { width: "100%", height: "100%" } : { aspectRatio: 2 / 3 },
-          { backgroundColor: colors.surface },
+          cardWidth && cardHeight
+            ? { width: "100%", height: Math.max(96, cardHeight - (tvMode ? 52 : 48)) }
+            : { aspectRatio: 2 / 3 },
+          { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
         ]}
       >
         {show ? (
@@ -392,8 +396,6 @@ const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, b
             <Text numberOfLines={3} style={{ color: "#E5E7EB", fontSize: 12, fontWeight: "700", textAlign: "center", marginTop: 6 }}>{title}</Text>
           </View>
         )}
-        <View style={card.scrimTop} pointerEvents="none" />
-        <View style={card.scrimBottom} pointerEvents="none" />
         {badge ? (
           <View style={[card.badge, { backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255, 255, 255, 0.16)" }]}>
             <Text style={card.badgeText} numberOfLines={1}>{badge}</Text>
@@ -404,12 +406,12 @@ const PosterCard = React.memo(function PosterCard({ uri, title, seasons, tint, b
             <Text style={card.sourceBadgeText} numberOfLines={1}>{sourceBadge}</Text>
           </View>
         ) : null}
-        <View style={card.label}>
-          <Text style={card.title} numberOfLines={2}>{title}</Text>
-          <Text style={[card.seasons, { color: "rgba(255, 255, 255, 0.72)" }]} numberOfLines={1}>
-            {meta ? meta : seasons > 1 ? `${seasons} مواسم` : "مدبلج عربي"}
-          </Text>
-        </View>
+      </View>
+      <View style={[card.info, { height: tvMode ? 52 : 48 }]}>
+        <Text style={[card.title, tvMode && { fontSize: 12, lineHeight: 16.5 }, { color: colors.textPrimary }]} numberOfLines={2}>{title}</Text>
+        <Text style={[card.seasons, tvMode && { fontSize: 10 }, { color: colors.textMuted }]} numberOfLines={1}>
+          {meta ? meta : seasons > 1 ? `${seasons} مواسم` : "مدبلج عربي"}
+        </Text>
       </View>
     </Pressable>
   );
@@ -2841,9 +2843,7 @@ const card = StyleSheet.create({
     borderWidth: 1, borderColor: "rgba(167,139,250,0.58)",
   },
   sourceBadgeText: { color: "#E4E6EB", fontSize: 8, fontFamily: "Cairo_700Bold" },
-  scrimTop:    { position: "absolute", bottom: 42, left: 0, right: 0, height: 34, backgroundColor: "rgba(0,0,0,0.22)" },
-  scrimBottom: { position: "absolute", bottom: 0, left: 0, right: 0, height: 42, backgroundColor: "rgba(0,0,0,0.72)" },
-  label:       { position: "absolute", bottom: 0, left: 0, right: 0, padding: 6 },
-  title:       { color: "#fff", fontSize: 10, fontFamily: "Cairo_700Bold", lineHeight: 14 },
-  seasons:     { fontSize: 9, fontFamily: "Cairo_400Regular" },
+  info:        { paddingHorizontal: 3, paddingTop: 5, gap: 1, overflow: "hidden" },
+  title:       { color: "#fff", fontSize: 10.5, fontFamily: "Cairo_700Bold", lineHeight: 14.5, textAlign: "right", writingDirection: "rtl", includeFontPadding: false },
+  seasons:     { fontSize: 9.5, fontFamily: "Cairo_600SemiBold", textAlign: "right", writingDirection: "rtl", includeFontPadding: false },
 });

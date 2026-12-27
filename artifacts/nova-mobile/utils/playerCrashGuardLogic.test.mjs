@@ -125,9 +125,10 @@ test("player error logging is once per source", () => {
   assert.equal(shouldLogPlayerErrorOnce(seen, ""), false);
 });
 
-test("surfaceType selects surfaceView for Android non-TV tablets and textureView for phones/TV", () => {
+test("surfaceType selects surfaceView for Android tablets and TV, textureView for phones", () => {
   assert.equal(resolvePlayerSurfaceType({ platformOS: "android", isTablet: true, tvMode: false }), "surfaceView");
-  assert.equal(resolvePlayerSurfaceType({ platformOS: "android", isTablet: true, tvMode: true }), "textureView");
+  assert.equal(resolvePlayerSurfaceType({ platformOS: "android", isTablet: true, tvMode: true }), "surfaceView");
+  assert.equal(resolvePlayerSurfaceType({ platformOS: "android", isTablet: false, tvMode: true }), "surfaceView");
   assert.equal(resolvePlayerSurfaceType({ platformOS: "android", isTablet: false, tvMode: false }), "textureView");
   assert.equal(resolvePlayerSurfaceType({ platformOS: "ios", isTablet: true, tvMode: false }), undefined);
   assert.equal(resolvePlayerSurfaceType({ platformOS: "web", isTablet: false, tvMode: false }), undefined);

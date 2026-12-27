@@ -35,6 +35,7 @@ import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable, useTvMetrics }
 const Pressable = TvPressable;
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { getBaseUrl } from "@/utils/api";
+import { markAnimeEpisodeWatched, markAwDubbedEpisodeWatched } from "@/utils/watchedStorage";
 import { fetchHumanArabicSubtitleFromOpenSubtitles } from "@/utils/openSubtitlesClient";
 import { probeDonghuaAvailabilityOnPhone, resolveDonghuaSiteOnPhone, type DonghuaPhoneResolvedSource, type DonghuaSiteKey } from "@/utils/donghuaClient";
 import { probeAnimeRiftAvailabilityOnPhone, resolveAnimeRiftOnPhone, isAnimeRiftSite, type AnimeRiftSiteKey } from "@/utils/animeRiftClient";
@@ -2698,6 +2699,15 @@ export default function WatchScreen() {
     };
   }, []);
 
+  useEffect(() => {
+    if (screen !== "native" && screen !== "embed") return;
+    if (isAwDubbed) {
+      void markAwDubbedEpisodeWatched(awKey || awSeries, awSeasonIndex, epNum);
+      return;
+    }
+    void markAnimeEpisodeWatched([sourceAnimeId, anime], epNum);
+  }, [screen, isAwDubbed, awKey, awSeries, awSeasonIndex, sourceAnimeId, anime, epNum]);
+
   /* ── Navigate episode ── */
   const goToAwEpisode = useCallback((seasonIndex: number, episodeNumber: number, auto = false) => {
     const season = awSeasons[seasonIndex];
@@ -2708,7 +2718,9 @@ export default function WatchScreen() {
       || (seasonIndex === awSeasonIndex && episodeNumber === epNum)
     ) return;
 
-    void saveProgress();
+    void markAwDubbedEpisodeWatched(awKey || awSeries, awSeasonIndex, epNum);
+    void markAwDubbedEpisodeWatched(awKey || awSeries, seasonIndex, episodeNumber);
+    void saveProgress(true);
     abortRef.current?.abort();
     availabilityAbortRef.current?.abort();
     siteCtrls.current.forEach(controller => controller.abort());
@@ -2767,7 +2779,9 @@ export default function WatchScreen() {
        invent a future episode. Previous/explicit episode selection remains
        available when it is inside a known catalog bound. */
     if (n < 1 || (n > epNum && (totalEpsCount === undefined || n > totalEpsCount))) return;
-    void saveProgress();
+    void markAnimeEpisodeWatched([sourceAnimeId, anime], epNum);
+    void markAnimeEpisodeWatched([sourceAnimeId, anime], n);
+    void saveProgress(true);
     abortRef.current?.abort();
     availabilityAbortRef.current?.abort();
     /* إلغاء جميع طلبات المواقع الجارية قبل الانتقال للحلقة التالية */

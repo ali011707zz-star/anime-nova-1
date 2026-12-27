@@ -15,7 +15,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SafePosterImage } from "@/components/SafePosterImage";
@@ -149,7 +149,7 @@ export default function DubbedAnimeEpisodesScreen() {
     [slug, selectedSeason],
   );
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     let active = true;
     AsyncStorage.getItem(storageWatchKey)
       .then((raw) => {
@@ -166,7 +166,7 @@ export default function DubbedAnimeEpisodesScreen() {
     return () => {
       active = false;
     };
-  }, [storageWatchKey, watchHistory, slug, numericFavId]);
+  }, [storageWatchKey, watchHistory, slug, numericFavId]));
 
   const toggleWatchedEp = useCallback(
     async (epNumber: number) => {
