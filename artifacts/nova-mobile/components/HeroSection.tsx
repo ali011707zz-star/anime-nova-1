@@ -130,67 +130,12 @@ export const HeroSection = React.memo(function HeroSection({
         )}
         <LinearGradient
           pointerEvents="box-none"
-          colors={["rgba(9,9,11,0.12)", "rgba(9,9,11,0.52)", "rgba(9,9,11,0.94)"]}
-          locations={[0, 0.42, 1]}
-          style={[StyleSheet.absoluteFill, { justifyContent: "space-between", padding: pad }]}
+          colors={["rgba(9,9,11,0.02)", "rgba(9,9,11,0.34)", "rgba(9,9,11,0.92)"]}
+          locations={[0, 0.50, 1]}
+          style={[StyleSheet.absoluteFill, { justifyContent: "flex-end", padding: pad }]}
         >
-          {/* Top Badges Row */}
-          <View pointerEvents="none" style={styles.topBadgesRow}>
-            {anime.averageScore ? (
-              <View
-                style={[
-                  styles.ratingBadge,
-                  {
-                    paddingHorizontal: Math.round(8 * s),
-                    paddingVertical: Math.round(3 * s),
-                    borderRadius: Math.round(10 * s),
-                  },
-                ]}
-              >
-                <Text style={[styles.ratingText, { fontSize: Math.round(10.5 * s) }]}>
-                  {(anime.averageScore / 10).toFixed(1)}
-                </Text>
-                <Ionicons name="star" size={Math.round(10.5 * s)} color="#D4AF37" />
-              </View>
-            ) : <View />}
-            <View
-              style={[
-                styles.featuredBadge,
-                {
-                  paddingHorizontal: Math.round(9 * s),
-                  paddingVertical: Math.round(3 * s),
-                  borderRadius: Math.round(10 * s),
-                },
-              ]}
-            >
-              <View style={[styles.featuredDot, { width: Math.round(5.5 * s), height: Math.round(5.5 * s) }]} />
-              <Text style={[styles.featuredText, { fontSize: Math.round(9.5 * s) }]}>
-                مختارات الموسم #{index + 1}
-              </Text>
-            </View>
-          </View>
-
           {/* Bottom Details Section */}
           <View pointerEvents="box-none" style={{ gap: Math.round(2 * s) }}>
-            {/* Genre Tags */}
-            <View pointerEvents="none" style={[styles.genreRow, { gap: Math.round(5 * s), marginBottom: Math.round(3 * s) }]}>
-              {anime.genres?.slice(0, 3).map((g) => (
-                <View
-                  key={g}
-                  style={[
-                    styles.genreBadge,
-                    {
-                      paddingHorizontal: Math.round(8 * s),
-                      paddingVertical: Math.max(2, Math.round(2.5 * s)),
-                      borderRadius: Math.round(7 * s),
-                    },
-                  ]}
-                >
-                  <Text style={[styles.genreText, { fontSize: Math.round(9.5 * s) }]}>{g}</Text>
-                </View>
-              ))}
-            </View>
-
             {/* Title Hierarchy: English -> Arabic -> Original */}
             <Text
               pointerEvents="none"
@@ -246,10 +191,18 @@ export const HeroSection = React.memo(function HeroSection({
               </Text>
             ) : null}
 
-            {/* Metadata Row */}
-            <View pointerEvents="none" style={[styles.infoRow, { marginBottom: Math.round(6 * s) }]}>
+            {/* Single Clean Metadata Row */}
+            <View pointerEvents="none" style={[styles.infoRow, { marginBottom: Math.round(7 * s), gap: 6 }]}>
+              {anime.averageScore ? (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                  <Ionicons name="star" size={Math.round(10.5 * s)} color="#F59E0B" />
+                  <Text style={[styles.infoText, { fontSize: Math.round(10.5 * s), color: "#FDE68A", fontWeight: "700" }]}>
+                    {(anime.averageScore / 10).toFixed(1)}
+                  </Text>
+                </View>
+              ) : null}
               <Text style={[styles.infoText, { fontSize: Math.round(10 * s) }]} numberOfLines={1}>
-                {anime.episodes ? `${anime.episodes} حلقة` : "مستمر"} • {(anime as any).seasonYear || "2024"} • {anime.format || "TV"}
+                {anime.averageScore ? "•  " : ""}{anime.episodes ? `${anime.episodes} حلقة` : "مستمر"} • {(anime as any).seasonYear || "2024"}
               </Text>
             </View>
 
@@ -270,9 +223,9 @@ export const HeroSection = React.memo(function HeroSection({
                 style={({ focused, pressed }) => [
                   styles.watchBtn,
                   {
-                    paddingHorizontal: Math.round((tvMode ? 26 : 22) * s),
-                    paddingVertical: Math.round((tvMode ? 11 : 10) * s),
-                    minHeight: Math.round((tvMode ? 48 : 42) * s),
+                    paddingHorizontal: Math.round((tvMode ? 24 : 18) * s),
+                    paddingVertical: Math.round((tvMode ? 10 : 8) * s),
+                    minHeight: Math.round((tvMode ? 46 : 38) * s),
                     borderRadius: Math.round(12 * s),
                     gap: Math.round(7 * s),
                     borderWidth: 2,
@@ -299,9 +252,9 @@ export const HeroSection = React.memo(function HeroSection({
                 style={({ focused, pressed }) => [
                   styles.detailBtn,
                   {
-                    paddingHorizontal: Math.round((tvMode ? 20 : 17) * s),
-                    paddingVertical: Math.round((tvMode ? 11 : 10) * s),
-                    minHeight: Math.round((tvMode ? 48 : 42) * s),
+                    paddingHorizontal: Math.round((tvMode ? 18 : 14) * s),
+                    paddingVertical: Math.round((tvMode ? 10 : 8) * s),
+                    minHeight: Math.round((tvMode ? 46 : 38) * s),
                     borderRadius: Math.round(12 * s),
                     gap: Math.round(6 * s),
                     borderWidth: 2,

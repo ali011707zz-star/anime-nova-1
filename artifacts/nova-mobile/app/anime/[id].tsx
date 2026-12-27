@@ -90,6 +90,12 @@ const GENRE_MAP: Record<string,string> = {
   Isekai:"إيسيكاي", "Martial Arts":"فنون قتالية", Harem:"حريم",
   "Sword Art":"سيف فن", Military:"عسكري", Police:"شرطة", Magic:"سحر",
 };
+const SEASON_AR_MAP: Record<string, string> = {
+  WINTER: "شتاء",
+  SPRING: "ربيع",
+  SUMMER: "صيف",
+  FALL: "خريف",
+};
 const STATUS_MAP: Record<string,string> = {
   RELEASING:"يُعرض الآن", FINISHED:"مكتمل",
   NOT_YET_RELEASED:"لم يُعرض بعد", CANCELLED:"ملغي", HIATUS:"موقوف",
@@ -149,10 +155,12 @@ function fmtCountdown(secs: number) {
 function getAgeRating(genres: string[], isAdult?: boolean) {
   const has = (g: string) => genres.includes(g);
   if (isAdult || has("Hentai"))
-    return { warn: "هذا المحتوى مخصص للبالغين (+18) ويحتوي على مشاهد صريحة." };
-  if (has("Ecchi"))
-    return { warn: "هذا المحتوى مصنّف (+17) ويحتوي على مشاهد للكبار." };
-  return { warn: null };
+    return { label: "+18", warn: "هذا المحتوى مخصص للبالغين (+18) ويحتوي على مشاهد صريحة." };
+  if (has("Ecchi") || has("Horror") || has("Thriller") || has("Psychological"))
+    return { label: "+17", warn: has("Ecchi") ? "هذا المحتوى مصنّف (+17) ويحتوي على مشاهد للكبار." : null };
+  if (has("Action") || has("Drama") || has("Mystery") || has("Supernatural") || has("Sci-Fi") || has("Fantasy"))
+    return { label: "+13", warn: null };
+  return { label: "+13", warn: null };
 }
 
 /* ── Sub-components ── */
@@ -837,7 +845,26 @@ export default function AnimeDetailScreen() {
   ].filter(Boolean).join(" · ") || null;
   const nextEp = anime.nextAiringEpisode;
   const releaseYear = anime.seasonYear || anime.startDate?.year;
+  const seasonAr = anime.season ? SEASON_AR_MAP[String(anime.season).toUpperCase()] || "" : "";
+  const seasonYearLabel = [seasonAr, releaseYear].filter(Boolean).join(" ");
+  const statusLabel = STATUS_MAP[anime.status] || anime.status || "";
+  const statusColor = anime.status === "RELEASING" ? "#22C55E" : anime.status === "FINISHED" ? "#38BDF8" : colors.homeAccent;
   const formatText = anime.format === "TV" ? "مسلسل TV" : (FORMAT_MAP[anime.format] || anime.format);
+  const primaryTitleLower = String(mediaTitles?.primary || anime.title?.english || anime.title?.romaji || "").trim().toLowerCase();
+  const altCandidates = [
+    anime.title?.english,
+    anime.title?.romaji,
+    ...(Array.isArray(anime.synonyms) ? anime.synonyms : []),
+  ].filter((t: any): t is string => {
+    if (typeof t !== "string") return false;
+    const clean = t.trim();
+    if (!clean || clean.toLowerCase() === primaryTitleLower) return false;
+    // Skip Japanese / CJK-only titles and Arabic titles (shown separately)
+    if (/[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(clean)) return false;
+    if (/[\u0600-\u06FF]/.test(clean)) return false;
+    return clean.length <= 64;
+  });
+  const altTitle = altCandidates[0] || null;
 
   return (
     <View style={[d.container, { paddingTop: topPad }]}>
@@ -973,34 +1000,64 @@ export default function AnimeDetailScreen() {
                   </Text>
                 </Pressable>
               ) : null}
-              {mediaTitles?.original ? (
-                <Text style={[d.titleNative, { writingDirection: "ltr", textAlign: "left" }]} numberOfLines={1}>
-                  {mediaTitles.original}
+              {altTitle ? (
+                <Text style={[d.titleNative, { writingDirection: "ltr", textAlign: "left", color: colors.textMuted }]} numberOfLines={1}>
+                  {altTitle}
                 </Text>
               ) : null}
             </>
-            <View style={d.badgeRow}>
-              {formatText ? (
-                <View style={[d.badge, d.badgeDefault]}>
-                  <Text style={d.badgeDefaultText}>{formatText}</Text>
+            <View style={{ marginTop: 6, gap: 4 }}>
+              {(statusLabel || seasonYearLabel) ? (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                  {statusLabel ? (
+                    <Text style={{ fontSize: 12.5, fontFamily: "Cairo_700Bold", color: statusColor }}>
+                      {statusLabel}
+                    </Text>
+                  ) : null}
+                  {statusLabel && seasonYearLabel ? (
+                    <Text style={{ fontSize: 12, color: colors.textMuted }}>•</Text>
+                  ) : null}
+                  {seasonYearLabel ? (
+                    <Text style={{ fontSize: 12.5, fontFamily: "Cairo_700Bold", color: colors.homeAccent }}>
+                      {seasonYearLabel}
+                    </Text>
+                  ) : null}
                 </View>
               ) : null}
-              {releaseYear ? (
-                <View style={[d.badge, d.badgeDefault]}>
-                  <Text style={d.badgeDefaultText}>{releaseYear}</Text>
-                </View>
-              ) : null}
-              {anime.episodes ? (
-                <View style={[d.badge, d.badgeDefault]}>
-                  <Text style={d.badgeDefaultText}>{anime.episodes} حلقة</Text>
-                </View>
-              ) : null}
-              {score ? (
-                <View style={[d.badge, d.badgeScore]}>
-                  <Ionicons name="star" size={11} color="#D4AF37" />
-                  <Text style={d.badgeScoreText}>{score}</Text>
-                </View>
-              ) : null}
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                {formatText ? (
+                  <Text style={{ fontSize: 12, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary }}>{formatText}</Text>
+                ) : null}
+                {anime.episodes ? (
+                  <Text style={{ fontSize: 12, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary }}>
+                    •  {anime.episodes} حلقة
+                  </Text>
+                ) : null}
+                {ageRating?.label ? (
+                  <View style={{
+                    paddingHorizontal: 6,
+                    paddingVertical: 1,
+                    borderRadius: 6,
+                    backgroundColor: ageRating.label === "+18" ? "rgba(239,68,68,0.20)" : ageRating.label === "+17" ? "rgba(245,158,11,0.18)" : "rgba(255,255,255,0.10)",
+                    borderWidth: 1,
+                    borderColor: ageRating.label === "+18" ? "rgba(239,68,68,0.48)" : ageRating.label === "+17" ? "rgba(245,158,11,0.44)" : "rgba(255,255,255,0.20)",
+                  }}>
+                    <Text style={{
+                      fontSize: 10.5,
+                      fontWeight: "800",
+                      color: ageRating.label === "+18" ? "#FCA5A5" : ageRating.label === "+17" ? "#FDE68A" : colors.textPrimary,
+                    }}>
+                      {ageRating.label}
+                    </Text>
+                  </View>
+                ) : null}
+                {score ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 3, marginStart: 2 }}>
+                    <Ionicons name="star" size={11.5} color="#F59E0B" />
+                    <Text style={{ fontSize: 12, fontWeight: "800", color: "#FDE68A" }}>{score}</Text>
+                  </View>
+                ) : null}
+              </View>
             </View>
           </View>
         </View>

@@ -138,7 +138,7 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
             fontFamily: primaryIsArabic ? "Cairo_700Bold" : undefined,
           },
         ]}
-        numberOfLines={2}
+        numberOfLines={1}
       >
         {titleHierarchy.primary}
       </Text>
@@ -159,21 +159,7 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
           {titleHierarchy.arabic}
         </Text>
       ) : null}
-      {titleHierarchy.original ? (
-        <Text
-          style={[
-            styles.titleOriginal,
-            {
-              color: colors.mutedForeground,
-              fontSize: scaleSize(8.5, 10.5),
-              lineHeight: scaleSize(12, 14),
-            },
-          ]}
-          numberOfLines={1}
-        >
-          {titleHierarchy.original}
-        </Text>
-      ) : null}
+
       {anime.episodes && (
         <Text style={[styles.epCount, { fontSize: scaleSize(10, 12), color: colors.mutedForeground }]}>
           {anime.episodes} حلقة
@@ -184,7 +170,7 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
 });
 
 const styles = StyleSheet.create({
-  card: { flexDirection: "column", gap: 6 },
+  card: { flexDirection: "column", gap: 4 },
   tvCard: { borderRadius: 14, padding: 4, borderWidth: 3, borderColor: "transparent", gap: 6 },
   tvCardFocused: { backgroundColor: "rgba(250, 204, 21, 0.14)", borderColor: "#FACC15" },
   imageContainer: { overflow: "hidden", backgroundColor: "#1a1a2e", position: "relative" },

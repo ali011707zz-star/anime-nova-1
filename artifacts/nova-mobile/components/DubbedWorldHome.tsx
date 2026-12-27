@@ -22,6 +22,7 @@ import { useRouter } from "expo-router";
 import { historyRoute, useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/api";
+import { reportChromeScroll } from "@/utils/chromeScrollVisibility";
 import {
   buildDubbedHeroSlides,
   upgradeDubbedPosterUrl,
@@ -784,6 +785,8 @@ export function DubbedWorldHome({
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ScrollView
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={32}
+        onScroll={tvMode ? undefined : (e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
         contentContainerStyle={{ paddingBottom: bottomBarSpace + 22 }}
         refreshControl={
           <RefreshControl

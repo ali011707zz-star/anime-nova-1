@@ -188,6 +188,16 @@ export default function HomeScreen() {
     staleTime: 1000 * 60 * 10,
   });
   const homeNewsList = homeNewsData || [];
+  const { data: popCharsData } = useQuery<{ characters: Array<{ id: number; name: string; image: string; favourites: number }> }>({
+    queryKey: ["homePopularCharacters"],
+    queryFn: async () => {
+      const res = await fetch(`${getBaseUrl()}/api/discover/popular-characters?page=1&perPage=18`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    },
+    staleTime: 1000 * 60 * 30,
+  });
+  const popularCharacters = popCharsData?.characters || [];
   const [selectedNewsArticle, setSelectedNewsArticle] = useState<HomeNewsArticle | null>(null);
 
   const { data: isekai, refetch: refetchIsekai } = useQuery({
@@ -472,6 +482,7 @@ export default function HomeScreen() {
     | { kind: "dubbedUnified"; key: string }
     | { kind: "mangaUnified"; key: string }
     | { kind: "animeUnified"; key: string }
+    | { kind: "popularCharacters"; key: string }
     | { kind: "latestNews"; key: string }
     | { kind: "anilist"; key: string; title: string; items: AnilistMedia[]; onSeeAll: () => void };
 
@@ -488,6 +499,7 @@ export default function HomeScreen() {
     if (!isLoading) {
       sections.push(
         { kind: "animeUnified", key: "animeUnified" },
+        ...(popularCharacters.length > 0 ? [{ kind: "popularCharacters" as const, key: "popularCharacters" }] : []),
         { kind: "latestNews" as const, key: "latestNews" },
       );
     }
@@ -505,6 +517,7 @@ export default function HomeScreen() {
     airingList,
     popularList,
     moviesList,
+    popularCharacters.length,
     homeNewsList.length,
     isekaiList,
     router,
@@ -1282,9 +1295,97 @@ export default function HomeScreen() {
           );
         })()}
 
+        {/* ── الشخصيات الأكثر شعبية (قابلة للتمرير مع تعليقات) ── */}
+        {section.kind === "popularCharacters" && popularCharacters.length > 0 && (
+          <View style={{ marginTop: 16, marginBottom: 6 }}>
+            <SectionHeader
+              onSeeAll={() => router.push("/characters" as any)}
+              seeAllLabel="عرض المزيد"
+              focusable={isTvLayout && sectionFocusable}
+              onFocus={handleSectionFocus}
+            >
+              <View style={styles.sectionRightRow}>
+                <Text style={[styles.sectionTitle, isTvLayout && styles.tvSectionTitle, { color: colors.text }]}>الشخصيات الأكثر شعبية</Text>
+                <View style={[styles.continueAccent, { backgroundColor: colors.accent }]} />
+              </View>
+            </SectionHeader>
+            <FlatList
+              horizontal
+              data={popularCharacters}
+              keyExtractor={(c) => String(c.id)}
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: isTvLayout ? 14 : 10, paddingTop: 2 }}
+              renderItem={({ item: ch }) => {
+                const cw = isTvLayout ? 142 : 112;
+                const chH = Math.round(cw * 1.42);
+                return (
+                  <Pressable
+                    onPress={() => router.push({ pathname: "/characters" as any, params: { selected: String(ch.id) } })}
+                    focusable={isTvLayout && sectionFocusable}
+                    style={({ focused, pressed }) => [
+                      {
+                        width: cw,
+                        height: chH,
+                        borderRadius: 13,
+                        overflow: "hidden",
+                        backgroundColor: colors.card,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        justifyContent: "flex-end",
+                        padding: 7,
+                      },
+                      pressed && { opacity: 0.85 },
+                      isTvLayout && tvFocusStyle(focused),
+                    ]}
+                  >
+                    <Image source={{ uri: ch.image }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                    <LinearGradient
+                      colors={["transparent", "rgba(0,0,0,0.28)", "rgba(0,0,0,0.88)"]}
+                      style={StyleSheet.absoluteFill}
+                    />
+                    <View style={{
+                      position: "absolute",
+                      top: 6,
+                      left: 6,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 3,
+                      backgroundColor: "rgba(11,13,18,0.72)",
+                      borderRadius: 8,
+                      paddingHorizontal: 6,
+                      paddingVertical: 2,
+                      borderWidth: 1,
+                      borderColor: "rgba(255,255,255,0.14)",
+                    }}>
+                      <Ionicons name="heart" size={10} color="#FB7185" />
+                      <Text style={{ color: "#FFFFFF", fontSize: 10, fontWeight: "700" }}>
+                        {ch.favourites.toLocaleString("en-US")}
+                      </Text>
+                    </View>
+                    <Text
+                      numberOfLines={2}
+                      style={{
+                        color: "#FFFFFF",
+                        fontSize: isTvLayout ? 13 : 11.5,
+                        fontWeight: "800",
+                        textAlign: "center",
+                        textShadowColor: "rgba(0,0,0,0.85)",
+                        textShadowOffset: { width: 0, height: 1 },
+                        textShadowRadius: 3,
+                      }}
+                    >
+                      {ch.name}
+                    </Text>
+                  </Pressable>
+                );
+              }}
+            />
+          </View>
+        )}
+
         {/* ── آخر الأخبار (أسفل أفلام الأنمي مباشرة) ── */}
         {section.kind === "latestNews" && (
-          <View style={{ marginTop: 24 }}>
+          <View style={{ marginTop: 16 }}>
             <SectionHeader
               onSeeAll={() => router.push("/(tabs)/news" as any)}
               seeAllLabel="عرض المزيد"
@@ -1462,7 +1563,7 @@ export default function HomeScreen() {
 
         {/* ── القسم الموحد للأعمال المدبلجة ── */}
         {section.kind === "dubbedUnified" && (
-          <View style={{ marginTop: 22, marginBottom: 24 }}>
+          <View style={{ marginTop: 14, marginBottom: 16 }}>
             <SectionHeader
               onSeeAll={() => router.push({ pathname: "/aw-dubbed" as any, params: { tab: activeDubbedTab } })}
               focusable={isTvLayout && sectionFocusable}
@@ -2031,7 +2132,7 @@ export default function HomeScreen() {
             : (mangaItems.length > 0 ? mangaItems : manhwaItems);
           const isManhwaView = activeMangaTab === "manhwa" ? manhwaItems.length > 0 : mangaItems.length === 0;
           return (
-            <View style={{ marginBottom: 24 }}>
+            <View style={{ marginBottom: 16 }}>
               <SectionHeader
                 onSeeAll={() => router.push({ pathname: "/manga" as any, params: { tab: isManhwaView ? "manhwa" : "all" } })}
                 focusable={isTvLayout && sectionFocusable}
@@ -2372,7 +2473,7 @@ export default function HomeScreen() {
       <FlatList
         ref={homeListRef}
         data={homeSections}
-        extraData={{ activeLatestTab, activeAnimeTab, activeDubbedTab, activeMangaTab, newsLen: homeNewsList.length, newsLoading: homeNewsLoading, newsErr: homeNewsError }}
+        extraData={{ activeLatestTab, activeAnimeTab, activeDubbedTab, activeMangaTab, popCharsLen: popularCharacters.length, newsLen: homeNewsList.length, newsLoading: homeNewsLoading, newsErr: homeNewsError }}
         keyExtractor={(item) => item.key}
         renderItem={renderHomeSection}
         ListHeaderComponent={listHeaderElement}

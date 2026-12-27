@@ -161,7 +161,7 @@ export function SkeletonRow() {
 }
 
 const styles = StyleSheet.create({
-  container: { marginBottom: 24 },
+  container: { marginBottom: 16 },
   titleRow: { flexDirection: "row", direction: "ltr", alignItems: "center", justifyContent: "flex-end", gap: 9 },
   accentBar: { width: 3.5, height: 22, borderRadius: 2 },
   title: { fontSize: 17, fontFamily: "Cairo_700Bold", textAlign: "right" },
