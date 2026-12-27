@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system";
 import { convertSubtitleToVtt, normalizeAndSortSubtitleCues } from "@/utils/donghuaLogic.mjs";
+import { getAutoNextSameServer, setAutoNextSameServer, subscribeAutoNextSameServer } from "@/utils/autoNextSetting";
 import {
   findActiveSubtitleCue,
   resolveStableSubtitleTime,
@@ -1371,9 +1372,9 @@ function ExpoRiftPlayer({
         } catch {}
       }
     }).catch(() => {});
-    AsyncStorage.getItem("pref-autoplay").then(v => {
-      if (!aliveRef.current) return;
-      if (v === "false") setAutoPlayEnabled(false);
+    void getAutoNextSameServer().then(enabled => {
+      if (!aliveRef.current || tvMode) return;
+      setAutoPlayEnabled(enabled);
     }).catch(() => {});
     /* sub-offset intentionally NOT restored from storage — resets to 0 on each session
        so X-TIMESTAMP-MAP auto-sync is always fresh without manual intervention */
@@ -1381,10 +1382,18 @@ function ExpoRiftPlayer({
     return () => task.cancel();
   }, []);
 
+  useEffect(() => {
+    if (tvMode) return;
+    return subscribeAutoNextSameServer((enabled) => {
+      if (aliveRef.current) setAutoPlayEnabled(enabled);
+    });
+  }, [tvMode]);
+
   const toggleAutoPlay = useCallback(() => {
     setAutoPlayEnabled(v => {
       const next = !v;
       AsyncStorage.setItem("pref-autoplay", String(next)).catch(() => {});
+      void setAutoNextSameServer(next);
       return next;
     });
   }, []);
@@ -2742,29 +2751,52 @@ function ExpoRiftPlayer({
 
   /* ─── Smart Episode Sleep Timer & Auto-Play ─── */
   useEffect(() => {
-    setAutoCountdown(0);
     if (!isEnded) {
       sleepEndHandledRef.current = false;
       setSleepNextCountdown(0);
+      setAutoCountdown(0);
       return;
     }
     if (sleepEndHandledRef.current) return;
     const activeEps = getSmartSleepEpisodes(sleepSeriesKey);
-    if (activeEps <= 0) return;
-    sleepEndHandledRef.current = true;
-    const transition = consumeEpisodeSleepTimer(activeEps);
-    setSmartSleepEpisodes(transition.nextRemaining, sleepSeriesKey);
-    setSleepEpisodesLeft(transition.nextRemaining);
-    if (transition.shouldSleepNow) {
-      if (animePlayback) animePlaybackIntentRef.current = false;
-      try { player.pause(); } catch {}
-      setSleepTriggeredCard(true);
-      return;
+    if (activeEps > 0) {
+      sleepEndHandledRef.current = true;
+      const transition = consumeEpisodeSleepTimer(activeEps);
+      setSmartSleepEpisodes(transition.nextRemaining, sleepSeriesKey);
+      setSleepEpisodesLeft(transition.nextRemaining);
+      if (transition.shouldSleepNow) {
+        if (animePlayback) animePlaybackIntentRef.current = false;
+        try { player.pause(); } catch {}
+        setSleepTriggeredCard(true);
+        return;
+      }
+      if (transition.shouldAdvanceToNext && canAdvanceToNextEpisode({ onNextEpisode, episode, totalEps })) {
+        setSleepNextCountdown(3);
+        return;
+      }
     }
-    if (transition.shouldAdvanceToNext && canAdvanceToNextEpisode({ onNextEpisode, episode, totalEps })) {
-      setSleepNextCountdown(3);
+    // Standard auto-play next episode when enabled (even without sleep timer)
+    if (autoPlayEnabled && canAdvanceToNextEpisode({ onNextEpisode, episode, totalEps })) {
+      sleepEndHandledRef.current = true;
+      setAutoCountdown(5);
     }
-  }, [isEnded, sleepSeriesKey, animePlayback, onNextEpisode, episode, totalEps]);
+  }, [isEnded, sleepSeriesKey, animePlayback, onNextEpisode, episode, totalEps, autoPlayEnabled]);
+
+  useEffect(() => {
+    if (autoCountdown <= 0) return;
+    const t = setTimeout(() => {
+      if (autoCountdown <= 1) {
+        setAutoCountdown(0);
+        if (aliveRef.current && autoPlayEnabled && onNextEpisode) {
+          aliveRef.current = false;
+          onNextEpisode();
+        }
+      } else {
+        setAutoCountdown((c) => c - 1);
+      }
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [autoCountdown, autoPlayEnabled, onNextEpisode]);
 
   useEffect(() => {
     if (sleepNextCountdown <= 0) return;
@@ -5166,12 +5198,43 @@ function ExpoRiftPlayer({
             </Pressable>
           )}
 
-          {/* إلغاء التشغيل التلقائي */}
-          {autoCountdown > 0 && (
-            <Pressable onPress={() => setAutoCountdown(0)} style={s.autoPlayCancelBtn}>
-              <Text style={s.autoPlayCancelText}>إلغاء</Text>
-            </Pressable>
-          )}
+          {/* إلغاء / تبديل التشغيل التلقائي */}
+          <View style={{ flexDirection: "row-reverse", alignItems: "center", gap: 10, marginTop: 8 }}>
+            {autoCountdown > 0 && (
+              <Pressable onPress={() => setAutoCountdown(0)} style={s.autoPlayCancelBtn}>
+                <Text style={s.autoPlayCancelText}>إلغاء العدّ التنازلي</Text>
+              </Pressable>
+            )}
+            {canAdvanceToNextEpisode({ onNextEpisode, episode, totalEps }) && (
+              <Pressable
+                onPress={() => {
+                  const willDisable = autoPlayEnabled;
+                  if (willDisable) setAutoCountdown(0);
+                  toggleAutoPlay();
+                }}
+                style={{
+                  flexDirection: "row-reverse",
+                  alignItems: "center",
+                  gap: 6,
+                  paddingHorizontal: 14,
+                  paddingVertical: 7,
+                  borderRadius: 999,
+                  backgroundColor: autoPlayEnabled ? "rgba(34,197,94,0.2)" : "rgba(255,255,255,0.10)",
+                  borderWidth: 1,
+                  borderColor: autoPlayEnabled ? "rgba(34,197,94,0.55)" : "rgba(255,255,255,0.2)",
+                }}
+              >
+                <Ionicons
+                  name={autoPlayEnabled ? "repeat" : "close-circle-outline"}
+                  size={15}
+                  color={autoPlayEnabled ? "#4ADE80" : "rgba(255,255,255,0.75)"}
+                />
+                <Text style={{ color: autoPlayEnabled ? "#86EFAC" : "rgba(255,255,255,0.8)", fontSize: 12, fontFamily: "Cairo_700Bold" }}>
+                  {autoPlayEnabled ? "التشغيل التلقائي: مفعّل" : "التشغيل التلقائي: متوقف"}
+                </Text>
+              </Pressable>
+            )}
+          </View>
         </View>
       )}
 

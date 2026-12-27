@@ -2298,6 +2298,7 @@ export default function DubbedWatchScreen() {
   }, [showId, series, title, episodeNumber, provider]);
 
   const startedHistoryKeyRef = useRef<string>("");
+  const autoMarkedWatchedKeyRef = useRef<string>("");
   const lastHistorySaveAtRef = useRef(0);
   const onProgress = useCallback((position: number, duration: number) => {
     /* تحضير الحلقة التالية فقط (AnimeZid + ArabicToons): آخر 90 ثانية،
@@ -2354,6 +2355,19 @@ export default function DubbedWatchScreen() {
     if (duration > 0) lastDurationRef.current = duration;
     analyticsRef.current?.markProgress(position);
     const startKey = `${contentKey}:${episodeNumber}:${effectiveEpisodeId || effectiveEpUrl}`;
+    if (duration > 60 && Number.isFinite(position) && position / duration >= 0.85 && autoMarkedWatchedKeyRef.current !== startKey) {
+      autoMarkedWatchedKeyRef.current = startKey;
+      void markDubbedEpisodeWatched({
+        provider,
+        showId,
+        series,
+        title,
+        seasonLabel: season,
+        watchedBase,
+        episodeNumber,
+        episodeId: effectiveEpisodeId,
+      });
+    }
     if (position > 0 && startedHistoryKeyRef.current !== startKey) {
       startedHistoryKeyRef.current = startKey;
       lastHistorySaveAtRef.current = Date.now();

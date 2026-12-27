@@ -4,7 +4,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
-  FlatList, Platform, ScrollView,
+  Alert, FlatList, Platform, ScrollView,
   StyleSheet, Text, View, TextInput, useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,6 +18,8 @@ import { getGridColumnCount, getRailCardWidth } from "@/components/AnimeCard";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { WatchlistStatusModal } from "@/components/WatchlistStatusModal";
 import { CustomListsTabPanel } from "@/components/CustomListsTabPanel";
+import { clearMyMangaReads, deleteMyMangaRead, fetchMyMangaReads, type ServerMangaReadEntry } from "@/utils/achievements";
+import { resetChromeVisibility } from "@/utils/chromeScrollVisibility";
 import {
   WATCHLIST_STATUSES,
   WatchlistFilter,
@@ -93,9 +95,22 @@ export default function LibraryScreen() {
     ? tvPosterWidth * gridColumns + 8 * (gridColumns - 1) + 32
     : Math.min(Math.max(width - 24, 0), 900);
   const tvSearchWidth = Math.min(Math.max(Math.round(width * 0.22), 175), 250);
+  const [mangaReads, setMangaReads] = useState<ServerMangaReadEntry[]>([]);
+  const [mangaReadsExpanded, setMangaReadsExpanded] = useState(false);
+  const [mangaReadsBusy, setMangaReadsBusy] = useState(false);
+
+  const loadMangaReads = useCallback(async () => {
+    if (tvMode) return;
+    const res = await fetchMyMangaReads();
+    if (res.ok) setMangaReads(res.chapters);
+    else if (!res.loggedIn) setMangaReads([]);
+  }, [tvMode]);
+
   useFocusEffect(useCallback(() => {
+    resetChromeVisibility();
     void syncAccountNow(true);
-  }, [syncAccountNow]));
+    void loadMangaReads();
+  }, [syncAccountNow, loadMangaReads]));
   const openingFavRef = React.useRef(false);
   const openFavoriteItem = useCallback(async (item: FavoriteAnime) => {
     if (openingFavRef.current) return;
@@ -574,20 +589,123 @@ export default function LibraryScreen() {
       )}
 
       {/* ── Tab 1: السجل ── */}
-      {activeTab === 1 && (
-        historyItems.length === 0 ? (
-          <EmptyState icon={emptyIcon[1]} title={emptyTitle[1]} desc={emptyDesc[1]} onBrowse={() => router.push("/")} colors={colors} />
-        ) : (
+      {activeTab === 1 && (() => {
+        const handleDeleteOneMangaRead = (entryKey: string) => {
+          if (mangaReadsBusy) return;
+          setMangaReadsBusy(true);
+          void deleteMyMangaRead(entryKey).then((r) => {
+            if (r.ok) {
+              setMangaReads((prev) => prev.filter((item) => item.key !== entryKey));
+            } else {
+              Alert.alert("تعذر الحذف", "حاول مرة أخرى بعد قليل.");
+            }
+          }).finally(() => setMangaReadsBusy(false));
+        };
+        const handleClearAllMangaReads = () => {
+          if (mangaReadsBusy || mangaReads.length === 0) return;
+          Alert.alert(
+            "مسح سجل المانجا",
+            `سيتم حذف ${mangaReads.length} فصل مانجا من حسابك وهذا الجهاز. هل تريد المتابعة؟`,
+            [
+              { text: "إلغاء", style: "cancel" },
+              {
+                text: "مسح الكل",
+                style: "destructive",
+                onPress: () => {
+                  setMangaReadsBusy(true);
+                  void clearMyMangaReads().then((ok) => {
+                    if (ok) {
+                      setMangaReads([]);
+                      setMangaReadsExpanded(false);
+                    } else {
+                      Alert.alert("تعذر المسح", "تأكد من اتصالك بالإنترنت وحاول مجدداً.");
+                    }
+                  }).finally(() => setMangaReadsBusy(false));
+                },
+              },
+            ],
+          );
+        };
+        const formatMangaLabel = (entry: ServerMangaReadEntry) => {
+          const work = (entry.mangaId || "").replace(/^[^:]+:/, "").replace(/[-_]+/g, " ").trim();
+          const ch = (entry.chapterKey || "").replace(/^[^:]+:/, "").trim();
+          return { work: work || "مانجا", ch: ch || "فصل" };
+        };
+        const mangaHeaderCard = !tvMode && mangaReads.length > 0 ? (
+          <View style={[s.mangaHistCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={s.mangaHistTop}>
+              <Pressable
+                onPress={() => setMangaReadsExpanded((v) => !v)}
+                style={s.mangaHistTitleBtn}
+              >
+                <Ionicons name="book-outline" size={16} color={colors.primary} />
+                <Text style={[s.mangaHistTitle, { color: colors.text }]} numberOfLines={1}>
+                  سجل المانجا ({mangaReads.length} فصل)
+                </Text>
+                <Ionicons name={mangaReadsExpanded ? "chevron-up" : "chevron-down"} size={16} color={colors.mutedForeground} />
+              </Pressable>
+              <Pressable
+                disabled={mangaReadsBusy}
+                onPress={handleClearAllMangaReads}
+                style={[s.mangaHistClearBtn, mangaReadsBusy && { opacity: 0.5 }]}
+              >
+                <Ionicons name="trash-outline" size={13} color="#f87171" />
+                <Text style={s.mangaHistClearText}>مسح سجل المانجا</Text>
+              </Pressable>
+            </View>
+            {mangaReadsExpanded && (
+              <View style={[s.mangaHistList, { borderTopColor: colors.border }]}>
+                {mangaReads.slice(0, 60).map((entry) => {
+                  const info = formatMangaLabel(entry);
+                  const dt = entry.readAt > 0
+                    ? new Date(entry.readAt).toLocaleDateString("ar", { month: "short", day: "numeric" })
+                    : "";
+                  return (
+                    <View key={entry.key} style={[s.mangaHistRow, { borderBottomColor: colors.border }]}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={[s.mangaHistWork, { color: colors.text }]} numberOfLines={1}>{info.work}</Text>
+                        <Text style={[s.mangaHistMeta, { color: colors.mutedForeground }]} numberOfLines={1}>
+                          فصل: {info.ch}{dt ? ` · ${dt}` : ""}
+                        </Text>
+                      </View>
+                      <Pressable
+                        disabled={mangaReadsBusy}
+                        onPress={() => handleDeleteOneMangaRead(entry.key)}
+                        hitSlop={8}
+                        style={s.mangaHistDelBtn}
+                      >
+                        <Ionicons name="trash-outline" size={15} color="#f87171" />
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        ) : null;
+
+        if (historyItems.length === 0) {
+          return mangaHeaderCard ? (
+            <ScrollView contentContainerStyle={[s.list, { paddingBottom: insets.bottom + 100 }]} showsVerticalScrollIndicator={false}>
+              {mangaHeaderCard}
+              <EmptyState icon={emptyIcon[1]} title={emptyTitle[1]} desc={emptyDesc[1]} onBrowse={() => router.push("/")} colors={colors} />
+            </ScrollView>
+          ) : (
+            <EmptyState icon={emptyIcon[1]} title={emptyTitle[1]} desc={emptyDesc[1]} onBrowse={() => router.push("/")} colors={colors} />
+          );
+        }
+        return (
           <FlatList
             data={historyItems}
             removeClippedSubviews={false}
             keyExtractor={i => i.key}
             renderItem={renderHistoryItem}
+            ListHeaderComponent={mangaHeaderCard}
             contentContainerStyle={[s.list, { paddingBottom: insets.bottom + 100 }]}
             showsVerticalScrollIndicator={false}
           />
-        )
-      )}
+        );
+      })()}
 
       {/* ── Tab 2: المحفوظة ── */}
       {activeTab === 2 && (
@@ -877,4 +995,15 @@ const s = StyleSheet.create({
   tvFilterChips: { paddingHorizontal: 18, gap: 6 },
   tvFilterChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 9 },
   tvFilterChipText: { fontSize: 11.5 },
+  mangaHistCard: { borderRadius: 14, borderWidth: 1, marginBottom: 12, overflow: "hidden" },
+  mangaHistTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingHorizontal: 12, paddingVertical: 10 },
+  mangaHistTitleBtn: { flex: 1, flexDirection: "row", alignItems: "center", gap: 7, minWidth: 0 },
+  mangaHistTitle: { fontSize: 12.5, fontFamily: "Cairo_700Bold", flexShrink: 1 },
+  mangaHistClearBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 9, backgroundColor: "rgba(248,113,113,0.12)", borderWidth: 1, borderColor: "rgba(248,113,113,0.28)" },
+  mangaHistClearText: { color: "#f87171", fontSize: 10.5, fontFamily: "Cairo_700Bold" },
+  mangaHistList: { borderTopWidth: 1, paddingHorizontal: 12 },
+  mangaHistRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 9, borderBottomWidth: StyleSheet.hairlineWidth },
+  mangaHistWork: { fontSize: 12, fontFamily: "Cairo_600SemiBold", textAlign: "right" },
+  mangaHistMeta: { fontSize: 10.5, fontFamily: "Cairo_400Regular", textAlign: "right", marginTop: 1 },
+  mangaHistDelBtn: { padding: 6, borderRadius: 8, backgroundColor: "rgba(248,113,113,0.10)" },
 });

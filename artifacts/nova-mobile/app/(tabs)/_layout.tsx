@@ -1,10 +1,11 @@
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { isNativeTvRingActive, TvPressable, useTvFullScreenOverlay, useTvMetrics } from "@/utils/tv";
+import { chromeHiddenAnim } from "@/utils/chromeScrollVisibility";
 
 type TabIconProps = {
   name: keyof typeof Ionicons.glyphMap;
@@ -52,9 +53,109 @@ export default function TabLayout() {
   const iconSize = tvMode ? 22 : scaleSize(21, 22);
   const labelSize = tvMode ? 11.5 : isTablet ? 11 : 10.5;
   const baseHeight = tvMode ? 64 : isWeb ? 74 : isTablet ? 64 : 62;
+  const tabBarTotalHeight = baseHeight + bottomInset;
+  const useAutoHideTabBar = !tvMode && !isWeb;
+  const tabTranslateY = React.useMemo(
+    () =>
+      chromeHiddenAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, tabBarTotalHeight + 10],
+        extrapolate: "clamp",
+      }),
+    [tabBarTotalHeight],
+  );
+  const tabOpacity = React.useMemo(
+    () =>
+      chromeHiddenAnim.interpolate({
+        inputRange: [0, 0.7, 1],
+        outputRange: [1, 0.65, 0],
+        extrapolate: "clamp",
+      }),
+    [],
+  );
+
+  const VISIBLE_TABS: Record<string, { icon: keyof typeof Ionicons.glyphMap; activeIcon?: keyof typeof Ionicons.glyphMap; label: string }> = {
+    index: { icon: "home", label: "الرئيسية" },
+    browse: { icon: "grid", label: "تصفح" },
+    "aw-dubbed": { icon: "film", label: "مدبلج" },
+    downloads: { icon: "download-outline", activeIcon: "download", label: "تنزيلاتي" },
+    library: { icon: "bookmark", label: "قائمتي" },
+  };
 
   return (
     <Tabs
+      tabBar={
+        useAutoHideTabBar
+          ? ({ state, descriptors, navigation }) => {
+              const activeRoute = state.routes[state.index];
+              const activeOpts = activeRoute ? descriptors[activeRoute.key]?.options : undefined;
+              const hiddenByRoute = (activeOpts?.tabBarStyle as any)?.display === "none";
+              if (overlayActive || hiddenByRoute) return null;
+              return (
+                <Animated.View
+                  style={[
+                    styles.autoHideTabWrap,
+                    {
+                      backgroundColor: isIOS ? "rgba(11,13,18,0.88)" : colors.background,
+                      borderTopColor: colors.border,
+                      height: tabBarTotalHeight,
+                      paddingBottom: Math.max(bottomInset, 6),
+                      paddingTop: 6,
+                      opacity: tabOpacity,
+                      transform: [{ translateY: tabTranslateY }],
+                    },
+                  ]}
+                >
+                  {state.routes.map((route, idx) => {
+                    const meta = VISIBLE_TABS[route.name];
+                    if (!meta) return null;
+                    const isFocused = state.index === idx;
+                    const tint = isFocused ? colors.textPrimary : colors.textSecondary;
+                    const onPress = () => {
+                      const event = navigation.emit({
+                        type: "tabPress",
+                        target: route.key,
+                        canPreventDefault: true,
+                      });
+                      if (!isFocused && !event.defaultPrevented) {
+                        navigation.navigate(route.name, route.params);
+                      }
+                    };
+                    const onLongPress = () => {
+                      navigation.emit({ type: "tabLongPress", target: route.key });
+                    };
+                    return (
+                      <Pressable
+                        key={route.key}
+                        accessibilityRole="button"
+                        accessibilityState={isFocused ? { selected: true } : {}}
+                        onPress={onPress}
+                        onLongPress={onLongPress}
+                        unstable_pressDelay={0}
+                        hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                        android_ripple={{ color: "rgba(255,255,255,0.10)", borderless: true }}
+                        style={({ pressed }) => [
+                          styles.mobileTabButton,
+                          pressed && { opacity: 0.72 },
+                        ]}
+                      >
+                        <TabIcon
+                          name={isFocused && meta.activeIcon ? meta.activeIcon : meta.icon}
+                          label={meta.label}
+                          color={tint}
+                          focused={isFocused}
+                          tvMode={false}
+                          iconSize={iconSize}
+                          fontSize={labelSize}
+                        />
+                      </Pressable>
+                    );
+                  })}
+                </Animated.View>
+              );
+            }
+          : undefined
+      }
       screenOptions={{
         lazy: true,
         freezeOnBlur: true,
@@ -187,6 +288,17 @@ const styles = StyleSheet.create({
     width: "100%",
     paddingHorizontal: 2,
     paddingVertical: 2,
+  },
+  autoHideTabWrap: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    borderTopWidth: 1,
+    zIndex: 25,
+    elevation: 0,
   },
   mobileTabButton: {
     flex: 1,
