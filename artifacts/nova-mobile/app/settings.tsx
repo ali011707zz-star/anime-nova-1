@@ -46,9 +46,10 @@ import {
 } from "@/utils/pushNotifications";
 
 const THEMES: { label: string; value: string; dot: string; desc: string }[] = [
-  { label: "أبيض", value: "white", dot: paletteColors.white.background, desc: "خلفيات عاجية مريحة ونصوص واضحة" },
-  { label: "داكن", value: "black", dot: paletteColors.black.background, desc: "خلفيات داكنة وأزرار بنفسجية هادئة" },
-  { label: "أسود حقيقي (AMOLED)", value: "amoled", dot: "#000000", desc: "أسود نقي لتوفير البطارية وإراحة العين ليلاً" },
+  { label: "داكن سينمائي", value: "black", dot: paletteColors.black.background, desc: "خلفيات داكنة هادئة ومريحة للعين" },
+  { label: "ألوان حادة (حيوي)", value: "vivid", dot: "#2563EB", desc: "ألوان زرقاء وذهبية حادة وعالية التباين" },
+  { label: "أسود نقي (AMOLED)", value: "amoled", dot: "#000000", desc: "أسود نقي لتوفير البطارية والراحة ليلاً" },
+  { label: "فاتح", value: "white", dot: paletteColors.white.background, desc: "خلفيات فاتحة ونصوص داكنة واضحة" },
 ];
 
 type SettingsPressableProps = React.ComponentProps<typeof TvPressable>;
@@ -1919,6 +1920,8 @@ export default function SettingsScreen() {
     setTheme,
     watchHistory,
     favorites,
+    posterSize,
+    setPosterSize,
     clearHistory,
     clearFavorites,
     refreshConfig,
@@ -2432,7 +2435,7 @@ export default function SettingsScreen() {
                   <Text style={[ts.navSub, { color: colors.textMuted }]}>الثيم الحالي: {currentTheme.label} · {currentTheme.desc}</Text>
                 </View>
               </View>
-              <View style={ts.themesRow}>
+              <View style={ts.themesGrid}>
                 {THEMES.map(t => {
                   const active = theme === t.value;
                   return (
@@ -2442,7 +2445,7 @@ export default function SettingsScreen() {
                       android_ripple={{ color: colors.pressFeedback }}
                       accessibilityRole="button"
                       accessibilityState={{ selected: active }}
-                      style={[ts.themeBtn, {
+                      style={[ts.themeGridBtn, {
                           backgroundColor: active ? colors.surfaceElevated : colors.surface,
                           borderColor: active ? colors.accent : colors.border,
                       }]}
@@ -2450,15 +2453,61 @@ export default function SettingsScreen() {
                       <View style={[ts.themeDot, {
                         backgroundColor: t.dot,
                         borderWidth: 1.5,
-                        borderColor: t.value === "white" ? "rgba(0,0,0,0.18)" : "rgba(255,255,255,0.24)",
+                        borderColor: t.value === "white" ? "rgba(0,0,0,0.18)" : "rgba(255,255,255,0.28)",
                       }]}>
                         {active && (
                           <View style={ts.themeCheck}>
-                            <Ionicons name="checkmark" size={10} color="#fff" />
+                            <Ionicons name="checkmark" size={11} color="#fff" />
                           </View>
                         )}
                       </View>
-                      <Text style={[ts.themeLabel, { color: active ? colors.textPrimary : colors.textMuted }]}>{t.label}</Text>
+                      <Text style={[ts.themeLabel, { color: active ? colors.textPrimary : colors.textSecondary }]}>{t.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </Card>
+
+          <Card>
+            <View style={{ padding: 16 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 }}>
+                <View style={[ts.navIcon, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
+                  <Ionicons name="grid-outline" size={18} color={colors.textPrimary} />
+                </View>
+                <View style={{ flex: 1, alignItems: "flex-end" }}>
+                  <Text style={[ts.navLabel, { color: colors.textPrimary }]}>حجم عرض الأغلفة (البوسترات)</Text>
+                  <Text style={[ts.navSub, { color: colors.textMuted }]}>
+                    {posterSize === "large"
+                      ? "كبير · عرض عمودين وأغلفة أوسع وأوضح"
+                      : "متوسط · عرض 3 أعمدة متوازن"}
+                  </Text>
+                </View>
+              </View>
+              <View style={ts.themesRow}>
+                {([
+                  { label: "متوسط (3 أعمدة)", value: "normal" as const, icon: "apps-outline" as const },
+                  { label: "كبير (عمودين)", value: "large" as const, icon: "grid-outline" as const },
+                ]).map((opt) => {
+                  const active = posterSize === opt.value;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      onPress={() => setPosterSize(opt.value)}
+                      android_ripple={{ color: colors.pressFeedback }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={[ts.themeBtn, {
+                        flexDirection: "row",
+                        justifyContent: "center",
+                        backgroundColor: active ? colors.button : colors.surface,
+                        borderColor: active ? colors.button : colors.border,
+                      }]}
+                    >
+                      <Ionicons name={opt.icon} size={15} color={active ? colors.buttonText : colors.textSecondary} />
+                      <Text style={[ts.themeLabel, { fontSize: 11.5, color: active ? colors.buttonText : colors.textSecondary }]}>
+                        {opt.label}
+                      </Text>
                     </Pressable>
                   );
                 })}
@@ -3333,6 +3382,8 @@ const ts = StyleSheet.create({
   themePreviewDot: { width: 36, height: 36, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   themePreviewInner: { width: 20, height: 20, borderRadius: 10 },
   themesRow: { flexDirection: "row", gap: 8 },
+  themesGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  themeGridBtn: { width: "48%", flexGrow: 1, alignItems: "center", gap: 6, paddingVertical: 12, borderRadius: 16, borderWidth: 1 },
   themeBtn: { flex: 1, alignItems: "center", gap: 6, paddingVertical: 12, borderRadius: 16, borderWidth: 1 },
   themeDot: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   themeCheck: { position: "absolute", inset: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)", borderRadius: 14 },

@@ -93,7 +93,7 @@ export default function HomeScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { watchHistory, syncAccountNow } = useApp();
+  const { watchHistory, syncAccountNow, posterSize } = useApp();
   useFocusEffect(useCallback(() => {
     void syncAccountNow(false);
   }, [syncAccountNow]));
@@ -445,7 +445,8 @@ export default function HomeScreen() {
     return sampled;
   }, [trendingList, airingList, popularList, isTvLayout]);
   const recentHistory = latestHistoryByWork(watchHistory, 10);
-  const railCardWidth = getRailCardWidth(width, isTvLayout ? 5 : 3);
+  const railCardWidth = getRailCardWidth(width, isTvLayout ? 5 : posterSize === "large" ? 2.15 : 2.65);
+  const railPosterHeight = Math.round(railCardWidth * 1.44);
   const railSidePadding = getRailSidePadding(width);
   const railGap = 10;
   const historyCardWidth = isTvLayout
@@ -868,8 +869,9 @@ export default function HomeScreen() {
                       }}
                       focusable={isTvLayout && sectionFocusable}
                     nativeFocusOnly
-                      style={({ focused }) => [todayEpStyles.card, { width: railCardWidth, height: Math.round(railCardWidth * 1.46), backgroundColor: colors.card, borderColor: colors.border }, isTvLayout && tvFocusStyle(focused)]}
+                      style={({ focused }) => [todayEpStyles.card, { width: railCardWidth }, isTvLayout && tvFocusStyle(focused)]}
                     >
+                      <View style={[todayEpStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
                       {ep.cover ? (
                         <Image
                           source={{ uri: isTvLayout
@@ -935,6 +937,7 @@ export default function HomeScreen() {
                           <Ionicons name="information" size={14} color="#F4F4F6" />
                         </Pressable>
                       ) : null}
+                      </View>
                       {(() => {
                         const epArRaw = ep.titleAr || ep.title_ar || (!ep.dubbedKind ? getKnownArabicAnimeTitle(ep.animeId || ep.anilistId, ep.english || ep.name, ep.romaji || ep.name) : ep.name);
                         const epAr = typeof epArRaw === "string" ? epArRaw : "";
@@ -944,33 +947,34 @@ export default function HomeScreen() {
                           ? (epEn && epEn.trim() !== primaryEpTitle.trim() ? epEn : "")
                           : (epAr && epAr.trim() !== primaryEpTitle.trim() ? epAr : "");
                         return (
-                          <LinearGradient colors={["transparent", "rgba(0,0,0,0.95)"]} style={todayEpStyles.grad}>
-                            <Text
-                              style={[
-                                todayEpStyles.title,
-                                !ep.dubbedKind && { writingDirection: "ltr", textAlign: "left" },
-                              ]}
-                              numberOfLines={2}
-                            >
-                              {primaryEpTitle}
-                            </Text>
-                            {secondaryEpTitle ? (
+                            <View style={todayEpStyles.metaBox}>
                               <Text
-                                style={{
-                                  color: "rgba(255,255,255,0.78)",
-                                  fontSize: isTvLayout ? 11 : 8.5,
-                                  lineHeight: isTvLayout ? 15 : 12,
-                                  fontFamily: "Cairo_600SemiBold",
-                                  textAlign: "right",
-                                  writingDirection: ep.dubbedKind ? "ltr" : "rtl",
-                                  marginTop: 1,
-                                }}
-                                numberOfLines={1}
+                                style={[
+                                  todayEpStyles.title,
+                                  { color: colors.textPrimary },
+                                  !ep.dubbedKind && { writingDirection: "ltr", textAlign: "left" },
+                                ]}
+                                numberOfLines={2}
                               >
-                                {secondaryEpTitle}
+                                {primaryEpTitle}
                               </Text>
-                            ) : null}
-                          </LinearGradient>
+                              {secondaryEpTitle ? (
+                                <Text
+                                  style={{
+                                    color: colors.textMuted,
+                                    fontSize: isTvLayout ? 11 : 9.5,
+                                    lineHeight: isTvLayout ? 15 : 13,
+                                    fontFamily: "Cairo_600SemiBold",
+                                    textAlign: "right",
+                                    writingDirection: ep.dubbedKind ? "ltr" : "rtl",
+                                    marginTop: 1,
+                                  }}
+                                  numberOfLines={1}
+                                >
+                                  {secondaryEpTitle}
+                                </Text>
+                              ) : null}
+                            </View>
                         );
                       })()}
                     </Pressable>
@@ -1019,15 +1023,11 @@ export default function HomeScreen() {
                     nativeFocusOnly
                       style={({ focused }) => [
                         todayEpStyles.card,
-                        {
-                          width: railCardWidth,
-                          height: Math.round(railCardWidth * 1.46),
-                          backgroundColor: colors.card,
-                          borderColor: colors.border,
-                        },
+                        { width: railCardWidth },
                         isTvLayout && tvFocusStyle(focused),
                       ]}
                     >
+                      <View style={[todayEpStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
                       {posterUri ? (
                         <Image
                           source={{ uri: posterUri }}
@@ -1061,16 +1061,17 @@ export default function HomeScreen() {
                           {isManhwa ? "مانهوا" : "مانجا"}
                         </Text>
                       </View>
-                      <LinearGradient colors={["transparent", "rgba(0,0,0,0.95)"]} style={todayEpStyles.grad}>
-                        <Text style={todayEpStyles.title} numberOfLines={2}>
+                      </View>
+                      <View style={todayEpStyles.metaBox}>
+                        <Text style={[todayEpStyles.title, { color: colors.textPrimary }]} numberOfLines={2}>
                           {item.arabicTitle || item.title}
                         </Text>
                         {item.englishTitle && item.englishTitle.trim() !== (item.arabicTitle || item.title).trim() ? (
                           <Text
                             style={{
-                              color: "rgba(255,255,255,0.72)",
-                              fontSize: isTvLayout ? 11 : 8.5,
-                              lineHeight: isTvLayout ? 15 : 12,
+                              color: colors.textMuted,
+                              fontSize: isTvLayout ? 11 : 9.5,
+                              lineHeight: isTvLayout ? 15 : 13,
                               fontFamily: "Cairo_600SemiBold",
                               textAlign: "right",
                               writingDirection: "ltr",
@@ -1081,7 +1082,7 @@ export default function HomeScreen() {
                             {item.englishTitle}
                           </Text>
                         ) : null}
-                      </LinearGradient>
+                      </View>
                     </Pressable>
                   );
                 }}
@@ -1536,28 +1537,30 @@ export default function HomeScreen() {
                     nativeFocusOnly
                         style={({ focused }) => [
                           todayStyles.card,
-                          { width: railCardWidth, height: Math.round(railCardWidth * 1.46), backgroundColor: colors.card, borderColor: colors.border },
+                          { width: railCardWidth },
                           isTvLayout && tvFocusStyle(focused),
                         ]}
                       >
-                        {imgUri ? (
-                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
-                        ) : (
-                          <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
-                            <Ionicons name="film-outline" size={28} color="rgba(255,255,255,0.2)" />
+                        <View style={[todayStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
+                          {imgUri ? (
+                            <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
+                          ) : (
+                            <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
+                              <Ionicons name="film-outline" size={28} color="rgba(255,255,255,0.2)" />
+                            </View>
+                          )}
+                          <View style={{
+                            position: "absolute", top: 7, right: 7, zIndex: 2,
+                            paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)",
+                          }}>
+                            <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 11 : 9 }}>
+                              {item.badge || "مدبلج"}
+                            </Text>
                           </View>
-                        )}
-                        <View style={{
-                          position: "absolute", top: 8, right: 8, zIndex: 2,
-                          paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)",
-                        }}>
-                          <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 12 : 9 }}>
-                            {item.badge || "مدبلج"}
-                          </Text>
                         </View>
-                        <LinearGradient colors={["transparent", "rgba(0,0,0,0.92)"]} style={todayStyles.grad}>
-                          <Text style={todayStyles.title} numberOfLines={2}>{item.title}</Text>
-                        </LinearGradient>
+                        <View style={todayStyles.metaBox}>
+                          <Text style={[todayStyles.title, { color: colors.textPrimary }]} numberOfLines={2}>{item.title}</Text>
+                        </View>
                       </Pressable>
                     );
                   }}
@@ -1635,31 +1638,33 @@ export default function HomeScreen() {
                         }}
                         focusable={isTvLayout && sectionFocusable}
                     nativeFocusOnly
-                        style={({ focused }) => [todayStyles.card, { width: railCardWidth, height: Math.round(railCardWidth * 1.46), backgroundColor: colors.card, borderColor: colors.border }, isTvLayout && tvFocusStyle(focused)]}
+                        style={({ focused }) => [todayStyles.card, { width: railCardWidth }, isTvLayout && tvFocusStyle(focused)]}
                       >
-                        {imgUri ? (
-                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
-                        ) : (
-                          <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
-                            <Ionicons name="film-outline" size={28} color="rgba(255,255,255,0.2)" />
+                        <View style={[todayStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
+                          {imgUri ? (
+                            <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
+                          ) : (
+                            <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
+                              <Ionicons name="film-outline" size={28} color="rgba(255,255,255,0.2)" />
+                            </View>
+                          )}
+                          <View style={{
+                            position: "absolute", top: 7, right: 7, zIndex: 2,
+                            paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, backgroundColor: badgeColor,
+                          }}>
+                            <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 11 : 9 }}>
+                              {badgeText || "مدبلج"}
+                            </Text>
                           </View>
-                        )}
-                        <View style={{
-                          position: "absolute", top: 8, right: 8, zIndex: 2,
-                          paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, backgroundColor: badgeColor,
-                        }}>
-                          <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 12 : 9 }}>
-                            {badgeText || "مدبلج"}
-                          </Text>
                         </View>
-                        <LinearGradient colors={["transparent", "rgba(0,0,0,0.92)"]} style={todayStyles.grad}>
-                          <Text style={todayStyles.title} numberOfLines={2}>{titleText}</Text>
+                        <View style={todayStyles.metaBox}>
+                          <Text style={[todayStyles.title, { color: colors.textPrimary }]} numberOfLines={2}>{titleText}</Text>
                           {(item.title_ar && !stardima) ? (
-                            <Text style={{ color: "rgba(255,255,255,0.75)", fontSize: isTvLayout ? 14 : 9, lineHeight: isTvLayout ? 20 : 13, fontFamily: "Cairo_700Bold", textAlign: "right", writingDirection: "rtl", marginTop: 2 }} numberOfLines={1}>
+                            <Text style={{ color: colors.textMuted, fontSize: isTvLayout ? 12 : 9.5, lineHeight: isTvLayout ? 17 : 13, fontFamily: "Cairo_600SemiBold", textAlign: "right", writingDirection: "rtl", marginTop: 1 }} numberOfLines={1}>
                               {item.title_ar}
                             </Text>
                           ) : null}
-                        </LinearGradient>
+                        </View>
                       </Pressable>
                     );
                   }}
@@ -1714,26 +1719,28 @@ export default function HomeScreen() {
                     nativeFocusOnly
                         style={({ focused }) => [
                           todayStyles.card,
-                          { width: railCardWidth, height: Math.round(railCardWidth * 1.46), backgroundColor: colors.card, borderColor: colors.border },
+                          { width: railCardWidth },
                           isTvLayout && tvFocusStyle(focused),
                         ]}
                       >
-                        {imgUri ? (
-                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
-                        ) : (
-                          <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
-                            <Ionicons name="planet-outline" size={28} color="rgba(255,255,255,0.2)" />
+                        <View style={[todayStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
+                          {imgUri ? (
+                            <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
+                          ) : (
+                            <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
+                              <Ionicons name="planet-outline" size={28} color="rgba(255,255,255,0.2)" />
+                            </View>
+                          )}
+                          <View style={{
+                            position: "absolute", top: 7, right: 7, zIndex: 2,
+                            paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)",
+                          }}>
+                            <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 11 : 9 }}>سبيستون</Text>
                           </View>
-                        )}
-                        <View style={{
-                          position: "absolute", top: 8, right: 8, zIndex: 2,
-                          paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)",
-                        }}>
-                          <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 12 : 9 }}>سبيستون</Text>
                         </View>
-                        <LinearGradient colors={["transparent", "rgba(0,0,0,0.92)"]} style={todayStyles.grad}>
-                          <Text style={todayStyles.title} numberOfLines={2}>{item.title}</Text>
-                        </LinearGradient>
+                        <View style={todayStyles.metaBox}>
+                          <Text style={[todayStyles.title, { color: colors.textPrimary }]} numberOfLines={2}>{item.title}</Text>
+                        </View>
                       </Pressable>
                     );
                   }}
@@ -1800,26 +1807,28 @@ export default function HomeScreen() {
                         }}
                         focusable={isTvLayout && sectionFocusable}
                     nativeFocusOnly
-                        style={({ focused }) => [todayStyles.card, { width: railCardWidth, height: Math.round(railCardWidth * 1.46), backgroundColor: colors.card, borderColor: colors.border }, isTvLayout && tvFocusStyle(focused)]}
+                        style={({ focused }) => [todayStyles.card, { width: railCardWidth }, isTvLayout && tvFocusStyle(focused)]}
                       >
-                        {imgUri ? (
-                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
-                        ) : (
-                          <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
-                            <Ionicons name="tv" size={28} color="rgba(255,255,255,0.2)" />
-                          </View>
-                        )}
-                        {badgeText ? (
-                          <View style={{
-                            position: "absolute", top: 8, right: 8, zIndex: 2,
-                            paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, backgroundColor: badgeColor,
-                          }}>
-                            <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 12 : 9 }}>{badgeText}</Text>
-                          </View>
-                        ) : null}
-                        <LinearGradient colors={["transparent", "rgba(0,0,0,0.92)"]} style={todayStyles.grad}>
-                          <Text style={todayStyles.title} numberOfLines={2}>{titleText}</Text>
-                        </LinearGradient>
+                        <View style={[todayStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
+                          {imgUri ? (
+                            <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
+                          ) : (
+                            <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
+                              <Ionicons name="tv" size={28} color="rgba(255,255,255,0.2)" />
+                            </View>
+                          )}
+                          {badgeText ? (
+                            <View style={{
+                              position: "absolute", top: 7, right: 7, zIndex: 2,
+                              paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, backgroundColor: badgeColor,
+                            }}>
+                              <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 11 : 9 }}>{badgeText}</Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        <View style={todayStyles.metaBox}>
+                          <Text style={[todayStyles.title, { color: colors.textPrimary }]} numberOfLines={2}>{titleText}</Text>
+                        </View>
                       </Pressable>
                     );
                   }}
@@ -1876,29 +1885,31 @@ export default function HomeScreen() {
                     nativeFocusOnly
                         style={({ focused }) => [
                           todayStyles.card,
-                          { width: railCardWidth, height: Math.round(railCardWidth * 1.46), backgroundColor: colors.card, borderColor: colors.border },
+                          { width: railCardWidth },
                           isTvLayout && tvFocusStyle(focused),
                         ]}
                       >
-                        {imgUri ? (
-                          <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
-                        ) : (
-                          <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
-                            <Ionicons name="film-outline" size={28} color="rgba(255,255,255,0.2)" />
+                        <View style={[todayStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
+                          {imgUri ? (
+                            <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
+                          ) : (
+                            <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
+                              <Ionicons name="film-outline" size={28} color="rgba(255,255,255,0.2)" />
+                            </View>
+                          )}
+                          <View style={{
+                            position: "absolute", top: 7, right: 7, zIndex: 2,
+                            paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6,
+                            backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)",
+                          }}>
+                            <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 11 : 9 }}>
+                              {item.languageLabel || "مدبلج"}
+                            </Text>
                           </View>
-                        )}
-                        <View style={{
-                          position: "absolute", top: 8, right: 8, zIndex: 2,
-                          paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7,
-                          backgroundColor: "rgba(10, 11, 15, 0.84)", borderWidth: 1, borderColor: "rgba(255,255,255,0.16)",
-                        }}>
-                          <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 12 : 9 }}>
-                            {item.languageLabel || "مدبلج"}
-                          </Text>
                         </View>
-                        <LinearGradient colors={["transparent", "rgba(0,0,0,0.92)"]} style={todayStyles.grad}>
-                          <Text style={todayStyles.title} numberOfLines={2}>{item.title}</Text>
-                        </LinearGradient>
+                        <View style={todayStyles.metaBox}>
+                          <Text style={[todayStyles.title, { color: colors.textPrimary }]} numberOfLines={2}>{item.title}</Text>
+                        </View>
                       </Pressable>
                     );
                   }}
@@ -2044,41 +2055,45 @@ export default function HomeScreen() {
                     nativeFocusOnly
                     style={({ focused }) => [
                       todayStyles.card,
-                      { width: railCardWidth, height: Math.round(railCardWidth * 1.46), backgroundColor: colors.card, borderColor: colors.border },
+                      { width: railCardWidth },
                       isTvLayout && tvFocusStyle(focused),
                     ]}
                   >
-                    {item.poster ? (
-                      <Image source={{ uri: item.poster }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
-                    ) : (
-                      <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
-                        <Ionicons name="book-outline" size={28} color="rgba(255,255,255,0.2)" />
+                    <View style={[todayStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
+                      {item.poster ? (
+                        <Image source={{ uri: item.poster }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
+                      ) : (
+                        <View style={[todayStyles.img, { backgroundColor: colors.card, alignItems: "center", justifyContent: "center" }]}>
+                          <Ionicons name="book-outline" size={28} color="rgba(255,255,255,0.2)" />
+                        </View>
+                      )}
+                      <View
+                        style={{
+                          position: "absolute",
+                          top: 7,
+                          right: 7,
+                          zIndex: 2,
+                          paddingHorizontal: 7,
+                          paddingVertical: 2,
+                          borderRadius: 6,
+                          backgroundColor: "rgba(10, 11, 15, 0.84)",
+                          borderWidth: 1,
+                          borderColor: "rgba(255, 255, 255, 0.16)",
+                        }}
+                      >
+                        <Text style={{ color: "#F4F4F6", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 11 : 9 }}>
+                          {item.source === "manhwa" ? "مانهوا" : "مانجا"}
+                        </Text>
                       </View>
-                    )}
-                    <View
-                      style={{
-                        position: "absolute",
-                        top: 8,
-                        right: 8,
-                        zIndex: 2,
-                        paddingHorizontal: 8,
-                        paddingVertical: 3,
-                        borderRadius: 7,
-                        backgroundColor: "rgba(10, 11, 15, 0.84)",
-                        borderWidth: 1,
-                        borderColor: "rgba(255, 255, 255, 0.16)",
-                      }}
-                    >
-                      <Text style={{ color: "#F4F4F6", fontFamily: "Cairo_700Bold", fontSize: isTvLayout ? 12 : 9 }}>
-                        {item.source === "manhwa" ? "مانهوا" : "مانجا"}
-                      </Text>
                     </View>
-                    <LinearGradient colors={["transparent", "rgba(0,0,0,0.92)"]} style={todayStyles.grad}>
-                      <Text style={todayStyles.title} numberOfLines={2}>{item.title}</Text>
-                      <Text style={{ color: "rgba(255, 255, 255, 0.70)", fontSize: isTvLayout ? 11 : 9, fontFamily: "Cairo_600SemiBold", textAlign: "right" }}>
-                        {item.type}
-                      </Text>
-                    </LinearGradient>
+                    <View style={todayStyles.metaBox}>
+                      <Text style={[todayStyles.title, { color: colors.textPrimary }]} numberOfLines={2}>{item.title}</Text>
+                      {item.type ? (
+                        <Text style={{ color: colors.textMuted, fontSize: isTvLayout ? 11 : 9.5, fontFamily: "Cairo_600SemiBold", textAlign: "right" }} numberOfLines={1}>
+                          {item.type}
+                        </Text>
+                      ) : null}
+                    </View>
                   </Pressable>
                 )}
                 initialNumToRender={isTvLayout ? 8 : 6}
@@ -2467,34 +2482,38 @@ const styles = StyleSheet.create({
 
 const todayStyles = StyleSheet.create({
   card: {
-    width: 130, height: 190, borderRadius: 12,
+    width: 138, flexDirection: "column", gap: 6,
+  },
+  posterWrap: {
+    width: "100%", borderRadius: 12,
     overflow: "hidden", borderWidth: 1, position: "relative",
   },
   img: { width: "100%", height: "100%" },
-  grad: {
-    position: "absolute", bottom: 0, left: 0, right: 0,
-    paddingHorizontal: 8, paddingBottom: 8, paddingTop: 40,
+  metaBox: {
+    paddingHorizontal: 2, gap: 1,
   },
   title: {
-    color: "#fff", fontSize: 11, fontFamily: "Cairo_600SemiBold", lineHeight: 15,
+    color: "#fff", fontSize: 12, fontFamily: "Cairo_700Bold", lineHeight: 16.5, textAlign: "right",
   },
 });
 
 const todayEpStyles = StyleSheet.create({
   card: {
-    width: 120, height: 175, borderRadius: 12,
+    width: 136, flexDirection: "column", gap: 6,
+  },
+  posterWrap: {
+    width: "100%", borderRadius: 12,
     overflow: "hidden", borderWidth: 1, position: "relative",
   },
   img: { width: "100%", height: "100%" },
-  grad: {
-    position: "absolute", bottom: 0, left: 0, right: 0,
-    paddingHorizontal: 8, paddingBottom: 8, paddingTop: 50,
+  metaBox: {
+    paddingHorizontal: 2, gap: 1,
   },
-  ep: { color: "#f43f5e", fontSize: 10, fontFamily: "Cairo_700Bold" },
+  ep: { color: "#D4AF37", fontSize: 10, fontFamily: "Cairo_700Bold" },
   title: {
-    color: "#fff", fontSize: 10, fontFamily: "Cairo_600SemiBold", lineHeight: 14, marginTop: 2,
+    color: "#fff", fontSize: 12, fontFamily: "Cairo_700Bold", lineHeight: 16.5, textAlign: "right",
   },
-  time: { color: "rgba(255,255,255,0.5)", fontSize: 9, fontFamily: "Cairo_400Regular", marginTop: 3 },
+  time: { color: "rgba(255,255,255,0.5)", fontSize: 9.5, fontFamily: "Cairo_400Regular", marginTop: 2 },
 });
 
 

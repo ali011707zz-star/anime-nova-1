@@ -83,7 +83,9 @@ export default function LibraryScreen() {
   const { width, height, tv: tvMode } = useTvMetrics();
   const topPad = Platform.OS === "web" ? 0 : Math.max(insets.top, 0);
   const visibleTabs = TABS;
-  const gridColumns = getGridColumnCount(width, height);
+  const router = useRouter();
+  const { watchHistory, favorites, customLists, posterSize, removeFromHistory, setFavoriteStatus, removeFavorite, updateFavorite, syncAccountNow } = useApp();
+  const gridColumns = getGridColumnCount(width, height, tvMode ? "normal" : posterSize);
   const favoritesGridFocus = useTvGridFocus(tvMode);
   const charactersGridFocus = useTvGridFocus(tvMode);
   const tvPosterWidth = getRailCardWidth(width, gridColumns, 8);
@@ -91,8 +93,6 @@ export default function LibraryScreen() {
     ? tvPosterWidth * gridColumns + 8 * (gridColumns - 1) + 32
     : Math.min(Math.max(width - 24, 0), 900);
   const tvSearchWidth = Math.min(Math.max(Math.round(width * 0.22), 175), 250);
-  const router = useRouter();
-  const { watchHistory, favorites, customLists, removeFromHistory, setFavoriteStatus, removeFavorite, updateFavorite, syncAccountNow } = useApp();
   useFocusEffect(useCallback(() => {
     void syncAccountNow(true);
   }, [syncAccountNow]));

@@ -23,16 +23,16 @@ type Props = {
   tvFocusable?: boolean;
 };
 
-export function getRailCardWidth(windowWidth: number, visibleCards = 3, gap = 10) {
+export function getRailCardWidth(windowWidth: number, visibleCards = 2.65, gap = 10) {
   const wideLayout = windowWidth >= 700;
   const maxRailWidth = wideLayout ? 1400 : 960;
   const sidePad = windowWidth >= 900 ? 64 : windowWidth >= 600 ? 44 : 32;
   const railWidth = Math.min(Math.max(windowWidth - sidePad, 0), maxRailWidth);
   const targetVisibleCards =
     windowWidth >= 1200 ? 6 : windowWidth >= 900 ? 5 : windowWidth >= 600 ? 4 : visibleCards;
-  const minCardWidth = wideLayout ? 124 : 96;
-  const maxCardWidth = wideLayout ? 185 : 165;
-  const calculated = Math.floor((railWidth - gap * (targetVisibleCards - 1)) / targetVisibleCards);
+  const minCardWidth = wideLayout ? 124 : 108;
+  const maxCardWidth = wideLayout ? 195 : 185;
+  const calculated = Math.floor((railWidth - gap * (Math.ceil(targetVisibleCards) - 1)) / targetVisibleCards);
   return Math.max(minCardWidth, Math.min(maxCardWidth, calculated));
 }
 
@@ -44,11 +44,11 @@ export function getRailSidePadding(windowWidth: number) {
   return Math.max(windowWidth >= 900 ? 32 : windowWidth >= 600 ? 22 : 16, Math.floor((windowWidth - railWidth) / 2));
 }
 
-export function getGridColumnCount(windowWidth: number, _windowHeight?: number) {
-  if (windowWidth >= 1200) return 6;
-  if (windowWidth >= 900) return 5;
-  if (windowWidth >= 560) return 4;
-  return 3;
+export function getGridColumnCount(windowWidth: number, _windowHeight?: number, posterSize: "normal" | "large" = "normal") {
+  if (windowWidth >= 1200) return posterSize === "large" ? 5 : 6;
+  if (windowWidth >= 900) return posterSize === "large" ? 4 : 5;
+  if (windowWidth >= 560) return posterSize === "large" ? 3 : 4;
+  return posterSize === "large" ? 2 : 3;
 }
 
 export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", cardWidth, progress, showProgress, onFocus, hasTVPreferredFocus = false, tvFocusable = true }: Props) {
@@ -59,9 +59,9 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
     responsiveScale(phoneValue, windowWidth, tvMode, tvValue);
   // Recalculate on rotation/window resize and keep poster widths bounded so
   // tablets do not decode a handful of unnecessarily huge images.
-  const smallCardWidth = getRailCardWidth(windowWidth, 3);
-  const cardW = cardWidth ?? (size === "lg" ? 170 : size === "md" ? 145 : smallCardWidth);
-  const cardH = cardW * 1.4;
+  const smallCardWidth = getRailCardWidth(windowWidth, 2.65);
+  const cardW = cardWidth ?? (size === "lg" ? 172 : size === "md" ? 148 : smallCardWidth);
+  const cardH = Math.round(cardW * 1.44);
 
   const knownAr = getKnownArabicAnimeTitle(anime.id, anime.title?.english, anime.title?.romaji);
   const synonyms = ((anime as any).synonyms as string[] | undefined) || [];

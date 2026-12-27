@@ -1,4 +1,4 @@
-export type Theme = "white" | "black" | "amoled";
+export type Theme = "white" | "black" | "amoled" | "vivid";
 
 export type Palette = {
   background: string;
@@ -193,6 +193,54 @@ const amoled: Palette = {
   violetDeep: "#1B1E27",
 };
 
-const colors = { white, black, amoled, radius: 16 };
+const vivid: Palette = {
+  background: "#070B14",
+  surface: "#0D1322",
+  surfaceElevated: "#162038",
+  card: "#0F172A",
+  textPrimary: "#FFFFFF",
+  textSecondary: "#E2E8F0",
+  textMuted: "#94A3B8",
+  button: "#2563EB",
+  buttonText: "#FFFFFF",
+  accent: "#3B82F6",
+  border: "rgba(59,130,246,0.24)",
+  input: "rgba(30,41,59,0.75)",
+  destructive: "#EF4444",
+  destructiveForeground: "#FFFFFF",
+  success: "#22C55E",
+  overlay: "rgba(4,7,15,0.72)",
+  playerControl: "rgba(15,23,42,0.90)",
+  playerControlBorder: "rgba(59,130,246,0.34)",
+  playerControlIcon: "#FFFFFF",
+  playerText: "#FFFFFF",
+  playerSecondaryText: "rgba(226,232,240,0.88)",
+  playerTopGradient: ["rgba(7,11,20,0.36)", "rgba(7,11,20,0)"],
+  playerBottomGradient: ["rgba(7,11,20,0)", "rgba(7,11,20,0.38)", "rgba(7,11,20,0.62)"],
+  playerTrack: "rgba(59,130,246,0.45)",
+  playerBuffer: "rgba(147,197,253,0.72)",
+  pressFeedback: "rgba(59,130,246,0.16)",
+  accentSurface: "rgba(37,99,235,0.20)",
+  accentBorder: "rgba(59,130,246,0.52)",
+  destructiveSurface: "rgba(239,68,68,0.16)",
+  destructiveBorder: "rgba(239,68,68,0.38)",
+  homeAccent: "#FACC15",
+  text: "#FFFFFF",
+  tint: "#3B82F6",
+  foreground: "#FFFFFF",
+  cardForeground: "#FFFFFF",
+  primary: "#2563EB",
+  primaryForeground: "#FFFFFF",
+  secondary: "#162038",
+  secondaryForeground: "#FFFFFF",
+  muted: "#162038",
+  mutedForeground: "#94A3B8",
+  accentForeground: "#FFFFFF",
+  violet: "#3B82F6",
+  violetDark: "#2563EB",
+  violetDeep: "#1E3A8A",
+};
+
+const colors = { white, black, amoled, vivid, radius: 16 };
 export type ThemePalette = Palette;
 export default colors;

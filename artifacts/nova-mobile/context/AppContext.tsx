@@ -10,7 +10,8 @@ import { resolveDubbedHistoryParams } from "@/utils/carateenEpisodeRef.mjs";
 import { normalizeWatchlistStatus, resolveWatchlistStatus, WatchlistStatus } from "@/utils/watchlistStatus";
 import { historyEpisodeKey, mergeHistorySnapshots, prependHistoryItem } from "@/utils/watchHistoryLogic.mjs";
 
-export type Theme = "white" | "black" | "amoled";
+export type Theme = "white" | "black" | "amoled" | "vivid";
+export type PosterSize = "normal" | "large";
 
 export type WatchContentKind = "anime" | "dubbed" | "aw-dubbed" | "stardima" | "animation";
 
@@ -98,6 +99,8 @@ type AppContextType = {
   theme: Theme;
   themeHydrated: boolean;
   setTheme: (t: Theme) => void;
+  posterSize: PosterSize;
+  setPosterSize: (size: PosterSize) => void;
   remoteConfig: RemoteConfig;
   refreshConfig: () => Promise<void>;
   watchHistory: WatchProgress[];
@@ -550,6 +553,7 @@ function mapServerFavorite(row: any): FavoriteAnime | null {
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>("white");
   const [themeHydrated, setThemeHydrated] = useState(false);
+  const [posterSize, setPosterSizeState] = useState<PosterSize>("normal");
   const [remoteConfig, setRemoteConfig] = useState<RemoteConfig>(DEFAULT_CONFIG);
   const [watchHistory, setWatchHistory] = useState<WatchProgress[]>([]);
   const [favorites, setFavorites] = useState<FavoriteAnime[]>([]);
@@ -1048,11 +1052,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const parsedUser = storedUserRaw ? JSON.parse(storedUserRaw) : null;
       if (parsedUser?.id) storedUser = parsedUser as MobileUser;
     } catch {}
-    const [themeVal, historyVal, favVal] = await Promise.all([
+    const [themeVal, historyVal, favVal, posterSizeVal] = await Promise.all([
       AsyncStorage.getItem("nova-theme").catch(() => null),
       AsyncStorage.getItem(storedUser ? ACCOUNT_HISTORY_KEY(String(storedUser.id)) : ANONYMOUS_HISTORY_KEY).catch(() => null),
       AsyncStorage.getItem(storedUser ? ACCOUNT_FAVORITES_KEY(String(storedUser.id)) : ANONYMOUS_FAVORITES_KEY).catch(() => null),
+      AsyncStorage.getItem("nova-poster-size").catch(() => null),
     ]);
+    if (posterSizeVal === "large" || posterSizeVal === "normal") {
+      setPosterSizeState(posterSizeVal);
+    }
     if (storedUser) {
       currentUserRef.current = storedUser;
       dataOwnerRef.current = String(storedUser.id);
@@ -1064,7 +1072,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? "white"
           : themeVal === "amoled"
             ? "amoled"
-            : "black";
+            : themeVal === "vivid"
+              ? "vivid"
+              : "black";
       setThemeState(nextTheme);
       setActiveThemeIsWhite(nextTheme === "white");
       if (themeVal !== nextTheme) {
@@ -1129,10 +1139,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ? "white"
         : (t as string) === "amoled"
           ? "amoled"
-          : "black";
+          : (t as string) === "vivid"
+            ? "vivid"
+            : "black";
     setThemeState(nextTheme);
     setActiveThemeIsWhite(nextTheme === "white");
     await AsyncStorage.setItem("nova-theme", nextTheme);
+  }, []);
+
+  const setPosterSize = useCallback(async (size: PosterSize) => {
+    const nextSize: PosterSize = size === "large" ? "large" : "normal";
+    setPosterSizeState(nextSize);
+    await AsyncStorage.setItem("nova-poster-size", nextSize).catch(() => {});
   }, []);
 
   /*
@@ -1542,6 +1560,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     removeItemFromCustomList,
     getItemCustomListIds,
     currentUser,
+    posterSize,
+    setPosterSize,
     authReady,
     setCurrentUser,
     restoreAuth,
@@ -1569,6 +1589,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     removeFromHistory,
     restoreAuth,
     syncAccountNow,
+    posterSize,
+    setPosterSize,
     setTheme,
     theme,
     toggleFavorite,

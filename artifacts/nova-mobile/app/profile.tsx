@@ -130,6 +130,7 @@ export default function ProfileScreen() {
     watchHistory,
     toggleFavorite,
     updateFavorite,
+    posterSize,
     currentUser: globalUser,
     setCurrentUser: setGlobalUser,
   } = useApp();
@@ -821,6 +822,7 @@ export default function ProfileScreen() {
                     focusable={tvMode}
                     style={({ focused }) => [
                       s.gridCard,
+                      !tvMode && posterSize === "large" && { width: "48%" },
                       tvMode && { width: "18.5%", borderRadius: 12, padding: 3 },
                       tvMode && tvFocusStyle(focused),
                     ]}
@@ -837,10 +839,6 @@ export default function ProfileScreen() {
                           <Ionicons name="film-outline" size={22} color={colors.textMuted} />
                         </View>
                       )}
-                      <LinearGradient
-                        colors={["transparent", "rgba(2,6,23,0.92)"]}
-                        style={s.posterGrad}
-                      />
 
                       {item.score ? (
                         <View style={s.scoreBadge}>
@@ -859,11 +857,10 @@ export default function ProfileScreen() {
                       >
                         <Ionicons name="trash-outline" size={13} color="#fca5a5" />
                       </Pressable>
-
-                      <Text style={s.posterOverlayName} numberOfLines={2}>
-                        {item.title}
-                      </Text>
                     </View>
+                    <Text style={[s.posterBelowName, { color: colors.textPrimary }]} numberOfLines={2}>
+                      {item.title}
+                    </Text>
                   </Pressable>
                 ))}
               </View>
@@ -1593,6 +1590,14 @@ const s = StyleSheet.create({
   gridPoster: {
     width: "100%",
     height: "100%",
+  },
+  posterBelowName: {
+    fontSize: 11.5,
+    fontFamily: "Cairo_700Bold",
+    textAlign: "right",
+    lineHeight: 16,
+    marginTop: 5,
+    paddingHorizontal: 2,
   },
   posterGrad: {
     position: "absolute",
