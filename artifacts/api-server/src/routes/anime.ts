@@ -20865,7 +20865,7 @@ async function fetchDirectHlsBytes(
   referer: string,
   timeoutMs: number,
   rangeHeader?: string,
-): Promise<{ status: number; headers: Headers; buf: Buffer }> {
+): Promise<{ status: number; headers: Headers; buf: Buffer; finalUrl: string }> {
   const hdrs = buildUpstreamHlsHeaders(url, referer);
   if (rangeHeader) hdrs.Range = rangeHeader;
   const ac = new AbortController();
@@ -20892,7 +20892,7 @@ async function fetchDirectHlsBytes(
     if (declared > 0 && buf.length < declared) {
       throw new Error(`truncated_body ${buf.length}/${declared}`);
     }
-    return { status: r.status, headers: r.headers, buf };
+    return { status: r.status, headers: r.headers, buf, finalUrl: r.url || url };
   } finally {
     clearTimeout(tid);
   }
@@ -21016,14 +21016,17 @@ async function prepareCachedHlsMp4(sourceUrl: string, site: string): Promise<str
       try {
         let playlistUrl = unwrapped.manifestUrl;
         const ref = unwrapped.referer;
-        const fetchManifestText = async (u: string): Promise<string> => {
+        const fetchManifestText = async (u: string): Promise<{ text: string; finalUrl: string }> => {
           if (unwrapped.isDirectExternal) {
-            return (await fetchDirectHlsBytes(u, ref, 15_000)).buf.toString("utf-8");
+            const fetched = await fetchDirectHlsBytes(u, ref, 15_000);
+            return { text: fetched.buf.toString("utf-8"), finalUrl: fetched.finalUrl || u };
           }
-          return (await fetchBufferWithRetry(rewriteToLocalLoopbackApi(u, port), 1, 15_000)).toString("utf-8");
+          return { text: (await fetchBufferWithRetry(rewriteToLocalLoopbackApi(u, port), 1, 15_000)).toString("utf-8"), finalUrl: u };
         };
 
-        let playlistText = await fetchManifestText(playlistUrl);
+        let initialManifest = await fetchManifestText(playlistUrl);
+        playlistUrl = initialManifest.finalUrl;
+        let playlistText = initialManifest.text;
         const hasSeparateAudio = playlistText.split(/\r?\n/).some((l) => {
           const t = l.trim();
           return t.startsWith("#EXT-X-MEDIA:") && /TYPE=AUDIO/i.test(t) && /URI="/i.test(t);
@@ -21053,7 +21056,9 @@ async function prepareCachedHlsMp4(sourceUrl: string, site: string): Promise<str
           }
           if (bestUri) {
             playlistUrl = new URL(bestUri, playlistUrl).toString();
-            playlistText = await fetchManifestText(playlistUrl);
+            const variantManifest = await fetchManifestText(playlistUrl);
+            playlistUrl = variantManifest.finalUrl;
+            playlistText = variantManifest.text;
           }
         }
         const isSupportedVod =
