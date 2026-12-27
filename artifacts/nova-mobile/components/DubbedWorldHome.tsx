@@ -615,19 +615,16 @@ export function DubbedWorldHome({
                       </Text>
                     </View>
                   ) : null}
-                  <LinearGradient
-                    colors={["transparent", "rgba(0,0,0,0.88)"]}
-                    style={styles.cardScrim}
-                  >
-                    <Text style={styles.cardTitle} numberOfLines={2}>
-                      {item.title}
+                </View>
+                <View style={styles.cardInfo}>
+                  <Text style={[styles.cardTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+                    {item.title}
+                  </Text>
+                  {item.meta ? (
+                    <Text style={[styles.cardMeta, { color: colors.textMuted }]} numberOfLines={1}>
+                      {item.meta}
                     </Text>
-                    {item.meta ? (
-                      <Text style={styles.cardMeta} numberOfLines={1}>
-                        {item.meta}
-                      </Text>
-                    ) : null}
-                  </LinearGradient>
+                  ) : null}
                 </View>
               </Pressable>
             );
@@ -763,14 +760,16 @@ export function DubbedWorldHome({
                         </Text>
                       </View>
                     ) : null}
-                    <LinearGradient
-                      colors={["transparent", "rgba(0,0,0,0.9)"]}
-                      style={styles.cardScrim}
-                    >
-                      <Text style={styles.cardTitle} numberOfLines={2}>
-                        {item.title}
+                  </View>
+                  <View style={styles.cardInfo}>
+                    <Text style={[styles.cardTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+                      {item.title}
+                    </Text>
+                    {item.meta ? (
+                      <Text style={[styles.cardMeta, { color: colors.textMuted }]} numberOfLines={1}>
+                        {item.meta}
                       </Text>
-                    </LinearGradient>
+                    ) : null}
                   </View>
                 </Pressable>
               );
@@ -1173,19 +1172,16 @@ export function DubbedWorldHome({
                           {ep.isMovie ? "فيلم" : `الحلقة ${ep.episode}`}
                         </Text>
                       </View>
-                      <LinearGradient
-                        colors={["transparent", "rgba(0,0,0,0.9)"]}
-                        style={styles.cardScrim}
-                      >
-                        <Text style={styles.cardTitle} numberOfLines={2}>
-                          {ep.titleAr || ep.name}
+                    </View>
+                    <View style={styles.cardInfo}>
+                      <Text style={[styles.cardTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+                        {ep.titleAr || ep.name}
+                      </Text>
+                      {ep.sectionLabel ? (
+                        <Text style={[styles.cardMeta, { color: colors.textMuted }]} numberOfLines={1}>
+                          {ep.sectionLabel}
                         </Text>
-                        {ep.sectionLabel ? (
-                          <Text style={styles.cardMeta} numberOfLines={1}>
-                            {ep.sectionLabel}
-                          </Text>
-                        ) : null}
-                      </LinearGradient>
+                      ) : null}
                     </View>
                   </Pressable>
                 );
@@ -1482,28 +1478,26 @@ const styles = StyleSheet.create({
     fontFamily: "Cairo_700Bold",
     includeFontPadding: false,
   },
-  cardScrim: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingTop: 26,
-    paddingHorizontal: 7,
-    paddingBottom: 6,
+  cardInfo: {
+    paddingTop: 6,
+    paddingHorizontal: 2,
+    gap: 1,
   },
   cardTitle: {
     color: "#FFFFFF",
     fontSize: 11,
-    lineHeight: 15,
+    lineHeight: 15.5,
     fontFamily: "Cairo_700Bold",
     textAlign: "right",
+    writingDirection: "rtl",
     includeFontPadding: false,
   },
   cardMeta: {
-    color: "rgba(255,255,255,0.72)",
+    color: "rgba(255,255,255,0.68)",
     fontSize: 9.5,
     fontFamily: "Cairo_600SemiBold",
     textAlign: "right",
+    writingDirection: "rtl",
     marginTop: 1,
     includeFontPadding: false,
   },

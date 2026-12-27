@@ -10,7 +10,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
 import { fetchWithTimeout } from "@/utils/fetchTimeout";
 import { proxyPosterUrl } from "@/utils/media";
@@ -150,7 +150,7 @@ export default function AwDubbedDetailScreen() {
   const watchedStorageKey = `watched-awdub:${favKey}:s${selSeason}`;
   const [watchedSet, setWatchedSet] = useState<Set<number>>(new Set());
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     let active = true;
     void AsyncStorage.getItem(watchedStorageKey)
       .then((raw) => {
@@ -162,7 +162,7 @@ export default function AwDubbedDetailScreen() {
         if (active) setWatchedSet(new Set());
       });
     return () => { active = false; };
-  }, [watchedStorageKey]);
+  }, [watchedStorageKey]));
 
   const toggleWatched = useCallback((epNum: number) => {
     setWatchedSet((prev) => {

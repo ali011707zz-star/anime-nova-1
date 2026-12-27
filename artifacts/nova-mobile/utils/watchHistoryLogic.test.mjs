@@ -4,6 +4,8 @@ import {
   latestHistoryByWork,
   mergeHistorySnapshots,
   prependHistoryItem,
+  parseWatchedSeasonNumber,
+  appendUniqueWatchedValue,
 } from "./watchHistoryLogic.mjs";
 
 test("latestHistoryByWork shows the last watched episode once per work", () => {
@@ -34,4 +36,21 @@ test("prependHistoryItem replaces the same episode and puts it first", () => {
   ];
   const next = prependHistoryItem(rows, { animeId: 21, ep: 6, season: 1, updatedAt: 500 });
   assert.deepEqual(next.map((r) => r.ep), [6, 5]);
+});
+
+test("parseWatchedSeasonNumber extracts Arabic/Latin season numbers safely", () => {
+  assert.equal(parseWatchedSeasonNumber("الموسم 3"), 3);
+  assert.equal(parseWatchedSeasonNumber("Season 12"), 12);
+  assert.equal(parseWatchedSeasonNumber("الفيلم"), 1);
+  assert.equal(parseWatchedSeasonNumber(""), 1);
+  assert.equal(parseWatchedSeasonNumber(undefined), 1);
+});
+
+test("appendUniqueWatchedValue deduplicates numbers and string IDs", () => {
+  assert.deepEqual(appendUniqueWatchedValue([1, 2], 3), { list: [1, 2, 3], changed: true });
+  assert.deepEqual(appendUniqueWatchedValue([1, 2], 2), { list: [1, 2], changed: false });
+  assert.deepEqual(appendUniqueWatchedValue(["1"], 1), { list: ["1"], changed: false });
+  assert.deepEqual(appendUniqueWatchedValue(["ep-a"], "ep-b"), { list: ["ep-a", "ep-b"], changed: true });
+  assert.deepEqual(appendUniqueWatchedValue(["ep-a"], "ep-a"), { list: ["ep-a"], changed: false });
+  assert.deepEqual(appendUniqueWatchedValue([], 0), { list: [], changed: false });
 });

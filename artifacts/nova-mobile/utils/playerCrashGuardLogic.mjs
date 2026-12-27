@@ -202,15 +202,17 @@ export function shouldLogPlayerErrorOnce(seenKeys, key) {
 
 /**
  * Choose VideoView surfaceType on Android.
- * Non-TV Android tablets (e.g. Xiaomi Pad 6 2880x1800) allocate large
- * SurfaceTexture/RenderThread GPU layers when forced onto TextureView, whereas
- * SurfaceView renders directly via Hardware Composer (same path as modals).
- * Phones keep TextureView (capture-friendly), and TV keeps TextureView to
- * prevent stale pre-rotation bounds.
+ * Android tablets (e.g. Xiaomi Pad 6 2880x1800) and Android TV boxes benefit
+ * from SurfaceView rendered directly via Hardware Composer (HWC). On TV,
+ * pressing Volume Up/Down raises the translucent SystemUI volume overlay,
+ * which forces HWUI to recomposite a fullscreen TextureView every frame and
+ * causes a brief visible freeze; SurfaceView avoids that stall completely
+ * (and TV is permanently locked to landscape so bounds never rotate).
+ * Phones keep TextureView (capture-friendly).
  */
 export function resolvePlayerSurfaceType({ platformOS, isTablet, tvMode } = {}) {
   if (platformOS !== "android") return undefined;
-  return isTablet && !tvMode ? "surfaceView" : "textureView";
+  return isTablet || tvMode ? "surfaceView" : "textureView";
 }
 
 /**

@@ -31,8 +31,14 @@ import { ServerSkeletonList, SmoothServerGroup, SmoothServerRow, useSmoothServer
 import { createTimedServerCache } from "@/utils/serverSmoothLogic.mjs";
 
 const dubbedSlotsCache = createTimedServerCache<any[]>(120_000, 24);
+function parsedTargetProvider(target: DubbedEpRef, fallback?: string): string {
+  const parsed = parseCarateenEpisodeUrl(target.url);
+  return parsed?.provider || fallback || "";
+}
 import { useWatchPlayerOrientation } from "@/utils/watchOrientation";
 import { createPlaybackTraceId, withPlaybackTrace } from "@/utils/playbackTrace";
+import { parseWatchedSeasonNumber } from "@/utils/watchHistoryLogic.mjs";
+import { markDubbedEpisodeWatched } from "@/utils/watchedStorage";
 import { inferDubbedSourceFromKey, parseCarateenEpisodeUrl } from "@/utils/carateenEpisodeRef.mjs";
 import {
   fetchLarozaDetailForDubbed,
@@ -156,12 +162,15 @@ export default function DubbedWatchScreen() {
     provider: providerParam, showId: showIdParam, episodeId: episodeIdParam, videoId: videoIdParam,
     watchUrl: watchUrlParam, slug: slugParam, isMovie: isMovieParam,
     autoPlayNext: autoPlayNextParam, autoSite: autoSiteParam, autoQuality: autoQualityParam, autoLabel: autoLabelParam,
+    watchedBase: watchedBaseParam,
   } = useLocalSearchParams<{
     epUrl: string; series: string; title: string; ep: string; season: string;
     poster: string; at: string; totalEps?: string; provider?: string; showId?: string; episodeId?: string; videoId?: string;
     watchUrl?: string; slug?: string; isMovie?: string;
     autoPlayNext?: string; autoSite?: string; autoQuality?: string; autoLabel?: string;
+    watchedBase?: string;
   }>();
+  const watchedBase = Array.isArray(watchedBaseParam) ? watchedBaseParam[0] : watchedBaseParam;
   const parsedEpisodeRef = parseCarateenEpisodeUrl(epUrl);
   const inferredSeriesRef = inferDubbedSourceFromKey(series, epUrl);
   const requestedProvider = Array.isArray(providerParam) ? providerParam[0] : providerParam;
@@ -500,12 +509,46 @@ export default function DubbedWatchScreen() {
   const effectiveWatchUrl = requestedWatchUrl || matchedEpRef?.watchUrl || "";
   const effectiveEpUrl = epUrl || matchedEpRef?.url || "";
 
+  useEffect(() => {
+    if (screen !== "player") return;
+    void markDubbedEpisodeWatched({
+      provider,
+      showId,
+      series,
+      title,
+      seasonLabel: season,
+      watchedBase,
+      episodeNumber,
+      episodeId: effectiveEpisodeId,
+    });
+  }, [screen, provider, showId, series, title, season, watchedBase, episodeNumber, effectiveEpisodeId]);
+
   const navigateToEpisode = useCallback((target: DubbedEpRef | null, auto = false) => {
     if (!target) return;
     const parsedTarget = parseCarateenEpisodeUrl(target.url);
+    void markDubbedEpisodeWatched({
+      provider,
+      showId,
+      series,
+      title,
+      seasonLabel: season,
+      watchedBase,
+      episodeNumber,
+      episodeId: effectiveEpisodeId,
+    });
+    void markDubbedEpisodeWatched({
+      provider: parsedTargetProvider(target, provider),
+      showId: parsedTarget?.showId || showId,
+      series,
+      title,
+      seasonLabel: target.seasonLabel || season,
+      watchedBase,
+      episodeNumber: target.number,
+      episodeId: target.epId || parsedTarget?.episodeId,
+    });
     if (!savedOnExitRef.current) {
       savedOnExitRef.current = true;
-      void saveProgressRef.current?.();
+      void saveProgressRef.current?.(true);
     }
     ctrlRef.current?.abort();
     checkCtrlRef.current?.abort();
@@ -524,6 +567,7 @@ export default function DubbedWatchScreen() {
         ep: String(target.number),
         season: target.seasonLabel || season || "الموسم 1",
         poster: posterUrl,
+        ...(watchedBase ? { watchedBase } : {}),
         totalEps: String(totalEpsCount || episodeList.length || ""),
         ...(auto && autoNextEnabledRef.current
           ? {
@@ -559,7 +603,7 @@ export default function DubbedWatchScreen() {
             : {}),
       },
     });
-  }, [router, series, title, season, posterUrl, totalEpsCount, episodeList.length, isAzSource, isSd2Source, isCarateenSource, isMovieEntry, provider, showId]);
+  }, [router, series, title, season, posterUrl, totalEpsCount, episodeList.length, isAzSource, isSd2Source, isCarateenSource, isMovieEntry, provider, showId, watchedBase, episodeNumber, effectiveEpisodeId]);
 
   /** استخراج رابط الفيديو من HTML — نفس patterns الباكند */
   function extractVideoFromHtml(html: string): string | null {
@@ -1373,7 +1417,7 @@ export default function DubbedWatchScreen() {
 
   const screenRef = useRef<"picker" | "player">("picker");
   screenRef.current = screen;
-  const saveProgressRef = useRef<(() => Promise<void>) | null>(null);
+  const saveProgressRef = useRef<((forceStart?: boolean) => Promise<void>) | null>(null);
 
   useEffect(() => {
     const historyItem = watchHistory.find(
@@ -2179,7 +2223,7 @@ export default function DubbedWatchScreen() {
       effectiveEpUrl ||
       effectiveWatchUrl ||
       (isAzSource && showId ? `carateen://az/${showId}/${effectiveEpisodeId || episodeNumber}` : "");
-    const parsedSeasonNum = Math.max(1, Number(String(season || "").match(/(d+)/)?.[1] || 1) || 1);
+    const parsedSeasonNum = parseWatchedSeasonNumber(season);
     await addToHistory({
       animeId: numericAnimeId,
       ep: episodeNumber,

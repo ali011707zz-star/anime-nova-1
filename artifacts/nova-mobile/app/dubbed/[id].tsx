@@ -8,7 +8,7 @@ const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 const ALIGN_RIGHT = I18nManager.isRTL ? "flex-start" : "flex-end";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getBaseUrl } from "@/utils/api";
 import { fetchWithTimeout } from "@/utils/fetchTimeout";
@@ -361,10 +361,11 @@ export default function DubbedDetailScreen() {
 
   const displayedEpisodes = epDescOrder ? [...sortDubbedEpisodesAscending(episodes)].reverse() : sortDubbedEpisodesAscending(episodes);
 
-  const watchedStorageKey = `watched-dubbed:${isLarozaEntry ? `laroza:${larozaVid}` : isSd2Entry ? `sd2:${sd2Slug}` : isCarateenEntry ? `${carateenProvider}:${showId}` : String(id || title)}:s${selSeason}`;
+  const watchedBase = isLarozaEntry ? `laroza:${larozaVid}` : isSd2Entry ? `sd2:${sd2Slug}` : isCarateenEntry ? `${carateenProvider}:${showId}` : String(id || title);
+  const watchedStorageKey = `watched-dubbed:${watchedBase}:s${selSeason}`;
   const [watchedSet, setWatchedSet] = useState<Set<number>>(new Set());
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     let active = true;
     void AsyncStorage.getItem(watchedStorageKey)
       .then((raw) => {
@@ -376,7 +377,7 @@ export default function DubbedDetailScreen() {
         if (active) setWatchedSet(new Set());
       });
     return () => { active = false; };
-  }, [watchedStorageKey]);
+  }, [watchedStorageKey]));
 
   const toggleWatched = useCallback((epNum: number) => {
     setWatchedSet((prev) => {
@@ -420,6 +421,7 @@ export default function DubbedDetailScreen() {
         episodeId: isExternalProvider ? ep.epId : "",
         videoId: isCarateenEntry ? (ep.videoId || "") : "",
         watchUrl: isSd2Entry ? (ep.watchUrl || "") : "",
+        watchedBase,
         isMovie: isMovie ? "1" : "0",
       },
     });
@@ -586,10 +588,11 @@ export default function DubbedDetailScreen() {
         episodeId: isExternalProvider ? ep.epId : "",
         videoId: isCarateenEntry ? (ep.videoId || "") : "",
         watchUrl: isSd2Entry ? (ep.watchUrl || "") : "",
+        watchedBase,
         isMovie: isMovie ? "1" : "0",
       },
     });
-  }, [seasons, curSeason, router, isSd2Entry, sd2Slug, isCarateenEntry, carateenProvider, showId, title, episodes.length, imgSrc, isExternalProvider, isMovie]);
+  }, [seasons, curSeason, router, isSd2Entry, sd2Slug, isCarateenEntry, carateenProvider, showId, title, episodes.length, imgSrc, isExternalProvider, isMovie, watchedBase]);
 
   const toUnifiedEps = useCallback((list: Episode[]): UnifiedDubbedEpisode[] => {
     return sortDubbedEpisodesAscending(list).map((ep) => ({

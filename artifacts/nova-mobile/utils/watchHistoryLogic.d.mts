@@ -35,3 +35,10 @@ export declare function prependHistoryItem<T extends {
   contentKey?: string;
   updatedAt?: number;
 }>(items: T[], item: T, limit?: number): T[];
+
+export declare function parseWatchedSeasonNumber(seasonLabel?: string | null): number;
+
+export declare function appendUniqueWatchedValue<T extends number | string>(
+  existing: unknown,
+  value: T,
+): { list: Array<number | string>; changed: boolean };

@@ -7,7 +7,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getBaseUrl } from "@/utils/api";
@@ -668,6 +668,21 @@ export default function EpisodeListScreen() {
       cancelled = true;
     };
   }, [selectedAnimeId, legacyWatchedId]);
+
+  useFocusEffect(useCallback(() => {
+    if (!selectedAnimeId) return;
+    let cancelled = false;
+    Promise.all([
+      getWatched(selectedAnimeId),
+      legacyWatchedId ? getWatched(legacyWatchedId) : Promise.resolve(new Set<number>()),
+    ]).then(([current, legacy]) => {
+      if (cancelled) return;
+      setWatched(new Set([...legacy, ...current]));
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAnimeId, legacyWatchedId]));
 
   /*
    * Jikan returns 100 episode records per page. The web app loads the page
