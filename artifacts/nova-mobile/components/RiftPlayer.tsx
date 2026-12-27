@@ -5391,58 +5391,6 @@ function ExpoRiftPlayer({
                       { flexDirection: physicalRowDir },
                     ]}
                   >
-                    {!tvMode && (
-                      <Pressable
-                        onPress={() => {
-                          if (hideTimer.current) clearTimeout(hideTimer.current);
-                          setShowPartyModal(true);
-                        }}
-                        style={[s.topIconBtn, party.session && s.topIconBtnActive]}
-                        hitSlop={10}
-                        accessibilityRole="button"
-                        accessibilityLabel="مشاهدة مشتركة"
-                      >
-                        <Ionicons
-                          name={party.session ? "people" : "people-outline"}
-                          size={21}
-                          color={party.session ? PLAYER_ACTIVE_ICON : "rgba(255,255,255,0.94)"}
-                        />
-                        {party.session && (
-                          <View style={s.partyCountDot}>
-                            <Text style={s.partyCountDotText}>{party.session.room.members.length}</Text>
-                          </View>
-                        )}
-                      </Pressable>
-                    )}
-                    {!tvMode && (
-                      <Pressable
-                        onPress={() => {
-                          if (hideTimer.current) clearTimeout(hideTimer.current);
-                          setShowSleepSheet(true);
-                        }}
-                        style={[s.topIconBtn, (sleepTimer > 0 || sleepEpisodesLeft > 0) && s.topIconBtnActive]}
-                        hitSlop={10}
-                        accessibilityRole="button"
-                        accessibilityLabel="مؤقت النوم الذكي"
-                      >
-                        <Ionicons
-                          name={sleepTimer > 0 || sleepEpisodesLeft > 0 ? "moon" : "moon-outline"}
-                          size={20}
-                          color={sleepTimer > 0 || sleepEpisodesLeft > 0 ? PLAYER_ACTIVE_ICON : "rgba(255,255,255,0.94)"}
-                        />
-                      </Pressable>
-                    )}
-                    {!tvMode && (
-                      <Pressable
-                        onPress={takeScreenshot}
-                        style={s.topIconBtn}
-                        hitSlop={10}
-                        accessibilityRole="button"
-                        accessibilityLabel="لقطة شاشة"
-                      >
-                        <Ionicons name="camera-outline" size={22} color="rgba(255,255,255,0.94)" />
-                      </Pressable>
-                    )}
                     {ccBtn}
                     {!tvMode && (
                       <Pressable
