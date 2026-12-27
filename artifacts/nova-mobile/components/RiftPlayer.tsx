@@ -3022,7 +3022,7 @@ function ExpoRiftPlayer({
     } catch {}
   }, [player, fadeIn, schedHide, animePlayback]);
 
-  const applySeek = useCallback((secs: number) => {
+  const applySeek = useCallback((secs: number, forceDirect = false) => {
     const maxDuration = durationRef.current || Number((player as any)?.duration) || 0;
     if (maxDuration > 0 && durationRef.current <= 0) durationRef.current = maxDuration;
     if (!Number.isFinite(secs) || secs < 0) return;
@@ -3041,7 +3041,7 @@ function ExpoRiftPlayer({
         const seekPlayer = player as typeof player & {
           seekTo?: (seconds: number, toleranceBefore?: number, toleranceAfter?: number) => void;
         };
-        if (animePlayback && typeof seekPlayer.seekTo === "function") {
+        if (!forceDirect && animePlayback && typeof seekPlayer.seekTo === "function") {
           try { seekPlayer.seekTo(secs, 0.5, 0.5); } catch { player.currentTime = secs; }
         } else {
           player.currentTime = secs;
@@ -3082,7 +3082,7 @@ function ExpoRiftPlayer({
       const seekPlayer = player as typeof player & {
         seekTo?: (seconds: number, toleranceBefore?: number, toleranceAfter?: number) => void;
       };
-      if (animePlayback && typeof seekPlayer.seekTo === "function") {
+      if (!forceDirect && animePlayback && typeof seekPlayer.seekTo === "function") {
         try {
           seekPlayer.seekTo(target, 0.5, 0.5);
         } catch {
@@ -3498,6 +3498,9 @@ function ExpoRiftPlayer({
         if (nextTag != null && (nextTag === introTag || nextTag === outroTag)) {
           skipBtnFocusedRef.current = true;
           skipFocusedSegmentRef.current = nextTag === introTag ? "intro" : "outro";
+          skipUserNavRef.current = false;
+          progressFocusedRef.current = false;
+          activeTvProgressSlotRef.current = null;
         } else {
           skipBtnFocusedRef.current = false;
           skipFocusedSegmentRef.current = null;
@@ -3541,6 +3544,9 @@ function ExpoRiftPlayer({
              doing nothing on the pill. Record WHICH pill holds it. */
           skipBtnFocusedRef.current = true;
           skipFocusedSegmentRef.current = nextTag === introTag ? "intro" : "outro";
+          skipUserNavRef.current = false;
+          progressFocusedRef.current = false;
+          activeTvProgressSlotRef.current = null;
         } else {
           skipBtnFocusedRef.current = false;
           skipFocusedSegmentRef.current = null;
@@ -4327,7 +4333,7 @@ function ExpoRiftPlayer({
           end: effectiveEnd,
           duration: durationRef.current,
           attempt,
-          maxAttempts: 6,
+          maxAttempts: 4,
           isSeeking: isSeekingInFlight,
           startPosition: startPos,
         });
@@ -4340,9 +4346,8 @@ function ExpoRiftPlayer({
           return;
         }
         if (decision === "retry") {
-          // Force direct currentTime assignment on retry in case tolerant seekTo was ignored by Media3/ExoPlayer
-          try { (player as any).currentTime = effectiveEnd; } catch {}
-          seekSilent(effectiveEnd);
+          // Always use direct currentTime assignment on retry so tolerant seekTo never overwrites it
+          applySeek(effectiveEnd, true);
           try { if (isPlayingRef.current) (player as any)?.play?.(); } catch {}
           confirm(attempt + 1);
           return;
@@ -4362,12 +4367,13 @@ function ExpoRiftPlayer({
           const failedPill = segment === "outro" ? skipOutroBtnRef.current : skipBtnRef.current;
           try { (failedPill as any)?.focus?.(); } catch {}
         }
-      }, attempt === 1 ? 1100 : 1500);
+      }, attempt === 1 ? 800 : attempt === 2 ? 1100 : 1400);
     };
 
-    seekSilent(effectiveEnd);
+    // On TV boxes, direct currentTime assignment is far more reliable than strict 0.5s seekTo tolerances
+    applySeek(effectiveEnd, tvMode);
     confirm(1);
-  }, [player, schedHide, seekSilent, skipScopeKey, tvMode]);
+  }, [applySeek, player, schedHide, skipScopeKey, tvMode]);
 
   const doSkipIntro = useCallback(() => {
     performSkip("intro", skipIntro);
@@ -4404,6 +4410,7 @@ function ExpoRiftPlayer({
        so focus is never stolen from a chosen control. */
     const timers: ReturnType<typeof setTimeout>[] = [];
     const focusSkipBtn = () => {
+      try { syncTvProgressHandles(); } catch {}
       if (skipUserNavRef.current) return;
       try {
         const target = (inIntroRange ? skipBtnRef.current : skipOutroBtnRef.current)
@@ -4415,7 +4422,6 @@ function ExpoRiftPlayer({
         if (confirmed) return;
         (target as any)?.focus?.();
         (target as any)?.setNativeProps?.({ hasTVPreferredFocus: true });
-        syncTvProgressHandles();
       } catch {}
     };
     focusSkipBtn();
@@ -6474,6 +6480,8 @@ function ExpoRiftPlayer({
                 skipBtnFocusedRef.current = true;
                 skipFocusedSegmentRef.current = "intro";
                 skipUserNavRef.current = false;
+                progressFocusedRef.current = false;
+                activeTvProgressSlotRef.current = null;
                 const tag = findNodeHandle(skipBtnRef.current);
                 if (tag != null) lastNativeFocusTagRef.current = tag;
               }}
@@ -6522,6 +6530,8 @@ function ExpoRiftPlayer({
                 skipBtnFocusedRef.current = true;
                 skipFocusedSegmentRef.current = "outro";
                 skipUserNavRef.current = false;
+                progressFocusedRef.current = false;
+                activeTvProgressSlotRef.current = null;
                 const tag = findNodeHandle(skipOutroBtnRef.current);
                 if (tag != null) lastNativeFocusTagRef.current = tag;
               }}
