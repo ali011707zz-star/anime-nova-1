@@ -13,6 +13,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
+import { useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import { getBaseUrl } from "@/utils/api";
 import { secureFetch } from "@/utils/secureApi";
@@ -91,6 +92,7 @@ export function PublicProfileModal({
 }: Props) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { posterSize } = useApp();
   const colors = useColors();
   const { tv: tvMode } = useTvMetrics();
   const [loading, setLoading] = useState(false);
@@ -265,15 +267,11 @@ export function PublicProfileModal({
                                   <Ionicons name="film-outline" size={22} color={colors.textMuted} />
                                 </View>
                               )}
-                              <LinearGradient
-                                colors={["transparent", "rgba(2,6,23,0.92)"]}
-                                style={st.posterGrad}
-                              />
                               <View style={st.shelfRank}><Text style={st.shelfRankText}>#{idx + 1}</Text></View>
-                              <Text style={st.posterOverlayName} numberOfLines={2}>
-                                {w.titleAr || w.title}
-                              </Text>
                             </View>
+                            <Text style={[st.posterBelowName, { color: colors.textPrimary }]} numberOfLines={2}>
+                              {w.titleAr || w.title}
+                            </Text>
                           </Pressable>
                         ))}
                       </ScrollView>
@@ -383,6 +381,7 @@ export function PublicProfileModal({
                           focusable={tvMode}
                           style={({ focused }) => [
                             st.gridCard,
+                            !tvMode && posterSize === "large" && { width: "48%" },
                             tvMode && { width: "18.5%", borderRadius: 12, padding: 3 },
                             tvMode && tvFocusStyle(focused),
                           ]}
@@ -399,10 +398,6 @@ export function PublicProfileModal({
                                 <Ionicons name="film-outline" size={20} color={colors.textMuted} />
                               </View>
                             )}
-                            <LinearGradient
-                              colors={["transparent", "rgba(2,6,23,0.92)"]}
-                              style={st.posterGrad}
-                            />
                             {item.lastEpisode ? (
                               <View style={st.epTag}>
                                 <Text style={st.epTagText}>ح {item.lastEpisode}</Text>
@@ -412,10 +407,10 @@ export function PublicProfileModal({
                                 <Text style={[st.epTagText, { color: "#fff" }]}>مكتمل ✓</Text>
                               </View>
                             ) : null}
-                            <Text style={st.posterOverlayName} numberOfLines={2}>
-                              {item.titleAr || item.title}
-                            </Text>
                           </View>
+                          <Text style={[st.posterBelowName, { color: colors.textPrimary }]} numberOfLines={2}>
+                            {item.titleAr || item.title}
+                          </Text>
                         </Pressable>
                       ))}
                     </View>
@@ -493,14 +488,22 @@ const st = StyleSheet.create({
     fontFamily: "Cairo_800ExtraBold",
   },
   shelfWork: {
-    width: 96,
+    width: 112,
   },
   shelfPosterWrap: {
-    width: 96,
-    height: 138,
+    width: 112,
+    height: 160,
     borderRadius: 12,
     overflow: "hidden",
     backgroundColor: "#14161D",
+  },
+  posterBelowName: {
+    fontSize: 11.5,
+    fontFamily: "Cairo_700Bold",
+    textAlign: "right",
+    lineHeight: 16,
+    marginTop: 5,
+    paddingHorizontal: 2,
   },
   shelfPoster: {
     width: "100%",

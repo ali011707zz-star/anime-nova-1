@@ -11,6 +11,7 @@ import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable as Pressable, u
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { getGridColumnCount } from "@/components/AnimeCard";
+import { useApp } from "@/context/AppContext";
 import { AnimeFilterSheet, type AnimeFilterOption } from "@/components/AnimeFilterSheet";
 import { useColors } from "@/hooks/useColors";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
@@ -386,8 +387,9 @@ export default function BrowseScreen() {
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   // TV gets a wider, remote-friendly grid without decoding an excessive
   // number of posters at once.
+  const { posterSize, setPosterSize } = useApp();
   const { tv: tvMode } = useTvMetrics();
-  const baseGridColumns = getGridColumnCount(width, height);
+  const baseGridColumns = getGridColumnCount(width, height, tvMode ? "normal" : posterSize);
   const gridColumns = tvMode ? Math.max(baseGridColumns, 6) : baseGridColumns;
   const genreColumns = tvMode ? 4 : 2;
   const gridWidth = Math.min(Math.max(width - 24, 0), tvMode ? 1140 : 900);
@@ -727,8 +729,8 @@ export default function BrowseScreen() {
                 paddingHorizontal: 10,
                 borderRadius: 10,
                 borderWidth: tvMode ? 2 : 1,
-                backgroundColor: browseSection === "anime" ? colors.accent : colors.card,
-                borderColor: browseSection === "anime" ? colors.accent : colors.border,
+                backgroundColor: browseSection === "anime" ? colors.button : colors.card,
+                borderColor: browseSection === "anime" ? colors.button : colors.border,
               },
               tvMode && tvFocusStyle(focused),
             ]}
@@ -763,8 +765,8 @@ export default function BrowseScreen() {
                 paddingHorizontal: 10,
                 borderRadius: 10,
                 borderWidth: tvMode ? 2 : 1,
-                backgroundColor: browseSection === "donghua" ? colors.accent : colors.card,
-                borderColor: browseSection === "donghua" ? colors.accent : colors.border,
+                backgroundColor: browseSection === "donghua" ? colors.button : colors.card,
+                borderColor: browseSection === "donghua" ? colors.button : colors.border,
               },
               tvMode && tvFocusStyle(focused),
             ]}
@@ -873,10 +875,39 @@ export default function BrowseScreen() {
             </View>
           ) : (
             <>
-              <View style={[g.resultsHeading, { width: gridWidth, alignSelf: "center", paddingHorizontal: 12, paddingTop: tvMode ? 3 : 6, paddingBottom: tvMode ? 3 : 4 }]}>
+              <View style={[g.resultsHeading, { width: gridWidth, alignSelf: "center", paddingHorizontal: 12, paddingTop: tvMode ? 3 : 6, paddingBottom: tvMode ? 3 : 6 }]}>
                 <Text style={[g.resultsHeadingText, tvMode && { fontSize: 12.5 }]}>
                   {search.trim() ? "نتائج البحث" : browseSection === "donghua" ? "قائمة الدونغهوا" : "قائمة الأنمي"} ({filteredItems.length} عمل)
                 </Text>
+                {!tvMode ? (
+                  <Pressable
+                    onPress={() => setPosterSize(posterSize === "large" ? "normal" : "large")}
+                    accessibilityRole="button"
+                    accessibilityLabel="تغيير حجم عرض الأعمال"
+                    style={({ pressed }) => [
+                      g.gridSizeToggleBtn,
+                      {
+                        backgroundColor: posterSize === "large" ? colors.button : colors.card,
+                        borderColor: posterSize === "large" ? colors.button : colors.border,
+                      },
+                      pressed && { opacity: 0.82 },
+                    ]}
+                  >
+                    <Ionicons
+                      name={posterSize === "large" ? "grid" : "apps-outline"}
+                      size={13}
+                      color={posterSize === "large" ? colors.buttonText : colors.textPrimary}
+                    />
+                    <Text
+                      style={[
+                        g.gridSizeToggleText,
+                        { color: posterSize === "large" ? colors.buttonText : colors.textPrimary },
+                      ]}
+                    >
+                      {posterSize === "large" ? "عرض كبير" : "تكبير الغلاف"}
+                    </Text>
+                  </Pressable>
+                ) : null}
               </View>
               <FlatList
                 ref={listRef}
@@ -999,7 +1030,9 @@ const createBrowseStyles = (colors: ThemePalette, s = 1, tvMode = false) => Styl
   mobileGenrePillRow: { flexDirection: ROW_RTL, gap: 7, paddingHorizontal: Math.round(10 * s), paddingVertical: 2, alignItems: "center" },
   mobileGenrePill: { paddingHorizontal: 13, height: 34, borderRadius: 17, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" },
   mobileGenrePillText: { fontSize: 12, fontFamily: "Cairo_700Bold", color: colors.textPrimary },
-  resultsHeading: { paddingTop: 0, paddingBottom: 6, alignItems: "flex-end" },
+  resultsHeading: { flexDirection: ROW_RTL, alignItems: "center", justifyContent: "space-between", paddingTop: 0, paddingBottom: 6, gap: 8 },
+  gridSizeToggleBtn: { flexDirection: ROW_RTL, alignItems: "center", gap: 5, paddingHorizontal: 10, height: 30, borderRadius: 15, borderWidth: 1 },
+  gridSizeToggleText: { fontSize: 11, fontFamily: "Cairo_700Bold" },
   resultsHeadingText: { color: colors.textSecondary, fontSize: Math.round(10.5 * s), fontFamily: "Cairo_700Bold", textAlign: "right", writingDirection: "rtl" },
   headerRow: { flexDirection: "row", alignItems: "center", marginBottom: 6 },
   headerTitle: { fontSize: 17, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },

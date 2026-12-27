@@ -10,7 +10,13 @@ import { useMemo } from "react";
 export function useColors(): ThemePalette & { radius: number } {
   const { theme } = useApp();
   return useMemo(() => ({
-    ...(theme === "white" ? colors.white : theme === "amoled" ? colors.amoled : colors.black),
+    ...(theme === "white"
+      ? colors.white
+      : theme === "amoled"
+        ? colors.amoled
+        : theme === "vivid"
+          ? colors.vivid
+          : colors.black),
     radius: colors.radius,
   }), [theme]);
 }
