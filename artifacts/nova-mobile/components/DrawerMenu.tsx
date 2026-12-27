@@ -60,30 +60,31 @@ type NavItem = {
 };
 
 const NAV_MAIN: NavItem[] = [
-  { icon: "home",            label: "الرئيسية",              route: "/(tabs)" },
-  { icon: "flame",           label: "أحدث الحلقات",          route: "/latest" },
-  { icon: "search",          label: "البحث",                 route: "/(tabs)/search" },
-  { icon: "grid",            label: "تصفح الأنمي",           route: "/(tabs)/browse?tab=anime" },
-  { icon: "grid",            label: "الدونغهوا",             route: "/(tabs)/browse?tab=donghua" },
-  { icon: "layers",          label: "المواسم",                route: "/seasons" },
-  { icon: "book",            label: "المانجا",                route: "/manga" },
-  { icon: "stats-chart",     label: "الإحصائيات العالمية",   route: "/stats" },
-  { icon: "trophy",          label: "أبرز المستخدمين",       route: "/leaderboard",        badge: "جديد" },
-  { icon: "sparkles",        label: "قادم قريباً",            route: "/upcoming" },
-  { icon: "tv",              label: "الأنمي والكرتون المدبلج", route: "/aw-dubbed", badge: "جديد" },
-  { icon: "download",        label: "تنزيلاتي",              route: "/(tabs)/downloads" },
-  { icon: "calendar",        label: "جدول البث الأسبوعي",    route: "/schedule" },
+  { icon: "home",            label: "الرئيسية",              route: "/(tabs)",                    color: "#F43F5E" },
+  { icon: "flame",           label: "أحدث الحلقات",          route: "/latest",                    color: "#F97316" },
+  { icon: "search",          label: "البحث",                 route: "/(tabs)/search",             color: "#38BDF8" },
+  { icon: "grid",            label: "تصفح الأنمي",           route: "/(tabs)/browse?tab=anime",   color: "#A855F7" },
+  { icon: "grid",            label: "الدونغهوا",             route: "/(tabs)/browse?tab=donghua", color: "#EC4899" },
+  { icon: "people",          label: "الشخصيات الأكثر شعبية", route: "/characters",                color: "#FB7185", badge: "جديد" },
+  { icon: "layers",          label: "المواسم",                route: "/seasons",                   color: "#14B8A6" },
+  { icon: "book",            label: "المانجا",                route: "/manga",                     color: "#10B981" },
+  { icon: "stats-chart",     label: "الإحصائيات العالمية",   route: "/stats",                     color: "#6366F1" },
+  { icon: "trophy",          label: "أبرز المستخدمين",       route: "/leaderboard",               color: "#F59E0B", badge: "جديد" },
+  { icon: "sparkles",        label: "قادم قريباً",            route: "/upcoming",                  color: "#EAB308" },
+  { icon: "tv",              label: "الأنمي والكرتون المدبلج", route: "/aw-dubbed",               color: "#0EA5E9", badge: "جديد" },
+  { icon: "download",        label: "تنزيلاتي",              route: "/(tabs)/downloads",          color: "#22C55E" },
+  { icon: "calendar",        label: "جدول البث الأسبوعي",    route: "/schedule",                  color: "#8B5CF6" },
 ];
 
 const NAV_LIBRARY: NavItem[] = [
-  { icon: "heart",           label: "المفضلة",               route: "/(tabs)/library",     showChevron: false },
-  { icon: "time",            label: "سجل المشاهدة",          route: "/(tabs)/library",     showChevron: false },
-  { icon: "trophy",          label: "الأوسمة والإنجازات",    route: "/profile?tab=achievements", badge: "جديد" },
-  { icon: "images",          label: "ألبوم لقطات المانهوا",  route: "/profile?tab=clips", badge: "جديد" },
+  { icon: "heart",           label: "المفضلة",               route: "/(tabs)/library",            showChevron: false, color: "#F43F5E" },
+  { icon: "time",            label: "سجل المشاهدة",          route: "/(tabs)/library",            showChevron: false, color: "#38BDF8" },
+  { icon: "trophy",          label: "الأوسمة والإنجازات",    route: "/profile?tab=achievements",  color: "#F59E0B", badge: "جديد" },
+  { icon: "images",          label: "ألبوم لقطات المانهوا",  route: "/profile?tab=clips",         color: "#A855F7", badge: "جديد" },
 ];
 
 const NAV_OTHER: NavItem[] = [
-  { icon: "settings",        label: "الإعدادات",             route: "/settings" },
+  { icon: "settings",        label: "الإعدادات",             route: "/settings",                  color: "#94A3B8" },
 ];
 
 type UserData = {
@@ -665,13 +666,26 @@ const DrawerItem = React.memo(function DrawerItem({ item, onPress, tvMode, hasTV
         tvMode && tvFocusStyle(focused),
       ]}
     >
-      <View style={[s.navIcon, tvMode && s.tvNavIcon, { backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border }]}>
-        <Ionicons name={item.icon} size={tvMode ? 18 : 17} color={colors.textSecondary} />
+      <View style={[
+        s.navIcon,
+        tvMode && s.tvNavIcon,
+        {
+          backgroundColor: item.color ? `${item.color}20` : colors.surfaceElevated,
+          borderWidth: 1,
+          borderColor: item.color ? `${item.color}48` : colors.border,
+        },
+      ]}>
+        <Ionicons name={item.icon} size={tvMode ? 18 : 17} color={item.color || colors.textSecondary} />
       </View>
       <Text style={[s.navLabel, tvMode && s.tvNavLabel, { color: colors.textPrimary }]} numberOfLines={1}>{item.label}</Text>
       {badgeLabel && (
-        <View style={[s.badge, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
-          <Text style={[s.badgeText, { color: colors.textSecondary }]}>{badgeLabel}</Text>
+        <View style={[
+          s.badge,
+          badgeLabel === "جديد"
+            ? { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }
+            : { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+        ]}>
+          <Text style={[s.badgeText, { color: badgeLabel === "جديد" ? colors.accent : colors.textSecondary }]}>{badgeLabel}</Text>
         </View>
       )}
       {item.showChevron !== false && (

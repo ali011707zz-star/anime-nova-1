@@ -19,6 +19,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
+import { chromeHiddenAnim, reportChromeScroll, resetChromeVisibility } from "@/utils/chromeScrollVisibility";
 import { proxyPosterUrl } from "@/utils/media";
 import { getPosterResizeMethod, resolveTmdbPosterSize, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { DUBBED_SORT_OPTIONS, sortDubbedRows, type DubbedSortOrder } from "@/utils/dubbedSortLogic.mjs";
@@ -618,7 +619,9 @@ function AnimationList({ searchQ }: { searchQ: string }) {
       onScrollToIndexFailed={({ index: r }) => listRef.current?.scrollToOffset({ offset: Math.max(0, r * (cardHeight + gap)), animated: true })}
       keyExtractor={row => row.kind === "aw" ? `aw:${row.item.key}` : `catalog:${row.item.provider_title_id}`}
       numColumns={columns}
-      contentContainerStyle={shared.grid}
+      contentContainerStyle={[shared.grid, !tvMode && Platform.OS !== "web" && { paddingTop: 112 }]}
+      scrollEventThrottle={32}
+      onScroll={tvMode || Platform.OS === "web" ? undefined : (e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
       columnWrapperStyle={{ gap }}
       getItemLayout={(_data, rowIndex) => ({
         length: cardHeight + gap,
@@ -933,7 +936,9 @@ function CartoonList({ searchQ }: { searchQ: string }) {
       key={`aw-cartoon-grid-${columns}`}
       keyExtractor={row => row.kind === "dubbed" ? `dubbed:${row.item.key || row.item.title}` : `catalog:${row.item.provider_title_id}`}
       numColumns={columns}
-      contentContainerStyle={shared.grid}
+      contentContainerStyle={[shared.grid, !tvMode && Platform.OS !== "web" && { paddingTop: 112 }]}
+      scrollEventThrottle={32}
+      onScroll={tvMode || Platform.OS === "web" ? undefined : (e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
       columnWrapperStyle={{ gap }}
       getItemLayout={(_data, rowIndex) => ({
         length: cardHeight + gap,
@@ -1197,7 +1202,9 @@ function SpacetoonList({ searchQ }: { searchQ: string }) {
       onScrollToIndexFailed={({ index: r }) => listRef.current?.scrollToOffset({ offset: Math.max(0, r * (cardHeight + gap)), animated: true })}
       keyExtractor={item => `sp:${item.id}`}
       numColumns={columns}
-      contentContainerStyle={shared.grid}
+      contentContainerStyle={[shared.grid, !tvMode && Platform.OS !== "web" && { paddingTop: 112 }]}
+      scrollEventThrottle={32}
+      onScroll={tvMode || Platform.OS === "web" ? undefined : (e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
       columnWrapperStyle={{ gap }}
       getItemLayout={(_data, rowIndex) => ({
         length: cardHeight + gap,
@@ -1506,7 +1513,9 @@ function Cartoon2List({ searchQ }: { searchQ: string }) {
         onScrollToIndexFailed={({ index: r }) => listRef.current?.scrollToOffset({ offset: Math.max(0, r * (cardHeight + gap)), animated: true })}
         keyExtractor={item => `sd2:${item.mediaType}:${item.slug}`}
         numColumns={columns}
-        contentContainerStyle={shared.grid}
+        contentContainerStyle={[shared.grid, !tvMode && Platform.OS !== "web" && { paddingTop: 112 }]}
+      scrollEventThrottle={32}
+      onScroll={tvMode || Platform.OS === "web" ? undefined : (e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
         columnWrapperStyle={{ gap }}
         initialNumToRender={10}
         maxToRenderPerBatch={6}
@@ -1834,7 +1843,9 @@ function DubbedAnimeList({ searchQ }: { searchQ: string }) {
         onScrollToIndexFailed={({ index: r }) => listRef.current?.scrollToOffset({ offset: Math.max(0, r * (cardHeight + gap)), animated: true })}
         keyExtractor={item => `az:${item.slug}`}
         numColumns={columns}
-        contentContainerStyle={shared.grid}
+        contentContainerStyle={[shared.grid, !tvMode && Platform.OS !== "web" && { paddingTop: 112 }]}
+      scrollEventThrottle={32}
+      onScroll={tvMode || Platform.OS === "web" ? undefined : (e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
         columnWrapperStyle={{ gap }}
         initialNumToRender={10}
         maxToRenderPerBatch={6}
@@ -2063,7 +2074,9 @@ function RiyoAnimationList({ searchQ }: { searchQ: string }) {
         onScrollToIndexFailed={({ index: r }) => listRef.current?.scrollToOffset({ offset: Math.max(0, r * (cardHeight + gap)), animated: true })}
         keyExtractor={(item) => `ra:${item.vid}`}
         numColumns={columns}
-        contentContainerStyle={shared.grid}
+        contentContainerStyle={[shared.grid, !tvMode && Platform.OS !== "web" && { paddingTop: 112 }]}
+      scrollEventThrottle={32}
+      onScroll={tvMode || Platform.OS === "web" ? undefined : (e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
         columnWrapperStyle={{ gap }}
         initialNumToRender={12}
         maxToRenderPerBatch={8}
@@ -2258,7 +2271,9 @@ function Cartoon3List({ searchQ }: { searchQ: string }) {
         onScrollToIndexFailed={({ index: r }) => listRef.current?.scrollToOffset({ offset: Math.max(0, r * (cardHeight + gap)), animated: true })}
         keyExtractor={(item) => `c3:${item.vid}`}
         numColumns={columns}
-        contentContainerStyle={shared.grid}
+        contentContainerStyle={[shared.grid, !tvMode && Platform.OS !== "web" && { paddingTop: 112 }]}
+      scrollEventThrottle={32}
+      onScroll={tvMode || Platform.OS === "web" ? undefined : (e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
         columnWrapperStyle={{ gap }}
         initialNumToRender={12}
         maxToRenderPerBatch={8}
@@ -2345,6 +2360,27 @@ export default function DubbedTabScreen() {
   const bottomInset = Platform.OS === "web" ? 0 : insets.bottom;
   const bottomBarBaseHeight = tvMode ? 64 : Platform.OS === "web" ? 72 : isTablet ? 64 : 62;
   const bottomBarHeight = bottomBarBaseHeight + bottomInset;
+  const useAutoHideChrome = !tvMode && Platform.OS !== "web";
+  useFocusEffect(useCallback(() => {
+    resetChromeVisibility();
+  }, []));
+  const [sectionHeaderH, setSectionHeaderH] = useState(112);
+  const headerTranslateY = React.useMemo(
+    () => chromeHiddenAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -(sectionHeaderH + topPad + 12)], extrapolate: "clamp" }),
+    [sectionHeaderH, topPad],
+  );
+  const headerOpacity = React.useMemo(
+    () => chromeHiddenAnim.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0.55, 0], extrapolate: "clamp" }),
+    [],
+  );
+  const bottomTranslateY = React.useMemo(
+    () => chromeHiddenAnim.interpolate({ inputRange: [0, 1], outputRange: [0, bottomBarHeight + 10], extrapolate: "clamp" }),
+    [bottomBarHeight],
+  );
+  const bottomOpacity = React.useMemo(
+    () => chromeHiddenAnim.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0.65, 0], extrapolate: "clamp" }),
+    [],
+  );
   const tabIconSize = tvMode ? 22 : scaleSize(21, 22);
   const tabLabelSize = tvMode ? 11.5 : isTablet ? 11 : 10.5;
 
@@ -2354,6 +2390,9 @@ export default function DubbedTabScreen() {
 
   const [worldTab, setWorldTab] = useState<DubbedWorldTab>(resolvedRoute.worldTab);
   const [cartoonSubTab, setCartoonSubTab] = useState<CartoonSubTab>(resolvedRoute.cartoonSubTab);
+  useEffect(() => {
+    resetChromeVisibility();
+  }, [worldTab, cartoonSubTab]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -2457,8 +2496,25 @@ export default function DubbedTabScreen() {
           onOpenSection={selectWorldTab}
         />
       ) : (
-        <View style={[s.sectionShell, { paddingTop: topPad }]}>
-          {/* ── Compact Section Header ── */}
+        <View style={[s.sectionShell, { paddingTop: useAutoHideChrome ? 0 : topPad }]}>
+          {/* ── Compact Section Header (auto-hides on phone scroll) ── */}
+          <Animated.View
+            onLayout={useAutoHideChrome ? (e) => {
+              const h = Math.round(e.nativeEvent.layout.height);
+              if (h > 40 && Math.abs(h - sectionHeaderH) > 2) setSectionHeaderH(h);
+            } : undefined}
+            style={useAutoHideChrome ? {
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              zIndex: 20,
+              paddingTop: topPad,
+              backgroundColor: colors.background,
+              opacity: headerOpacity,
+              transform: [{ translateY: headerTranslateY }],
+            } : undefined}
+          >
           <View style={[s.header, { borderBottomColor: colors.border }]}>
             <Pressable
               onPress={() => selectWorldTab("home")}
@@ -2597,6 +2653,7 @@ export default function DubbedTabScreen() {
             </View>
           )}
 
+          </Animated.View>
           {/* ── Active Section Content ── */}
           <View style={s.sectionBody}>
             {worldTab === "anime" ? (
@@ -2620,7 +2677,7 @@ export default function DubbedTabScreen() {
 
       {/* ── Dedicated 4-Tab Contextual Dubbed World Bottom Bar ── */}
       {!overlayActive && (
-        <View
+        <Animated.View
           style={[
             s.worldBottomBar,
             {
@@ -2630,11 +2687,20 @@ export default function DubbedTabScreen() {
               paddingBottom: Math.max(bottomInset, tvMode ? 6 : 5),
               paddingTop: tvMode ? 5 : 4,
             },
+            useAutoHideChrome && {
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: 0,
+              zIndex: 25,
+              opacity: bottomOpacity,
+              transform: [{ translateY: bottomTranslateY }],
+            },
           ]}
         >
           {WORLD_BOTTOM_TABS.map((tab) => {
             const active = worldTab === tab.key;
-            const tint = active ? colors.textPrimary : colors.textSecondary;
+            const tint = active ? colors.accent : colors.textSecondary;
             return (
               <Pressable
                 key={tab.key}
@@ -2674,7 +2740,7 @@ export default function DubbedTabScreen() {
               </Pressable>
             );
           })}
-        </View>
+        </Animated.View>
       )}
 
       <DrawerMenu visible={drawerOpen} onClose={() => setDrawerOpen(false)} />
