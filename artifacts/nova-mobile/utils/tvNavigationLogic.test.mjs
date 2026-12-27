@@ -10,6 +10,11 @@ import {
   computeTvGridFocusTargets,
   computeTvGridScrollPlan,
   resolveGridColumnDirection,
+  computeTvHorizontalRailFocusTargets,
+  computeTvGridNativeNextFocus,
+  computeTvRailNativeNextFocus,
+  shouldSkipJsTvListScroll,
+  resolveTvNativeFocusSync,
 } from "./tvNavigationLogic.mjs";
 
 test("computeTvRailScrollPlan proactively scrolls when stepping onto the leading edge (far-left in RTL)", () => {
@@ -239,4 +244,111 @@ test("remote simulation: donghua grid left presses stay in row 0 with zero verti
 test("resolveGridColumnDirection keeps visual RTL on both English and Arabic TVs", () => {
   assert.equal(resolveGridColumnDirection(false), "row-reverse");
   assert.equal(resolveGridColumnDirection(true), "row");
+});
+
+test("computeTvHorizontalRailFocusTargets locks edges and moves strictly in-row (RTL & LTR)", () => {
+  assert.deepEqual(computeTvHorizontalRailFocusTargets({ index: 0, count: 14, rtl: true }), { right: 0, left: 1 });
+  assert.deepEqual(computeTvHorizontalRailFocusTargets({ index: 5, count: 14, rtl: true }), { right: 4, left: 6 });
+  assert.deepEqual(computeTvHorizontalRailFocusTargets({ index: 13, count: 14, rtl: true }), { right: 12, left: 13 });
+  assert.deepEqual(computeTvHorizontalRailFocusTargets({ index: 0, count: 1, rtl: true }), { right: 0, left: 0 });
+  assert.deepEqual(computeTvHorizontalRailFocusTargets({ index: 0, count: 6, rtl: false }), { right: 1, left: 0 });
+  assert.deepEqual(computeTvHorizontalRailFocusTargets({ index: 5, count: 6, rtl: false }), { right: 5, left: 4 });
+  assert.deepEqual(computeTvHorizontalRailFocusTargets({ index: -1, count: 6, rtl: true }), { right: null, left: null });
+});
+
+test("computeTvGridNativeNextFocus produces deterministic Android nextFocus* handles (never drops row on Right/Left)", () => {
+  const handles = {};
+  for (let i = 0; i < 18; i++) handles[i] = 1000 + i;
+
+  // Row 0 rightmost card (index 0): Right clamps to self (1000), Left goes to 1001, Up is -1 (header), Down goes to row 1 col 0 (1006)
+  assert.deepEqual(
+    computeTvGridNativeNextFocus({ index: 0, count: 18, columns: 6, handles, rtl: true }),
+    { nextFocusRight: 1000, nextFocusLeft: 1001, nextFocusUp: -1, nextFocusDown: 1006 },
+  );
+
+  // Row 1 interior card (index 8): Right -> 1007 (same row!), Left -> 1009 (same row!), Up -> 1002, Down -> 1014
+  assert.deepEqual(
+    computeTvGridNativeNextFocus({ index: 8, count: 18, columns: 6, handles, rtl: true }),
+    { nextFocusRight: 1007, nextFocusLeft: 1009, nextFocusUp: 1002, nextFocusDown: 1014 },
+  );
+
+  // Row 0 leftmost card (index 5): Left clamps to self (1005), Right -> 1004, never drops to row 1 on Left/Right!
+  assert.deepEqual(
+    computeTvGridNativeNextFocus({ index: 5, count: 18, columns: 6, handles, rtl: true }),
+    { nextFocusRight: 1004, nextFocusLeft: 1005, nextFocusUp: -1, nextFocusDown: 1011 },
+  );
+
+  // Unmounted row below returns -1 for nextFocusDown while keeping horizontal locked in-row
+  const partialHandles = { 0: 200, 1: 201, 2: 202, 3: 203, 4: 204, 5: 205 };
+  assert.deepEqual(
+    computeTvGridNativeNextFocus({ index: 2, count: 30, columns: 6, handles: partialHandles, rtl: true }),
+    { nextFocusRight: 201, nextFocusLeft: 203, nextFocusUp: -1, nextFocusDown: -1 },
+  );
+});
+
+test("remote simulation: Browse 6-col RTL native handles traverse right across any row without ever jumping down", () => {
+  const columns = 6;
+  const count = 30;
+  const handles = {};
+  const tagToIndex = new Map();
+  for (let i = 0; i < count; i++) {
+    handles[i] = 500 + i;
+    tagToIndex.set(500 + i, i);
+  }
+  // Start at leftmost card of row 1 (index 11) and press RIGHT 10 times
+  let cur = 11;
+  for (let step = 0; step < 10; step++) {
+    const props = computeTvGridNativeNextFocus({ index: cur, count, columns, handles, rtl: true });
+    const nextIdx = tagToIndex.get(props.nextFocusRight);
+    assert.ok(nextIdx !== undefined, "nextFocusRight must always resolve to a mounted card in the same row");
+    assert.equal(Math.floor(nextIdx / columns), 1, "pressing RIGHT must NEVER leave row 1");
+    cur = nextIdx;
+  }
+  assert.equal(cur, 6); // clamped cleanly at rightmost card of row 1
+});
+
+test("computeTvRailNativeNextFocus wires horizontal Home rail & Browse header handles cleanly", () => {
+  const handles = { 0: 300, 1: 301, 2: 302, 3: 303 };
+  assert.deepEqual(computeTvRailNativeNextFocus({ index: 0, count: 4, handles, rtl: true }), {
+    nextFocusRight: 300,
+    nextFocusLeft: 301,
+  });
+  assert.deepEqual(computeTvRailNativeNextFocus({ index: 2, count: 4, handles, rtl: true }), {
+    nextFocusRight: 301,
+    nextFocusLeft: 303,
+  });
+  assert.deepEqual(computeTvRailNativeNextFocus({ index: 3, count: 4, handles, rtl: true }), {
+    nextFocusRight: 302,
+    nextFocusLeft: 303,
+  });
+});
+
+test("shouldSkipJsTvListScroll prevents double-scroll fight on native Android TV", () => {
+  assert.equal(shouldSkipJsTvListScroll({ platformOs: "android", nativeKeyBridge: true, nativeRingActive: false }), true);
+  assert.equal(shouldSkipJsTvListScroll({ platformOs: "android", nativeKeyBridge: false, nativeRingActive: true }), true);
+  assert.equal(shouldSkipJsTvListScroll({ platformOs: "android", nativeKeyBridge: false, nativeRingActive: false }), false);
+  assert.equal(shouldSkipJsTvListScroll({ platformOs: "ios", nativeKeyBridge: true, nativeRingActive: true }), false);
+});
+
+test("resolveTvNativeFocusSync activates new native tag immediately and guards transient clears", () => {
+  // Moving focus from tag 101 to tag 102 clears 101 and immediately activates 102
+  assert.deepEqual(
+    resolveTvNativeFocusSync({ nextTag: 102, activeTag: 101, lastJsFocusAt: 1000, now: 1020 }),
+    { shouldClearActive: true, activateTag: 102 },
+  );
+  // Same tag re-emitted does not clear active focus, still ensures activation
+  assert.deepEqual(
+    resolveTvNativeFocusSync({ nextTag: 102, activeTag: 102, lastJsFocusAt: 1000, now: 1020 }),
+    { shouldClearActive: false, activateTag: 102 },
+  );
+  // Transient null within 150ms grace window does NOT wipe visible focus ring
+  assert.deepEqual(
+    resolveTvNativeFocusSync({ nextTag: null, activeTag: 102, lastJsFocusAt: 1000, now: 1080, graceMs: 150 }),
+    { shouldClearActive: false, activateTag: null },
+  );
+  // Null after grace window cleanly clears active focus
+  assert.deepEqual(
+    resolveTvNativeFocusSync({ nextTag: null, activeTag: 102, lastJsFocusAt: 1000, now: 1300, graceMs: 150 }),
+    { shouldClearActive: true, activateTag: null },
+  );
 });

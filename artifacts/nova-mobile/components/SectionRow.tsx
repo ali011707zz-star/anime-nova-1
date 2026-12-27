@@ -1,19 +1,18 @@
 import React from "react";
 import {
   FlatList,
-  Platform,
+  I18nManager,
   ScrollView,
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
 } from "react-native";
 import { useColors } from "@/hooks/useColors";
 import { AnilistMedia } from "@/utils/anilist";
 import { AnimeCard, getRailCardWidth, getRailSidePadding } from "./AnimeCard";
 import {
-  isTvDevice,
   TvFocusGuideView,
+  useTvHorizontalRailFocus,
   useTvListFocusScroll,
   useTvMetrics,
 } from "@/utils/tv";
@@ -42,13 +41,48 @@ export const SectionRow = React.memo(function SectionRow({
   const sidePadding = getRailSidePadding(width);
   const railRef = React.useRef<FlatList<AnilistMedia>>(null);
   const focusScroll = useTvListFocusScroll(railRef, 0.5);
+  const railFocus = useTvHorizontalRailFocus(tvMode && tvFocusable);
+  const tvRailItems = React.useMemo(
+    () => (tvMode ? items.slice(0, 14) : items),
+    [items, tvMode],
+  );
 
   if (!items.length) return null;
 
-  const rail = (
+  // On TV, render a non-virtualized horizontal ScrollView with all cards mounted
+  // upfront and explicit nextFocusLeft/nextFocusRight handles so native Android
+  // D-pad movement is instantaneous (0ms) and never stalls waiting for FlatList batches.
+  const rail = tvMode ? (
+    <ScrollView
+      horizontal
+      focusable={false}
+      removeClippedSubviews={false}
+      showsHorizontalScrollIndicator={false}
+      nestedScrollEnabled
+      contentContainerStyle={[
+        styles.scroll,
+        { paddingHorizontal: sidePadding, paddingVertical: 10 },
+      ]}
+    >
+      {tvRailItems.map((item, index) => (
+        <AnimeCard
+          key={String(item.id)}
+          anime={item}
+          size={size}
+          cardWidth={cardWidth}
+          tvFocusable={tvFocusable}
+          hasTVPreferredFocus={false}
+          tvRailFocusProps={railFocus.getProps(index, tvRailItems.length, I18nManager.isRTL)}
+          onFocus={() => {
+            onSectionFocus?.();
+          }}
+        />
+      ))}
+    </ScrollView>
+  ) : (
     <FlatList
       ref={railRef}
-      data={items.slice(0, tvMode ? 12 : items.length)}
+      data={items}
       horizontal
       keyExtractor={(item) => String(item.id)}
       renderItem={({ item, index }) => (
@@ -69,10 +103,10 @@ export const SectionRow = React.memo(function SectionRow({
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={[styles.scroll, { paddingHorizontal: sidePadding }]}
       nestedScrollEnabled
-      initialNumToRender={tvMode ? 7 : 4}
-      maxToRenderPerBatch={tvMode ? 16 : 2}
+      initialNumToRender={4}
+      maxToRenderPerBatch={2}
       updateCellsBatchingPeriod={30}
-      windowSize={tvMode ? 5 : 3}
+      windowSize={3}
       getItemLayout={(_, index) => ({
         length: cardWidth + 14,
         offset: sidePadding + (cardWidth + 14) * index,

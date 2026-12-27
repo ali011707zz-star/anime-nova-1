@@ -7,7 +7,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
-import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable as Pressable, useTvGridFocus, useTvListFocusScroll, useTvMetrics, type TvGridFocusProps } from "@/utils/tv";
+import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable as Pressable, useTvGridFocus, useTvHorizontalRailFocus, useTvListFocusScroll, useTvMetrics, type TvGridFocusProps } from "@/utils/tv";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { getGridColumnCount } from "@/components/AnimeCard";
@@ -151,7 +151,8 @@ const GenreCard = React.memo(function GenreCard({
       style={({ focused }) => [
         g.genreCard,
         horizontal ? g.horizontalGenreCard : { flex: 1 / columns },
-        tvMode && { borderRadius: horizontal ? 10 : 12, borderWidth: 2, borderColor: "transparent", padding: 1.5 },
+        tvMode && { borderRadius: horizontal ? 12 : 14, borderWidth: 3, borderColor: "transparent", padding: 2.5 },
+        tvMode && focused && { borderColor: "#FACC15", backgroundColor: "rgba(250, 204, 21, 0.14)" },
         tvMode && tvFocusStyle(focused),
       ]}
     >
@@ -238,7 +239,8 @@ const AnimeCard = React.memo(function AnimeCard({
       style={({ focused }) => [
         g.card,
         { width: cardW, height: cardH, flex: 0, borderRadius: tvMode ? 16 : 13 },
-        tvMode && { borderWidth: 2.5, borderColor: "transparent", padding: 2 },
+        tvMode && { borderWidth: 3, borderColor: "transparent", padding: 3 },
+        tvMode && focused && { borderColor: "#FACC15", backgroundColor: "rgba(250, 204, 21, 0.14)" },
         tvMode && tvFocusStyle(focused),
       ]}
     >
@@ -432,6 +434,10 @@ export default function BrowseScreen() {
   const gridFocusScroll = useTvListFocusScroll(listRef, 0.35, { columns: gridColumns });
   const posterGridFocus = useTvGridFocus(tvMode);
   const genreGridFocus = useTvGridFocus(tvMode);
+  const headerRowFocus = useTvHorizontalRailFocus(tvMode);
+  const sectionSwitchFocus = useTvHorizontalRailFocus(tvMode);
+  const sortBarFocus = useTvHorizontalRailFocus(tvMode);
+  const genrePillsFocus = useTvHorizontalRailFocus(tvMode);
   const { preferredKey, ready, rememberFocus } = useTvFocusMemory(`browse:${browseSection}`);
   const userInteractedHeaderRef = useRef(false);
   const genRef = useRef(0);
@@ -596,6 +602,16 @@ export default function BrowseScreen() {
     !userInteractedHeaderRef.current &&
     !hasPreferredGridCard
   );
+  const headerActionCount = hasFilters ? 6 : 5;
+  const backHeaderFocus = headerRowFocus.getProps(0, headerActionCount, true);
+  const searchHeaderFocus = headerRowFocus.getProps(1, headerActionCount, true);
+  const browseHeaderFocus = headerRowFocus.getProps(2, headerActionCount, true);
+  const genresHeaderFocus = headerRowFocus.getProps(3, headerActionCount, true);
+  const filterHeaderFocus = headerRowFocus.getProps(4, headerActionCount, true);
+  const clearHeaderFocus = hasFilters ? headerRowFocus.getProps(5, headerActionCount, true) : undefined;
+  const animeSwitchFocus = sectionSwitchFocus.getProps(0, 2, true);
+  const donghuaSwitchFocus = sectionSwitchFocus.getProps(1, 2, true);
+  const sortBarBtnFocus = sortBarFocus.getProps(0, 1, true);
 
   return (
     <View style={[g.container, { paddingTop: topPad }]}>
@@ -604,6 +620,10 @@ export default function BrowseScreen() {
         <TvFocusGuideView autoFocus={false} style={[g.mobileHeaderRow, tvMode && { overflow: "visible" }]}>
           <View style={g.mobileTitleGroup}>
             <Pressable
+              ref={backHeaderFocus.ref}
+              onLayout={backHeaderFocus.onLayout}
+              nextFocusRight={backHeaderFocus.nextFocusRight}
+              nextFocusLeft={backHeaderFocus.nextFocusLeft}
               accessibilityRole="button"
               accessibilityLabel="رجوع"
               focusable={tvMode}
@@ -630,6 +650,10 @@ export default function BrowseScreen() {
           <View style={[g.mobileActions, tvMode && { gap: 6, overflow: "visible" }]}>
             <View style={g.modeSwitch}>
               <Pressable
+                ref={searchHeaderFocus.ref}
+                onLayout={searchHeaderFocus.onLayout}
+                nextFocusRight={searchHeaderFocus.nextFocusRight}
+                nextFocusLeft={searchHeaderFocus.nextFocusLeft}
                 focusable={tvMode}
                 nativeFocusOnly
                 onFocus={() => { userInteractedHeaderRef.current = true; }}
@@ -644,6 +668,10 @@ export default function BrowseScreen() {
                 <Text style={[g.modeButtonText, tvMode && { fontSize: 12 }]}>بحث</Text>
               </Pressable>
               <Pressable
+                ref={browseHeaderFocus.ref}
+                onLayout={browseHeaderFocus.onLayout}
+                nextFocusRight={browseHeaderFocus.nextFocusRight}
+                nextFocusLeft={browseHeaderFocus.nextFocusLeft}
                 focusable={tvMode}
                 nativeFocusOnly
                 onFocus={() => { userInteractedHeaderRef.current = true; }}
@@ -660,6 +688,10 @@ export default function BrowseScreen() {
               </Pressable>
             </View>
             <Pressable
+              ref={genresHeaderFocus.ref}
+              onLayout={genresHeaderFocus.onLayout}
+              nextFocusRight={genresHeaderFocus.nextFocusRight}
+              nextFocusLeft={genresHeaderFocus.nextFocusLeft}
               accessibilityLabel="التصنيفات"
               focusable={tvMode}
               nativeFocusOnly
@@ -675,6 +707,10 @@ export default function BrowseScreen() {
               <Ionicons name="grid-outline" size={tvMode ? 18 : 16} color={view === "genres" ? colors.accent : colors.textPrimary} />
             </Pressable>
             <Pressable
+              ref={filterHeaderFocus.ref}
+              onLayout={filterHeaderFocus.onLayout}
+              nextFocusRight={filterHeaderFocus.nextFocusRight}
+              nextFocusLeft={filterHeaderFocus.nextFocusLeft}
               accessibilityLabel="فتح الفلاتر"
               focusable={tvMode}
               nativeFocusOnly
@@ -691,6 +727,10 @@ export default function BrowseScreen() {
             </Pressable>
             {hasFilters ? (
               <Pressable
+                ref={clearHeaderFocus?.ref}
+                onLayout={clearHeaderFocus?.onLayout}
+                nextFocusRight={clearHeaderFocus?.nextFocusRight}
+                nextFocusLeft={clearHeaderFocus?.nextFocusLeft}
                 accessibilityLabel="مسح الفلاتر"
                 focusable={tvMode}
                 nativeFocusOnly
@@ -712,6 +752,10 @@ export default function BrowseScreen() {
         {/* ── Section Switcher: الأنمي | دونغهوا ── */}
         <TvFocusGuideView autoFocus={false} style={{ flexDirection: ROW_RTL, gap: 8, marginTop: tvMode ? 5 : 8, overflow: "visible" }}>
           <Pressable
+            ref={animeSwitchFocus.ref}
+            onLayout={animeSwitchFocus.onLayout}
+            nextFocusRight={animeSwitchFocus.nextFocusRight}
+            nextFocusLeft={animeSwitchFocus.nextFocusLeft}
             focusable={tvMode}
             nativeFocusOnly
             hasTVPreferredFocus={preferSwitcherSection && browseSection === "anime"}
@@ -748,6 +792,10 @@ export default function BrowseScreen() {
             </Text>
           </Pressable>
           <Pressable
+            ref={donghuaSwitchFocus.ref}
+            onLayout={donghuaSwitchFocus.onLayout}
+            nextFocusRight={donghuaSwitchFocus.nextFocusRight}
+            nextFocusLeft={donghuaSwitchFocus.nextFocusLeft}
             focusable={tvMode}
             nativeFocusOnly
             hasTVPreferredFocus={preferSwitcherSection && browseSection === "donghua"}
@@ -786,6 +834,10 @@ export default function BrowseScreen() {
         </TvFocusGuideView>
 
         <Pressable
+          ref={sortBarBtnFocus.ref}
+          onLayout={sortBarBtnFocus.onLayout}
+          nextFocusRight={sortBarBtnFocus.nextFocusRight}
+          nextFocusLeft={sortBarBtnFocus.nextFocusLeft}
           focusable={tvMode}
           nativeFocusOnly
           onFocus={() => { userInteractedHeaderRef.current = true; }}
@@ -813,22 +865,30 @@ export default function BrowseScreen() {
               horizontal
               showsHorizontalScrollIndicator={false}
               style={g.mobileGenreRail}
-              contentContainerStyle={[g.mobileGenrePillRow, tvMode && { paddingVertical: 4 }]}
+              contentContainerStyle={[g.mobileGenrePillRow, tvMode && { paddingVertical: 8 }]}
             >
-              {GENRES_WITH_COVERS.map((item) => (
+              {GENRES_WITH_COVERS.map((item, pillIdx) => {
+                const pillFocus = genrePillsFocus.getProps(pillIdx, GENRES_WITH_COVERS.length, true);
+                return (
                 <Pressable
                   key={item.genre}
+                  ref={pillFocus.ref}
+                  onLayout={pillFocus.onLayout}
+                  nextFocusRight={pillFocus.nextFocusRight}
+                  nextFocusLeft={pillFocus.nextFocusLeft}
                   onPress={() => openGenre(item.genre, item.ar)}
                   focusable={tvMode}
                   style={({ focused, pressed }) => [
                     g.mobileGenrePill,
+                    tvMode && focused && { borderWidth: 2.5, borderColor: "#FACC15", backgroundColor: "rgba(250, 204, 21, 0.14)" },
                     tvMode && tvFocusStyle(focused),
                     pressed && { opacity: 0.8 },
                   ]}
                 >
                   <Text style={g.mobileGenrePillText}>{item.ar}</Text>
                 </Pressable>
-              ))}
+                );
+              })}
             </ScrollView>
           </TvFocusGuideView>
         ) : null}
@@ -839,11 +899,12 @@ export default function BrowseScreen() {
         <TvFocusGuideView autoFocus={false} style={{ flex: 1 }}>
           <FlatList
             data={GENRES_WITH_COVERS}
+            extraData={genreGridFocus.revision}
             style={{ width: gridWidth, alignSelf: "center" }}
             key={`genres-${genreColumns}`}
             keyExtractor={item => item.genre}
             numColumns={genreColumns}
-            contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 88 }}
+            contentContainerStyle={{ paddingHorizontal: tvMode ? 16 : 12, paddingTop: tvMode ? 10 : 6, paddingBottom: 88 }}
             columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 10 }}
             showsVerticalScrollIndicator={false}
             initialNumToRender={12}
@@ -858,7 +919,7 @@ export default function BrowseScreen() {
                 columns={genreColumns}
                 g={g}
                 tvMode={tvMode}
-                tvGridFocusProps={genreGridFocus.getProps(index, GENRES_WITH_COVERS.length, genreColumns)}
+                tvGridFocusProps={genreGridFocus.getProps(index, GENRES_WITH_COVERS.length, genreColumns, true)}
                 onPress={() => openGenre(item.genre, item.ar)}
               />
             )}
@@ -912,19 +973,19 @@ export default function BrowseScreen() {
               <FlatList
                 ref={listRef}
                 data={filteredItems}
+                extraData={posterGridFocus.revision}
                 style={{ flex: 1, width: gridWidth, alignSelf: "center", overflow: "hidden" }}
                 key={`anime-grid-${browseSection}-${gridColumns}`}
                 keyExtractor={(item, i) => `${item.id}-${i}`}
                 numColumns={gridColumns}
-                contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: tvMode ? 36 : 88 }}
+                contentContainerStyle={{ paddingHorizontal: tvMode ? 16 : 12, paddingTop: tvMode ? 10 : 4, paddingBottom: tvMode ? 44 : 88 }}
                 columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 10 }}
                 showsVerticalScrollIndicator={false}
                 onViewableItemsChanged={gridFocusScroll.onViewableItemsChanged}
                 viewabilityConfig={gridFocusScroll.viewabilityConfig}
                 onScrollToIndexFailed={({ index }) => {
-                  const row = Math.floor(index / gridColumns);
                   listRef.current?.scrollToOffset({
-                    offset: Math.max(0, row * (gridCardH + 10)),
+                    offset: Math.max(0, index * (gridCardH + 10)),
                     animated: true,
                   });
                 }}
@@ -933,10 +994,10 @@ export default function BrowseScreen() {
                   offset: (gridCardH + 10) * rowIndex,
                   index: rowIndex,
                 })}
-                initialNumToRender={tvMode ? 12 : 9}
+                initialNumToRender={tvMode ? 6 : 9}
                 maxToRenderPerBatch={tvMode ? 6 : 6}
                 updateCellsBatchingPeriod={40}
-                windowSize={tvMode ? 5 : 5}
+                windowSize={tvMode ? 9 : 5}
                 removeClippedSubviews={Platform.OS === "android" && !tvMode}
                 onEndReached={() => { if (!search.trim() && hasMore && !loading) loadItems(page + 1, false); }}
                 onEndReachedThreshold={0.4}
@@ -960,7 +1021,7 @@ export default function BrowseScreen() {
                     cardH={gridCardH}
                     g={g}
                     tvMode={tvMode}
-                    tvGridFocusProps={posterGridFocus.getProps(index, filteredItems.length, gridColumns)}
+                    tvGridFocusProps={posterGridFocus.getProps(index, filteredItems.length, gridColumns, true)}
                     hasTVPreferredFocus={
                       hasPreferredGridCard && preferredKey === String(item.id)
                     }

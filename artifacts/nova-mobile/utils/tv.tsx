@@ -1,4 +1,14 @@
-import { computeTvFocusRingMetrics, computeTvGridFocusTargets, computeTvGridScrollPlan, computeTvRailScrollPlan, shouldRenderJsTvFocusRing } from "./tvNavigationLogic.mjs";
+import {
+  computeTvFocusRingMetrics,
+  computeTvGridFocusTargets,
+  computeTvGridNativeNextFocus,
+  computeTvGridScrollPlan,
+  computeTvRailNativeNextFocus,
+  computeTvRailScrollPlan,
+  resolveTvNativeFocusSync,
+  shouldRenderJsTvFocusRing,
+  shouldSkipJsTvListScroll,
+} from "./tvNavigationLogic.mjs";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React from "react";
 import {
@@ -33,6 +43,7 @@ let cachedHardwareTv: boolean | null = null;
 const tvListeners = new Set<() => void>();
 let activeClearFocusFn: (() => void) | null = null;
 let activeFocusNodeTag: number | null = null;
+const tvPressableRegistry = new Map<number, { focus: () => void; blur: () => void }>();
 
 export function getLastNativeTvFocusTag(): number | null {
   return lastNativeFocusTag;
@@ -123,13 +134,28 @@ if (Platform.OS === "android") {
         lastNativeRingAppliedTag = nextTag;
         lastNativeRingAppliedState = evt.ringApplied;
       }
-      if (activeClearFocusFn && (nextTag === null || activeFocusNodeTag === null || nextTag !== activeFocusNodeTag)) {
+      const syncDecision = resolveTvNativeFocusSync({
+        nextTag,
+        activeTag: activeFocusNodeTag,
+        lastJsFocusAt: lastAnyTvFocusAt,
+        now: Date.now(),
+        graceMs: 150,
+      });
+      if (syncDecision.shouldClearActive && activeClearFocusFn) {
         const fn = activeClearFocusFn;
         activeClearFocusFn = null;
         activeFocusNodeTag = null;
         try {
           fn();
         } catch {}
+      }
+      if (syncDecision.activateTag !== null) {
+        const entry = tvPressableRegistry.get(syncDecision.activateTag);
+        if (entry) {
+          try {
+            entry.focus();
+          } catch {}
+        }
       }
     });
   } catch {}
@@ -377,6 +403,16 @@ export function useTvListFocusScroll<T>(
     const prevIndex = lastIndexRef.current;
     lastIndexRef.current = index;
 
+    if (
+      shouldSkipJsTvListScroll({
+        platformOs: Platform.OS,
+        nativeKeyBridge: nativeTvKeyBridgeDetected,
+        nativeRingActive: isNativeTvRingActive(),
+      })
+    ) {
+      return;
+    }
+
     if (gridColumns > 1) {
       // Multi-column grid: FlatList scrollToIndex takes a ROW index, and a
       // left/right move inside one row must never scroll vertically.
@@ -505,11 +541,52 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
     setFocused((prev) => (prev ? false : prev));
   }, []);
 
+  const activateSelfFocus = React.useCallback(() => {
+    if (focusedRef.current) return;
+    focusedRef.current = true;
+    lastAnyTvFocusAt = Date.now();
+    if (nodeTagRef.current === null && innerRef.current) {
+      try {
+        nodeTagRef.current = findNodeHandle(innerRef.current);
+      } catch {}
+    }
+    claimTvFocus(clearSelfFocus, nodeTagRef.current);
+    setFocused((prev) => (prev ? prev : true));
+  }, [clearSelfFocus]);
+
+  const registerNodeTag = React.useCallback(
+    (node: View | null) => {
+      const prevTag = nodeTagRef.current;
+      if (prevTag !== null) {
+        const existing = tvPressableRegistry.get(prevTag);
+        if (existing && existing.blur === clearSelfFocus) {
+          tvPressableRegistry.delete(prevTag);
+        }
+        nodeTagRef.current = null;
+      }
+      if (!tv || !node) return;
+      try {
+        const handle = findNodeHandle(node);
+        if (typeof handle === "number" && handle > 0) {
+          nodeTagRef.current = handle;
+          tvPressableRegistry.set(handle, {
+            focus: activateSelfFocus,
+            blur: clearSelfFocus,
+          });
+          if (lastNativeFocusTag === handle && !focusedRef.current) {
+            activateSelfFocus();
+          }
+        }
+      } catch {}
+    },
+    [tv, activateSelfFocus, clearSelfFocus],
+  );
+
   const setCombinedRef = React.useCallback(
     (node: View | null) => {
       if (innerRef.current !== node) {
         innerRef.current = node;
-        nodeTagRef.current = null;
+        registerNodeTag(node);
       }
       if (typeof ref === "function") {
         ref(node);
@@ -517,14 +594,24 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
         (ref as React.MutableRefObject<View | null>).current = node;
       }
     },
-    [ref],
+    [ref, registerNodeTag],
   );
 
   React.useEffect(() => {
+    if (tv && innerRef.current && nodeTagRef.current === null) {
+      registerNodeTag(innerRef.current);
+    }
     return () => {
+      if (nodeTagRef.current !== null) {
+        const existing = tvPressableRegistry.get(nodeTagRef.current);
+        if (existing && existing.blur === clearSelfFocus) {
+          tvPressableRegistry.delete(nodeTagRef.current);
+        }
+        nodeTagRef.current = null;
+      }
       releaseTvFocus(clearSelfFocus);
     };
-  }, [clearSelfFocus]);
+  }, [tv, clearSelfFocus, registerNodeTag]);
 
   const isDisabled = Boolean(props.disabled);
 
@@ -640,7 +727,7 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
             { borderWidth: 1.5, borderColor: "transparent" },
             baseStyle,
             isFocused && {
-              borderWidth: 2.5,
+              borderWidth: 3,
               borderColor: activeThemeIsWhite ? "#EA580C" : "#FACC15",
               zIndex: 12,
             },
@@ -697,33 +784,54 @@ export function useTvGridFocus(enabled: boolean) {
   const callbacksRef = React.useRef(new Map<number, (node: View | null) => void>());
   const syncTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [handles, setHandles] = React.useState<Record<number, number>>({});
-  const handleToIndexRef = React.useRef(new Map<number, number>());
-  const focusedIndexRef = React.useRef<number | null>(null);
-  const focusedTagRef = React.useRef<number | null>(null);
+  const [revision, setRevision] = React.useState(0);
   const metaRef = React.useRef({ count: 0, columns: 0, rtl: true });
-  const pendingTargetRef = React.useRef<{ index: number; at: number } | null>(null);
 
   const sync = React.useCallback(() => {
     if (!enabled) return;
     if (syncTimerRef.current) return;
     syncTimerRef.current = setTimeout(() => {
       syncTimerRef.current = null;
+      const { count, columns, rtl } = metaRef.current;
+      // Prune stale indices beyond current data count (e.g. after filter/tab switch)
+      if (count > 0) {
+        for (const idx of Array.from(nodesRef.current.keys())) {
+          if (idx >= count) nodesRef.current.delete(idx);
+        }
+      }
       const next: Record<number, number> = {};
-      const reverse = new Map<number, number>();
       nodesRef.current.forEach((node, index) => {
         try {
           const handle = findNodeHandle(node);
           if (typeof handle === "number" && handle > 0) {
             next[index] = handle;
-            reverse.set(handle, index);
           }
         } catch {}
       });
-      handleToIndexRef.current = reverse;
+      // Directly push native Android nextFocus* IDs onto every mounted ReactViewGroup
+      // so FlatList (PureComponent) virtualization never leaves stale View.NO_ID pointers.
+      if (Platform.OS === "android" && count > 0 && columns > 0) {
+        nodesRef.current.forEach((node, index) => {
+          if (index >= count) return;
+          const nativeTargets = computeTvGridNativeNextFocus({
+            index,
+            count,
+            columns,
+            handles: next,
+            rtl,
+          });
+          try {
+            (node as any).setNativeProps?.(nativeTargets);
+          } catch {}
+        });
+      }
       setHandles((prev) => {
         const prevKeys = Object.keys(prev);
         const nextKeys = Object.keys(next);
-        if (prevKeys.length === nextKeys.length && nextKeys.every((k) => prev[Number(k)] === next[Number(k)])) return prev;
+        if (prevKeys.length === nextKeys.length && nextKeys.every((k) => prev[Number(k)] === next[Number(k)])) {
+          return prev;
+        }
+        setRevision((r) => r + 1);
         return next;
       });
     }, 0);
@@ -732,63 +840,6 @@ export function useTvGridFocus(enabled: boolean) {
   React.useEffect(() => () => {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
   }, []);
-
-  // Authoritative D-pad correction for poster grids. nextFocus* alone is
-  // not enough: handles can be stale across virtualization/data changes,
-  // and Android's generic FocusFinder then drops left/right to the row
-  // below. The native key event reaches JS before the queued focus-change
-  // event, so focusedIndexRef still names the card the user pressed from;
-  // we focus the exact grid neighbour (or the same card at an edge) and
-  // the intermediate wrong native move is immediately superseded.
-  React.useEffect(() => {
-    if (!enabled || Platform.OS !== "android") return;
-    const focusSub = DeviceEventEmitter.addListener("novaTvFocusChanged", (evt: any) => {
-      const tag = typeof evt?.viewTag === "number" && evt.viewTag > 0 ? evt.viewTag : null;
-      const index = tag !== null ? handleToIndexRef.current.get(tag) : undefined;
-      if (index === undefined) {
-        // Focus left this grid (header/tabs/modal): stop claiming keys.
-        // A queued correct-target event, if our correction landed, will
-        // re-claim immediately after this intermediate event.
-        pendingTargetRef.current = null;
-        focusedIndexRef.current = null;
-        focusedTagRef.current = null;
-        return;
-      }
-      const pending = pendingTargetRef.current;
-      if (pending && index !== pending.index && Date.now() - pending.at < 400) {
-        // Intermediate wrong native landing; keep the intended target.
-        return;
-      }
-      if (pending && index === pending.index) pendingTargetRef.current = null;
-      focusedIndexRef.current = index;
-      focusedTagRef.current = tag;
-    });
-    const keySub = DeviceEventEmitter.addListener("novaTvKeyEvent", (evt: any) => {
-      const action = Number(evt?.action ?? 0);
-      const keyCode = Number(evt?.keyCode ?? 0);
-      if (action !== 0) return; // ACTION_DOWN only
-      const direction =
-        keyCode === 19 ? "up" : keyCode === 20 ? "down" : keyCode === 21 ? "left" : keyCode === 22 ? "right" : null;
-      if (!direction) return;
-      const index = focusedIndexRef.current;
-      if (index === null) return;
-      const { count, columns, rtl } = metaRef.current;
-      if (count <= 0 || columns <= 0 || index >= count) return;
-      const target = computeTvGridFocusTargets({ index, count, columns, rtl })[direction];
-      if (target === null) return; // e.g. Up from first row -> header/tabs
-      const node = nodesRef.current.get(target);
-      if (!node) return; // unmounted vertical neighbour: native search/scroll
-      pendingTargetRef.current = { index: target, at: Date.now() };
-      focusedIndexRef.current = target;
-      try {
-        (node as any)?.focus?.();
-      } catch {}
-    });
-    return () => {
-      focusSub.remove();
-      keySub.remove();
-    };
-  }, [enabled]);
 
   const register = React.useCallback((index: number) => {
     let cb = callbacksRef.current.get(index);
@@ -804,24 +855,125 @@ export function useTvGridFocus(enabled: boolean) {
   }, [sync]);
 
   const getProps = React.useCallback((index: number, count: number, columns: number, rtl = true): TvGridFocusProps => {
-    metaRef.current = { count, columns, rtl };
-    const targets = computeTvGridFocusTargets({ index, count, columns, rtl });
-    const handleOf = (target: number | null) => (target === null ? undefined : handles[target]);
-    const self = handles[index];
+    const prevMeta = metaRef.current;
+    if (prevMeta.count !== count || prevMeta.columns !== columns || prevMeta.rtl !== rtl) {
+      metaRef.current = { count, columns, rtl };
+      if (enabled) sync();
+    }
+    const nativeTargets = computeTvGridNativeNextFocus({ index, count, columns, handles, rtl });
     return {
       ref: register(index),
       onLayout: sync,
-      // Horizontal is always explicit (edge = self) so a left/right press can
-      // never fall through to generic search and drop a row.
-      nextFocusRight: enabled ? (handleOf(targets.right) ?? self) : undefined,
-      nextFocusLeft: enabled ? (handleOf(targets.left) ?? self) : undefined,
-      // Up from the first row stays undefined: return to header/tabs.
-      nextFocusUp: enabled ? handleOf(targets.up) : undefined,
-      nextFocusDown: enabled ? handleOf(targets.down) : undefined,
+      nextFocusRight: enabled && nativeTargets.nextFocusRight > 0 ? nativeTargets.nextFocusRight : undefined,
+      nextFocusLeft: enabled && nativeTargets.nextFocusLeft > 0 ? nativeTargets.nextFocusLeft : undefined,
+      nextFocusUp: enabled && nativeTargets.nextFocusUp > 0 ? nativeTargets.nextFocusUp : undefined,
+      nextFocusDown: enabled && nativeTargets.nextFocusDown > 0 ? nativeTargets.nextFocusDown : undefined,
     };
   }, [enabled, handles, register, sync]);
 
-  return { getProps };
+  return { getProps, revision };
+}
+
+export type TvHorizontalRailFocusProps = {
+  ref: (node: View | null) => void;
+  onLayout: () => void;
+  nextFocusRight?: number;
+  nextFocusLeft?: number;
+};
+
+/**
+ * Explicit horizontal D-pad wiring for a single-row TV rail, tab bar, or
+ * header action strip. Locks Left/Right to adjacent mounted views (clamping
+ * at row edges) via direct Android setNativeProps while leaving Up/Down free
+ * for vertical section navigation.
+ */
+export function useTvHorizontalRailFocus(enabled: boolean) {
+  const nodesRef = React.useRef(new Map<number, View>());
+  const callbacksRef = React.useRef(new Map<number, (node: View | null) => void>());
+  const syncTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [handles, setHandles] = React.useState<Record<number, number>>({});
+  const [revision, setRevision] = React.useState(0);
+  const metaRef = React.useRef({ count: 0, rtl: true });
+
+  const sync = React.useCallback(() => {
+    if (!enabled) return;
+    if (syncTimerRef.current) return;
+    syncTimerRef.current = setTimeout(() => {
+      syncTimerRef.current = null;
+      const { count, rtl } = metaRef.current;
+      if (count > 0) {
+        for (const idx of Array.from(nodesRef.current.keys())) {
+          if (idx >= count) nodesRef.current.delete(idx);
+        }
+      }
+      const next: Record<number, number> = {};
+      nodesRef.current.forEach((node, index) => {
+        try {
+          const handle = findNodeHandle(node);
+          if (typeof handle === "number" && handle > 0) {
+            next[index] = handle;
+          }
+        } catch {}
+      });
+      if (Platform.OS === "android" && count > 0) {
+        nodesRef.current.forEach((node, index) => {
+          if (index >= count) return;
+          const nativeTargets = computeTvRailNativeNextFocus({
+            index,
+            count,
+            handles: next,
+            rtl,
+          });
+          try {
+            (node as any).setNativeProps?.(nativeTargets);
+          } catch {}
+        });
+      }
+      setHandles((prev) => {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(next);
+        if (prevKeys.length === nextKeys.length && nextKeys.every((k) => prev[Number(k)] === next[Number(k)])) {
+          return prev;
+        }
+        setRevision((r) => r + 1);
+        return next;
+      });
+    }, 0);
+  }, [enabled]);
+
+  React.useEffect(() => () => {
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+  }, []);
+
+  const register = React.useCallback((index: number) => {
+    let cb = callbacksRef.current.get(index);
+    if (!cb) {
+      cb = (node: View | null) => {
+        if (node) nodesRef.current.set(index, node);
+        else nodesRef.current.delete(index);
+        sync();
+      };
+      callbacksRef.current.set(index, cb);
+    }
+    return cb;
+  }, [sync]);
+
+  const getProps = React.useCallback((index: number, count: number, rtl = true): TvHorizontalRailFocusProps => {
+    const prevMeta = metaRef.current;
+    if (prevMeta.count !== count || prevMeta.rtl !== rtl) {
+      metaRef.current = { count, rtl };
+      if (enabled) sync();
+    }
+    const nativeTargets = computeTvRailNativeNextFocus({ index, count, handles, rtl });
+    return {
+      ref: register(index),
+      onLayout: sync,
+      nextFocusRight: enabled && nativeTargets.nextFocusRight > 0 ? nativeTargets.nextFocusRight : undefined,
+      nextFocusLeft: enabled && nativeTargets.nextFocusLeft > 0 ? nativeTargets.nextFocusLeft : undefined,
+    };
+  }, [enabled, handles, register, sync]);
+
+  return { getProps, revision };
 }
 
 export function tvLayout(width: number, height: number) {
