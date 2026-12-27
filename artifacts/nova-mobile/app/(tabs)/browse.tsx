@@ -446,9 +446,8 @@ export default function BrowseScreen() {
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   // TV gets a wider, remote-friendly grid without decoding an excessive
   // number of posters at once.
-  const { posterSize, setPosterSize } = useApp();
   const { tv: tvMode } = useTvMetrics();
-  const baseGridColumns = getGridColumnCount(width, height, tvMode ? "normal" : posterSize);
+  const baseGridColumns = getGridColumnCount(width, height, tvMode ? "normal" : "large");
   const gridColumns = tvMode ? Math.max(baseGridColumns, 6) : baseGridColumns;
   const genreColumns = tvMode ? 4 : 2;
   const gridWidth = Math.min(Math.max(width - 24, 0), tvMode ? 1140 : 900);
@@ -1078,35 +1077,6 @@ export default function BrowseScreen() {
                 <Text style={[g.resultsHeadingText, tvMode && { fontSize: 12.5 }]}>
                   {search.trim() ? "نتائج البحث" : browseSection === "donghua" ? "قائمة الدونغهوا" : "قائمة الأنمي"} ({filteredItems.length} عمل)
                 </Text>
-                {!tvMode ? (
-                  <Pressable
-                    onPress={() => setPosterSize(posterSize === "large" ? "normal" : "large")}
-                    accessibilityRole="button"
-                    accessibilityLabel="تغيير حجم عرض الأعمال"
-                    style={({ pressed }) => [
-                      g.gridSizeToggleBtn,
-                      {
-                        backgroundColor: posterSize === "large" ? colors.button : colors.card,
-                        borderColor: posterSize === "large" ? colors.button : colors.border,
-                      },
-                      pressed && { opacity: 0.82 },
-                    ]}
-                  >
-                    <Ionicons
-                      name={posterSize === "large" ? "grid" : "apps-outline"}
-                      size={13}
-                      color={posterSize === "large" ? colors.buttonText : colors.textPrimary}
-                    />
-                    <Text
-                      style={[
-                        g.gridSizeToggleText,
-                        { color: posterSize === "large" ? colors.buttonText : colors.textPrimary },
-                      ]}
-                    >
-                      {posterSize === "large" ? "عرض كبير" : "تكبير الغلاف"}
-                    </Text>
-                  </Pressable>
-                ) : null}
               </View>
               {tvMode ? (
                 <FlatList
@@ -1286,7 +1256,7 @@ const createBrowseStyles = (colors: ThemePalette, s = 1, tvMode = false) => Styl
   modeButton: { minHeight: Math.round(25 * s), flexDirection: ROW_RTL, alignItems: "center", justifyContent: "center", gap: 3, paddingHorizontal: Math.round(7 * s), borderRadius: Math.round(7 * s) },
   modeButtonActive: { backgroundColor: colors.button },
   modeButtonText: { color: colors.textSecondary, fontFamily: "Cairo_700Bold", fontSize: Math.round(9 * s) },
-  modeButtonTextActive: { color: "#ffffff" },
+  modeButtonTextActive: { color: colors.buttonText },
   mobileTitleGroup: { flex: 1, flexDirection: ROW_RTL, alignItems: "center", gap: 6, minWidth: 0 },
   mobileTitle: { color: colors.textPrimary, fontSize: Math.round(13.5 * s), fontFamily: "Cairo_800ExtraBold", textAlign: "right", writingDirection: "rtl" },
   mobileBackButton: { width: Math.round(30 * s), height: Math.round(30 * s), borderRadius: Math.round(9 * s), alignItems: "center", justifyContent: "center", backgroundColor: colors.input, borderWidth: 1, borderColor: colors.border, flexShrink: 0 },

@@ -8,6 +8,7 @@
  */
 import * as FileSystem from "expo-file-system";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { formatDownloadErrorAr } from "./downloadProbeLogic.mjs";
 import { getBaseUrl } from "./baseUrl";
 
 const MANGA_DOWNLOADS_KEY = "nova-manga-downloads-v1";
@@ -225,7 +226,14 @@ export async function downloadMangaChapter(
       chapter: input.chapterSlug,
       source: input.source,
     });
-    const res = await fetch(`${apiBase}/api/manga/chapter?${qs.toString()}`);
+    const metaCtrl = new AbortController();
+    const metaTimer = setTimeout(() => metaCtrl.abort(), 20_000);
+    let res: Response;
+    try {
+      res = await fetch(`${apiBase}/api/manga/chapter?${qs.toString()}`, { signal: metaCtrl.signal });
+    } finally {
+      clearTimeout(metaTimer);
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
@@ -370,7 +378,7 @@ export async function downloadMangaChapter(
     await FileSystem.deleteAsync(chapterDir, { idempotent: true }).catch(() => {});
     activeMap.delete(id);
     notifyListeners();
-    throw err instanceof Error ? err : new Error(String(err || "فشل تحميل الفصل"));
+    throw new Error(formatDownloadErrorAr(err, "فشل تحميل الفصل. أعد المحاولة."));
   }
 }
 

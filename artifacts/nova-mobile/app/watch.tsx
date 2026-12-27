@@ -56,6 +56,7 @@ import {
   getDownloads,
   cancelActiveDownload,
 } from "@/utils/downloadManager";
+import { formatDownloadErrorAr, isTransientStreamResetError } from "@/utils/downloadProbeLogic.mjs";
 import { reconcileDownloadButtonStates } from "@/utils/downloadIntegrityLogic.mjs";
 import { openIsolatedPlayer } from "@/lib/isolatedPlayer";
 import { DownloadMethodModal } from "@/components/DownloadMethodModal";
@@ -4031,9 +4032,23 @@ export default function WatchScreen() {
         }
       }
 
-      const res = newSrcs.length > 0
-        ? null
-        : await secureStreamFetch(`${base}/api/anime/fetch-source?site=${site}&${qs}`, { signal: siteCtrl.signal });
+      const fetchSourceOnce = () =>
+        secureStreamFetch(`${base}/api/anime/fetch-source?site=${site}&${qs}`, { signal: siteCtrl.signal });
+      let res: Response | null = null;
+      if (newSrcs.length === 0) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            res = await fetchSourceOnce();
+            break;
+          } catch (fetchErr) {
+            if (attempt === 0 && !siteCtrl.signal.aborted && isTransientStreamResetError(fetchErr)) {
+              await new Promise(r => setTimeout(r, 350));
+              continue;
+            }
+            throw fetchErr;
+          }
+        }
+      }
 
       if (res && (!res.ok || !isMountedRef.current)) throw new Error("fetch failed");
 
@@ -4088,7 +4103,21 @@ export default function WatchScreen() {
         };
 
         while (true) {
-          const { value, done } = await reader.read();
+          let readResult: ReadableStreamReadResult<Uint8Array>;
+          try {
+            readResult = await reader.read();
+          } catch (readErr) {
+            if (chosenExact || chosenFallback) {
+              finishedEarly = true;
+              break;
+            }
+            if (isTransientStreamResetError(readErr) && newSrcs.length > 0) {
+              finishedEarly = true;
+              break;
+            }
+            throw readErr;
+          }
+          const { value, done } = readResult;
           if (done) break;
           eventBuffer += decoder.decode(value, { stream: true });
           const blocks = eventBuffer.split(/\r?\n\r?\n/);
@@ -4318,7 +4347,7 @@ export default function WatchScreen() {
     } catch (err) {
       if (isMountedRef.current) {
         setDownloadStates(prev => ({ ...prev, [stateKey]: "error" }));
-        Alert.alert("تعذر التنزيل", err instanceof Error && err.message && !/^(fetch failed|no direct sources|no playable source)$/.test(err.message) ? err.message : "لم يتم العثور على رابط تنزيل صالح من هذا السيرفر. جرّب سيرفراً آخر.");
+        Alert.alert("تعذر التنزيل", formatDownloadErrorAr(err, "لم يتم العثور على رابط تنزيل صالح من هذا السيرفر. جرّب سيرفراً آخر."));
       }
     } finally {
       if (tid !== null) clearTimeout(tid);

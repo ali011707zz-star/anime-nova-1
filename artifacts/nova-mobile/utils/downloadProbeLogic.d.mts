@@ -40,3 +40,5 @@ export function planStallRecovery(input?: { attempts?: number }): "resume_same_e
 export function computeIdleTimeoutMs(kind?: "mp4" | "hls", attempt?: number): number;
 export function shouldTriggerInPlaceLinkRefresh(status?: number, message?: string): boolean;
 export function computeAdaptiveMp4ChunkBytes(totalBytes: number, failedAttempts?: number): number;
+export function isTransientStreamResetError(errOrMsg: unknown): boolean;
+export function formatDownloadErrorAr(errOrMsg: unknown, fallbackAr?: string): string;

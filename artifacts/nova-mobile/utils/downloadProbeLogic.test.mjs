@@ -7,6 +7,8 @@ import {
   computeIdleTimeoutMs,
   shouldTriggerInPlaceLinkRefresh,
   computeAdaptiveMp4ChunkBytes,
+  isTransientStreamResetError,
+  formatDownloadErrorAr,
 } from "./downloadProbeLogic.mjs";
 
 const ftyp = new Uint8Array([0,0,0,24,102,116,121,112,105,115,111,109,0,0,2,0]);
@@ -129,4 +131,22 @@ test("computeAdaptiveMp4ChunkBytes shrinks chunks on flaky networks", () => {
   assert.equal(computeAdaptiveMp4ChunkBytes(120 * 1024 * 1024, 0), 1536 * 1024);
   assert.equal(computeAdaptiveMp4ChunkBytes(500 * 1024 * 1024, 0), 2 * 1024 * 1024);
   assert.equal(computeAdaptiveMp4ChunkBytes(500 * 1024 * 1024, 2), 768 * 1024);
+});
+
+test("isTransientStreamResetError detects OkHttp/HTTP2 resets only", () => {
+  assert.equal(isTransientStreamResetError(new Error("stream was reset: CANCEL")), true);
+  assert.equal(isTransientStreamResetError("stream was reset: INTERNAL_ERROR"), true);
+  assert.equal(isTransientStreamResetError("ECONNRESET"), true);
+  assert.equal(isTransientStreamResetError("Network request failed"), true);
+  assert.equal(isTransientStreamResetError("HTTP 404"), false);
+  assert.equal(isTransientStreamResetError("no direct sources"), false);
+});
+
+test("formatDownloadErrorAr maps raw English errors and preserves Arabic", () => {
+  assert.match(formatDownloadErrorAr(new Error("stream was reset: CANCEL")), /انقطع الاتصال/);
+  assert.match(formatDownloadErrorAr("HTTP 404"), /غير متاح/);
+  assert.match(formatDownloadErrorAr("HTTP 502"), /مزدحم أو غير متاح/);
+  assert.match(formatDownloadErrorAr("animerift download unavailable"), /لم يتم العثور/);
+  assert.match(formatDownloadErrorAr("request timed out"), /انتهت مهلة/);
+  assert.equal(formatDownloadErrorAr("المساحة غير كافية"), "المساحة غير كافية");
 });

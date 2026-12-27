@@ -292,3 +292,48 @@ export function computeAdaptiveMp4ChunkBytes(totalBytes, failedAttempts = 0) {
   if (total > 0 && total < 300 * 1024 * 1024) return 1536 * 1024; // 1.5 MiB
   return MP4_CHUNK_BYTES; // 2 MiB
 }
+
+/**
+ * True when an error represents a transient HTTP/2 / OkHttp stream reset or
+ * connection drop that is safe to retry once cleanly.
+ */
+export function isTransientStreamResetError(errOrMsg) {
+  const msg = String(errOrMsg instanceof Error ? errOrMsg.message : errOrMsg || "").toLowerCase();
+  return /stream was reset|rst_stream|econnreset|socket hang up|network request failed|unexpected end of stream|broken pipe|connection reset/.test(msg);
+}
+
+/**
+ * Converts raw English HTTP / OkHttp / fetch errors into clear Arabic copy for
+ * download alerts and queue cards, while preserving already-Arabic messages.
+ */
+export function formatDownloadErrorAr(
+  errOrMsg,
+  fallbackAr = "تعذر إكمال التنزيل. جرّب سيرفراً آخر أو أعد المحاولة.",
+) {
+  const raw = String(errOrMsg instanceof Error ? errOrMsg.message : errOrMsg || "").trim();
+  if (!raw) return fallbackAr;
+  const low = raw.toLowerCase();
+  if (/stream was reset|rst_stream|econnreset|socket hang up|unexpected end of stream|connection reset/.test(low)) {
+    return "انقطع الاتصال أثناء تجهيز الرابط. أعد المحاولة أو جرّب سيرفراً آخر.";
+  }
+  if (/network request failed|failed to fetch|fetch failed|unable to resolve host|no address associated/.test(low)) {
+    return "تعذر الاتصال بالسيرفر. تحقق من الإنترنت وأعد المحاولة.";
+  }
+  if (/timeout|timed out|aborted|abort/.test(low)) {
+    return "انتهت مهلة الاتصال بالسيرفر. أعد المحاولة أو جرّب سيرفراً آخر.";
+  }
+  if (/http\s*(404|410)|404 not found/.test(low)) {
+    return "الرابط غير متاح حالياً على هذا السيرفر. جرّب سيرفراً آخر.";
+  }
+  if (/http\s*(401|403)|forbidden|unauthorized/.test(low)) {
+    return "رفض السيرفر طلب التنزيل أو انتهت صلاحية الرابط. جرّب سيرفراً آخر.";
+  }
+  if (/http\s*(429|500|502|503|504)|bad gateway|service unavailable/.test(low)) {
+    return "السيرفر مزدحم أو غير متاح حالياً. أعد المحاولة أو جرّب سيرفراً آخر.";
+  }
+  if (/no direct sources|no playable source|animerift download unavailable|donghua download unavailable|empty upstream|empty response/.test(low)) {
+    return "لم يتم العثور على رابط تنزيل صالح من هذا السيرفر. جرّب سيرفراً آخر.";
+  }
+  if (/[؀-ۿ]/.test(raw)) return raw;
+  return fallbackAr;
+}
