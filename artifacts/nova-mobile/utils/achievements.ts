@@ -232,6 +232,74 @@ export async function getTotalMangaChaptersReadCount(): Promise<number> {
   });
 }
 
+export async function markMangaChaptersReadBatch(mangaId: string, chapterSlugs: string[]): Promise<number> {
+  const cleanManga = normalizeId(mangaId);
+  const uniqueSlugs = Array.from(new Set(chapterSlugs.map((s) => String(s || "").trim()).filter(Boolean)));
+  if (!cleanManga || uniqueSlugs.length === 0) return 0;
+  await recordMangaReadForBadges(cleanManga);
+  await enqueueChapterStorageOp(async () => {
+    try {
+      const raw = await AsyncStorage.getItem(MANGA_CHAPTERS_LOG_V2);
+      const list: StoredMangaChapterRead[] = raw ? JSON.parse(raw) : [];
+      const arr = Array.isArray(list) ? list.filter((x) => x && x.m && x.c) : [];
+      const slugSet = new Set(uniqueSlugs);
+      const filtered = arr.filter((x) => !(normalizeId(x.m) === cleanManga && slugSet.has(String(x.c).trim())));
+      const baseTs = Date.now() - uniqueSlugs.length;
+      for (let i = 0; i < uniqueSlugs.length; i++) {
+        filtered.push({ m: cleanManga, c: uniqueSlugs[i], t: baseTs + i + 1 });
+      }
+      await AsyncStorage.setItem(MANGA_CHAPTERS_LOG_V2, JSON.stringify(filtered.slice(-5000)));
+    } catch {}
+  });
+  void syncLocalMangaReadsToLeaderboard(true);
+  return uniqueSlugs.length;
+}
+
+export async function unmarkMangaChapterRead(mangaId: string, chapterSlug: string, aliasIds: string[] = []): Promise<boolean> {
+  const cleanChapter = String(chapterSlug || "").trim();
+  const idSet = buildAliasSet(mangaId, aliasIds);
+  if (!cleanChapter || idSet.size === 0) return false;
+  await enqueueChapterStorageOp(async () => {
+    try {
+      const rawV2 = await AsyncStorage.getItem(MANGA_CHAPTERS_LOG_V2);
+      if (rawV2) {
+        const list = JSON.parse(rawV2);
+        if (Array.isArray(list)) {
+          const filtered = list.filter((it: any) => !(idSet.has(normalizeId(it?.m)) && String(it?.c || "").trim() === cleanChapter));
+          await AsyncStorage.setItem(MANGA_CHAPTERS_LOG_V2, JSON.stringify(filtered));
+        }
+      }
+    } catch {}
+    try {
+      const rawLegacy = await AsyncStorage.getItem(LEGACY_MANGA_CH_KEY);
+      if (rawLegacy) {
+        const list = JSON.parse(rawLegacy);
+        if (Array.isArray(list)) {
+          const filtered = list.filter((e: any) => {
+            const parts = String(e || "").split("::");
+            const m = normalizeId(parts[0]);
+            const c = parts.slice(1).join("::").trim();
+            return !(idSet.has(m) && c === cleanChapter);
+          });
+          await AsyncStorage.setItem(LEGACY_MANGA_CH_KEY, JSON.stringify(filtered));
+        }
+      }
+    } catch {}
+  });
+  try {
+    const userToken = await getUserAuthToken();
+    if (userToken) {
+      const cleanManga = normalizeId(mangaId);
+      const key = `${cleanManga}::${cleanChapter}`;
+      void secureFetch(
+        `${getBaseUrl()}/api/leaderboard/manga-reads?key=${encodeURIComponent(key)}`,
+        { method: "DELETE", headers: { "Content-Type": "application/json" } },
+      ).catch(() => {});
+    }
+  } catch {}
+  return true;
+}
+
 export async function recordMangaChapterReadForBadges(mangaId: string, chapterSlug?: string): Promise<number> {
   const cleanManga = normalizeId(mangaId);
   const cleanChapter = String(chapterSlug || "").trim();

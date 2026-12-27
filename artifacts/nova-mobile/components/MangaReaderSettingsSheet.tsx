@@ -547,6 +547,16 @@ export function MangaReaderSettingsSheet({
 
             <View style={styles.groupCard}>
               <ToggleRow
+                icon="checkmark-done-outline"
+                title="التأشير التلقائي كمقروء"
+                subtitle="يؤشّر الفصل كمقروء فقط عند التمرير الفعلي أو الانتقال للتالي"
+                value={settings.autoMarkRead !== false}
+                onToggle={() =>
+                  onUpdateSettings({ autoMarkRead: settings.autoMarkRead === false })
+                }
+                tvMode={tvMode}
+              />
+              <ToggleRow
                 icon="infinite-outline"
                 title="قراءة مستمرة بين الفصول"
                 subtitle="دمج وتشغيل الفصول متتالية تلقائياً بدون شاشة نهاية الفصل أو زر الانتقال"

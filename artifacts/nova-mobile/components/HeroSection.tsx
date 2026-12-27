@@ -276,13 +276,14 @@ export const HeroSection = React.memo(function HeroSection({
                     borderRadius: Math.round(12 * s),
                     gap: Math.round(7 * s),
                     borderWidth: 2,
+                    backgroundColor: colors.button,
                     borderColor: focused && !isNativeTvRingActive() ? "#FACC15" : "transparent",
                     opacity: pressed ? 0.78 : 1,
                   },
                 ]}
               >
-                <Ionicons name="play" size={Math.round((tvMode ? 17 : 16) * s)} color="#090A0D" />
-                <Text style={[styles.watchBtnText, { fontSize: Math.round((tvMode ? 15 : 13.5) * s) }]}>مشاهدة الآن</Text>
+                <Ionicons name="play" size={Math.round((tvMode ? 17 : 16) * s)} color={colors.buttonText} />
+                <Text style={[styles.watchBtnText, { color: colors.buttonText, fontSize: Math.round((tvMode ? 15 : 13.5) * s) }]}>مشاهدة الآن</Text>
               </Pressable>
               <Pressable
                 unstable_pressDelay={0}

@@ -46,7 +46,7 @@ import {
 } from "@/utils/pushNotifications";
 
 const THEMES: { label: string; value: string; dot: string; desc: string }[] = [
-  { label: "داكن سينمائي", value: "black", dot: paletteColors.black.background, desc: "خلفيات داكنة هادئة ومريحة للعين" },
+  { label: "سينمائي قرمزي", value: "black", dot: "#E11D48", desc: "خلفيات فحمية عميقة مع لمسات قرمزية وذهبية" },
   { label: "ألوان حادة (حيوي)", value: "vivid", dot: "#2563EB", desc: "ألوان زرقاء وذهبية حادة وعالية التباين" },
   { label: "أسود نقي (AMOLED)", value: "amoled", dot: "#000000", desc: "أسود نقي لتوفير البطارية والراحة ليلاً" },
   { label: "فاتح", value: "white", dot: paletteColors.white.background, desc: "خلفيات فاتحة ونصوص داكنة واضحة" },

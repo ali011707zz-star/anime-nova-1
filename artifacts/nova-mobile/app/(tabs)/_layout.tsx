@@ -110,7 +110,7 @@ export default function TabLayout() {
                     const meta = VISIBLE_TABS[route.name];
                     if (!meta) return null;
                     const isFocused = state.index === idx;
-                    const tint = isFocused ? colors.textPrimary : colors.textSecondary;
+                    const tint = isFocused ? colors.accent : colors.textSecondary;
                     const onPress = () => {
                       const event = navigation.emit({
                         type: "tabPress",
@@ -159,7 +159,7 @@ export default function TabLayout() {
       screenOptions={{
         lazy: true,
         freezeOnBlur: true,
-        tabBarActiveTintColor: colors.textPrimary,
+        tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.textSecondary,
         headerShown: false,
         tabBarShowLabel: false,

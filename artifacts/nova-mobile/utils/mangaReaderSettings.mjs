@@ -30,6 +30,7 @@ export const DEFAULT_GLOBAL_READER_SETTINGS = Object.freeze({
   cropBorders: false,
   sidePadding: 0,
   continuousChapters: false,
+  autoMarkRead: true,
 });
 
 export const READING_MODE_META = Object.freeze([
@@ -298,6 +299,10 @@ export function sanitizeGlobalReaderSettings(raw) {
       typeof input.continuousChapters === "boolean"
         ? input.continuousChapters
         : DEFAULT_GLOBAL_READER_SETTINGS.continuousChapters,
+    autoMarkRead:
+      typeof input.autoMarkRead === "boolean"
+        ? input.autoMarkRead
+        : DEFAULT_GLOBAL_READER_SETTINGS.autoMarkRead,
   };
 }
 

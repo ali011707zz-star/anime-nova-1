@@ -102,6 +102,7 @@ test("sanitizeGlobalReaderSettings validates all fields and rejects invalid valu
     cropBorders: true,
     sidePadding: 20,
     continuousChapters: false,
+    autoMarkRead: true,
   });
 
   const fallback = sanitizeGlobalReaderSettings({
@@ -236,4 +237,10 @@ test("buildAppendChapterScript emits safe chapter append payload and seamless HT
   assert.ok(appendJs.includes("ch-11"));
   assert.ok(appendJs.includes("11-2.jpg"));
   assert.ok(appendJs.endsWith("true;"));
+});
+
+test("sanitizeGlobalReaderSettings preserves autoMarkRead boolean and defaults to true", () => {
+  assert.equal(sanitizeGlobalReaderSettings({}).autoMarkRead, true);
+  assert.equal(sanitizeGlobalReaderSettings({ autoMarkRead: false }).autoMarkRead, false);
+  assert.equal(sanitizeGlobalReaderSettings({ autoMarkRead: true }).autoMarkRead, true);
 });

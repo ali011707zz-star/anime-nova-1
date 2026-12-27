@@ -37,7 +37,7 @@ import { captureRef } from "react-native-view-shot";
 import { MangaClipCropModal } from "@/components/MangaClipCropModal";
 import { PartyOverlayModal, usePartyRoom } from "@/components/PartyOverlayModal";
 import { buildPartyNavigationTarget } from "@/utils/partySessionStore";
-import { getMangaReadProgress, recordMangaChapterReadForBadges } from "@/utils/achievements";
+import { getMangaReadProgress, markMangaChaptersReadBatch, recordMangaChapterReadForBadges, unmarkMangaChapterRead } from "@/utils/achievements";
 import { getPrimaryCtaMetrics } from "@/utils/responsiveUiLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
 import { proxyPosterUrl } from "@/utils/media";
@@ -791,6 +791,30 @@ export default function MangaDetailScreen() {
     [canonicalMangaId, decodedId, params.id]
   );
 
+  const toggleChapterRead = useCallback(
+    (chapter: MangaChapter) => {
+      const chSlug = String(chapter?.slug || "").trim();
+      if (!chSlug) return;
+      const targetId = canonicalMangaId || decodedId || String(params.id || "");
+      const aliases = [decodedId, String(params.id || ""), manga?.id || ""].filter(Boolean);
+      if (readChapterSlugs.has(chSlug)) {
+        setReadChapterSlugs((prev) => {
+          if (!prev.has(chSlug)) return prev;
+          const next = new Set(prev);
+          next.delete(chSlug);
+          return next;
+        });
+        if (lastReadChapterSlug === chSlug) {
+          setLastReadChapterSlug(null);
+        }
+        void unmarkMangaChapterRead(targetId, chSlug, aliases);
+      } else {
+        markChapterRead(chapter);
+      }
+    },
+    [canonicalMangaId, decodedId, params.id, manga?.id, readChapterSlugs, lastReadChapterSlug, markChapterRead]
+  );
+
   const openChapterInApp = useCallback(
     (chapter: MangaChapter) => {
       const nextSession = readerSessionIdRef.current + 1;
@@ -807,7 +831,6 @@ export default function MangaDetailScreen() {
       setReaderChromeVisible(!readerSettingsRef.current.fullscreen);
       setReaderOpen(true);
       void loadChapterPages(chapter);
-      markChapterRead(chapter);
       if (readPartyRef.current?.session?.isHost) {
         void readPartyRef.current.pushHostSync({
           chapterSlug: chapter.slug,
@@ -1266,10 +1289,71 @@ export default function MangaDetailScreen() {
     () => (lastReadChapterSlug ? chaptersAsc.find((c) => c.slug === lastReadChapterSlug) || null : null),
     [chaptersAsc, lastReadChapterSlug]
   );
+  const markChaptersUpTo = useCallback(
+    (chapter: MangaChapter) => {
+      const idx = chaptersAsc.findIndex((c) => c.slug === chapter.slug);
+      if (idx < 0) return;
+      const slugs = chaptersAsc.slice(0, idx + 1).map((c) => String(c.slug || "").trim()).filter(Boolean);
+      if (slugs.length === 0) return;
+      setReadChapterSlugs((prev) => {
+        const next = new Set(prev);
+        for (const s of slugs) next.add(s);
+        return next;
+      });
+      setLastReadChapterSlug(chapter.slug);
+      const targetId = canonicalMangaId || decodedId || String(params.id || "");
+      void markMangaChaptersReadBatch(targetId, slugs);
+    },
+    [chaptersAsc, canonicalMangaId, decodedId, params.id]
+  );
+
+  const openChapterActions = useCallback(
+    (chapter: MangaChapter) => {
+      const numLabel = formatChapterNumber(chapter);
+      const isRead = readChapterSlugs.has(chapter.slug);
+      const idx = chaptersAsc.findIndex((c) => c.slug === chapter.slug);
+      const countUpTo = idx >= 0 ? idx + 1 : 0;
+      Alert.alert(
+        `الفصل ${numLabel}`,
+        "اختر الإجراء المطلوب:",
+        [
+          ...(countUpTo > 1
+            ? [{
+                text: `تأشير الفصول 1 إلى ${numLabel} كمقروءة (${countUpTo})`,
+                onPress: () => markChaptersUpTo(chapter),
+              }]
+            : []),
+          {
+            text: isRead ? "إزالة علامة مقروء" : "تأشير هذا الفصل كمقروء",
+            onPress: () => toggleChapterRead(chapter),
+          },
+          { text: "إلغاء", style: "cancel" as const },
+        ],
+      );
+    },
+    [readChapterSlugs, chaptersAsc, markChaptersUpTo, toggleChapterRead]
+  );
+
   const readChaptersInMangaCount = useMemo(
     () => chaptersAsc.reduce((acc, c) => (readChapterSlugs.has(c.slug) ? acc + 1 : acc), 0),
     [chaptersAsc, readChapterSlugs]
   );
+  const nextUnreadChapter = useMemo(() => {
+    if (chaptersAsc.length === 0) return null;
+    if (lastReadChapter) {
+      const lastIdx = chaptersAsc.findIndex((c) => c.slug === lastReadChapter.slug);
+      if (lastIdx >= 0) {
+        const after = chaptersAsc.slice(lastIdx + 1).find((c) => !readChapterSlugs.has(c.slug));
+        if (after) return after;
+      }
+      return lastReadChapter;
+    }
+    if (readChaptersInMangaCount > 0) {
+      return chaptersAsc.find((c) => !readChapterSlugs.has(c.slug)) || chaptersAsc[chaptersAsc.length - 1];
+    }
+    return null;
+  }, [chaptersAsc, lastReadChapter, readChapterSlugs, readChaptersInMangaCount]);
+  const readProgressPct = totalChaptersCount > 0 ? Math.min(100, Math.round((readChaptersInMangaCount / totalChaptersCount) * 100)) : 0;
 
   // Favorite support for Manga / Manhwa
   const targetMangaId = manga?.id || decodedId;
@@ -1591,22 +1675,27 @@ export default function MangaDetailScreen() {
                 ]}
               >
                 <View style={[styles.chaptersCtaRight, { gap: cta.gap }]}>
-                  <View style={[styles.chaptersCtaIcon, { width: cta.iconBoxSize, height: cta.iconBoxSize, borderRadius: cta.iconBoxRadius, backgroundColor: "rgba(11,12,16,0.12)" }]}>
+                  <View style={[styles.chaptersCtaIcon, { width: cta.iconBoxSize, height: cta.iconBoxSize, borderRadius: cta.iconBoxRadius, backgroundColor: "rgba(255,255,255,0.18)" }]}>
                     <Ionicons name="book" size={cta.iconSize} color={colors.buttonText} />
                   </View>
                   <View style={styles.chaptersCtaTextWrap}>
                     <Text style={[styles.chaptersCtaTitle, { fontSize: cta.titleSize, lineHeight: cta.titleLineHeight, color: colors.buttonText }]}>
-                      {lastReadChapter ? `متابعة القراءة (فصل ${formatChapterNumber(lastReadChapter)})` : "قراءة الفصول"}
+                      {nextUnreadChapter ? `متابعة من الفصل ${formatChapterNumber(nextUnreadChapter)}` : lastReadChapter ? `متابعة القراءة (فصل ${formatChapterNumber(lastReadChapter)})` : "قراءة الفصول"}
                     </Text>
-                    <Text style={[styles.chaptersCtaSub, { fontSize: cta.subSize, lineHeight: cta.subLineHeight, color: colors.buttonText, opacity: 0.72 }]} numberOfLines={1}>
+                    <Text style={[styles.chaptersCtaSub, { fontSize: cta.subSize, lineHeight: cta.subLineHeight, color: colors.buttonText, opacity: 0.85 }]} numberOfLines={1}>
                       {loading && chaptersAsc.length === 0
                         ? "جاري تجهيز قائمة الفصول..."
                         : totalChaptersCount > 0
                         ? readChaptersInMangaCount > 0
-                          ? `قرأت ${readChaptersInMangaCount} من ${totalChaptersCount} فصل`
+                          ? `قرأت ${readChaptersInMangaCount} من ${totalChaptersCount} فصل (${readProgressPct}%)`
                           : `تصفح جميع الفصول المتوفرة (${totalChaptersCount} فصل)`
                         : "لم تصدر فصول بعد (قيد الترجمة والرفع)"}
                     </Text>
+                    {readChaptersInMangaCount > 0 && totalChaptersCount > 0 && (
+                      <View style={{ height: 3, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.24)", marginTop: 4, overflow: "hidden" }}>
+                        <View style={{ height: 3, width: `${readProgressPct}%`, backgroundColor: "#FFFFFF", borderRadius: 2 }} />
+                      </View>
+                    )}
                   </View>
                 </View>
 
@@ -2026,19 +2115,21 @@ export default function MangaDetailScreen() {
           >
             {chaptersAsc.length > 0 && (
               <View style={styles.quickReadRow}>
-                {(lastReadChapter || firstChapter) && (
+                {(nextUnreadChapter || lastReadChapter || firstChapter) && (
                   <Pressable
-                    onPress={() => openChapterInApp(lastReadChapter || firstChapter!)}
+                    onPress={() => openChapterInApp(nextUnreadChapter || lastReadChapter || firstChapter!)}
                     style={[
                       styles.quickReadBtn,
                       { backgroundColor: colors.accent },
                     ]}
                   >
-                    <Ionicons name="play" size={15} color="#09090B" />
-                    <Text style={styles.quickReadPrimaryText}>
-                      {lastReadChapter
-                        ? `متابعة من الفصل (${formatChapterNumber(lastReadChapter)})`
-                        : `ابدأ من الفصل (${formatChapterNumber(firstChapter!)})`}
+                    <Ionicons name="play" size={15} color={colors.buttonText} />
+                    <Text style={[styles.quickReadPrimaryText, { color: colors.buttonText }]}>
+                      {nextUnreadChapter
+                        ? `متابعة من الفصل (${formatChapterNumber(nextUnreadChapter)})`
+                        : lastReadChapter
+                          ? `متابعة من الفصل (${formatChapterNumber(lastReadChapter)})`
+                          : `ابدأ من الفصل (${formatChapterNumber(firstChapter!)})`}
                     </Text>
                   </Pressable>
                 )}
@@ -2059,6 +2150,18 @@ export default function MangaDetailScreen() {
                     </Text>
                   </Pressable>
                 )}
+              </View>
+            )}
+            {chaptersAsc.length > 0 && (
+              <View style={{ marginTop: 6, gap: 4 }}>
+                {readChaptersInMangaCount > 0 && totalChaptersCount > 0 && (
+                  <View style={{ height: 4, borderRadius: 2, backgroundColor: colors.border, overflow: "hidden" }}>
+                    <View style={{ height: 4, width: `${readProgressPct}%`, backgroundColor: "#10B981", borderRadius: 2 }} />
+                  </View>
+                )}
+                <Text style={{ fontSize: 10.5, fontFamily: "Cairo_600SemiBold", color: colors.textMuted, textAlign: "right" }}>
+                  اضغط مطولاً على أي فصل لتأشير جميع الفصول السابقة كمقروءة دفعة واحدة
+                </Text>
               </View>
             )}
 
@@ -2229,10 +2332,10 @@ export default function MangaDetailScreen() {
                         },
                       ]}
                     >
-                      <Text style={[styles.pageStepBtnText, { color: "#09090B" }]}>
+                      <Text style={[styles.pageStepBtnText, { color: colors.buttonText }]}>
                         الـ 50 التالية
                       </Text>
-                      <Ionicons name="chevron-back" size={16} color="#09090B" />
+                      <Ionicons name="chevron-back" size={16} color={colors.buttonText} />
                     </Pressable>
                   </View>
                 ) : null
@@ -2247,6 +2350,8 @@ export default function MangaDetailScreen() {
                 return (
                   <Pressable
                     onPress={() => openChapterInApp(ch)}
+                    onLongPress={() => openChapterActions(ch)}
+                    delayLongPress={320}
                     style={[
                       styles.chapterCard,
                       {
@@ -2313,7 +2418,36 @@ export default function MangaDetailScreen() {
                       </View>
                     </View>
 
-                    <View style={[styles.chapterLeft, { gap: 8 }]}>
+                    <View style={[styles.chapterLeft, { gap: 6 }]}>
+                      <Pressable
+                        onPress={(e: any) => {
+                          e?.stopPropagation?.();
+                          toggleChapterRead(ch);
+                        }}
+                        onLongPress={(e: any) => {
+                          e?.stopPropagation?.();
+                          openChapterActions(ch);
+                        }}
+                        hitSlop={6}
+                        accessibilityRole="button"
+                        accessibilityLabel={isRead ? "إزالة علامة مقروء" : "تأشير كمقروء"}
+                        style={{
+                          width: 28,
+                          height: 28,
+                          borderRadius: 8,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          borderWidth: 1,
+                          backgroundColor: isRead ? "rgba(16, 185, 129, 0.16)" : colors.background,
+                          borderColor: isRead ? "rgba(16, 185, 129, 0.48)" : colors.border,
+                        }}
+                      >
+                        <Ionicons
+                          name={isRead ? "checkmark-circle" : "ellipse-outline"}
+                          size={16}
+                          color={isRead ? "#10B981" : colors.textMuted}
+                        />
+                      </Pressable>
                       <Pressable
                         onPress={(e: any) => {
                           e?.stopPropagation?.();
@@ -2879,19 +3013,32 @@ export default function MangaDetailScreen() {
                   } else if (parsed?.type === "PREFETCH_NEXT_CHAPTER" && typeof parsed.afterSlug === "string") {
                     void handlePrefetchNextChapter(parsed.afterSlug);
                   } else if (parsed?.type === "ACTIVE_CHAPTER_CHANGE" && typeof parsed.slug === "string") {
+                    const prevCh = activeChapterRef.current;
                     const matched = chaptersAsc.find((c) => c.slug === parsed.slug);
+                    if (readerSettingsRef.current.autoMarkRead !== false && prevCh && prevCh.slug !== parsed.slug) {
+                      markChapterRead(prevCh);
+                    }
                     if (matched) {
                       setActiveChapter(matched);
-                      markChapterRead(matched);
                     }
                     if (typeof parsed.page === "number") setReaderCurrentPage(parsed.page);
                     if (typeof parsed.total === "number" && parsed.total > 0) {
                       setReaderActiveTotalPages(parsed.total);
                     }
                   } else if (parsed?.type === "PAGE_CHANGE" && typeof parsed.page === "number") {
-                    setReaderCurrentPage(parsed.page);
+                    const pg = parsed.page;
+                    const tot = typeof parsed.total === "number" && parsed.total > 0 ? parsed.total : chapterPages.length;
+                    setReaderCurrentPage(pg);
                     if (typeof parsed.total === "number" && parsed.total > 0) {
                       setReaderActiveTotalPages(parsed.total);
+                    }
+                    if (
+                      readerSettingsRef.current.autoMarkRead !== false &&
+                      activeChapterRef.current &&
+                      tot > 0 &&
+                      ((tot <= 2 && pg >= 1) || (tot > 2 && pg >= 2 && pg / tot >= 0.25))
+                    ) {
+                      markChapterRead(activeChapterRef.current);
                     }
                   } else if (parsed?.type === "PAGE_LONG_PRESS" && readerSettingsRef.current.longPressInfo) {
                     setLongPressPageInfo({
@@ -3038,6 +3185,9 @@ export default function MangaDetailScreen() {
                 disabled={!nextChapter}
                 focusable={tvMode}
                 onPress={() => {
+                  if (readerSettingsRef.current.autoMarkRead !== false && activeChapterRef.current) {
+                    markChapterRead(activeChapterRef.current);
+                  }
                   if (nextChapter) openChapterInApp(nextChapter);
                 }}
                 style={({ focused }) => [
