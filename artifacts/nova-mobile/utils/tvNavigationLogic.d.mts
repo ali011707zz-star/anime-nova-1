@@ -62,3 +62,46 @@ export function computeTvGridFocusTargets(params: {
 }): { right: number | null; left: number | null; up: number | null; down: number | null };
 
 export function resolveGridColumnDirection(isSystemRtl: boolean): "row" | "row-reverse";
+
+export function computeTvHorizontalRailFocusTargets(params: {
+  index: number;
+  count: number;
+  rtl?: boolean;
+}): { right: number | null; left: number | null };
+
+export function computeTvGridNativeNextFocus(params: {
+  index: number;
+  count: number;
+  columns: number;
+  handles: Record<number, number>;
+  rtl?: boolean;
+}): {
+  nextFocusRight: number;
+  nextFocusLeft: number;
+  nextFocusUp: number;
+  nextFocusDown: number;
+};
+
+export function computeTvRailNativeNextFocus(params: {
+  index: number;
+  count: number;
+  handles: Record<number, number>;
+  rtl?: boolean;
+}): {
+  nextFocusRight: number;
+  nextFocusLeft: number;
+};
+
+export function shouldSkipJsTvListScroll(params?: {
+  platformOs?: string;
+  nativeKeyBridge?: boolean;
+  nativeRingActive?: boolean;
+}): boolean;
+
+export function resolveTvNativeFocusSync(params?: {
+  nextTag?: number | null;
+  activeTag?: number | null;
+  lastJsFocusAt?: number;
+  now?: number;
+  graceMs?: number;
+}): { shouldClearActive: boolean; activateTag: number | null };

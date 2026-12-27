@@ -18,6 +18,7 @@ import { useActivePartySession } from "@/utils/partySessionStore";
 import { HeroSection } from "@/components/HeroSection";
 import { SectionHeader } from "@/components/SectionHeader";
 import { SectionRow, SkeletonRow } from "@/components/SectionRow";
+import { TvHorizontalRail } from "@/components/TvHorizontalRail";
 import { AnimeCard, getRailCardWidth, getRailSidePadding } from "@/components/AnimeCard";
 import { useColors } from "@/hooks/useColors";
 import {
@@ -579,20 +580,34 @@ export default function HomeScreen() {
                 </View>
               </View>
             </SectionHeader>
-            <FlatList
-              ref={continueListRef}
-                onViewableItemsChanged={continueFocusScroll.onViewableItemsChanged}
-                viewabilityConfig={continueFocusScroll.viewabilityConfig}
+            <TvHorizontalRail
+              tvMode={isTvLayout}
+              tvEnabled={isTvLayout && sectionFocusable}
+              maxTvItems={14}
+              flatListRef={continueListRef}
               data={recentHistory}
-              horizontal
-              getItemLayout={getContinueItemLayout}
-               keyExtractor={(h) => `${h.contentKind || "anime"}-${h.contentKey || h.animeId}-${h.season || 1}-${h.ep}`}
-              showsHorizontalScrollIndicator={false}
-               contentContainerStyle={{
-                 paddingHorizontal: continueSidePadding,
-                 gap: continueGap,
-               }}
-              renderItem={({ item: h, index: hIdx }) => {
+              keyExtractor={(h) => `${h.contentKind || "anime"}-${h.contentKey || h.animeId}-${h.season || 1}-${h.ep}`}
+              contentContainerStyle={{
+                paddingHorizontal: continueSidePadding,
+                gap: continueGap,
+              }}
+              flatListProps={{
+                onViewableItemsChanged: continueFocusScroll.onViewableItemsChanged,
+                viewabilityConfig: continueFocusScroll.viewabilityConfig,
+                getItemLayout: getContinueItemLayout,
+                nestedScrollEnabled: true,
+                onScrollToIndexFailed: ({ index }) => {
+                  continueListRef.current?.scrollToOffset({
+                    offset: Math.max(0, index * (historyCardWidth + 10)),
+                    animated: true,
+                  });
+                },
+                initialNumToRender: 5,
+                maxToRenderPerBatch: 4,
+                windowSize: 3,
+                removeClippedSubviews: false,
+              }}
+              renderItem={({ item: h, index: hIdx, tvRailFocusProps }) => {
                 const hasPlaybackPosition =
                   typeof h.position === "number" &&
                   typeof h.duration === "number" &&
@@ -624,6 +639,10 @@ export default function HomeScreen() {
                     : `الحلقة ${h.ep}`;
                 return (
                   <Pressable
+                    ref={tvRailFocusProps?.ref}
+                    onLayout={tvRailFocusProps?.onLayout}
+                    nextFocusRight={tvRailFocusProps?.nextFocusRight}
+                    nextFocusLeft={tvRailFocusProps?.nextFocusLeft}
                     onPress={() => router.push(historyRoute(h) as any)}
                     onFocus={() => {
                       handleSectionFocus?.();
@@ -636,12 +655,14 @@ export default function HomeScreen() {
                         width: historyCardWidth,
                         opacity: pressed ? 0.86 : 1,
                       },
+                      isTvLayout && styles.tvRailCard,
+                      isTvLayout && focused && styles.tvRailCardFocused,
                       isTvLayout && tvFocusStyle(focused),
                     ]}
                   >
                     <View
                       style={{
-                        width: historyCardWidth,
+                        width: isTvLayout ? "100%" : historyCardWidth,
                         height: thumbHeight,
                         borderRadius: Math.round(12 * hScale),
                         overflow: "hidden",
@@ -729,14 +750,6 @@ export default function HomeScreen() {
                   </Pressable>
                 );
               }}
-              nestedScrollEnabled
-              onScrollToIndexFailed={({ index }) => {
-                continueListRef.current?.scrollToOffset({ offset: Math.max(0, index * (historyCardWidth + 10)), animated: true });
-              }}
-              initialNumToRender={isTvLayout ? 7 : 5}
-              maxToRenderPerBatch={isTvLayout ? 5 : 4}
-              windowSize={isTvLayout ? 5 : 3}
-              removeClippedSubviews={false}
             />
           </View>
         )}
@@ -781,7 +794,7 @@ export default function HomeScreen() {
               horizontal
               showsHorizontalScrollIndicator={false}
               style={{ marginBottom: 8 }}
-              contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: 8, flexDirection: "row", alignItems: "center" }}
+              contentContainerStyle={{ paddingHorizontal: railSidePadding, paddingVertical: isTvLayout ? 6 : 0, gap: 8, flexDirection: "row", alignItems: "center" }}
             >
               {([
                 { key: "episodes" as const, label: "أحدث الأنمي", color: colors.textPrimary },
@@ -836,25 +849,33 @@ export default function HomeScreen() {
               todayChecking && (activeLatestTab === "cartoon" ? latestCartoonEps.length === 0 : latestAnimeEps.length === 0) ? (
                 <SkeletonRow />
               ) : (
-                <FlatList
-                  ref={todayEpsListRef}
-                  data={(() => {
-                    const list = activeLatestTab === "cartoon" ? latestCartoonEps : latestAnimeEps;
-                    return isTvLayout ? list.slice(0, 24) : list;
-                  })()}
-                  horizontal
-                  nestedScrollEnabled
-                  onScrollToIndexFailed={({ index }) => {
-                    todayEpsListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
-                  }}
-                  getItemLayout={getRailItemLayout}
-                  onViewableItemsChanged={todayEpsFocusScroll.onViewableItemsChanged}
-                  viewabilityConfig={todayEpsFocusScroll.viewabilityConfig}
+                <TvHorizontalRail
+                  tvMode={isTvLayout}
+                  tvEnabled={isTvLayout && sectionFocusable}
+                  maxTvItems={14}
+                  flatListRef={todayEpsListRef}
+                  data={activeLatestTab === "cartoon" ? latestCartoonEps : latestAnimeEps}
                   keyExtractor={(ep, idx) => `${ep.source}-${ep.anslayerId || ep.awAnimeId || ep.animeId || ep.name || "ep"}-${ep.episode}-${idx}`}
-                  showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: railGap }}
-                  renderItem={({ item: ep, index: epIdx }) => (
+                  flatListProps={{
+                    nestedScrollEnabled: true,
+                    onScrollToIndexFailed: ({ index }) => {
+                      todayEpsListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                    },
+                    getItemLayout: getRailItemLayout,
+                    onViewableItemsChanged: todayEpsFocusScroll.onViewableItemsChanged,
+                    viewabilityConfig: todayEpsFocusScroll.viewabilityConfig,
+                    initialNumToRender: 5,
+                    maxToRenderPerBatch: 4,
+                    windowSize: 3,
+                    removeClippedSubviews: false,
+                  }}
+                  renderItem={({ item: ep, index: epIdx, tvRailFocusProps }) => (
                     <Pressable
+                      ref={tvRailFocusProps?.ref}
+                      onLayout={tvRailFocusProps?.onLayout}
+                      nextFocusRight={tvRailFocusProps?.nextFocusRight}
+                      nextFocusLeft={tvRailFocusProps?.nextFocusLeft}
                       onPress={() => {
                         const target = getLatestEpisodeRoute(ep);
                         if (target.params) {
@@ -868,10 +889,16 @@ export default function HomeScreen() {
                         if (isTvLayout) scrollTodayEpsIntoView(epIdx);
                       }}
                       focusable={isTvLayout && sectionFocusable}
-                    nativeFocusOnly
-                      style={({ focused }) => [todayEpStyles.card, { width: railCardWidth }, isTvLayout && tvFocusStyle(focused)]}
+                      nativeFocusOnly
+                      style={({ focused }) => [
+                        todayEpStyles.card,
+                        { width: railCardWidth },
+                        isTvLayout && styles.tvRailCard,
+                        isTvLayout && focused && styles.tvRailCardFocused,
+                        isTvLayout && tvFocusStyle(focused),
+                      ]}
                     >
-                      <View style={[todayEpStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
+                      <View style={[todayEpStyles.posterWrap, { width: isTvLayout ? "100%" : railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
                       {ep.cover ? (
                         <Image
                           source={{ uri: isTvLayout
@@ -979,10 +1006,6 @@ export default function HomeScreen() {
                       })()}
                     </Pressable>
                   )}
-                  initialNumToRender={isTvLayout ? 7 : 5}
-                  maxToRenderPerBatch={isTvLayout ? 5 : 4}
-                  windowSize={isTvLayout ? 5 : 3}
-                  removeClippedSubviews={false}
                 />
               )
             ) : latestMangaChecking && latestManga.length === 0 ? (
@@ -1160,7 +1183,7 @@ export default function HomeScreen() {
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 style={{ marginBottom: 8 }}
-                contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: 8, flexDirection: "row", alignItems: "center" }}
+                contentContainerStyle={{ paddingHorizontal: railSidePadding, paddingVertical: isTvLayout ? 6 : 0, gap: 8, flexDirection: "row", alignItems: "center" }}
               >
                 {animeTabs.map((tabOpt) => {
                   const isActive = activeAnimeTab === tabOpt.key;
@@ -1211,41 +1234,45 @@ export default function HomeScreen() {
                 <SkeletonRow />
               ) : (
                 <TvFocusGuideView autoFocus={false} style={isTvLayout ? { minHeight: 1 } : undefined}>
-                <FlatList
-                  ref={animeUnifiedListRef}
-                  data={isTvLayout ? activeItems.slice(0, 14) : activeItems}
-                  horizontal
-                  onViewableItemsChanged={animeUnifiedFocusScroll.onViewableItemsChanged}
-                  viewabilityConfig={animeUnifiedFocusScroll.viewabilityConfig}
+                <TvHorizontalRail
+                  tvMode={isTvLayout}
+                  tvEnabled={isTvLayout && sectionFocusable}
+                  maxTvItems={14}
+                  flatListRef={animeUnifiedListRef}
+                  data={activeItems}
                   keyExtractor={(item) => `unified-${activeAnimeTab}-${item.id}`}
-                  showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: 14 }}
-                  getItemLayout={(_, index) => ({
-                    length: railCardWidth + 14,
-                    offset: railSidePadding + (railCardWidth + 14) * index,
-                    index,
-                  })}
-                  renderItem={({ item, index }) => (
+                  flatListProps={{
+                    onViewableItemsChanged: animeUnifiedFocusScroll.onViewableItemsChanged,
+                    viewabilityConfig: animeUnifiedFocusScroll.viewabilityConfig,
+                    getItemLayout: (_, index) => ({
+                      length: railCardWidth + 14,
+                      offset: railSidePadding + (railCardWidth + 14) * index,
+                      index,
+                    }),
+                    nestedScrollEnabled: true,
+                    onScrollToIndexFailed: ({ index }) => {
+                      animeUnifiedListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                    },
+                    initialNumToRender: 4,
+                    maxToRenderPerBatch: 3,
+                    windowSize: 3,
+                    removeClippedSubviews: false,
+                  }}
+                  renderItem={({ item, index, tvRailFocusProps }) => (
                     <AnimeCard
                       anime={item}
                       size="md"
                       cardWidth={railCardWidth}
                       tvFocusable={sectionFocusable}
                       hasTVPreferredFocus={false}
+                      tvRailFocusProps={tvRailFocusProps}
                       onFocus={() => {
                         handleSectionFocus?.();
                         if (isTvLayout) animeUnifiedFocusScroll.scrollToFocusedIndex(index);
                       }}
                     />
                   )}
-                  nestedScrollEnabled
-                  onScrollToIndexFailed={({ index }) => {
-                    animeUnifiedListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
-                  }}
-                  initialNumToRender={isTvLayout ? 6 : 4}
-                  maxToRenderPerBatch={isTvLayout ? 4 : 3}
-                  windowSize={isTvLayout ? 5 : 3}
-                  removeClippedSubviews={false}
                 />
                 </TvFocusGuideView>
               )}
@@ -1292,21 +1319,36 @@ export default function HomeScreen() {
                 </Text>
               </Pressable>
             ) : (
-            <FlatList
-              ref={newsRailListRef}
+            <TvHorizontalRail
+              tvMode={isTvLayout}
+              tvEnabled={isTvLayout && sectionFocusable}
+              maxTvItems={12}
+              flatListRef={newsRailListRef}
               data={homeNewsList}
-              horizontal
-              getItemLayout={getNewsItemLayout}
-              onViewableItemsChanged={newsFocusScroll.onViewableItemsChanged}
-              viewabilityConfig={newsFocusScroll.viewabilityConfig}
               keyExtractor={(art) => `home-news-${art.id}`}
-              showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: newsGap }}
-              renderItem={({ item: art, index: newsIdx }) => {
+              flatListProps={{
+                getItemLayout: getNewsItemLayout,
+                onViewableItemsChanged: newsFocusScroll.onViewableItemsChanged,
+                viewabilityConfig: newsFocusScroll.viewabilityConfig,
+                nestedScrollEnabled: true,
+                onScrollToIndexFailed: ({ index }) => {
+                  newsRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * (isTvLayout ? 356 : 288)), animated: true });
+                },
+                initialNumToRender: 4,
+                maxToRenderPerBatch: 4,
+                windowSize: 3,
+                removeClippedSubviews: false,
+              }}
+              renderItem={({ item: art, index: newsIdx, tvRailFocusProps }) => {
                 const cardW = newsCardWidth;
                 const imgH = isTvLayout ? 172 : 148;
                 return (
                   <Pressable
+                    ref={tvRailFocusProps?.ref}
+                    onLayout={tvRailFocusProps?.onLayout}
+                    nextFocusRight={tvRailFocusProps?.nextFocusRight}
+                    nextFocusLeft={tvRailFocusProps?.nextFocusLeft}
                     onPress={() => setSelectedNewsArticle(art)}
                     onFocus={() => {
                       handleSectionFocus?.();
@@ -1322,6 +1364,7 @@ export default function HomeScreen() {
                         borderColor: colors.border,
                       },
                       pressed && { opacity: 0.85 },
+                      isTvLayout && focused && { borderWidth: 3, borderColor: "#FACC15" },
                       isTvLayout && tvFocusStyle(focused),
                     ]}
                   >
@@ -1350,6 +1393,7 @@ export default function HomeScreen() {
                       {/* أزرار سريعة دائرية أسفل يسار الصورة (مطابق للصورة المرفقة) */}
                       <View style={homeNewsStyles.floatingActions}>
                         <Pressable
+                          focusable={!isTvLayout}
                           onPress={(e) => {
                             e.stopPropagation();
                             router.push({
@@ -1367,6 +1411,7 @@ export default function HomeScreen() {
                           <Ionicons name="chatbox-ellipses" size={16} color="#18181B" />
                         </Pressable>
                         <Pressable
+                          focusable={!isTvLayout}
                           onPress={(e) => {
                             e.stopPropagation();
                             Linking.openURL(art.url).catch(() => {});
@@ -1408,14 +1453,6 @@ export default function HomeScreen() {
                   </Pressable>
                 );
               }}
-              nestedScrollEnabled
-              onScrollToIndexFailed={({ index }) => {
-                newsRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * (isTvLayout ? 356 : 288)), animated: true });
-              }}
-              initialNumToRender={isTvLayout ? 6 : 4}
-              maxToRenderPerBatch={isTvLayout ? 4 : 4}
-              windowSize={isTvLayout ? 5 : 3}
-              removeClippedSubviews={false}
             />
             )}
           </View>
@@ -1442,10 +1479,11 @@ export default function HomeScreen() {
               focusable={false}
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{
-                flexDirection: "row-reverse",
+                flexDirection: isTvLayout ? "row" : "row-reverse",
                 alignItems: "center",
                 gap: 8,
                 paddingHorizontal: railSidePadding,
+                paddingVertical: isTvLayout ? 6 : 0,
                 marginBottom: 12,
               }}
             >
@@ -1505,20 +1543,35 @@ export default function HomeScreen() {
 
             {activeDubbedTab === "anime" ? (
               animezidHomeItems.length > 0 ? (
-                <FlatList
-                  ref={dubbedRailListRef}
-                  onViewableItemsChanged={dubbedFocusScroll.onViewableItemsChanged}
-                  viewabilityConfig={dubbedFocusScroll.viewabilityConfig}
+                <TvHorizontalRail
+                  tvMode={isTvLayout}
+                  tvEnabled={isTvLayout && sectionFocusable}
+                  maxTvItems={14}
+                  flatListRef={dubbedRailListRef}
                   data={animezidHomeItems}
-                  horizontal
-                  getItemLayout={getRailItemLayout}
                   keyExtractor={(item, idx) => `az-home:${item.slug || idx}`}
-                  showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: railGap }}
-                  renderItem={({ item, index: itemIdx }) => {
+                  flatListProps={{
+                    onViewableItemsChanged: dubbedFocusScroll.onViewableItemsChanged,
+                    viewabilityConfig: dubbedFocusScroll.viewabilityConfig,
+                    getItemLayout: getRailItemLayout,
+                    nestedScrollEnabled: true,
+                    onScrollToIndexFailed: ({ index }) => {
+                      dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                    },
+                    initialNumToRender: 5,
+                    maxToRenderPerBatch: 4,
+                    windowSize: 3,
+                    removeClippedSubviews: false,
+                  }}
+                  renderItem={({ item, index: itemIdx, tvRailFocusProps }) => {
                     const imgUri = proxyPosterUrl(item.poster, { tvMode: isTvLayout }) || null;
                     return (
                       <Pressable
+                        ref={tvRailFocusProps?.ref}
+                        onLayout={tvRailFocusProps?.onLayout}
+                        nextFocusRight={tvRailFocusProps?.nextFocusRight}
+                        nextFocusLeft={tvRailFocusProps?.nextFocusLeft}
                         onPress={() =>
                           router.push({
                             pathname: "/dubbed-anime/[slug]" as any,
@@ -1538,10 +1591,12 @@ export default function HomeScreen() {
                         style={({ focused }) => [
                           todayStyles.card,
                           { width: railCardWidth },
+                          isTvLayout && styles.tvRailCard,
+                          isTvLayout && focused && styles.tvRailCardFocused,
                           isTvLayout && tvFocusStyle(focused),
                         ]}
                       >
-                        <View style={[todayStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
+                        <View style={[todayStyles.posterWrap, { width: isTvLayout ? "100%" : railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
                           {imgUri ? (
                             <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
                           ) : (
@@ -1564,14 +1619,6 @@ export default function HomeScreen() {
                       </Pressable>
                     );
                   }}
-                  nestedScrollEnabled
-                  onScrollToIndexFailed={({ index }) => {
-                    dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
-                  }}
-                  initialNumToRender={isTvLayout ? 7 : 5}
-                  maxToRenderPerBatch={isTvLayout ? 5 : 4}
-                  windowSize={isTvLayout ? 5 : 3}
-                  removeClippedSubviews={false}
                 />
               ) : dubbedTabLoading ? (
                 <View style={{ height: Math.round(railCardWidth * 1.46), alignItems: "center", justifyContent: "center" }}>
@@ -1580,19 +1627,30 @@ export default function HomeScreen() {
               ) : null
             ) : activeDubbedTab === "animation" ? (
               animationHomeRows.length > 0 ? (
-                <FlatList
-                  ref={dubbedRailListRef}
-                  onViewableItemsChanged={dubbedFocusScroll.onViewableItemsChanged}
-                  viewabilityConfig={dubbedFocusScroll.viewabilityConfig}
+                <TvHorizontalRail
+                  tvMode={isTvLayout}
+                  tvEnabled={isTvLayout && sectionFocusable}
+                  maxTvItems={14}
+                  flatListRef={dubbedRailListRef}
                   data={animationHomeRows}
-                  horizontal
-                  getItemLayout={getRailItemLayout}
                   keyExtractor={(row, idx) => row.kind === "stardima"
                     ? `stardima:${row.item.provider_title_id}`
                     : `aw:${row.item.key || idx}`}
-                  showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: railGap }}
-                  renderItem={({ item: row, index: rowIdx }) => {
+                  flatListProps={{
+                    onViewableItemsChanged: dubbedFocusScroll.onViewableItemsChanged,
+                    viewabilityConfig: dubbedFocusScroll.viewabilityConfig,
+                    getItemLayout: getRailItemLayout,
+                    nestedScrollEnabled: true,
+                    onScrollToIndexFailed: ({ index }) => {
+                      dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                    },
+                    initialNumToRender: 5,
+                    maxToRenderPerBatch: 4,
+                    windowSize: 3,
+                    removeClippedSubviews: false,
+                  }}
+                  renderItem={({ item: row, index: rowIdx, tvRailFocusProps }) => {
                     const item = row.item;
                     const stardima = row.kind === "stardima";
                     const rawImg = stardima
@@ -1606,6 +1664,10 @@ export default function HomeScreen() {
                     const badgeColor = "rgba(10, 11, 15, 0.84)";
                     return (
                       <Pressable
+                        ref={tvRailFocusProps?.ref}
+                        onLayout={tvRailFocusProps?.onLayout}
+                        nextFocusRight={tvRailFocusProps?.nextFocusRight}
+                        nextFocusLeft={tvRailFocusProps?.nextFocusLeft}
                         onPress={() => {
                           if (stardima) {
                             router.push({
@@ -1638,9 +1700,15 @@ export default function HomeScreen() {
                         }}
                         focusable={isTvLayout && sectionFocusable}
                     nativeFocusOnly
-                        style={({ focused }) => [todayStyles.card, { width: railCardWidth }, isTvLayout && tvFocusStyle(focused)]}
+                        style={({ focused }) => [
+                          todayStyles.card,
+                          { width: railCardWidth },
+                          isTvLayout && styles.tvRailCard,
+                          isTvLayout && focused && styles.tvRailCardFocused,
+                          isTvLayout && tvFocusStyle(focused),
+                        ]}
                       >
-                        <View style={[todayStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
+                        <View style={[todayStyles.posterWrap, { width: isTvLayout ? "100%" : railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
                           {imgUri ? (
                             <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
                           ) : (
@@ -1668,14 +1736,6 @@ export default function HomeScreen() {
                       </Pressable>
                     );
                   }}
-                  nestedScrollEnabled
-                  onScrollToIndexFailed={({ index }) => {
-                    dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
-                  }}
-                  initialNumToRender={isTvLayout ? 7 : 5}
-                  maxToRenderPerBatch={isTvLayout ? 5 : 4}
-                  windowSize={isTvLayout ? 5 : 3}
-                  removeClippedSubviews={false}
                 />
               ) : (dubbedTabLoading || stardimaAnimation.loading) ? (
                 <View style={{ height: Math.round(railCardWidth * 1.46), alignItems: "center", justifyContent: "center" }}>
@@ -1684,20 +1744,35 @@ export default function HomeScreen() {
               ) : null
             ) : activeDubbedTab === "spacetoon" ? (
               spacetoonHomeItems.length > 0 ? (
-                <FlatList
-                  ref={dubbedRailListRef}
-                  onViewableItemsChanged={dubbedFocusScroll.onViewableItemsChanged}
-                  viewabilityConfig={dubbedFocusScroll.viewabilityConfig}
+                <TvHorizontalRail
+                  tvMode={isTvLayout}
+                  tvEnabled={isTvLayout && sectionFocusable}
+                  maxTvItems={14}
+                  flatListRef={dubbedRailListRef}
                   data={spacetoonHomeItems}
-                  horizontal
-                  getItemLayout={getRailItemLayout}
                   keyExtractor={(item, idx) => `sp-home:${item.id || idx}`}
-                  showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: railGap }}
-                  renderItem={({ item, index: spIdx }) => {
+                  flatListProps={{
+                    onViewableItemsChanged: dubbedFocusScroll.onViewableItemsChanged,
+                    viewabilityConfig: dubbedFocusScroll.viewabilityConfig,
+                    getItemLayout: getRailItemLayout,
+                    nestedScrollEnabled: true,
+                    onScrollToIndexFailed: ({ index }) => {
+                      dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                    },
+                    initialNumToRender: 5,
+                    maxToRenderPerBatch: 4,
+                    windowSize: 3,
+                    removeClippedSubviews: false,
+                  }}
+                  renderItem={({ item, index: spIdx, tvRailFocusProps }) => {
                     const imgUri = proxyPosterUrl(item.image) || null;
                     return (
                       <Pressable
+                        ref={tvRailFocusProps?.ref}
+                        onLayout={tvRailFocusProps?.onLayout}
+                        nextFocusRight={tvRailFocusProps?.nextFocusRight}
+                        nextFocusLeft={tvRailFocusProps?.nextFocusLeft}
                         onPress={() =>
                           router.push({
                             pathname: "/dubbed/[id]" as any,
@@ -1720,10 +1795,12 @@ export default function HomeScreen() {
                         style={({ focused }) => [
                           todayStyles.card,
                           { width: railCardWidth },
+                          isTvLayout && styles.tvRailCard,
+                          isTvLayout && focused && styles.tvRailCardFocused,
                           isTvLayout && tvFocusStyle(focused),
                         ]}
                       >
-                        <View style={[todayStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
+                        <View style={[todayStyles.posterWrap, { width: isTvLayout ? "100%" : railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
                           {imgUri ? (
                             <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
                           ) : (
@@ -1744,14 +1821,6 @@ export default function HomeScreen() {
                       </Pressable>
                     );
                   }}
-                  nestedScrollEnabled
-                  onScrollToIndexFailed={({ index }) => {
-                    dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
-                  }}
-                  initialNumToRender={isTvLayout ? 7 : 5}
-                  maxToRenderPerBatch={isTvLayout ? 5 : 4}
-                  windowSize={isTvLayout ? 5 : 3}
-                  removeClippedSubviews={false}
                 />
               ) : dubbedTabLoading ? (
                 <View style={{ height: Math.round(railCardWidth * 1.46), alignItems: "center", justifyContent: "center" }}>
@@ -1760,19 +1829,30 @@ export default function HomeScreen() {
               ) : null
             ) : activeDubbedTab === "cartoon" ? (
               dubbedHomeRows.length > 0 ? (
-                <FlatList
-                  ref={dubbedRailListRef}
-                  onViewableItemsChanged={dubbedFocusScroll.onViewableItemsChanged}
-                  viewabilityConfig={dubbedFocusScroll.viewabilityConfig}
+                <TvHorizontalRail
+                  tvMode={isTvLayout}
+                  tvEnabled={isTvLayout && sectionFocusable}
+                  maxTvItems={14}
+                  flatListRef={dubbedRailListRef}
                   data={dubbedHomeRows}
-                  horizontal
-                  getItemLayout={getRailItemLayout}
                   keyExtractor={(row, idx) => row.kind === "stardima"
                     ? `stardima:${row.item.provider_title_id}`
                     : `dubbed:${row.item.key || row.item.id || idx}`}
-                  showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: railGap }}
-                  renderItem={({ item: row, index: c1Idx }) => {
+                  flatListProps={{
+                    onViewableItemsChanged: dubbedFocusScroll.onViewableItemsChanged,
+                    viewabilityConfig: dubbedFocusScroll.viewabilityConfig,
+                    getItemLayout: getRailItemLayout,
+                    nestedScrollEnabled: true,
+                    onScrollToIndexFailed: ({ index }) => {
+                      dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                    },
+                    initialNumToRender: 5,
+                    maxToRenderPerBatch: 4,
+                    windowSize: 3,
+                    removeClippedSubviews: false,
+                  }}
+                  renderItem={({ item: row, index: c1Idx, tvRailFocusProps }) => {
                     const item = row.item;
                     const stardima = row.kind === "stardima";
                     const rawImg = stardima
@@ -1790,6 +1870,10 @@ export default function HomeScreen() {
                     const badgeColor = "rgba(10, 11, 15, 0.84)";
                     return (
                       <Pressable
+                        ref={tvRailFocusProps?.ref}
+                        onLayout={tvRailFocusProps?.onLayout}
+                        nextFocusRight={tvRailFocusProps?.nextFocusRight}
+                        nextFocusLeft={tvRailFocusProps?.nextFocusLeft}
                         onPress={() => {
                           if (stardima) {
                             router.push({
@@ -1807,9 +1891,15 @@ export default function HomeScreen() {
                         }}
                         focusable={isTvLayout && sectionFocusable}
                     nativeFocusOnly
-                        style={({ focused }) => [todayStyles.card, { width: railCardWidth }, isTvLayout && tvFocusStyle(focused)]}
+                        style={({ focused }) => [
+                          todayStyles.card,
+                          { width: railCardWidth },
+                          isTvLayout && styles.tvRailCard,
+                          isTvLayout && focused && styles.tvRailCardFocused,
+                          isTvLayout && tvFocusStyle(focused),
+                        ]}
                       >
-                        <View style={[todayStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
+                        <View style={[todayStyles.posterWrap, { width: isTvLayout ? "100%" : railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
                           {imgUri ? (
                             <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
                           ) : (
@@ -1832,14 +1922,6 @@ export default function HomeScreen() {
                       </Pressable>
                     );
                   }}
-                  nestedScrollEnabled
-                  onScrollToIndexFailed={({ index }) => {
-                    dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
-                  }}
-                  initialNumToRender={isTvLayout ? 7 : 5}
-                  maxToRenderPerBatch={isTvLayout ? 5 : 4}
-                  windowSize={isTvLayout ? 5 : 3}
-                  removeClippedSubviews={false}
                 />
               ) : (dubbedTabLoading || stardimaCartoon.loading) ? (
                 <View style={{ height: Math.round(railCardWidth * 1.46), alignItems: "center", justifyContent: "center" }}>
@@ -1848,20 +1930,35 @@ export default function HomeScreen() {
               ) : null
             ) : (
               cartoon2HomeItems.length > 0 ? (
-                <FlatList
-                  ref={dubbedRailListRef}
-                  onViewableItemsChanged={dubbedFocusScroll.onViewableItemsChanged}
-                  viewabilityConfig={dubbedFocusScroll.viewabilityConfig}
+                <TvHorizontalRail
+                  tvMode={isTvLayout}
+                  tvEnabled={isTvLayout && sectionFocusable}
+                  maxTvItems={14}
+                  flatListRef={dubbedRailListRef}
                   data={cartoon2HomeItems}
-                  horizontal
-                  getItemLayout={getRailItemLayout}
                   keyExtractor={(item, idx) => `sd2-home:${item.slug || idx}`}
-                  showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: railSidePadding, gap: railGap }}
-                  renderItem={({ item, index: c2Idx }) => {
+                  flatListProps={{
+                    onViewableItemsChanged: dubbedFocusScroll.onViewableItemsChanged,
+                    viewabilityConfig: dubbedFocusScroll.viewabilityConfig,
+                    getItemLayout: getRailItemLayout,
+                    nestedScrollEnabled: true,
+                    onScrollToIndexFailed: ({ index }) => {
+                      dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
+                    },
+                    initialNumToRender: 5,
+                    maxToRenderPerBatch: 4,
+                    windowSize: 3,
+                    removeClippedSubviews: false,
+                  }}
+                  renderItem={({ item, index: c2Idx, tvRailFocusProps }) => {
                     const imgUri = proxyPosterUrl(item.image) || null;
                     return (
                       <Pressable
+                        ref={tvRailFocusProps?.ref}
+                        onLayout={tvRailFocusProps?.onLayout}
+                        nextFocusRight={tvRailFocusProps?.nextFocusRight}
+                        nextFocusLeft={tvRailFocusProps?.nextFocusLeft}
                         onPress={() =>
                           router.push({
                             pathname: "/dubbed/[id]" as any,
@@ -1886,10 +1983,12 @@ export default function HomeScreen() {
                         style={({ focused }) => [
                           todayStyles.card,
                           { width: railCardWidth },
+                          isTvLayout && styles.tvRailCard,
+                          isTvLayout && focused && styles.tvRailCardFocused,
                           isTvLayout && tvFocusStyle(focused),
                         ]}
                       >
-                        <View style={[todayStyles.posterWrap, { width: railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
+                        <View style={[todayStyles.posterWrap, { width: isTvLayout ? "100%" : railCardWidth, height: railPosterHeight, backgroundColor: colors.card, borderColor: colors.border }]}>
                           {imgUri ? (
                             <Image source={{ uri: imgUri }} style={todayStyles.img} resizeMode="cover" resizeMethod={getPosterResizeMethod(isTvLayout)} fadeDuration={0} />
                           ) : (
@@ -1913,14 +2012,6 @@ export default function HomeScreen() {
                       </Pressable>
                     );
                   }}
-                  nestedScrollEnabled
-                  onScrollToIndexFailed={({ index }) => {
-                    dubbedRailListRef.current?.scrollToOffset({ offset: Math.max(0, index * railStride), animated: true });
-                  }}
-                  initialNumToRender={isTvLayout ? 7 : 5}
-                  maxToRenderPerBatch={isTvLayout ? 5 : 4}
-                  windowSize={isTvLayout ? 5 : 3}
-                  removeClippedSubviews={false}
                 />
               ) : dubbedTabLoading ? (
                 <View style={{ height: Math.round(railCardWidth * 1.46), alignItems: "center", justifyContent: "center" }}>
@@ -2288,10 +2379,10 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
         refreshControl={isTvLayout ? undefined : <RefreshControl refreshing={false} onRefresh={refresh} tintColor={colors.primary} />}
         removeClippedSubviews={false}
-        initialNumToRender={isTvLayout ? 4 : 4}
-        maxToRenderPerBatch={isTvLayout ? 4 : 4}
+        initialNumToRender={isTvLayout ? 8 : 4}
+        maxToRenderPerBatch={isTvLayout ? 6 : 4}
         updateCellsBatchingPeriod={30}
-        windowSize={isTvLayout ? 5 : 7}
+        windowSize={isTvLayout ? 11 : 7}
       />
       <DrawerMenu visible={showDrawer} onClose={() => setShowDrawer(false)} />
       <RandomPickerModal visible={showRandomPicker} onClose={() => setShowRandomPicker(false)} />
@@ -2390,6 +2481,8 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  tvRailCard: { borderRadius: 14, padding: 3, borderWidth: 3, borderColor: "transparent" },
+  tvRailCardFocused: { borderColor: "#FACC15", backgroundColor: "rgba(250, 204, 21, 0.14)" },
   header: {
     alignItems: "center",
     gap: 10, paddingHorizontal: 16, paddingBottom: 8,

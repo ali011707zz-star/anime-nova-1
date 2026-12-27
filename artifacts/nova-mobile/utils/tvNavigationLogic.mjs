@@ -303,3 +303,110 @@ export function computeTvGridFocusTargets({ index, count, columns, rtl = true } 
 export function resolveGridColumnDirection(isSystemRtl) {
   return isSystemRtl ? "row" : "row-reverse";
 }
+
+/**
+ * Explicit horizontal D-pad targets for a single-row rail (RTL or LTR).
+ * Edges stay clamped on self so pressing Left/Right at the start/end of a rail
+ * never jumps randomly to another row or off-screen container.
+ */
+export function computeTvHorizontalRailFocusTargets({ index, count, rtl = true } = {}) {
+  const total = Math.floor(Number(count));
+  const i = Math.floor(Number(index));
+  if (!Number.isFinite(total) || !Number.isFinite(i) || total <= 0 || i < 0 || i >= total) {
+    return { right: null, left: null };
+  }
+  const visuallyRight = i > 0 ? i - 1 : i;
+  const visuallyLeft = i < total - 1 ? i + 1 : i;
+  return rtl
+    ? { right: visuallyRight, left: visuallyLeft }
+    : { right: visuallyLeft, left: visuallyRight };
+}
+
+/**
+ * Compute Android ReactViewManager nextFocus* native prop values for a grid cell.
+ * Uses -1 (View.NO_ID) when a vertical neighbor is absent/unmounted so native
+ * vertical focus search / header return works seamlessly, while horizontal
+ * targets ALWAYS lock to the same-row neighbor or self at row edges.
+ */
+export function computeTvGridNativeNextFocus({ index, count, columns, handles, rtl = true } = {}) {
+  const map = handles && typeof handles === "object" ? handles : {};
+  const self = typeof map[index] === "number" && map[index] > 0 ? map[index] : -1;
+  const targets = computeTvGridFocusTargets({ index, count, columns, rtl });
+  const resolve = (target) => {
+    if (target === null || target === undefined) return -1;
+    const h = map[target];
+    return typeof h === "number" && h > 0 ? h : -1;
+  };
+  const rightHandle = resolve(targets.right);
+  const leftHandle = resolve(targets.left);
+  return {
+    nextFocusRight: rightHandle > 0 ? rightHandle : self,
+    nextFocusLeft: leftHandle > 0 ? leftHandle : self,
+    nextFocusUp: resolve(targets.up),
+    nextFocusDown: resolve(targets.down),
+  };
+}
+
+/**
+ * Compute Android ReactViewManager nextFocusRight/nextFocusLeft native prop
+ * values for a single-row horizontal TV rail (or header button bar).
+ */
+export function computeTvRailNativeNextFocus({ index, count, handles, rtl = true } = {}) {
+  const map = handles && typeof handles === "object" ? handles : {};
+  const self = typeof map[index] === "number" && map[index] > 0 ? map[index] : -1;
+  const targets = computeTvHorizontalRailFocusTargets({ index, count, rtl });
+  const resolve = (target) => {
+    if (target === null || target === undefined) return -1;
+    const h = map[target];
+    return typeof h === "number" && h > 0 ? h : -1;
+  };
+  const rightHandle = resolve(targets.right);
+  const leftHandle = resolve(targets.left);
+  return {
+    nextFocusRight: rightHandle > 0 ? rightHandle : self,
+    nextFocusLeft: leftHandle > 0 ? leftHandle : self,
+  };
+}
+
+/**
+ * Decide whether JS FlatList focus-scrolling should be skipped because the
+ * native Android TV engine (MainActivity.kt) already scrolls smoothly on D-pad.
+ * Skipping eliminates 3-way scroll fighting and cursor lag on TV boxes.
+ */
+export function shouldSkipJsTvListScroll({
+  platformOs = "android",
+  nativeKeyBridge = false,
+  nativeRingActive = false,
+} = {}) {
+  return platformOs === "android" && Boolean(nativeKeyBridge || nativeRingActive);
+}
+
+/**
+ * Reconcile native Android novaTvFocusChanged events with JS TvPressable state.
+ * - If nextTag is a valid view tag, immediately activate that registered tag
+ *   (so cursor visibility never lags behind native focus moves) and clear any
+ *   different previously active tag.
+ * - If nextTag is null/invalid (-1), respect a short grace window after a fresh
+ *   JS onFocus so transient native clear events never blink/wipe the focus ring.
+ */
+export function resolveTvNativeFocusSync({
+  nextTag = null,
+  activeTag = null,
+  lastJsFocusAt = 0,
+  now = Date.now(),
+  graceMs = 150,
+} = {}) {
+  const validNext = typeof nextTag === "number" && nextTag > 0 ? nextTag : null;
+  const validActive = typeof activeTag === "number" && activeTag > 0 ? activeTag : null;
+  if (validNext !== null) {
+    return {
+      shouldClearActive: validActive !== null && validActive !== validNext,
+      activateTag: validNext,
+    };
+  }
+  const withinGrace = Number.isFinite(lastJsFocusAt) && lastJsFocusAt > 0 && now - lastJsFocusAt < graceMs;
+  return {
+    shouldClearActive: !withinGrace && validActive !== null,
+    activateTag: null,
+  };
+}

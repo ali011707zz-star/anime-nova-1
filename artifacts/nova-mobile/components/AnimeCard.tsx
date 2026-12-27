@@ -6,6 +6,7 @@ import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
 import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics, responsiveScale } from "@/utils/tv";
+import type { TvHorizontalRailFocusProps } from "@/utils/tv";
 import { getPosterUri, getTvPosterUri } from "@/utils/media";
 import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
@@ -21,6 +22,7 @@ type Props = {
   onFocus?: () => void;
   hasTVPreferredFocus?: boolean;
   tvFocusable?: boolean;
+  tvRailFocusProps?: TvHorizontalRailFocusProps;
 };
 
 export function getRailCardWidth(windowWidth: number, visibleCards = 2.65, gap = 10) {
@@ -51,7 +53,7 @@ export function getGridColumnCount(windowWidth: number, _windowHeight?: number, 
   return posterSize === "large" ? 2 : 3;
 }
 
-export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", cardWidth, progress, showProgress, onFocus, hasTVPreferredFocus = false, tvFocusable = true }: Props) {
+export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", cardWidth, progress, showProgress, onFocus, hasTVPreferredFocus = false, tvFocusable = true, tvRailFocusProps }: Props) {
   const router = useRouter();
   const colors = useColors();
   const { width: windowWidth, tv: tvMode } = useTvMetrics();
@@ -79,6 +81,10 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
 
   return (
     <Pressable
+      ref={tvRailFocusProps?.ref}
+      onLayout={tvRailFocusProps?.onLayout}
+      nextFocusRight={tvRailFocusProps?.nextFocusRight}
+      nextFocusLeft={tvRailFocusProps?.nextFocusLeft}
       onPress={() => { const route = buildAnimeDetailRoute(anime); if (route) router.push(route as any); }}
       focusable={tvMode && tvFocusable}
       nativeFocusOnly
@@ -91,10 +97,11 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
         styles.card,
         { width: cardW, opacity: pressed ? 0.85 : 1 },
         tvMode && styles.tvCard,
+        tvMode && focused && styles.tvCardFocused,
         tvMode && tvFocusStyle(focused),
       ]}
     >
-      <View style={[styles.imageContainer, { width: tvMode ? cardW - 13 : cardW, height: cardH, borderRadius: colors.radius - 4 }]}>
+      <View style={[styles.imageContainer, { width: tvMode ? "100%" : cardW, height: cardH, borderRadius: colors.radius - 4 }]}>
         <Image
           source={{ uri: posterUri }}
           style={[styles.image, { borderRadius: colors.radius - 4 }]}
@@ -178,7 +185,8 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
 
 const styles = StyleSheet.create({
   card: { flexDirection: "column", gap: 6 },
-  tvCard: { borderRadius: 12, padding: 4, borderWidth: 2.5, borderColor: "transparent", gap: 6 },
+  tvCard: { borderRadius: 14, padding: 4, borderWidth: 3, borderColor: "transparent", gap: 6 },
+  tvCardFocused: { backgroundColor: "rgba(250, 204, 21, 0.14)", borderColor: "#FACC15" },
   imageContainer: { overflow: "hidden", backgroundColor: "#1a1a2e", position: "relative" },
   image: { width: "100%", height: "100%" },
   scoreBadge: {
