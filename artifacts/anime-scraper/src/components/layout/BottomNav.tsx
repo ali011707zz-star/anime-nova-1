@@ -18,7 +18,7 @@ export function BottomNav() {
   return (
     <nav
       aria-label="التنقل السفلي"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-50 border-t backdrop-blur-xl"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-50 border-t "
       style={{
         backgroundColor: "var(--header-bg)",
         borderColor: "var(--border-subtle)",

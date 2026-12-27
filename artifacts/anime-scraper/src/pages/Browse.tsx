@@ -533,10 +533,11 @@ export default function Browse() {
           </div>
         ) : (
           <div className={gridClasses}>
-            {displayList.map((anime: any) => (
+            {displayList.map((anime: any, idx: number) => (
               <AnimeCard
                 key={anime.id}
                 anime={anime}
+                eager={idx < 8}
                 badgeText={anime.format === "MOVIE" ? "فيلم" : undefined}
               />
             ))}

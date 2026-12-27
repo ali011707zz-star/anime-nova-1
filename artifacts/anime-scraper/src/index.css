@@ -95,7 +95,7 @@ html[data-theme="vivid"] {
   --accent-btn-text: #FFFFFF;
   --accent-soft: rgba(37, 99, 235, 0.18);
   --accent-gold: #FACC15;
-  --header-bg: rgba(7, 11, 20, 0.90);
+  --header-bg: rgba(7, 11, 20, 0.97);
 }
 
 html[data-theme="amoled"] {
@@ -116,7 +116,7 @@ html[data-theme="amoled"] {
   --accent-btn-text: #FFFFFF;
   --accent-soft: rgba(56, 189, 248, 0.13);
   --accent-gold: #FBBF24;
-  --header-bg: rgba(0, 0, 0, 0.90);
+  --header-bg: rgba(0, 0, 0, 0.97);
 }
 
 html[data-theme="light"],
@@ -138,7 +138,7 @@ html[data-theme="white"] {
   --accent-btn-text: #FFFFFF;
   --accent-soft: rgba(2, 132, 199, 0.10);
   --accent-gold: #D97706;
-  --header-bg: rgba(244, 246, 250, 0.90);
+  --header-bg: rgba(244, 246, 250, 0.97);
 }
 
 @layer base {
@@ -149,7 +149,7 @@ html[data-theme="white"] {
     background-color: var(--bg-base);
     color: var(--text-main);
     font-family: var(--app-font-sans);
-    scroll-behavior: smooth;
+    overflow-x: clip;
     -webkit-tap-highlight-color: transparent;
   }
   body {
@@ -158,12 +158,10 @@ html[data-theme="white"] {
     font-family: var(--app-font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
-  a, button, [role="button"] {
-    transition-property: opacity, background-color, border-color, color, transform, box-shadow;
-    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
-    transition-duration: 150ms;
+  button:active {
+    opacity: 0.9;
   }
   button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
     outline: 2px solid var(--accent-primary);

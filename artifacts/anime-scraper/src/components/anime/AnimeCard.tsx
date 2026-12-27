@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { Star, Film } from "lucide-react";
 import { animeHref } from "@/lib/animeLink";
@@ -15,23 +15,35 @@ export interface AnimeCardItem {
   format?: string;
 }
 
-export default function AnimeCard({
+function AnimeCardInner({
   anime,
   href,
   subtitle,
   badgeText,
+  eager = false,
 }: {
   anime: AnimeCardItem;
   href?: string;
   subtitle?: string;
   badgeText?: string;
+  eager?: boolean;
 }) {
-  const [imgErr, setImgErr] = useState(false);
-  const cover =
-    anime.coverImage?.extraLarge ||
-    anime.coverImage?.large ||
-    anime.coverImage?.medium ||
-    "";
+  const candidates = useMemo(() => {
+    const urls = [
+      anime.coverImage?.large,
+      anime.coverImage?.extraLarge,
+      anime.coverImage?.medium,
+    ].filter((u): u is string => typeof u === "string" && u.trim().length > 0);
+    return Array.from(new Set(urls));
+  }, [anime.coverImage?.large, anime.coverImage?.extraLarge, anime.coverImage?.medium]);
+
+  const [srcIdx, setSrcIdx] = useState(0);
+  const candidatesKey = candidates.join("|");
+  useEffect(() => {
+    setSrcIdx(0);
+  }, [candidatesKey]);
+
+  const cover = candidates[srcIdx] || "";
   const primaryTitle =
     anime.title_ar || anime.title?.english || anime.title?.romaji || "";
   const secondaryTitle =
@@ -46,20 +58,21 @@ export default function AnimeCard({
   return (
     <Link href={href || animeHref(anime)} className="group block focus:outline-none">
       <div
-        className="relative aspect-[2/3] w-full rounded-xl overflow-hidden border transition-transform duration-200 group-hover:-translate-y-0.5"
+        className="relative aspect-[2/3] w-full rounded-xl overflow-hidden border"
         style={{
           backgroundColor: "var(--bg-card)",
           borderColor: "var(--border-subtle)",
         }}
       >
-        {cover && !imgErr ? (
+        {cover ? (
           <img
             src={cover}
             alt={primaryTitle}
-            loading="lazy"
+            loading={eager ? "eager" : "lazy"}
+            decoding="async"
             referrerPolicy="no-referrer"
-            onError={() => setImgErr(true)}
-            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            onError={() => setSrcIdx((i) => i + 1)}
+            className="w-full h-full object-cover md:transition-transform md:duration-200 md:group-hover:scale-[1.03]"
           />
         ) : (
           <div
@@ -78,7 +91,7 @@ export default function AnimeCard({
 
         {score && (
           <div
-            className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-black/75 backdrop-blur-xs text-[11px] font-bold flex items-center gap-1 tabular-nums"
+            className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-black/80 text-[11px] font-bold flex items-center gap-1 tabular-nums"
             style={{ color: "#FBBF24" }}
           >
             <Star className="w-3 h-3 fill-current" />
@@ -99,7 +112,7 @@ export default function AnimeCard({
       {/* Title cleanly BELOW poster — zero dark gradient obscuring artwork */}
       <div className="pt-2 px-0.5 text-right">
         <h3
-          className="text-[13px] sm:text-[13.5px] font-bold leading-snug line-clamp-2 transition-colors"
+          className="text-[13px] sm:text-[13.5px] font-bold leading-snug line-clamp-2"
           style={{ color: "var(--text-main)" }}
         >
           {primaryTitle}
@@ -116,3 +129,6 @@ export default function AnimeCard({
     </Link>
   );
 }
+
+const AnimeCard = memo(AnimeCardInner);
+export default AnimeCard;

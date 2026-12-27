@@ -1,6 +1,6 @@
 import { API_BASE } from "@/lib/apiBase";
 import { animeHref, episodesHref } from "@/lib/animeLink";
-import { useEffect, useState, useMemo, useRef } from "react";
+import { memo, useEffect, useState, useMemo, useRef } from "react";
 import { Link } from "wouter";
 import {
   Play,
@@ -252,7 +252,7 @@ function SectionRail({
 
       <div
         ref={railRef}
-        className="flex gap-3.5 sm:gap-4 overflow-x-auto pb-2 nova-scrollbar-hide"
+        className="flex gap-3.5 sm:gap-4 overflow-x-auto overscroll-x-contain pb-2 nova-scrollbar-hide"
       >
         {children}
       </div>
@@ -260,16 +260,22 @@ function SectionRail({
   );
 }
 
-function LatestEpisodeCard({
+const LatestEpisodeCard = memo(function LatestEpisodeCard({
   item,
   href,
   cardWidthClass,
+  eager = false,
 }: {
   item: any;
   href: string;
   cardWidthClass: string;
+  eager?: boolean;
 }) {
   const [imgErr, setImgErr] = useState(false);
+  useEffect(() => {
+    setImgErr(false);
+  }, [item.cover]);
+
   const primaryTitle = item.titleAr || item.name || item.english || "حلقة جديدة";
   const secondaryTitle =
     item.titleAr && item.name && item.titleAr !== item.name ? item.name : "";
@@ -277,7 +283,7 @@ function LatestEpisodeCard({
   return (
     <Link href={href} className={`shrink-0 ${cardWidthClass} group block`}>
       <div
-        className="relative aspect-[2/3] w-full rounded-xl overflow-hidden border transition-transform duration-200 group-hover:-translate-y-0.5"
+        className="relative aspect-[2/3] w-full rounded-xl overflow-hidden border"
         style={{
           backgroundColor: "var(--bg-card)",
           borderColor: "var(--border-subtle)",
@@ -287,10 +293,11 @@ function LatestEpisodeCard({
           <img
             src={item.cover}
             alt={primaryTitle}
-            loading="lazy"
+            loading={eager ? "eager" : "lazy"}
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setImgErr(true)}
-            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            className="w-full h-full object-cover md:transition-transform md:duration-200 md:group-hover:scale-[1.03]"
           />
         ) : (
           <div
@@ -303,7 +310,6 @@ function LatestEpisodeCard({
             </span>
           </div>
         )}
-
         <div
           className="absolute top-2 right-2 px-2 py-0.5 rounded-md text-[11px] font-bold text-white tabular-nums"
           style={{ backgroundColor: "var(--accent-btn)" }}
@@ -327,7 +333,194 @@ function LatestEpisodeCard({
       </div>
     </Link>
   );
-}
+});
+
+const HeroCarousel = memo(function HeroCarousel({
+  heroList,
+  fallbackItem,
+  loading,
+}: {
+  heroList: any[];
+  fallbackItem: any | null;
+  loading: boolean;
+}) {
+  const [heroIdx, setHeroIdx] = useState(0);
+
+  useEffect(() => {
+    if (heroList.length <= 1) return;
+    const timer = setInterval(() => {
+      setHeroIdx((prev) => (prev + 1) % heroList.length);
+    }, 6500);
+    return () => clearInterval(timer);
+  }, [heroList.length]);
+
+  const currentHero = heroList[heroIdx] || fallbackItem || null;
+  if (!currentHero) {
+    return loading ? (
+      <div
+        className="h-[340px] sm:h-[420px] rounded-2xl animate-pulse border"
+        style={{
+          backgroundColor: "var(--bg-card)",
+          borderColor: "var(--border-subtle)",
+        }}
+      />
+    ) : null;
+  }
+
+  const heroTitle =
+    currentHero.title_ar || currentHero.title?.english || currentHero.title?.romaji || "";
+  const heroSubtitle =
+    currentHero.title?.english &&
+    currentHero.title?.romaji &&
+    currentHero.title.english !== currentHero.title.romaji
+      ? currentHero.title.romaji
+      : currentHero.title_ar
+        ? currentHero.title?.english || currentHero.title?.romaji
+        : "";
+
+  const heroMetaParts: string[] = [];
+  if (currentHero.averageScore) {
+    heroMetaParts.push(`★ ${(currentHero.averageScore / 10).toFixed(1)}`);
+  }
+  if (currentHero.seasonYear) heroMetaParts.push(String(currentHero.seasonYear));
+  if (currentHero.episodes) heroMetaParts.push(`${currentHero.episodes} حلقة`);
+  if (currentHero.format) heroMetaParts.push(currentHero.format);
+
+  return (
+    <section className="relative">
+      <div
+        className="relative h-[340px] sm:h-[400px] lg:h-[440px] rounded-2xl overflow-hidden border"
+        style={{
+          backgroundColor: "var(--bg-card)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        <img
+          src={
+            currentHero.bannerImage ||
+            currentHero.coverImage?.extraLarge ||
+            currentHero.coverImage?.large
+          }
+          alt={heroTitle}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover object-center"
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "linear-gradient(to left, rgba(8,11,18,0.92) 0%, rgba(8,11,18,0.68) 42%, rgba(8,11,18,0.18) 100%)",
+          }}
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "linear-gradient(to top, rgba(8,11,18,0.90) 0%, rgba(8,11,18,0.15) 45%, transparent 100%)",
+          }}
+        />
+
+        <div className="absolute inset-0 p-6 sm:p-9 lg:p-11 flex flex-col justify-end">
+          <div className="max-w-xl text-right space-y-3">
+            <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-bold text-slate-200 tabular-nums">
+              <span style={{ color: "var(--accent-primary)" }}>
+                مختارات الموسم #{heroIdx + 1}
+              </span>
+              {heroMetaParts.map((part) => (
+                <span key={part} className="inline-flex items-center gap-2">
+                  <span className="opacity-40">·</span>
+                  <span>{part}</span>
+                </span>
+              ))}
+            </div>
+
+            <h1
+              className="text-2xl sm:text-4xl font-extrabold text-white leading-tight"
+              style={{ textWrap: "balance" }}
+            >
+              {heroTitle}
+            </h1>
+
+            {heroSubtitle && (
+              <p className="text-[13px] sm:text-[14px] text-slate-300 truncate">
+                {heroSubtitle}
+              </p>
+            )}
+
+            {currentHero.genres?.length > 0 && (
+              <p className="text-[12.5px] text-slate-300/90 font-semibold">
+                {currentHero.genres
+                  .slice(0, 4)
+                  .map((g: string) => GENRE_AR[g] || g)
+                  .join(" · ")}
+              </p>
+            )}
+
+            <div className="pt-2 flex flex-wrap items-center gap-3">
+              <Link
+                href={episodesHref(currentHero)}
+                className="h-11 px-6 rounded-xl font-bold text-[14px] inline-flex items-center justify-center gap-2 nova-btn-primary"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>مشاهدة الآن</span>
+              </Link>
+              <Link
+                href={animeHref(currentHero)}
+                className="h-11 px-5 rounded-xl font-bold text-[14px] inline-flex items-center justify-center gap-2 bg-black/55 hover:bg-black/75 text-white border border-white/20"
+              >
+                <Info className="w-4 h-4" />
+                <span>التفاصيل</span>
+              </Link>
+            </div>
+          </div>
+        </div>
+
+        {heroList.length > 1 && (
+          <div className="hidden sm:flex items-center gap-2 absolute bottom-6 left-6">
+            <button
+              type="button"
+              onClick={() =>
+                setHeroIdx((prev) => (prev - 1 + heroList.length) % heroList.length)
+              }
+              aria-label="الشريحة السابقة"
+              className="w-9 h-9 rounded-xl bg-black/55 hover:bg-black/80 border border-white/15 text-white flex items-center justify-center"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setHeroIdx((prev) => (prev + 1) % heroList.length)}
+              aria-label="الشريحة التالية"
+              className="w-9 h-9 rounded-xl bg-black/55 hover:bg-black/80 border border-white/15 text-white flex items-center justify-center"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {heroList.length > 1 && (
+        <div className="flex items-center justify-center gap-1.5 mt-3" dir="ltr">
+          {heroList.map((_, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => setHeroIdx(i)}
+              aria-label={`شريحة ${i + 1}`}
+              className="h-1.5 rounded-full"
+              style={{
+                width: i === heroIdx ? 22 : 7,
+                backgroundColor:
+                  i === heroIdx ? "var(--accent-primary)" : "var(--border-strong)",
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+});
 
 export default function Home() {
   const { posterSize } = useWebPrefs();
@@ -336,7 +529,6 @@ export default function Home() {
   const [movies, setMovies] = useState<any[]>([]);
   const [isekaiList, setIsekaiList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [heroIdx, setHeroIdx] = useState(0);
   const [mergedContinue, setMergedContinue] = useState<MergedContinueItem[]>([]);
   const [todayEps, setTodayEps] = useState<any[]>(() => {
     if (_cachedTodayEps?.length) return _cachedTodayEps;
@@ -409,36 +601,6 @@ export default function Home() {
     () => popular.filter((a) => a.bannerImage || a.coverImage?.extraLarge).slice(0, 6),
     [popular],
   );
-  const currentHero = heroList[heroIdx] || popular[0] || null;
-
-  useEffect(() => {
-    if (heroList.length <= 1) return;
-    const timer = setInterval(() => {
-      setHeroIdx((prev) => (prev + 1) % heroList.length);
-    }, 6500);
-    return () => clearInterval(timer);
-  }, [heroList.length]);
-
-  const heroTitle = currentHero
-    ? currentHero.title_ar || currentHero.title?.english || currentHero.title?.romaji
-    : "";
-  const heroSubtitle =
-    currentHero?.title?.english &&
-    currentHero?.title?.romaji &&
-    currentHero.title.english !== currentHero.title.romaji
-      ? currentHero.title.romaji
-      : currentHero?.title_ar
-        ? currentHero.title?.english || currentHero.title?.romaji
-        : "";
-
-  const heroMetaParts: string[] = [];
-  if (currentHero?.averageScore) {
-    heroMetaParts.push(`★ ${(currentHero.averageScore / 10).toFixed(1)}`);
-  }
-  if (currentHero?.seasonYear) heroMetaParts.push(String(currentHero.seasonYear));
-  if (currentHero?.episodes) heroMetaParts.push(`${currentHero.episodes} حلقة`);
-  if (currentHero?.format) heroMetaParts.push(currentHero.format);
-
   return (
     <main
       dir="rtl"
@@ -452,154 +614,8 @@ export default function Home() {
       />
 
       <div className="nova-container pt-5 sm:pt-6 space-y-10">
-        {/* ── Hero Banner (Balanced, Readable, Non-Overpowering) ── */}
-        {currentHero ? (
-          <section className="relative">
-            <div
-              className="relative h-[340px] sm:h-[400px] lg:h-[440px] rounded-2xl overflow-hidden border"
-              style={{
-                backgroundColor: "var(--bg-card)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <img
-                src={
-                  currentHero.bannerImage ||
-                  currentHero.coverImage?.extraLarge ||
-                  currentHero.coverImage?.large
-                }
-                alt={heroTitle}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-center"
-              />
-              {/* Measured cinematic scrim strictly protecting right-side text legibility */}
-              <div
-                className="absolute inset-0"
-                style={{
-                  background:
-                    "linear-gradient(to left, rgba(8,11,18,0.92) 0%, rgba(8,11,18,0.68) 42%, rgba(8,11,18,0.18) 100%)",
-                }}
-              />
-              <div
-                className="absolute inset-0"
-                style={{
-                  background:
-                    "linear-gradient(to top, rgba(8,11,18,0.90) 0%, rgba(8,11,18,0.15) 45%, transparent 100%)",
-                }}
-              />
-
-              <div className="absolute inset-0 p-6 sm:p-9 lg:p-11 flex flex-col justify-end">
-                <div className="max-w-xl text-right space-y-3">
-                  {/* Quiet metadata kicker — zero pill sandwiches */}
-                  <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-bold text-slate-200 tabular-nums">
-                    <span style={{ color: "var(--accent-primary)" }}>
-                      مختارات الموسم #{heroIdx + 1}
-                    </span>
-                    {heroMetaParts.map((part) => (
-                      <span key={part} className="inline-flex items-center gap-2">
-                        <span className="opacity-40">·</span>
-                        <span>{part}</span>
-                      </span>
-                    ))}
-                  </div>
-
-                  <h1
-                    className="text-2xl sm:text-4xl font-extrabold text-white leading-tight"
-                    style={{ textWrap: "balance" }}
-                  >
-                    {heroTitle}
-                  </h1>
-
-                  {heroSubtitle && (
-                    <p className="text-[13px] sm:text-[14px] text-slate-300 truncate">
-                      {heroSubtitle}
-                    </p>
-                  )}
-
-                  {currentHero.genres?.length > 0 && (
-                    <p className="text-[12.5px] text-slate-300/90 font-semibold">
-                      {currentHero.genres
-                        .slice(0, 4)
-                        .map((g: string) => GENRE_AR[g] || g)
-                        .join(" · ")}
-                    </p>
-                  )}
-
-                  {/* Balanced CTA buttons — never stretched full-width on desktop */}
-                  <div className="pt-2 flex flex-wrap items-center gap-3">
-                    <Link
-                      href={episodesHref(currentHero)}
-                      className="h-11 px-6 rounded-xl font-bold text-[14px] inline-flex items-center justify-center gap-2 nova-btn-primary active:scale-[0.98]"
-                    >
-                      <Play className="w-4 h-4 fill-current" />
-                      <span>مشاهدة الآن</span>
-                    </Link>
-
-                    <Link
-                      href={animeHref(currentHero)}
-                      className="h-11 px-5 rounded-xl font-bold text-[14px] inline-flex items-center justify-center gap-2 bg-white/12 hover:bg-white/20 text-white border border-white/20 backdrop-blur-xs"
-                    >
-                      <Info className="w-4 h-4" />
-                      <span>التفاصيل</span>
-                    </Link>
-                  </div>
-                </div>
-              </div>
-
-              {/* Hero Slide Navigation Controls */}
-              {heroList.length > 1 && (
-                <div className="hidden sm:flex items-center gap-2 absolute bottom-6 left-6">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setHeroIdx((prev) => (prev - 1 + heroList.length) % heroList.length)
-                    }
-                    aria-label="الشريحة السابقة"
-                    className="w-9 h-9 rounded-xl bg-black/50 hover:bg-black/75 border border-white/15 text-white flex items-center justify-center"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setHeroIdx((prev) => (prev + 1) % heroList.length)}
-                    aria-label="الشريحة التالية"
-                    className="w-9 h-9 rounded-xl bg-black/50 hover:bg-black/75 border border-white/15 text-white flex items-center justify-center"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Clean slide indicator dots */}
-            {heroList.length > 1 && (
-              <div className="flex items-center justify-center gap-1.5 mt-3" dir="ltr">
-                {heroList.map((_, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => setHeroIdx(i)}
-                    aria-label={`شريحة ${i + 1}`}
-                    className="h-1.5 rounded-full transition-all"
-                    style={{
-                      width: i === heroIdx ? 22 : 7,
-                      backgroundColor:
-                        i === heroIdx ? "var(--accent-primary)" : "var(--border-strong)",
-                    }}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-        ) : loading ? (
-          <div
-            className="h-[340px] sm:h-[420px] rounded-2xl animate-pulse border"
-            style={{
-              backgroundColor: "var(--bg-card)",
-              borderColor: "var(--border-subtle)",
-            }}
-          />
-        ) : null}
+        {/* ── Hero Banner (Isolated Carousel — zero rail re-renders) ── */}
+        <HeroCarousel heroList={heroList} fallbackItem={popular[0] || null} loading={loading} />
 
         {/* ── 1. متابعة المشاهدة ── */}
         {mergedContinue.length > 0 && (
@@ -636,7 +652,7 @@ export default function Home() {
                         alt={item.title}
                         loading="lazy"
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        decoding="async" className="w-full h-full object-cover md:transition-transform md:duration-200 md:group-hover:scale-105"
                       />
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
@@ -718,6 +734,7 @@ export default function Home() {
                     item={it}
                     href={href}
                     cardWidthClass={cardWidthClass}
+                    eager={i < 6}
                   />
                 );
               })}

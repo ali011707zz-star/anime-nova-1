@@ -6,7 +6,6 @@ import { BottomNav } from "@/components/layout/BottomNav";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Footer } from "@/components/layout/Footer";
 import { AuthProvider } from "@/lib/auth-context";
-import { AnimatePresence, motion } from "framer-motion";
 import { pingWebAppPresence } from "@/lib/analytics";
 import { WebAppDownloadModal } from "@/components/WebAppDownloadModal";
 import { applyWebTheme, getSavedWebTheme } from "@/lib/webTheme.mjs";
@@ -196,15 +195,7 @@ function Router({ onMenuClick }: { onMenuClick: () => void }) {
       <div className="flex-1">
         <ErrorBoundary resetKey={location}>
           <Suspense fallback={<PageLoader />}>
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={location}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.12, ease: "easeOut" }}
-              >
-                <Switch>
+            <Switch>
                   <Route path="/" component={Home} />
                   <Route path="/anime/:id" component={AnimeDetail} />
                   <Route path="/watch/:id" component={WatchById} />
@@ -253,9 +244,7 @@ function Router({ onMenuClick }: { onMenuClick: () => void }) {
                   <Route path="/stardima/watch">{() => <AppOnlySection forcedCategory="cartoon" />}</Route>
 
                   <Route component={NotFound} />
-                </Switch>
-              </motion.div>
-            </AnimatePresence>
+            </Switch>
           </Suspense>
         </ErrorBoundary>
       </div>
