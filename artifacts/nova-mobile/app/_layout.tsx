@@ -27,6 +27,7 @@ import { getRuntimeIntegrity, runtimeIntegrityMessage } from "@/utils/runtimeInt
 import { isTvDevice, requestTvFocusRecovery, useTvMetrics } from "@/utils/tv";
 import { pingMobileAppPresence } from "@/utils/analytics";
 import { resolveTvRootBackExit } from "@/utils/playerUxLogic.mjs";
+import { shouldAutoReloadOta } from "@/utils/tvNavigationLogic.mjs";
 import { resolveNotificationRouteTarget } from "@/utils/notificationRoutingLogic.mjs";
 import { resolveIncomingAppUrl } from "@/utils/deepLinkLogic.mjs";
 import { prewarmAnimeRiftDeviceOnPhone } from "@/utils/animeRiftClient";
@@ -138,6 +139,79 @@ function RootLayoutNav() {
   useEffect(() => {
     setCurrentCrashScreen(pathname);
   }, [pathname]);
+
+  // Automatic OTA check & safe reload (no Android TV Force Stop needed).
+  // Checks on startup and every foreground resume (60s throttle) and reloads
+  // automatically once downloaded, deferring reload if user is watching/reading.
+  const pendingOtaReloadRef = useRef(false);
+  const reloadingOtaRef = useRef(false);
+  const triggerPendingOtaReload = useCallback(async () => {
+    if (reloadingOtaRef.current) return;
+    reloadingOtaRef.current = true;
+    pendingOtaReloadRef.current = false;
+    try {
+      const Updates = await import("expo-updates");
+      if (Updates.isEnabled) {
+        await Updates.reloadAsync();
+      }
+    } catch {
+      reloadingOtaRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (__DEV__ || Platform.OS === "web" || !RUNTIME_INTEGRITY.trusted) return;
+    let disposed = false;
+    let lastCheckedAt = 0;
+    let inFlight = false;
+    const checkOta = async () => {
+      if (disposed || inFlight || AppState.currentState === "background") return;
+      const now = Date.now();
+      if (now - lastCheckedAt < 60_000) return;
+      lastCheckedAt = now;
+      inFlight = true;
+      try {
+        const Updates = await import("expo-updates");
+        if (!Updates.isEnabled) return;
+        const res = await Updates.checkForUpdateAsync();
+        if (res.isAvailable && !disposed) {
+          const fetched = await Updates.fetchUpdateAsync();
+          if (fetched?.isNew !== false && !disposed) {
+            pendingOtaReloadRef.current = true;
+            if (shouldAutoReloadOta({ isUpdateFetched: true, pathname: pathnameRef.current })) {
+              setTimeout(() => {
+                if (!disposed) void triggerPendingOtaReload();
+              }, 250);
+            }
+          }
+        }
+      } catch {
+        // Silent OTA check must never interrupt startup or playback.
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = setTimeout(() => { void checkOta(); }, 1500);
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") void checkOta();
+    });
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      sub.remove();
+    };
+  }, [triggerPendingOtaReload]);
+
+  // If an OTA finished downloading while watching an episode or reading manga,
+  // apply it automatically as soon as the user exits back to a safe screen.
+  useEffect(() => {
+    if (!pendingOtaReloadRef.current || reloadingOtaRef.current) return;
+    if (!shouldAutoReloadOta({ isUpdateFetched: true, pathname })) return;
+    const t = setTimeout(() => {
+      void triggerPendingOtaReload();
+    }, 250);
+    return () => clearTimeout(t);
+  }, [pathname, triggerPendingOtaReload]);
 
   const openIncomingDeepLink = useCallback((rawUrl: string | null | undefined) => {
     if (!rawUrl) return;
@@ -364,37 +438,7 @@ function RootLayout() {
 
   // أظهر شاشة Anime NOVA المخصصة فوراً بدلاً من إبقاء native splash (الأيقونة فقط)
   // فوقها أثناء انتظار الخطوط.
-  // Silent OTA check & background download for v1.0.10+ builds
-  useEffect(() => {
-    if (__DEV__ || Platform.OS === "web" || !RUNTIME_INTEGRITY.trusted) return;
-    let disposed = false;
-    let lastCheckedAt = 0;
-    const checkOta = async () => {
-      if (disposed || AppState.currentState === "background") return;
-      const now = Date.now();
-      if (now - lastCheckedAt < 15 * 60_000) return;
-      lastCheckedAt = now;
-      try {
-        const Updates = await import("expo-updates");
-        if (!Updates.isEnabled) return;
-        const res = await Updates.checkForUpdateAsync();
-        if (res.isAvailable && !disposed) {
-          await Updates.fetchUpdateAsync();
-        }
-      } catch {
-        // Silent OTA check must never interrupt startup or playback.
-      }
-    };
-    const timer = setTimeout(() => { void checkOta(); }, 3000);
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") void checkOta();
-    });
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-      sub.remove();
-    };
-  }, []);
+
 
   useEffect(() => {
     SplashScreen.hideAsync().catch(() => {});

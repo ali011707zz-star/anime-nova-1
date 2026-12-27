@@ -8,7 +8,7 @@ import {
   AppState, ScrollView, StyleSheet, Text, View, useWindowDimensions,
 } from "react-native";
 import { useColors } from "@/hooks/useColors";
-import { TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { isNativeTvRingActive, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { formatMediaTitleHierarchy } from "@/utils/donghuaLogic.mjs";
 import { buildAnimeDetailRoute } from "@/utils/animeDetailFetchLogic.mjs";
@@ -276,7 +276,7 @@ export const HeroSection = React.memo(function HeroSection({
                     borderRadius: Math.round(12 * s),
                     gap: Math.round(7 * s),
                     borderWidth: 2,
-                    borderColor: focused ? "#FACC15" : "transparent",
+                    borderColor: focused && !isNativeTvRingActive() ? "#FACC15" : "transparent",
                     opacity: pressed ? 0.78 : 1,
                   },
                 ]}
@@ -304,7 +304,7 @@ export const HeroSection = React.memo(function HeroSection({
                     borderRadius: Math.round(12 * s),
                     gap: Math.round(6 * s),
                     borderWidth: 2,
-                    borderColor: focused ? "#FACC15" : "rgba(255, 255, 255, 0.22)",
+                    borderColor: focused && !isNativeTvRingActive() ? "#FACC15" : "rgba(255, 255, 255, 0.22)",
                     opacity: pressed ? 0.78 : 1,
                   },
                 ]}
@@ -320,7 +320,7 @@ export const HeroSection = React.memo(function HeroSection({
                     accessibilityLabel="الأنمي السابق"
                     style={({ focused }) => [
                       styles.tvSlideBtn,
-                      focused && { borderColor: "#FACC15", backgroundColor: "rgba(250,204,21,0.22)" },
+                      focused && !isNativeTvRingActive() && { borderColor: "#FACC15", backgroundColor: "rgba(250,204,21,0.22)" },
                     ]}
                   >
                     <Ionicons name="chevron-forward" size={18} color="#fff" />
@@ -331,7 +331,7 @@ export const HeroSection = React.memo(function HeroSection({
                     accessibilityLabel="الأنمي التالي"
                     style={({ focused }) => [
                       styles.tvSlideBtn,
-                      focused && { borderColor: "#FACC15", backgroundColor: "rgba(250,204,21,0.22)" },
+                      focused && !isNativeTvRingActive() && { borderColor: "#FACC15", backgroundColor: "rgba(250,204,21,0.22)" },
                     ]}
                   >
                     <Ionicons name="chevron-back" size={18} color="#fff" />

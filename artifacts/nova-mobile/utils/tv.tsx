@@ -6,6 +6,7 @@ import {
   computeTvRailNativeNextFocus,
   computeTvRailScrollPlan,
   resolveTvNativeFocusSync,
+  shouldAcceptJsTvFocusEvent,
   shouldRenderJsTvFocusRing,
   shouldSkipJsTvListScroll,
 } from "./tvNavigationLogic.mjs";
@@ -680,12 +681,22 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
       android_disableSound={false}
       android_ripple={tv ? null : props.android_ripple}
       onFocus={(event: any) => {
+        if (nodeTagRef.current === null && innerRef.current) {
+          registerNodeTag(innerRef.current);
+        }
+        if (
+          tv &&
+          !shouldAcceptJsTvFocusEvent({
+            viewTag: nodeTagRef.current,
+            lastNativeFocusTag,
+            nativeRingActive: nativeRing,
+          })
+        ) {
+          return;
+        }
         focusedRef.current = true;
         lastAnyTvFocusAt = Date.now();
         if (needsJsFocusState) {
-          if (nodeTagRef.current === null && innerRef.current) {
-            nodeTagRef.current = findNodeHandle(innerRef.current);
-          }
           claimTvFocus(clearSelfFocus, nodeTagRef.current);
           setFocused(true);
         }
@@ -720,17 +731,10 @@ export const TvPressable = React.forwardRef<View, TvPressableProps>(function TvP
           nativeRingAppliedForView: nativeAppliedForSelf,
         });
         if (nativeRing && !renderJsRing) {
-          // Native ring is drawing; still add a slim JS border (no scale)
-          // so the focused element is visibly outlined even if the native
-          // foreground ring failed to attach to this particular view.
+          // Native foreground ring is the single source of truth on Android 6+ TV:
+          // never draw a competing JS yellow border that causes split/double cursors.
           return [
-            { borderWidth: 1.5, borderColor: "transparent" },
             baseStyle,
-            isFocused && {
-              borderWidth: 3,
-              borderColor: activeThemeIsWhite ? "#EA580C" : "#FACC15",
-              zIndex: 12,
-            },
             state.pressed && { opacity: 0.85 },
           ];
         }

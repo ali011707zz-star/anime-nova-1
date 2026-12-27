@@ -105,3 +105,16 @@ export function resolveTvNativeFocusSync(params?: {
   now?: number;
   graceMs?: number;
 }): { shouldClearActive: boolean; activateTag: number | null };
+
+export function chunkItemsIntoRows<T>(items: T[], columns: number): T[][];
+
+export function shouldAcceptJsTvFocusEvent(params?: {
+  viewTag?: number | null;
+  lastNativeFocusTag?: number | null;
+  nativeRingActive?: boolean;
+}): boolean;
+
+export function shouldAutoReloadOta(params?: {
+  isUpdateFetched?: boolean;
+  pathname?: string;
+}): boolean;

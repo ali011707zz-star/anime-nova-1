@@ -410,3 +410,58 @@ export function resolveTvNativeFocusSync({
     activateTag: null,
   };
 }
+
+/**
+ * Chunk a flat list of grid items into fixed-size visual rows for TV row-locked
+ * HorizontalScrollView rendering (ensuring MainActivity.kt handles Left/Right
+ * strictly within each row and Up/Down strictly across rows).
+ */
+export function chunkItemsIntoRows(items, columns) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const cols = Math.max(1, Math.floor(Number(columns) || 1));
+  const rows = [];
+  for (let i = 0; i < items.length; i += cols) {
+    rows.push(items.slice(i, i + cols));
+  }
+  return rows;
+}
+
+/**
+ * Guard against stale asynchronous React Native Pressable.onFocus events
+ * arriving after Android native focus has already moved to a different view.
+ * Prevents split/double focus rings during rapid D-pad navigation.
+ */
+export function shouldAcceptJsTvFocusEvent({
+  viewTag = null,
+  lastNativeFocusTag = null,
+  nativeRingActive = false,
+} = {}) {
+  const v = typeof viewTag === "number" && viewTag > 0 ? viewTag : null;
+  const n = typeof lastNativeFocusTag === "number" && lastNativeFocusTag > 0 ? lastNativeFocusTag : null;
+  if (nativeRingActive && n !== null && v !== null && v !== n) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Decide whether a freshly downloaded OTA update can reload the app immediately
+ * without disrupting active video playback or manga reading.
+ */
+export function shouldAutoReloadOta({
+  isUpdateFetched = false,
+  pathname = "/",
+} = {}) {
+  if (!isUpdateFetched) return false;
+  const p = String(pathname || "").toLowerCase();
+  if (
+    p.includes("/watch") ||
+    p.includes("/player") ||
+    p.includes("/cinema") ||
+    p.includes("/reader") ||
+    p.includes("/party")
+  ) {
+    return false;
+  }
+  return true;
+}

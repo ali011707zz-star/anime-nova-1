@@ -15,6 +15,9 @@ import {
   computeTvRailNativeNextFocus,
   shouldSkipJsTvListScroll,
   resolveTvNativeFocusSync,
+  chunkItemsIntoRows,
+  shouldAcceptJsTvFocusEvent,
+  shouldAutoReloadOta,
 } from "./tvNavigationLogic.mjs";
 
 test("computeTvRailScrollPlan proactively scrolls when stepping onto the leading edge (far-left in RTL)", () => {
@@ -351,4 +354,51 @@ test("resolveTvNativeFocusSync activates new native tag immediately and guards t
     resolveTvNativeFocusSync({ nextTag: null, activeTag: 102, lastJsFocusAt: 1000, now: 1300, graceMs: 150 }),
     { shouldClearActive: true, activateTag: null },
   );
+});
+
+test("chunkItemsIntoRows splits flat Browse grid cleanly into row-locked TV horizontal rows", () => {
+  const items = Array.from({ length: 14 }, (_, i) => ({ id: i + 1 }));
+  const rows = chunkItemsIntoRows(items, 6);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows[0].map((x) => x.id), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(rows[1].map((x) => x.id), [7, 8, 9, 10, 11, 12]);
+  assert.deepEqual(rows[2].map((x) => x.id), [13, 14]);
+  assert.deepEqual(chunkItemsIntoRows([], 6), []);
+  assert.deepEqual(chunkItemsIntoRows(null, 6), []);
+});
+
+test("shouldAcceptJsTvFocusEvent rejects stale async RN onFocus when native TV focus moved", () => {
+  // Native ring active, Android focus already moved to view 202, stale JS event arrives for 201 -> reject
+  assert.equal(
+    shouldAcceptJsTvFocusEvent({ viewTag: 201, lastNativeFocusTag: 202, nativeRingActive: true }),
+    false,
+  );
+  // Matching viewTag -> accept
+  assert.equal(
+    shouldAcceptJsTvFocusEvent({ viewTag: 202, lastNativeFocusTag: 202, nativeRingActive: true }),
+    true,
+  );
+  // Native ring inactive (e.g. legacy Android 5 / web) -> always accept JS focus
+  assert.equal(
+    shouldAcceptJsTvFocusEvent({ viewTag: 201, lastNativeFocusTag: 202, nativeRingActive: false }),
+    true,
+  );
+  // Native focus not yet reported -> accept
+  assert.equal(
+    shouldAcceptJsTvFocusEvent({ viewTag: 201, lastNativeFocusTag: null, nativeRingActive: true }),
+    true,
+  );
+});
+
+test("shouldAutoReloadOta reloads immediately on safe screens and defers during video/reader", () => {
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: false, pathname: "/(tabs)" }), false);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/" }), true);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/(tabs)/browse" }), true);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/anime/21" }), true);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/watch" }), false);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/watch/123" }), false);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/player" }), false);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/cinema" }), false);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/reader/45" }), false);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/party/room1" }), false);
 });
