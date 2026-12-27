@@ -209,6 +209,14 @@ function isKnownDirectMp4Endpoint(parsed) {
     return true;
   }
 
+  // 5. Google Drive / Googleusercontent direct download URLs
+  if (host === "drive.google.com" && (parsed.searchParams.get("export") === "download" || path.includes("/uc"))) {
+    return true;
+  }
+  if (host.endsWith(".googleusercontent.com") && path.length > 4 && !NON_MP4_EXT_RE.test(path)) {
+    return true;
+  }
+
   return false;
 }
 

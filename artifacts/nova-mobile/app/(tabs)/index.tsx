@@ -15,6 +15,7 @@ import { DrawerMenu } from "@/components/DrawerMenu";
 import { RandomPickerModal } from "@/components/RandomPickerModal";
 import { openJoinPartyModal } from "@/components/JoinPartyModal";
 import { useActivePartySession } from "@/utils/partySessionStore";
+import { reportChromeScroll, resetChromeVisibility } from "@/utils/chromeScrollVisibility";
 import { HeroSection } from "@/components/HeroSection";
 import { SectionHeader } from "@/components/SectionHeader";
 import { SectionRow, SkeletonRow } from "@/components/SectionRow";
@@ -96,6 +97,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const { watchHistory, syncAccountNow, posterSize } = useApp();
   useFocusEffect(useCallback(() => {
+    resetChromeVisibility();
     void syncAccountNow(false);
   }, [syncAccountNow]));
   const { width, height } = useWindowDimensions();
@@ -2377,6 +2379,8 @@ export default function HomeScreen() {
         ListFooterComponent={<View style={{ height: 90 }} />}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={32}
+        onScroll={isTvLayout ? undefined : (e) => reportChromeScroll(e.nativeEvent.contentOffset.y, isTvLayout)}
         refreshControl={isTvLayout ? undefined : <RefreshControl refreshing={false} onRefresh={refresh} tintColor={colors.primary} />}
         removeClippedSubviews={false}
         initialNumToRender={isTvLayout ? 8 : 4}

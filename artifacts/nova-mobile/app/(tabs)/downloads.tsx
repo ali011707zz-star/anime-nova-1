@@ -30,6 +30,7 @@ import { isPlaylistPath } from "@/utils/gallerySaveLogic.mjs";
 import * as FileSystem from "expo-file-system";
 import { setTvFullScreenOverlayActive, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
+import { resetChromeVisibility } from "@/utils/chromeScrollVisibility";
 import type { ThemePalette } from "@/constants/colors";
 
 const ROW_RTL = (I18nManager && I18nManager.isRTL) ? "row" : "row-reverse";
@@ -631,6 +632,7 @@ export default function DownloadsScreen() {
 
   /* أعد التحميل عند العودة لهذه الشاشة */
   useFocusEffect(useCallback(() => {
+    resetChromeVisibility();
     loadDownloads();
   }, [loadDownloads]));
 

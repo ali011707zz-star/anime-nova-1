@@ -383,3 +383,99 @@ export async function loadAutoAchievementState(
     return { summary, activeBadgeTitle: null, manualOverride: null };
   }
 }
+
+export interface ServerMangaReadEntry {
+  key: string;
+  mangaId: string;
+  chapterKey: string;
+  readAt: number;
+}
+
+export async function fetchMyMangaReads(): Promise<{ ok: boolean; count: number; chapters: ServerMangaReadEntry[]; loggedIn: boolean }> {
+  try {
+    const userToken = await getUserAuthToken();
+    if (!userToken) {
+      return { ok: false, count: 0, chapters: [], loggedIn: false };
+    }
+    const res = await secureFetch(`${getBaseUrl()}/api/leaderboard/manga-reads`, {
+      method: "GET",
+      headers: { "Content-Type": "application/json" },
+    });
+    if (!res.ok) return { ok: false, count: 0, chapters: [], loggedIn: true };
+    const data = await res.json().catch(() => null);
+    const chapters: ServerMangaReadEntry[] = Array.isArray(data?.chapters) ? data.chapters : [];
+    return {
+      ok: Boolean(data?.ok),
+      count: Number(data?.count ?? chapters.length) || 0,
+      chapters,
+      loggedIn: true,
+    };
+  } catch {
+    return { ok: false, count: 0, chapters: [], loggedIn: true };
+  }
+}
+
+export async function deleteMyMangaRead(entryKey: string): Promise<{ ok: boolean; totalChapters: number }> {
+  const cleanKey = String(entryKey || "").trim();
+  if (!cleanKey) return { ok: false, totalChapters: 0 };
+  // Also purge matching entry from local logs so sync doesn't re-upload it.
+  await enqueueChapterStorageOp(async () => {
+    const sepIdx = cleanKey.indexOf("::");
+    const mId = normalizeId(sepIdx >= 0 ? cleanKey.slice(0, sepIdx) : cleanKey);
+    const chKey = sepIdx >= 0 ? cleanKey.slice(sepIdx + 2) : "";
+    try {
+      const rawV2 = await AsyncStorage.getItem(MANGA_CHAPTERS_LOG_V2);
+      if (rawV2) {
+        const list = JSON.parse(rawV2);
+        if (Array.isArray(list)) {
+          const filtered = list.filter((it: any) => !(normalizeId(it?.m) === mId && String(it?.c || "").trim() === chKey));
+          await AsyncStorage.setItem(MANGA_CHAPTERS_LOG_V2, JSON.stringify(filtered));
+        }
+      }
+    } catch {}
+    try {
+      const rawLegacy = await AsyncStorage.getItem(LEGACY_MANGA_CH_KEY);
+      if (rawLegacy) {
+        const list = JSON.parse(rawLegacy);
+        if (Array.isArray(list)) {
+          const filtered = list.filter((e: any) => String(e || "") !== cleanKey);
+          await AsyncStorage.setItem(LEGACY_MANGA_CH_KEY, JSON.stringify(filtered));
+        }
+      }
+    } catch {}
+  });
+  try {
+    const userToken = await getUserAuthToken();
+    if (!userToken) return { ok: true, totalChapters: 0 };
+    const res = await secureFetch(
+      `${getBaseUrl()}/api/leaderboard/manga-reads?key=${encodeURIComponent(cleanKey)}`,
+      { method: "DELETE", headers: { "Content-Type": "application/json" } },
+    );
+    const data = await res.json().catch(() => null);
+    return { ok: Boolean(res.ok && data?.ok), totalChapters: Number(data?.totalChapters || 0) };
+  } catch {
+    return { ok: false, totalChapters: 0 };
+  }
+}
+
+export async function clearMyMangaReads(): Promise<boolean> {
+  await enqueueChapterStorageOp(async () => {
+    await AsyncStorage.multiRemove([
+      MANGA_CHAPTERS_LOG_V2,
+      LEGACY_MANGA_CH_KEY,
+      MANGA_WORKS_READ_KEY,
+    ]).catch(() => {});
+  });
+  try {
+    const userToken = await getUserAuthToken();
+    if (!userToken) return true;
+    const res = await secureFetch(`${getBaseUrl()}/api/leaderboard/manga-reads`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+    });
+    const data = await res.json().catch(() => null);
+    return Boolean(res.ok && data?.ok);
+  } catch {
+    return false;
+  }
+}

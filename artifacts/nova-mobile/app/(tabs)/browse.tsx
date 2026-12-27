@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import {
-  View, Text, TextInput, FlatList, Image, I18nManager,
+  Animated, View, Text, TextInput, FlatList, Image, I18nManager,
   ScrollView, ActivityIndicator, StyleSheet, Platform, useWindowDimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
 import { isNativeTvRingActive, isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable as Pressable, useTvGridFocus, useTvHorizontalRailFocus, useTvListFocusScroll, useTvMetrics, type TvGridFocusProps } from "@/utils/tv";
 import { chunkItemsIntoRows } from "@/utils/tvNavigationLogic.mjs";
@@ -17,6 +17,7 @@ import { AnimeFilterSheet, type AnimeFilterOption } from "@/components/AnimeFilt
 import { useColors } from "@/hooks/useColors";
 import { getKnownArabicAnimeTitle } from "@/utils/arabicAnimeTitles";
 import { filterReleasedBrowseMedia, formatMediaTitleHierarchy } from "@/utils/donghuaLogic.mjs";
+import { chromeHiddenAnim, reportChromeScroll, resetChromeVisibility } from "@/utils/chromeScrollVisibility";
 import type { ThemePalette } from "@/constants/colors";
 
 function useBrowseTheme() {
@@ -686,11 +687,54 @@ export default function BrowseScreen() {
   const animeSwitchFocus = sectionSwitchFocus.getProps(0, 2, true);
   const donghuaSwitchFocus = sectionSwitchFocus.getProps(1, 2, true);
   const sortBarBtnFocus = sortBarFocus.getProps(0, 1, true);
+  const useAutoHideChrome = !tvMode && Platform.OS !== "web";
+  const [phoneHeaderH, setPhoneHeaderH] = useState(148);
+  useFocusEffect(useCallback(() => {
+    resetChromeVisibility();
+  }, []));
+  const headerTranslateY = useMemo(
+    () =>
+      chromeHiddenAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, -(phoneHeaderH + topPad + 8)],
+        extrapolate: "clamp",
+      }),
+    [phoneHeaderH, topPad],
+  );
+  const headerOpacity = useMemo(
+    () =>
+      chromeHiddenAnim.interpolate({
+        inputRange: [0, 0.75, 1],
+        outputRange: [1, 0.55, 0],
+        extrapolate: "clamp",
+      }),
+    [],
+  );
 
   return (
-    <View style={[g.container, { paddingTop: topPad }]}>
+    <View style={[g.container, { paddingTop: useAutoHideChrome ? 0 : topPad }]}>
       {/* ── Header (Unified across Phone, iPad & TV) ── */}
-      <View style={[g.header, tvMode && width >= 700 && g.tvHeader, tvMode && { overflow: "visible" }]}>
+      <Animated.View
+        onLayout={useAutoHideChrome ? (e) => {
+          const h = Math.round(e.nativeEvent.layout.height);
+          if (h > 40 && Math.abs(h - phoneHeaderH) > 2) setPhoneHeaderH(h);
+        } : undefined}
+        style={[
+          g.header,
+          tvMode && width >= 700 && g.tvHeader,
+          tvMode && { overflow: "visible" },
+          useAutoHideChrome && {
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            zIndex: 20,
+            paddingTop: topPad + 4,
+            opacity: headerOpacity,
+            transform: [{ translateY: headerTranslateY }],
+          },
+        ]}
+      >
         <TvRowLock
           tvMode={tvMode}
           rowWidth={headerInnerW}
@@ -985,7 +1029,7 @@ export default function BrowseScreen() {
             </ScrollView>
           </TvFocusGuideView>
         ) : null}
-      </View>
+      </Animated.View>
 
       {/* ── Genre grid ── */}
       {view === "genres" && (
@@ -1041,9 +1085,11 @@ export default function BrowseScreen() {
               key={`genres-${genreColumns}`}
               keyExtractor={item => item.genre}
               numColumns={genreColumns}
-              contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 88 }}
+              contentContainerStyle={{ paddingHorizontal: 12, paddingTop: useAutoHideChrome ? phoneHeaderH + 8 : 6, paddingBottom: 88 }}
               columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 10 }}
               showsVerticalScrollIndicator={false}
+              scrollEventThrottle={32}
+              onScroll={useAutoHideChrome ? (e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode) : undefined}
               initialNumToRender={12}
               maxToRenderPerBatch={9}
               updateCellsBatchingPeriod={40}
@@ -1167,9 +1213,11 @@ export default function BrowseScreen() {
                   key={`anime-grid-${browseSection}-${gridColumns}`}
                   keyExtractor={(item, i) => `${item.id}-${i}`}
                   numColumns={gridColumns}
-                  contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 88 }}
+                  contentContainerStyle={{ paddingHorizontal: 12, paddingTop: useAutoHideChrome ? phoneHeaderH + 8 : 4, paddingBottom: 88 }}
                   columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 12 }}
                   showsVerticalScrollIndicator={false}
+                  scrollEventThrottle={32}
+                  onScroll={useAutoHideChrome ? (e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode) : undefined}
                   getItemLayout={(_data, rowIndex) => ({
                     length: gridCardH + 12,
                     offset: (gridCardH + 12) * rowIndex,

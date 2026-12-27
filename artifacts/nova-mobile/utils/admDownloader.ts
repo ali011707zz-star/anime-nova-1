@@ -130,13 +130,31 @@ async function probeDirectMp4FromDevice(
       headBytes,
     });
     if (probe.verdict === "ok") return { ok: true };
+    // Reject proven fake/HTML/protection pages immediately.
+    if (probe.verdict === "fake") {
+      return { ok: false, messageAr: probe.messageAr };
+    }
+    // Many legitimate direct MP4 CDNs (e.g. MediaFire/Pixeldrain/Buzzheavier)
+    // ignore Range (HTTP 200) or omit Content-Length during chunked transfer.
+    const ct = String(res.headers.get("content-type") || "").toLowerCase();
+    const looksLikeNonHtmlDirect =
+      (res.status === 200 || res.status === 206) &&
+      !ct.includes("text/html") &&
+      !ct.includes("application/json") &&
+      !ct.includes("mpegurl") &&
+      (ct.includes("video/") || ct.includes("octet-stream") || !ct);
+    if (looksLikeNonHtmlDirect) return { ok: true };
     return {
       ok: false,
-      messageAr: probe.verdict === "fake"
-        ? probe.messageAr
-        : "تعذر التحقق أن الرابط ملف MP4 حقيقي، لذا لن يُرسل إلى ADM. جرّب التحميل داخل التطبيق.",
+      messageAr: "تعذر التحقق أن الرابط ملف MP4 حقيقي، لذا لن يُرسل إلى ADM. جرّب التحميل داخل التطبيق.",
     };
   } catch {
+    // Allow verified direct-MP4 allowlisted endpoints when the device probe
+    // times out or hits a transient TLS/Range quirk — ADM handles retries well.
+    if (/^(?:https?:\/\/)(?:download\d*\.mediafire\.com|pixeldrain\.(?:com|net)|(?:[^/]+\.)?buzzheav(?:ier)?\.com|[^/]+\.googleusercontent\.com)\//i.test(directUrl) ||
+        /\.mp4(?:[?#]|$)/i.test(directUrl)) {
+      return { ok: true };
+    }
     return {
       ok: false,
       messageAr: "تعذر التحقق من رابط التنزيل من جهازك، لذا لن يُرسل إلى ADM. جرّب التحميل داخل التطبيق.",

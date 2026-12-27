@@ -84,6 +84,8 @@ import {
   isSiteStaticallyEligibleForAdm,
   launchAdmDownload,
   resolveStrictAdmUrlForClient,
+  useDownloadMethodPref,
+  type DownloadMethodPref,
   showAdmIneligibleAlert,
 } from "@/utils/admDownloader";
 import { ensureDownloadAllowed, ensureWatchAccess, getAdState } from "@/utils/adPolicy";
@@ -1521,6 +1523,7 @@ export default function WatchScreen() {
   /* slotStatus: حالة كل مصدر في المنتقي (idle → fetching → ready/failed) */
   const [slotStatus,  setSlotStatus]  = useState<Record<string, "idle" | "fetching" | "ready" | "failed">>({});
   const [pendingAdmSlot, setPendingAdmSlot] = useState<{ site: string; quality: QualityKey; tag: string } | null>(null);
+  const [downloadMethodPref, updateDownloadMethodPref] = useDownloadMethodPref();
   /* حالات التنزيل لكل موقع وجودة (site:quality) */
   const [downloadStates,   setDownloadStates]   = useState<Record<string, "idle" | "downloading" | "done" | "error">>({});
   const startingDlKeysRef = useRef<Set<string>>(new Set());
@@ -1665,6 +1668,7 @@ export default function WatchScreen() {
   screenRef.current = screen;
   const saveProgressRef   = useRef<((forceStart?: boolean) => Promise<void>) | null>(null);
   const startedHistoryKeyRef = useRef<string>("");
+  const autoMarkedWatchedKeyRef = useRef<string>("");
   const lastHistorySaveAtRef = useRef(0);
   const autoRetriedAvailabilityRef = useRef(false);
   const [scanSlow, setScanSlow] = useState(false);
@@ -3699,9 +3703,21 @@ export default function WatchScreen() {
     const siteSrcs = isAwDubbed
       ? sources.filter(s => s.awPickerKey === site || s.site === site)
       : sources.filter(s => s.site === site);
-    const best = (wantedQuality
-      ? siteSrcs.find(s => getSrcQuality(s) === wantedQuality && isDirectPlayable(s))
-      : undefined) ?? siteSrcs.find(isDirectPlayable) ?? siteSrcs[0];
+    const isDirectMp4Src = (s: Src) =>
+      isDirectPlayable(s) && s.directType !== "hls" && !isHlsMediaUrl(getPlayUrl(s));
+    const best = downloadMode === "adm"
+      ? (wantedQuality
+          ? siteSrcs.find(s => getSrcQuality(s) === wantedQuality && isDirectMp4Src(s))
+          : undefined)
+        ?? siteSrcs.find(isDirectMp4Src)
+        ?? (wantedQuality
+          ? siteSrcs.find(s => getSrcQuality(s) === wantedQuality && isDirectPlayable(s))
+          : undefined)
+        ?? siteSrcs.find(isDirectPlayable)
+        ?? siteSrcs[0]
+      : (wantedQuality
+          ? siteSrcs.find(s => getSrcQuality(s) === wantedQuality && isDirectPlayable(s))
+          : undefined) ?? siteSrcs.find(isDirectPlayable) ?? siteSrcs[0];
     if (!best || !isDirectPlayable(best)) return false;
 
     try {
@@ -4096,7 +4112,15 @@ export default function WatchScreen() {
           newSrcs.push(mapped);
           if (!isDirectPlayable(mapped)) return;
           if (!wantedQuality || getSrcQuality(mapped) === wantedQuality) {
-            if (!chosenExact) chosenExact = mapped;
+            if (downloadMode === "adm") {
+              if (isDirectMp4Src(mapped)) {
+                chosenExact = mapped;
+              } else if (!chosenFallback) {
+                chosenFallback = mapped;
+              }
+            } else if (!chosenExact) {
+              chosenExact = mapped;
+            }
           } else if (!chosenFallback) {
             chosenFallback = mapped;
           }
@@ -4203,12 +4227,20 @@ export default function WatchScreen() {
       setSlotStatus(prev => ({ ...prev, [pickerSlotKey(site, preferredQuality)]: "ready" }));
       setSources(prev => [...prev.filter(s => s.site !== site), ...newSrcs]);
 
-      const best = chosenExact
-        ?? newSrcs.find(s => getSrcQuality(s) === wantedQuality && isDirectMp4Src(s))
-        ?? newSrcs.find(s => getSrcQuality(s) === wantedQuality && isDirectPlayable(s))
-        ?? chosenFallback
-        ?? newSrcs.find(isDirectPlayable)
-        ?? newSrcs[0];
+      const best = downloadMode === "adm"
+        ? (newSrcs.find(s => getSrcQuality(s) === wantedQuality && isDirectMp4Src(s))
+          ?? newSrcs.find(isDirectMp4Src)
+          ?? chosenExact
+          ?? newSrcs.find(s => getSrcQuality(s) === wantedQuality && isDirectPlayable(s))
+          ?? chosenFallback
+          ?? newSrcs.find(isDirectPlayable)
+          ?? newSrcs[0])
+        : (chosenExact
+          ?? newSrcs.find(s => getSrcQuality(s) === wantedQuality && isDirectMp4Src(s))
+          ?? newSrcs.find(s => getSrcQuality(s) === wantedQuality && isDirectPlayable(s))
+          ?? chosenFallback
+          ?? newSrcs.find(isDirectPlayable)
+          ?? newSrcs[0]);
       if (!best || !isDirectPlayable(best)) throw new Error("no playable source");
 
       const rawUrl    = getPlayUrl(best);
@@ -4742,8 +4774,16 @@ export default function WatchScreen() {
       }
     }
     if (dur > 0) lastDurationRef.current = dur;
+    if (dur > 60 && Number.isFinite(pos) && pos / dur >= 0.85 && autoMarkedWatchedKeyRef.current !== progressKey) {
+      autoMarkedWatchedKeyRef.current = progressKey;
+      if (isAwDubbed) {
+        void markAwDubbedEpisodeWatched(awKey || awSeries, awSeasonIndex, epNum);
+      } else {
+        void markAnimeEpisodeWatched([sourceAnimeId, anime], epNum);
+      }
+    }
     analyticsRef.current?.markProgress?.(pos);
-  }, [progressKey, maybePrefetchNextEpisode]);
+  }, [progressKey, maybePrefetchNextEpisode, isAwDubbed, awKey, awSeries, awSeasonIndex, sourceAnimeId, anime, epNum]);
 
   /* ── التشغيل التلقائي للحلقة التالية على نفس السيرفر مع العودة الذكية للقائمة ── */
   const autoSiteClean = safeDecodeURIComponent(autoSiteParam).trim();
@@ -6259,6 +6299,44 @@ export default function WatchScreen() {
                 <Text style={{ flex: 1, color: "#fde68a", fontSize: 10, fontFamily: "Cairo_600SemiBold", textAlign: "right", lineHeight: 15 }}>
                   سيرفرات «ترجمة خارجية منفصلة» تحفظ الترجمة بملف منفصل وتعمل بلا إنترنت داخل مشغّل التطبيق فقط.
                 </Text>
+              </View>
+            )}
+            {isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode }) && (
+              <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 6, marginTop: 6, marginBottom: 2 }}>
+                {([
+                  { label: "اسألني", value: "ask" as DownloadMethodPref },
+                  { label: "داخل التطبيق", value: "internal" as DownloadMethodPref },
+                  { label: "خارج التطبيق (ADM)", value: "adm" as DownloadMethodPref },
+                ]).map((opt) => {
+                  const active = downloadMethodPref === opt.value;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      onPress={() => { void updateDownloadMethodPref(opt.value); }}
+                      style={{
+                        flex: 1,
+                        height: 32,
+                        borderRadius: 9,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        borderWidth: 1,
+                        borderColor: active ? colors.button : "rgba(255,255,255,0.12)",
+                        backgroundColor: active ? colors.button : "rgba(255,255,255,0.04)",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 10.5,
+                          fontFamily: active ? "Cairo_800ExtraBold" : "Cairo_600SemiBold",
+                          color: active ? colors.buttonText : colors.textSecondary,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
             )}
             <View style={[d.downloadRows, { backgroundColor: "#070b12", borderRadius: 14, borderWidth: 1, borderColor: "rgba(255,255,255,0.07)", marginTop: 6 }]}>
