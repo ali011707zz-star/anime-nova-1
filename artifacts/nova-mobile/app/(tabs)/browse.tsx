@@ -7,7 +7,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { getBaseUrl } from "@/utils/api";
-import { isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable as Pressable, useTvGridFocus, useTvHorizontalRailFocus, useTvListFocusScroll, useTvMetrics, type TvGridFocusProps } from "@/utils/tv";
+import { isNativeTvRingActive, isTvDevice, tvFocusStyle, TvFocusGuideView, TvPressable as Pressable, useTvGridFocus, useTvHorizontalRailFocus, useTvListFocusScroll, useTvMetrics, type TvGridFocusProps } from "@/utils/tv";
+import { chunkItemsIntoRows } from "@/utils/tvNavigationLogic.mjs";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { getGridColumnCount } from "@/components/AnimeCard";
@@ -121,6 +122,7 @@ const GenreCard = React.memo(function GenreCard({
   item,
   onPress,
   columns,
+  tvCardWidth,
   horizontal = false,
   g,
   tvMode,
@@ -130,12 +132,14 @@ const GenreCard = React.memo(function GenreCard({
   liveCoverUrl?: string;
   onPress: () => void;
   columns: number;
+  tvCardWidth?: number;
   horizontal?: boolean;
   g: BrowseStyles;
   tvMode: boolean;
   tvGridFocusProps?: TvGridFocusProps;
 }) {
   const [imgErr, setImgErr] = useState(false);
+  const nativeTvRing = isNativeTvRingActive();
 
   return (
     <Pressable
@@ -150,9 +154,18 @@ const GenreCard = React.memo(function GenreCard({
       nativeFocusOnly
       style={({ focused }) => [
         g.genreCard,
-        horizontal ? g.horizontalGenreCard : { flex: 1 / columns },
-        tvMode && { borderRadius: horizontal ? 12 : 14, borderWidth: 3, borderColor: "transparent", padding: 2.5 },
-        tvMode && focused && { borderColor: "#FACC15", backgroundColor: "rgba(250, 204, 21, 0.14)" },
+        horizontal
+          ? g.horizontalGenreCard
+          : tvCardWidth
+            ? { width: tvCardWidth, flex: 0 }
+            : { flex: 1 / columns },
+        tvMode && {
+          borderRadius: horizontal ? 12 : 14,
+          borderWidth: nativeTvRing ? 0 : 3,
+          borderColor: "transparent",
+          padding: nativeTvRing ? 0 : 2.5,
+        },
+        tvMode && !nativeTvRing && focused && { borderColor: "#FACC15", backgroundColor: "rgba(250, 204, 21, 0.14)" },
         tvMode && tvFocusStyle(focused),
       ]}
     >
@@ -203,6 +216,8 @@ const AnimeCard = React.memo(function AnimeCard({
   anime,
   onPressAnime,
   cardW,
+  posterH,
+  titleAreaH,
   cardH,
   hasTVPreferredFocus,
   onFocusAnime,
@@ -213,6 +228,8 @@ const AnimeCard = React.memo(function AnimeCard({
   anime: AnimeResult;
   onPressAnime: (anime: AnimeResult) => void;
   cardW: number;
+  posterH: number;
+  titleAreaH: number;
   cardH: number;
   hasTVPreferredFocus?: boolean;
   onFocusAnime?: (id: number) => void;
@@ -221,8 +238,16 @@ const AnimeCard = React.memo(function AnimeCard({
   tvGridFocusProps?: TvGridFocusProps;
 }) {
   const fmt = anime.format ? FORMAT_AR[anime.format] : null;
-  const isFilm = anime.format === "MOVIE";
+  const nativeTvRing = isNativeTvRingActive();
   const posterUri = upgradePosterUrl(anime.coverImage?.large || anime.coverImage?.extraLarge || "", { tvMode });
+  const arTitle = anime.title_ar || getKnownArabicAnimeTitle(anime.id, anime.title?.english, anime.title?.romaji);
+  const h = formatMediaTitleHierarchy({
+    english: anime.title?.english,
+    romaji: anime.title?.romaji,
+    native: anime.title?.native,
+    arabic: arTitle,
+  });
+  const primaryIsArabic = /[\u0600-\u06FF]/.test(h.primary);
   return (
     <Pressable
       ref={tvGridFocusProps?.ref}
@@ -239,12 +264,16 @@ const AnimeCard = React.memo(function AnimeCard({
       style={({ focused }) => [
         g.card,
         { width: cardW, height: cardH, flex: 0, borderRadius: tvMode ? 16 : 13 },
-        tvMode && { borderWidth: 3, borderColor: "transparent", padding: 3 },
-        tvMode && focused && { borderColor: "#FACC15", backgroundColor: "rgba(250, 204, 21, 0.14)" },
+        tvMode && {
+          borderWidth: nativeTvRing ? 0 : 3,
+          borderColor: "transparent",
+          padding: nativeTvRing ? 0 : 3,
+        },
+        tvMode && !nativeTvRing && focused && { borderColor: "#FACC15", backgroundColor: "rgba(250, 204, 21, 0.14)" },
         tvMode && tvFocusStyle(focused),
       ]}
     >
-      <View style={[g.cardWrap, tvMode && g.tvCardWrap, { width: "100%", height: "100%", aspectRatio: undefined }]}>
+      <View style={[g.cardWrap, tvMode && g.tvCardWrap, { width: "100%", height: posterH, aspectRatio: undefined }]}>
         {posterUri ? (
           <Image
             source={{ uri: posterUri }}
@@ -257,7 +286,7 @@ const AnimeCard = React.memo(function AnimeCard({
         )}
         {anime.averageScore ? (
           <View style={[g.scoreBadge, tvMode && g.tvScoreBadge]}>
-            <Ionicons name="star" size={tvMode ? 13 : 7} color="#D4AF37" />
+            <Ionicons name="star" size={tvMode ? 12 : 7} color="#D4AF37" />
             <Text style={[g.scoreText, tvMode && g.tvScoreText]}>{(anime.averageScore / 10).toFixed(1)}</Text>
           </View>
         ) : null}
@@ -266,45 +295,73 @@ const AnimeCard = React.memo(function AnimeCard({
             <Text style={[g.fmtText, tvMode && g.tvFmtText]}>{fmt}</Text>
           </View>
         ) : null}
-        {(() => {
-          const arTitle = anime.title_ar || getKnownArabicAnimeTitle(anime.id, anime.title?.english, anime.title?.romaji);
-          const h = formatMediaTitleHierarchy({
-            english: anime.title?.english,
-            romaji: anime.title?.romaji,
-            native: anime.title?.native,
-            arabic: arTitle,
-          });
-          return (
-            <View style={g.cardBottom}>
-              <Text
-                style={[g.cardTitle, { writingDirection: "ltr", textAlign: "left", color: "#fff" }]}
-                numberOfLines={2}
-              >
-                {h.primary}
-              </Text>
-              {h.arabic ? (
-                <Text
-                  numberOfLines={1}
-                  style={[g.cardTitleAr, { color: "rgba(255,255,255,0.88)", fontSize: tvMode ? 11.5 : 9.5, lineHeight: tvMode ? 16 : 13 }]}
-                >
-                  {h.arabic}
-                </Text>
-              ) : null}
-              {h.original ? (
-                <Text
-                  numberOfLines={1}
-                  style={[g.cardTitle, { writingDirection: "ltr", textAlign: "left", color: "rgba(255,255,255,0.65)", fontSize: tvMode ? 10 : 8, lineHeight: tvMode ? 14 : 11 }]}
-                >
-                  {h.original}
-                </Text>
-              ) : null}
-            </View>
-          );
-        })()}
+      </View>
+      <View style={[g.cardInfo, { height: titleAreaH }]}>
+        <Text
+          style={[
+            g.cardTitle,
+            tvMode && g.tvCardTitle,
+            {
+              writingDirection: primaryIsArabic ? "rtl" : "ltr",
+              textAlign: primaryIsArabic ? "right" : "left",
+            },
+          ]}
+          numberOfLines={h.arabic ? 1 : 2}
+        >
+          {h.primary}
+        </Text>
+        {h.arabic ? (
+          <Text
+            numberOfLines={1}
+            style={[
+              g.cardTitleAr,
+              { fontSize: tvMode ? 11 : 9.5, lineHeight: tvMode ? 15 : 13 },
+            ]}
+          >
+            {h.arabic}
+          </Text>
+        ) : null}
       </View>
     </Pressable>
   );
 });
+
+/**
+ * On Android TV, wraps a single horizontal bar/row in a non-scrollable
+ * HorizontalScrollView so MainActivity.kt's native directional engine locks
+ * DPAD_LEFT/RIGHT strictly within that row (never jumping down on edges) while
+ * DPAD_UP/DOWN moves cleanly between rows. On phone/tablet renders a plain View.
+ */
+function TvRowLock({
+  tvMode,
+  rowWidth,
+  style,
+  contentContainerStyle,
+  children,
+}: {
+  tvMode: boolean;
+  rowWidth: number;
+  style?: any;
+  contentContainerStyle?: any;
+  children: React.ReactNode;
+}) {
+  if (!tvMode) {
+    return <View style={[style, contentContainerStyle]}>{children}</View>;
+  }
+  return (
+    <ScrollView
+      horizontal
+      scrollEnabled={false}
+      focusable={false}
+      removeClippedSubviews={false}
+      showsHorizontalScrollIndicator={false}
+      style={[{ width: rowWidth, alignSelf: "center" }, style]}
+      contentContainerStyle={[{ width: rowWidth }, contentContainerStyle]}
+    >
+      {children}
+    </ScrollView>
+  );
+}
 
 /* AniList tags, not genres */
 const TAG_FILTERS = new Set(["Isekai", "School", "Harem"]);
@@ -395,8 +452,14 @@ export default function BrowseScreen() {
   const gridColumns = tvMode ? Math.max(baseGridColumns, 6) : baseGridColumns;
   const genreColumns = tvMode ? 4 : 2;
   const gridWidth = Math.min(Math.max(width - 24, 0), tvMode ? 1140 : 900);
-  const gridCardW = Math.max(88, Math.floor((Math.max(gridWidth, 280) - 24 - 10 * (gridColumns - 1)) / gridColumns));
-  const gridCardH = Math.round(gridCardW * (tvMode ? 1.32 : 1.44));
+  const rowInnerW = Math.max(280, gridWidth - 24);
+  const headerInnerW = Math.max(280, width - (tvMode && width >= 700 ? 36 : 20));
+  const gridCardW = Math.max(88, Math.floor((rowInnerW - 10 * (gridColumns - 1)) / gridColumns));
+  const genreCardW = Math.max(120, Math.floor((rowInnerW - 10 * (genreColumns - 1)) / genreColumns));
+  const gridPosterH = Math.round(gridCardW * (tvMode ? 1.36 : 1.46));
+  const gridTitleAreaH = tvMode ? 50 : 48;
+  const nativeTvRing = isNativeTvRingActive();
+  const gridCardH = gridPosterH + gridTitleAreaH + (tvMode && !nativeTvRing ? 6 : 0);
   const filterRailWidth = Math.min(Math.max(width - 24, 0), tvMode ? 1100 : 900);
 
   const routeValue = (value: string | string[] | undefined) =>
@@ -430,14 +493,18 @@ export default function BrowseScreen() {
   const [searchItems, setSearchItems] = useState<AnimeResult[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
 
-  const listRef = useRef<FlatList<AnimeResult>>(null);
-  const gridFocusScroll = useTvListFocusScroll(listRef, 0.35, { columns: gridColumns });
-  const posterGridFocus = useTvGridFocus(tvMode);
-  const genreGridFocus = useTvGridFocus(tvMode);
-  const headerRowFocus = useTvHorizontalRailFocus(tvMode);
-  const sectionSwitchFocus = useTvHorizontalRailFocus(tvMode);
-  const sortBarFocus = useTvHorizontalRailFocus(tvMode);
-  const genrePillsFocus = useTvHorizontalRailFocus(tvMode);
+  const listRef = useRef<FlatList<any>>(null);
+  const gridFocusScroll = useTvListFocusScroll(listRef, 0.35, { columns: tvMode ? 1 : gridColumns });
+  // On Android 6+ TV, MainActivity.kt handles all 4 D-pad directions natively
+  // across row-wrapped HorizontalScrollViews via live on-screen coordinates.
+  // Keep JS focus-tag wiring active only as a fallback when native TV ring is inactive.
+  const useJsTvWiring = tvMode && !nativeTvRing;
+  const posterGridFocus = useTvGridFocus(useJsTvWiring);
+  const genreGridFocus = useTvGridFocus(useJsTvWiring);
+  const headerRowFocus = useTvHorizontalRailFocus(useJsTvWiring);
+  const sectionSwitchFocus = useTvHorizontalRailFocus(useJsTvWiring);
+  const sortBarFocus = useTvHorizontalRailFocus(useJsTvWiring);
+  const genrePillsFocus = useTvHorizontalRailFocus(useJsTvWiring);
   const { preferredKey, ready, rememberFocus } = useTvFocusMemory(`browse:${browseSection}`);
   const userInteractedHeaderRef = useRef(false);
   const genRef = useRef(0);
@@ -569,6 +636,14 @@ export default function BrowseScreen() {
   }
 
   const filteredItems = search.trim() ? searchItems : items;
+  const tvPosterRows = useMemo<AnimeResult[][]>(
+    () => (tvMode ? (chunkItemsIntoRows(filteredItems, gridColumns) as AnimeResult[][]) : []),
+    [tvMode, filteredItems, gridColumns],
+  );
+  const tvGenreRows = useMemo<(typeof GENRES_WITH_COVERS)[number][][]>(
+    () => (tvMode ? (chunkItemsIntoRows(GENRES_WITH_COVERS, genreColumns) as (typeof GENRES_WITH_COVERS)[number][][]) : []),
+    [tvMode, genreColumns],
+  );
   const listLoading = search.trim() ? searchLoading : loading;
 
   const hasFilters = format || sort !== "POPULARITY_DESC" || season || year || status || activeGenre;
@@ -617,7 +692,11 @@ export default function BrowseScreen() {
     <View style={[g.container, { paddingTop: topPad }]}>
       {/* ── Header (Unified across Phone, iPad & TV) ── */}
       <View style={[g.header, tvMode && width >= 700 && g.tvHeader, tvMode && { overflow: "visible" }]}>
-        <TvFocusGuideView autoFocus={false} style={[g.mobileHeaderRow, tvMode && { overflow: "visible" }]}>
+        <TvRowLock
+          tvMode={tvMode}
+          rowWidth={headerInnerW}
+          contentContainerStyle={[g.mobileHeaderRow, tvMode && { paddingVertical: 3, overflow: "visible" }]}
+        >
           <View style={g.mobileTitleGroup}>
             <Pressable
               ref={backHeaderFocus.ref}
@@ -747,10 +826,15 @@ export default function BrowseScreen() {
               </Pressable>
             ) : null}
           </View>
-        </TvFocusGuideView>
+        </TvRowLock>
 
         {/* ── Section Switcher: الأنمي | دونغهوا ── */}
-        <TvFocusGuideView autoFocus={false} style={{ flexDirection: ROW_RTL, gap: 8, marginTop: tvMode ? 5 : 8, overflow: "visible" }}>
+        <TvRowLock
+          tvMode={tvMode}
+          rowWidth={headerInnerW}
+          style={{ marginTop: tvMode ? 4 : 8, overflow: "visible" }}
+          contentContainerStyle={{ flexDirection: ROW_RTL, gap: 8, paddingVertical: tvMode ? 2 : 0, overflow: "visible" }}
+        >
           <Pressable
             ref={animeSwitchFocus.ref}
             onLayout={animeSwitchFocus.onLayout}
@@ -831,38 +915,47 @@ export default function BrowseScreen() {
               دونغهوا
             </Text>
           </Pressable>
-        </TvFocusGuideView>
+        </TvRowLock>
 
-        <Pressable
-          ref={sortBarBtnFocus.ref}
-          onLayout={sortBarBtnFocus.onLayout}
-          nextFocusRight={sortBarBtnFocus.nextFocusRight}
-          nextFocusLeft={sortBarBtnFocus.nextFocusLeft}
-          focusable={tvMode}
-          nativeFocusOnly
-          onFocus={() => { userInteractedHeaderRef.current = true; }}
-          onPress={() => setFilterVisible(true)}
-          style={({ focused }) => [
-            g.mobileSortButton,
-            tvMode && { minHeight: 32, paddingVertical: 4, marginTop: 4, borderWidth: 2 },
-            tvMode && tvFocusStyle(focused),
-          ]}
+        <TvRowLock
+          tvMode={tvMode}
+          rowWidth={headerInnerW}
+          style={{ marginTop: 4, overflow: "visible" }}
+          contentContainerStyle={{ flexDirection: ROW_RTL, paddingVertical: tvMode ? 2 : 0, overflow: "visible" }}
         >
-          <Ionicons name="options-outline" size={tvMode ? 17 : 16} color={colors.textSecondary} />
-          <Text numberOfLines={1} style={[g.mobileSortText, tvMode && { fontSize: 13 }]}>
-            {SORT_OPTIONS.find((option) => option.value === sort)?.label || "الأكثر شعبية"}
-            {format ? ` · ${FORMAT_AR[format] || format}` : ""}
-            {season ? ` · ${SEASON_OPTIONS.find((s) => s.value === season)?.label || season}` : ""}
-            {year ? ` · ${year}` : ""}
-          </Text>
-          <Ionicons name="chevron-down" size={tvMode ? 17 : 16} color={colors.textSecondary} />
-        </Pressable>
+          <Pressable
+            ref={sortBarBtnFocus.ref}
+            onLayout={sortBarBtnFocus.onLayout}
+            nextFocusRight={sortBarBtnFocus.nextFocusRight}
+            nextFocusLeft={sortBarBtnFocus.nextFocusLeft}
+            focusable={tvMode}
+            nativeFocusOnly
+            onFocus={() => { userInteractedHeaderRef.current = true; }}
+            onPress={() => setFilterVisible(true)}
+            style={({ focused }) => [
+              g.mobileSortButton,
+              { flex: 1, marginTop: 0 },
+              tvMode && { minHeight: 32, paddingVertical: 4, borderWidth: nativeTvRing ? 1 : 2 },
+              tvMode && tvFocusStyle(focused),
+            ]}
+          >
+            <Ionicons name="options-outline" size={tvMode ? 17 : 16} color={colors.textSecondary} />
+            <Text numberOfLines={1} style={[g.mobileSortText, tvMode && { fontSize: 13 }]}>
+              {SORT_OPTIONS.find((option) => option.value === sort)?.label || "الأكثر شعبية"}
+              {format ? ` · ${FORMAT_AR[format] || format}` : ""}
+              {season ? ` · ${SEASON_OPTIONS.find((s) => s.value === season)?.label || season}` : ""}
+              {year ? ` · ${year}` : ""}
+            </Text>
+            <Ionicons name="chevron-down" size={tvMode ? 17 : 16} color={colors.textSecondary} />
+          </Pressable>
+        </TvRowLock>
 
         {browseSection === "anime" && view === "list" ? (
           <TvFocusGuideView autoFocus={false} style={{ overflow: "visible" }}>
             <ScrollView
               focusable={false}
               horizontal
+              removeClippedSubviews={false}
               showsHorizontalScrollIndicator={false}
               style={g.mobileGenreRail}
               contentContainerStyle={[g.mobileGenrePillRow, tvMode && { paddingVertical: 8 }]}
@@ -878,9 +971,10 @@ export default function BrowseScreen() {
                   nextFocusLeft={pillFocus.nextFocusLeft}
                   onPress={() => openGenre(item.genre, item.ar)}
                   focusable={tvMode}
+                  nativeFocusOnly
                   style={({ focused, pressed }) => [
                     g.mobileGenrePill,
-                    tvMode && focused && { borderWidth: 2.5, borderColor: "#FACC15", backgroundColor: "rgba(250, 204, 21, 0.14)" },
+                    tvMode && !nativeTvRing && focused && { borderWidth: 2.5, borderColor: "#FACC15", backgroundColor: "rgba(250, 204, 21, 0.14)" },
                     tvMode && tvFocusStyle(focused),
                     pressed && { opacity: 0.8 },
                   ]}
@@ -897,33 +991,77 @@ export default function BrowseScreen() {
       {/* ── Genre grid ── */}
       {view === "genres" && (
         <TvFocusGuideView autoFocus={false} style={{ flex: 1 }}>
-          <FlatList
-            data={GENRES_WITH_COVERS}
-            extraData={genreGridFocus.revision}
-            style={{ width: gridWidth, alignSelf: "center" }}
-            key={`genres-${genreColumns}`}
-            keyExtractor={item => item.genre}
-            numColumns={genreColumns}
-            contentContainerStyle={{ paddingHorizontal: tvMode ? 16 : 12, paddingTop: tvMode ? 10 : 6, paddingBottom: 88 }}
-            columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 10 }}
-            showsVerticalScrollIndicator={false}
-            initialNumToRender={12}
-            maxToRenderPerBatch={9}
-            updateCellsBatchingPeriod={40}
-            windowSize={7}
-            removeClippedSubviews={false}
-            renderItem={({ item, index }) => (
-              <GenreCard
-                item={item}
-                liveCoverUrl={genreCovers[item.genre]}
-                columns={genreColumns}
-                g={g}
-                tvMode={tvMode}
-                tvGridFocusProps={genreGridFocus.getProps(index, GENRES_WITH_COVERS.length, genreColumns, true)}
-                onPress={() => openGenre(item.genre, item.ar)}
-              />
-            )}
-          />
+          {tvMode ? (
+            <FlatList
+              data={tvGenreRows}
+              extraData={genreGridFocus.revision}
+              style={{ width: gridWidth, alignSelf: "center" }}
+              key={`tv-genres-rows-${genreColumns}`}
+              keyExtractor={(row, rowIdx) => `tv-genre-row-${rowIdx}-${row[0]?.genre || rowIdx}`}
+              numColumns={1}
+              contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 10, paddingBottom: 56 }}
+              showsVerticalScrollIndicator={false}
+              initialNumToRender={6}
+              maxToRenderPerBatch={6}
+              updateCellsBatchingPeriod={40}
+              windowSize={9}
+              removeClippedSubviews={false}
+              renderItem={({ item: rowItems, index: rowIdx }) => (
+                <ScrollView
+                  horizontal
+                  scrollEnabled={false}
+                  focusable={false}
+                  removeClippedSubviews={false}
+                  showsHorizontalScrollIndicator={false}
+                  style={{ width: rowInnerW }}
+                  contentContainerStyle={{ flexDirection: ROW_RTL, width: rowInnerW, gap: 10, paddingVertical: 5 }}
+                >
+                  {rowItems.map((item: (typeof GENRES_WITH_COVERS)[number], colIdx: number) => {
+                    const flatIdx = rowIdx * genreColumns + colIdx;
+                    return (
+                      <GenreCard
+                        key={item.genre}
+                        item={item}
+                        liveCoverUrl={genreCovers[item.genre]}
+                        columns={genreColumns}
+                        tvCardWidth={genreCardW}
+                        g={g}
+                        tvMode={tvMode}
+                        tvGridFocusProps={useJsTvWiring ? genreGridFocus.getProps(flatIdx, GENRES_WITH_COVERS.length, genreColumns, true) : undefined}
+                        onPress={() => openGenre(item.genre, item.ar)}
+                      />
+                    );
+                  })}
+                </ScrollView>
+              )}
+            />
+          ) : (
+            <FlatList
+              data={GENRES_WITH_COVERS}
+              style={{ width: gridWidth, alignSelf: "center" }}
+              key={`genres-${genreColumns}`}
+              keyExtractor={item => item.genre}
+              numColumns={genreColumns}
+              contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 88 }}
+              columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 10 }}
+              showsVerticalScrollIndicator={false}
+              initialNumToRender={12}
+              maxToRenderPerBatch={9}
+              updateCellsBatchingPeriod={40}
+              windowSize={7}
+              removeClippedSubviews={false}
+              renderItem={({ item }) => (
+                <GenreCard
+                  item={item}
+                  liveCoverUrl={genreCovers[item.genre]}
+                  columns={genreColumns}
+                  g={g}
+                  tvMode={false}
+                  onPress={() => openGenre(item.genre, item.ar)}
+                />
+              )}
+            />
+          )}
         </TvFocusGuideView>
       )}
 
@@ -970,69 +1108,137 @@ export default function BrowseScreen() {
                   </Pressable>
                 ) : null}
               </View>
-              <FlatList
-                ref={listRef}
-                data={filteredItems}
-                extraData={posterGridFocus.revision}
-                style={{ flex: 1, width: gridWidth, alignSelf: "center", overflow: "hidden" }}
-                key={`anime-grid-${browseSection}-${gridColumns}`}
-                keyExtractor={(item, i) => `${item.id}-${i}`}
-                numColumns={gridColumns}
-                contentContainerStyle={{ paddingHorizontal: tvMode ? 16 : 12, paddingTop: tvMode ? 10 : 4, paddingBottom: tvMode ? 44 : 88 }}
-                columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 10 }}
-                showsVerticalScrollIndicator={false}
-                onViewableItemsChanged={gridFocusScroll.onViewableItemsChanged}
-                viewabilityConfig={gridFocusScroll.viewabilityConfig}
-                onScrollToIndexFailed={({ index }) => {
-                  listRef.current?.scrollToOffset({
-                    offset: Math.max(0, index * (gridCardH + 10)),
-                    animated: true,
-                  });
-                }}
-                getItemLayout={(_data, rowIndex) => ({
-                  length: gridCardH + 10,
-                  offset: (gridCardH + 10) * rowIndex,
-                  index: rowIndex,
-                })}
-                initialNumToRender={tvMode ? 6 : 9}
-                maxToRenderPerBatch={tvMode ? 6 : 6}
-                updateCellsBatchingPeriod={40}
-                windowSize={tvMode ? 9 : 5}
-                removeClippedSubviews={Platform.OS === "android" && !tvMode}
-                onEndReached={() => { if (!search.trim() && hasMore && !loading) loadItems(page + 1, false); }}
-                onEndReachedThreshold={0.4}
-                ListEmptyComponent={
-                  !listLoading ? (
-                    <View style={g.center}>
-                      <Ionicons name="film" size={48} color={colors.textMuted} />
-                      <Text style={g.emptyText}>{browseSection === "donghua" ? "لا توجد أعمال دونغهوا بهذه الفلاتر" : "لا توجد أنميات بهذه الفلاتر"}</Text>
+              {tvMode ? (
+                <FlatList
+                  ref={listRef}
+                  data={tvPosterRows}
+                  extraData={posterGridFocus.revision}
+                  style={{ flex: 1, width: gridWidth, alignSelf: "center", overflow: "hidden" }}
+                  key={`tv-anime-rows-${browseSection}-${gridColumns}`}
+                  keyExtractor={(row, rowIdx) => `tv-row-${rowIdx}-${row[0]?.id ?? rowIdx}`}
+                  numColumns={1}
+                  contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 6, paddingBottom: 56 }}
+                  showsVerticalScrollIndicator={false}
+                  onViewableItemsChanged={gridFocusScroll.onViewableItemsChanged}
+                  viewabilityConfig={gridFocusScroll.viewabilityConfig}
+                  onScrollToIndexFailed={({ index }) => {
+                    listRef.current?.scrollToOffset({
+                      offset: Math.max(0, index * (gridCardH + 12)),
+                      animated: true,
+                    });
+                  }}
+                  getItemLayout={(_data, rowIndex) => ({
+                    length: gridCardH + 12,
+                    offset: (gridCardH + 12) * rowIndex,
+                    index: rowIndex,
+                  })}
+                  initialNumToRender={5}
+                  maxToRenderPerBatch={4}
+                  updateCellsBatchingPeriod={40}
+                  windowSize={9}
+                  removeClippedSubviews={false}
+                  onEndReached={() => { if (!search.trim() && hasMore && !loading) loadItems(page + 1, false); }}
+                  onEndReachedThreshold={0.4}
+                  ListEmptyComponent={
+                    !listLoading ? (
+                      <View style={g.center}>
+                        <Ionicons name="film" size={48} color={colors.textMuted} />
+                        <Text style={g.emptyText}>{browseSection === "donghua" ? "لا توجد أعمال دونغهوا بهذه الفلاتر" : "لا توجد أنميات بهذه الفلاتر"}</Text>
+                      </View>
+                    ) : null
+                  }
+                  ListFooterComponent={listLoading && filteredItems.length > 0 ? (
+                    <View style={{ padding: 20, alignItems: "center" }}>
+                      <ActivityIndicator color={colors.accent} />
                     </View>
-                  ) : null
-                }
-                ListFooterComponent={listLoading && filteredItems.length > 0 ? (
-                  <View style={{ padding: 20, alignItems: "center" }}>
-                    <ActivityIndicator color={colors.accent} />
-                  </View>
-                ) : null}
-                renderItem={({ item, index }) => (
-                  <AnimeCard
-                    anime={item}
-                    cardW={gridCardW}
-                    cardH={gridCardH}
-                    g={g}
-                    tvMode={tvMode}
-                    tvGridFocusProps={posterGridFocus.getProps(index, filteredItems.length, gridColumns, true)}
-                    hasTVPreferredFocus={
-                      hasPreferredGridCard && preferredKey === String(item.id)
-                    }
-                    onFocusAnime={(id) => {
-                      handleFocusAnime(id);
-                      if (tvMode) gridFocusScroll.scrollToFocusedIndex(index);
-                    }}
-                    onPressAnime={handlePressAnime}
-                  />
-                )}
-              />
+                  ) : null}
+                  renderItem={({ item: rowItems, index: rowIdx }) => (
+                    <ScrollView
+                      horizontal
+                      scrollEnabled={false}
+                      focusable={false}
+                      removeClippedSubviews={false}
+                      showsHorizontalScrollIndicator={false}
+                      style={{ width: rowInnerW }}
+                      contentContainerStyle={{ flexDirection: ROW_RTL, width: rowInnerW, gap: 10, paddingVertical: 6 }}
+                    >
+                      {rowItems.map((item: AnimeResult, colIdx: number) => {
+                        const flatIdx = rowIdx * gridColumns + colIdx;
+                        return (
+                          <AnimeCard
+                            key={`${item.id}-${flatIdx}`}
+                            anime={item}
+                            cardW={gridCardW}
+                            posterH={gridPosterH}
+                            titleAreaH={gridTitleAreaH}
+                            cardH={gridCardH}
+                            g={g}
+                            tvMode={tvMode}
+                            tvGridFocusProps={useJsTvWiring ? posterGridFocus.getProps(flatIdx, filteredItems.length, gridColumns, true) : undefined}
+                            hasTVPreferredFocus={
+                              hasPreferredGridCard && preferredKey === String(item.id)
+                            }
+                            onFocusAnime={(id) => {
+                              handleFocusAnime(id);
+                              gridFocusScroll.scrollToFocusedIndex(rowIdx);
+                            }}
+                            onPressAnime={handlePressAnime}
+                          />
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+                />
+              ) : (
+                <FlatList
+                  ref={listRef}
+                  data={filteredItems}
+                  style={{ flex: 1, width: gridWidth, alignSelf: "center", overflow: "hidden" }}
+                  key={`anime-grid-${browseSection}-${gridColumns}`}
+                  keyExtractor={(item, i) => `${item.id}-${i}`}
+                  numColumns={gridColumns}
+                  contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 4, paddingBottom: 88 }}
+                  columnWrapperStyle={{ flexDirection: ROW_RTL, gap: 10, marginBottom: 12 }}
+                  showsVerticalScrollIndicator={false}
+                  getItemLayout={(_data, rowIndex) => ({
+                    length: gridCardH + 12,
+                    offset: (gridCardH + 12) * rowIndex,
+                    index: rowIndex,
+                  })}
+                  initialNumToRender={9}
+                  maxToRenderPerBatch={6}
+                  updateCellsBatchingPeriod={40}
+                  windowSize={5}
+                  removeClippedSubviews={Platform.OS === "android"}
+                  onEndReached={() => { if (!search.trim() && hasMore && !loading) loadItems(page + 1, false); }}
+                  onEndReachedThreshold={0.4}
+                  ListEmptyComponent={
+                    !listLoading ? (
+                      <View style={g.center}>
+                        <Ionicons name="film" size={48} color={colors.textMuted} />
+                        <Text style={g.emptyText}>{browseSection === "donghua" ? "لا توجد أعمال دونغهوا بهذه الفلاتر" : "لا توجد أنميات بهذه الفلاتر"}</Text>
+                      </View>
+                    ) : null
+                  }
+                  ListFooterComponent={listLoading && filteredItems.length > 0 ? (
+                    <View style={{ padding: 20, alignItems: "center" }}>
+                      <ActivityIndicator color={colors.accent} />
+                    </View>
+                  ) : null}
+                  renderItem={({ item }) => (
+                    <AnimeCard
+                      anime={item}
+                      cardW={gridCardW}
+                      posterH={gridPosterH}
+                      titleAreaH={gridTitleAreaH}
+                      cardH={gridCardH}
+                      g={g}
+                      tvMode={false}
+                      onPressAnime={handlePressAnime}
+                    />
+                  )}
+                />
+              )}
             </>
           )}
         </TvFocusGuideView>
@@ -1190,10 +1396,10 @@ const createBrowseStyles = (colors: ThemePalette, s = 1, tvMode = false) => Styl
   tvFmtBadge: { top: 8, left: 8, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
   fmtText: { fontSize: Math.max(7, Math.round(7.5 * s)), color: "#fff", fontFamily: "Cairo_700Bold" },
   tvFmtText: { fontSize: 12 },
-  cardBottom: { position: "absolute", bottom: 0, left: 0, right: 0, paddingHorizontal: Math.round(7 * s), paddingVertical: Math.round(6 * s), backgroundColor: "rgba(0,0,0,0.72)", gap: 2 },
-  cardTitle: { fontSize: Math.max(9.5, Math.round(10.5 * s)), color: "#fff", fontFamily: "Cairo_600SemiBold", lineHeight: Math.round(14 * s), textAlign: "left" },
-  cardTitleAr: { fontSize: Math.max(10, Math.round(11 * s)), color: "#fff", fontFamily: "Cairo_700Bold", lineHeight: Math.round(14.5 * s), textAlign: "right", writingDirection: "rtl" },
-  tvCardTitle: { fontSize: 13, lineHeight: 18 },
+  cardInfo: { paddingHorizontal: Math.round(3 * s), paddingTop: Math.round(5 * s), gap: 1, overflow: "hidden" },
+  cardTitle: { fontSize: Math.max(10, Math.round(10.8 * s)), color: colors.textPrimary, fontFamily: "Cairo_700Bold", lineHeight: Math.round(14.5 * s), textAlign: "left" },
+  cardTitleAr: { fontSize: Math.max(9.5, Math.round(10 * s)), color: colors.textMuted, fontFamily: "Cairo_600SemiBold", lineHeight: Math.round(13.5 * s), textAlign: "right", writingDirection: "rtl" },
+  tvCardTitle: { fontSize: 12.5, lineHeight: 17 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, minHeight: 200 },
   emptyText: { fontSize: 14, fontFamily: "Cairo_700Bold", color: colors.textMuted, textAlign: "center" },
 });

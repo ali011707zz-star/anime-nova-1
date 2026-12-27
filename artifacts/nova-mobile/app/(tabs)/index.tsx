@@ -35,7 +35,7 @@ const SEASON_AR: Record<string, string> = {
 import { historyRoute, useApp } from "@/context/AppContext";
 import { latestHistoryByWork } from "@/utils/watchHistoryLogic.mjs";
 import { getBaseUrl } from "@/utils/api";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics , TvFocusGuideView } from "@/utils/tv";
+import { isNativeTvRingActive, isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvListFocusScroll, useTvMetrics , TvFocusGuideView } from "@/utils/tv";
 import { useTvFocusMemory } from "@/utils/tvFocus";
 import { getPosterUri, getTvPosterUri, proxyPosterUrl } from "@/utils/media";
 import { getPosterResizeMethod, upgradePosterUrl } from "@/utils/posterQualityLogic.mjs";
@@ -656,7 +656,7 @@ export default function HomeScreen() {
                         opacity: pressed ? 0.86 : 1,
                       },
                       isTvLayout && styles.tvRailCard,
-                      isTvLayout && focused && styles.tvRailCardFocused,
+                      isTvLayout && focused && !isNativeTvRingActive() && styles.tvRailCardFocused,
                       isTvLayout && tvFocusStyle(focused),
                     ]}
                   >
@@ -894,7 +894,7 @@ export default function HomeScreen() {
                         todayEpStyles.card,
                         { width: railCardWidth },
                         isTvLayout && styles.tvRailCard,
-                        isTvLayout && focused && styles.tvRailCardFocused,
+                        isTvLayout && focused && !isNativeTvRingActive() && styles.tvRailCardFocused,
                         isTvLayout && tvFocusStyle(focused),
                       ]}
                     >
@@ -1364,7 +1364,7 @@ export default function HomeScreen() {
                         borderColor: colors.border,
                       },
                       pressed && { opacity: 0.85 },
-                      isTvLayout && focused && { borderWidth: 3, borderColor: "#FACC15" },
+                      isTvLayout && focused && !isNativeTvRingActive() && { borderWidth: 3, borderColor: "#FACC15" },
                       isTvLayout && tvFocusStyle(focused),
                     ]}
                   >
@@ -1592,7 +1592,7 @@ export default function HomeScreen() {
                           todayStyles.card,
                           { width: railCardWidth },
                           isTvLayout && styles.tvRailCard,
-                          isTvLayout && focused && styles.tvRailCardFocused,
+                          isTvLayout && focused && !isNativeTvRingActive() && styles.tvRailCardFocused,
                           isTvLayout && tvFocusStyle(focused),
                         ]}
                       >
@@ -1704,7 +1704,7 @@ export default function HomeScreen() {
                           todayStyles.card,
                           { width: railCardWidth },
                           isTvLayout && styles.tvRailCard,
-                          isTvLayout && focused && styles.tvRailCardFocused,
+                          isTvLayout && focused && !isNativeTvRingActive() && styles.tvRailCardFocused,
                           isTvLayout && tvFocusStyle(focused),
                         ]}
                       >
@@ -1796,7 +1796,7 @@ export default function HomeScreen() {
                           todayStyles.card,
                           { width: railCardWidth },
                           isTvLayout && styles.tvRailCard,
-                          isTvLayout && focused && styles.tvRailCardFocused,
+                          isTvLayout && focused && !isNativeTvRingActive() && styles.tvRailCardFocused,
                           isTvLayout && tvFocusStyle(focused),
                         ]}
                       >
@@ -1895,7 +1895,7 @@ export default function HomeScreen() {
                           todayStyles.card,
                           { width: railCardWidth },
                           isTvLayout && styles.tvRailCard,
-                          isTvLayout && focused && styles.tvRailCardFocused,
+                          isTvLayout && focused && !isNativeTvRingActive() && styles.tvRailCardFocused,
                           isTvLayout && tvFocusStyle(focused),
                         ]}
                       >
@@ -1984,7 +1984,7 @@ export default function HomeScreen() {
                           todayStyles.card,
                           { width: railCardWidth },
                           isTvLayout && styles.tvRailCard,
-                          isTvLayout && focused && styles.tvRailCardFocused,
+                          isTvLayout && focused && !isNativeTvRingActive() && styles.tvRailCardFocused,
                           isTvLayout && tvFocusStyle(focused),
                         ]}
                       >

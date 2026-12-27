@@ -5,7 +5,7 @@ import { useRouter } from "expo-router";
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
-import { isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics, responsiveScale } from "@/utils/tv";
+import { isNativeTvRingActive, isTvDevice, tvFocusStyle, TvPressable as Pressable, useTvMetrics, responsiveScale } from "@/utils/tv";
 import type { TvHorizontalRailFocusProps } from "@/utils/tv";
 import { getPosterUri, getTvPosterUri } from "@/utils/media";
 import { getPosterResizeMethod } from "@/utils/posterQualityLogic.mjs";
@@ -97,7 +97,7 @@ export const AnimeCard = React.memo(function AnimeCard({ anime, size = "sm", car
         styles.card,
         { width: cardW, opacity: pressed ? 0.85 : 1 },
         tvMode && styles.tvCard,
-        tvMode && focused && styles.tvCardFocused,
+        tvMode && focused && !isNativeTvRingActive() && styles.tvCardFocused,
         tvMode && tvFocusStyle(focused),
       ]}
     >
