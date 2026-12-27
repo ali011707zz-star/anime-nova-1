@@ -1,4 +1,5 @@
 import SEO from "@/components/SEO";
+import { getSavedWebTheme } from "@/lib/webTheme.mjs";
 import React, { useState, useEffect } from "react";
 import {
   Download,
@@ -228,7 +229,7 @@ const ALL_FEATURES = [
 ];
 
 export default function DownloadApp({ onBack }: { onBack?: () => void }) {
-  const [lightMode, setLightMode] = useState(true);
+  const [lightMode, setLightMode] = useState(() => getSavedWebTheme() === "light");
   const [copiedCode, setCopiedCode] = useState(false);
   const [heroPreviewIndex, setHeroPreviewIndex] = useState(0);
   const [screenFilter, setScreenFilter] = useState<ScreenCategory>("all");

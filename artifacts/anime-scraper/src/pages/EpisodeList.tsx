@@ -58,12 +58,15 @@ function EpisodeRow({
 
   return (
     <div
-      className={`flex items-center gap-2.5 px-3 py-2.5 border-b transition-all active:bg-white/5
-        ${watched ? "border-white/4 bg-primary/[0.03]" : "border-white/[0.05]"}`}
+      className="flex items-center gap-3 p-3 rounded-xl border transition-colors hover:opacity-95"
+      style={{
+        backgroundColor: watched ? "var(--accent-soft)" : "var(--bg-card)",
+        borderColor: watched ? "var(--accent-primary)" : "var(--border-subtle)",
+      }}
     >
       {/* Thumbnail */}
       <button onClick={() => onWatch(n)}
-        className="relative shrink-0 w-[86px] h-[49px] rounded-xl overflow-hidden bg-[#1C1C22] border border-white/8 active:scale-95 transition-transform">
+        className="relative shrink-0 w-[86px] h-[49px] rounded-xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-subtle)] active:scale-95 transition-transform">
         <img src={thumb} alt="" className="w-full h-full object-cover"
           loading="lazy"
           onError={e => { (e.target as HTMLImageElement).src = anime?.coverImage?.large || ""; }} />
@@ -83,7 +86,7 @@ function EpisodeRow({
 
       {/* Info */}
       <button onClick={() => onWatch(n)} className="flex-1 min-w-0 text-right">
-        <p className={`flex items-center justify-end gap-2 text-[13px] font-black font-['Cairo'] ${watched ? "text-primary/80" : "text-white/90"}`}>
+        <p className="flex items-center justify-end gap-2 text-[14px] font-bold" style={{ color: watched ? "var(--accent-primary)" : "var(--text-main)" }}>
           {ep?.filler === true && (
             <span className="inline-flex shrink-0 items-center rounded-sm bg-[#df2f39] px-2 py-0.5 text-[10px] font-bold leading-none text-white">
               فلر
@@ -92,7 +95,7 @@ function EpisodeRow({
           <span>الحلقة {n}</span>
         </p>
         {displayTitle && (
-          <p className="text-[9px] font-['Cairo'] mt-0.5 line-clamp-2 leading-relaxed text-white/50" dir="rtl">
+          <p className="text-[11.5px] mt-0.5 line-clamp-2 leading-relaxed" style={{ color: "var(--text-muted)" }} dir="rtl">
             {displayTitle}
           </p>
         )}
@@ -102,7 +105,7 @@ function EpisodeRow({
       <motion.button
         onClick={e => { e.stopPropagation(); onComment(n); }}
         whileTap={{ scale: 0.82 }}
-        className="shrink-0 w-7 h-7 rounded-lg flex flex-col items-center justify-center border border-white/8 bg-white/4 text-white/30 relative"
+        className="shrink-0 w-7 h-7 rounded-lg flex flex-col items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] relative"
       >
         <MessageCircle className="w-3.5 h-3.5" />
         {commentCount > 0 && (
@@ -119,7 +122,7 @@ function EpisodeRow({
         className={`shrink-0 w-7 h-7 rounded-lg flex items-center justify-center border transition-all
           ${watched
             ? "bg-primary/15 border-primary/30 text-primary"
-            : "bg-white/4 border-white/8 text-white/20 hover:text-white/45"}`}
+            : "bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-muted)]"}`}
       >
         {watched ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
       </motion.button>
@@ -195,10 +198,10 @@ function EpCommentSheet({ epNum, animeId, onClose, animeTitle }: {
       <motion.div
         initial={{ y: "100%" }} animate={{ y: 0 }} exit={{ y: "100%" }}
         transition={{ type: "spring", damping: 30, stiffness: 300 }}
-        className="fixed bottom-0 left-0 right-0 h-[75vh] bg-[#0d0d10] rounded-t-[28px] z-[101] flex flex-col border-t border-white/8"
+        className="fixed bottom-0 left-0 right-0 h-[75vh] bg-[var(--bg-surface)] rounded-t-[28px] z-[101] flex flex-col border-t border-[var(--border-subtle)]"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-white/6 shrink-0" dir="rtl">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)] shrink-0" dir="rtl">
           <div className="flex items-center gap-2">
             <MessageCircle className="w-4 h-4 text-primary" />
             <h2 className="text-sm font-black font-['Cairo']">تعليقات الحلقة {epNum}</h2>
@@ -207,8 +210,8 @@ function EpCommentSheet({ epNum, animeId, onClose, animeTitle }: {
             )}
           </div>
           <div className="flex items-center gap-2">
-            <button onClick={onClose} className="w-8 h-8 bg-white/6 rounded-full flex items-center justify-center active:scale-90">
-              <X className="w-4 h-4 text-white/50" />
+            <button onClick={onClose} className="w-8 h-8 bg-[var(--bg-elevated)] rounded-full flex items-center justify-center active:scale-90">
+              <X className="w-4 h-4 text-[var(--text-muted)]" />
             </button>
           </div>
         </div>
@@ -227,7 +230,7 @@ function EpCommentSheet({ epNum, animeId, onClose, animeTitle }: {
           ) : comments.map(c => (
             <motion.div key={c.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex gap-3">
               {c.avatarUrl ? (
-                <img src={c.avatarUrl} alt="" className="w-8 h-8 rounded-full object-cover shrink-0 border border-white/10" />
+                <img src={c.avatarUrl} alt="" className="w-8 h-8 rounded-full object-cover shrink-0 border border-[var(--border-subtle)]" />
               ) : (
                 <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-black text-white shrink-0"
                   style={{ background: avatarColorEp(c.username) }}>
@@ -237,7 +240,7 @@ function EpCommentSheet({ epNum, animeId, onClose, animeTitle }: {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 mb-1">
                   <span className="text-xs font-black font-['Cairo']">{c.username}</span>
-                  <span className="text-[9px] text-white/25">
+                  <span className="text-[9px] text-[var(--text-muted)]">
                     {(() => {
                       const m = Math.floor((Date.now() - new Date(c.createdAt).getTime()) / 60000);
                       if (m < 1) return "الآن";
@@ -247,7 +250,7 @@ function EpCommentSheet({ epNum, animeId, onClose, animeTitle }: {
                     })()}
                   </span>
                 </div>
-                <p className="text-xs text-white/65 bg-white/5 px-3 py-2.5 rounded-2xl border border-white/5 font-['Cairo'] leading-relaxed">{c.text}</p>
+                <p className="text-xs text-[var(--text-secondary)] bg-[var(--bg-surface)] px-3 py-2.5 rounded-2xl border border-[var(--border-subtle)] font-['Cairo'] leading-relaxed">{c.text}</p>
                 <button onClick={() => toggleLike(c.id)}
                   className="mt-1.5 flex items-center gap-1 text-[10px] transition-colors"
                   style={{ color: c.liked ? "#EC4899" : "rgba(255,255,255,0.25)" }}>
@@ -259,7 +262,7 @@ function EpCommentSheet({ epNum, animeId, onClose, animeTitle }: {
         </div>
 
         {/* Input */}
-        <div className="px-4 py-3 border-t border-white/6 shrink-0" dir="rtl">
+        <div className="px-4 py-3 border-t border-[var(--border-subtle)] shrink-0" dir="rtl">
           {!user ? (
             <button onClick={() => { onClose(); navigate("/auth"); }}
               className="w-full py-3 rounded-2xl font-black font-['Cairo'] text-sm text-white"
@@ -267,14 +270,14 @@ function EpCommentSheet({ epNum, animeId, onClose, animeTitle }: {
               سجّل الدخول للتعليق
             </button>
           ) : (
-            <div className="flex items-center gap-2 bg-[#111116] rounded-2xl px-4 py-2.5 border border-white/8">
+            <div className="flex items-center gap-2 bg-[var(--bg-card)] rounded-2xl px-4 py-2.5 border border-[var(--border-subtle)]">
               <input
                 ref={inputRef}
                 value={newText}
                 onChange={e => setNewText(e.target.value)}
                 onKeyDown={e => e.key === "Enter" && addComment()}
                 placeholder="اكتب تعليقك على هذه الحلقة..."
-                className="flex-1 bg-transparent text-white text-sm outline-none font-['Cairo'] placeholder:text-white/25"
+                className="flex-1 bg-transparent text-white text-sm outline-none font-['Cairo'] placeholder:text-[var(--text-muted)]"
               />
               <motion.button whileTap={{ scale: 0.9 }} onClick={addComment} disabled={!newText.trim() || sending}
                 className="w-8 h-8 bg-primary rounded-xl flex items-center justify-center shrink-0 disabled:opacity-40">
@@ -590,14 +593,14 @@ export default function EpisodeListPage() {
     </div>
   );
   if (!anime) return (
-    <div className="bg-[#09090B] min-h-screen flex items-center justify-center text-white/40 text-sm font-['Cairo']">
+    <div className="bg-[#09090B] min-h-screen flex items-center justify-center text-[var(--text-muted)] text-sm font-['Cairo']">
       لم يتم العثور على الأنمي
     </div>
   );
 
   const seoTitle = anime?.title?.romaji || anime?.title?.english || "قائمة الحلقات";
   return (
-    <main className="bg-[#09090B] min-h-screen text-white" dir="rtl">
+    <main className="min-h-screen pb-16" style={{ backgroundColor: "var(--bg-base)", color: "var(--text-main)" }} dir="rtl">
       <SEO title={`حلقات ${seoTitle}`} path={`/episodes/${params.id}`} noIndex />
 
       {/* ── HERO BANNER ── */}
@@ -610,18 +613,18 @@ export default function EpisodeListPage() {
           alt=""
           className="w-full h-full object-cover"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-[#09090B]/60 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-r from-[#09090B]/20 to-transparent" />
 
         <button onClick={() => { navigate(params.id ? animeHref({ id: params.id, idSource, title: anime?.title, coverImage: anime?.coverImage, episodes: total || anime?.episodes }) : "/"); }}
-          className="absolute top-4 right-4 w-9 h-9 bg-black/50 backdrop-blur-md rounded-2xl flex items-center justify-center border border-white/10 active:scale-90 transition-transform">
+          className="absolute top-4 right-4 w-9 h-9 bg-black/50 backdrop-blur-md rounded-2xl flex items-center justify-center border border-[var(--border-subtle)] active:scale-90 transition-transform">
           <ChevronRight className="w-4 h-4 text-white" />
         </button>
 
-        <div className="absolute bottom-0 right-0 left-0 px-4 pb-4">
+        <div className="absolute bottom-0 right-0 left-0 max-w-[1160px] mx-auto px-4 sm:px-6 pb-5">
           <div className="flex items-end gap-3">
             <img src={anime.coverImage?.large} alt=""
-              className="w-16 rounded-xl object-cover border border-white/10 shadow-xl shrink-0"
+              className="w-16 rounded-xl object-cover border border-[var(--border-subtle)] shadow-xl shrink-0"
               style={{ height: 88 }} />
             <div className="flex-1 min-w-0 pb-1">
               <h1 className="text-base font-black font-['Cairo'] text-white line-clamp-1 drop-shadow-lg">
@@ -646,10 +649,10 @@ export default function EpisodeListPage() {
       </div>
 
       {/* ── Sticky header + search ── */}
-      <div className="sticky top-0 z-50 bg-[#09090B]/97 backdrop-blur-xl border-b border-white/6">
+      <div className="sticky top-14 md:top-16 z-30 backdrop-blur-xl border-b" style={{ backgroundColor: "var(--header-bg)", borderColor: "var(--border-subtle)" }}><div className="max-w-[1160px] mx-auto">
         <div className="flex items-center gap-3 px-4 pt-3 pb-2">
           <div className="flex-1 flex items-center gap-2">
-            <div className="flex-1 h-1.5 bg-white/8 rounded-full overflow-hidden">
+            <div className="flex-1 h-1.5 bg-[var(--bg-elevated)] rounded-full overflow-hidden">
               <motion.div
                 className="h-full bg-primary rounded-full"
                 initial={{ width: 0 }}
@@ -657,41 +660,42 @@ export default function EpisodeListPage() {
                 transition={{ duration: 0.25, ease: "easeOut" }}
               />
             </div>
-            <span className="text-[9px] text-white/30 font-bold shrink-0">{pct}%</span>
+            <span className="text-[9px] text-[var(--text-muted)] font-bold shrink-0">{pct}%</span>
           </div>
         </div>
         <div className="px-4 pb-3">
-          <div className="flex items-center gap-2 bg-[#1C1C22] rounded-xl px-3 border border-white/6">
-            <Search className="w-4 h-4 text-white/25 shrink-0" />
+          <div className="flex items-center gap-2 rounded-xl px-3.5 border max-w-md" style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-subtle)" }}>
+            <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
             <input
               type="number"
               value={search}
               onChange={e => setSearch(e.target.value)}
               placeholder="اذهب لحلقة..."
-              className="flex-1 bg-transparent py-2.5 text-sm text-white outline-none font-['Cairo'] placeholder:text-white/25"
+              className="flex-1 bg-transparent py-2.5 text-sm outline-none font-semibold" style={{ color: "var(--text-main)" }}
             />
           </div>
         </div>
         {/* Page range label */}
         {!isSearching && totalPages > 1 && (
           <div className="px-4 pb-2 flex items-center justify-between">
-            <span className="text-[10px] text-white/30 font-bold font-['Cairo']">
+            <span className="text-[10px] text-[var(--text-muted)] font-bold font-['Cairo']">
               الحلقات {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, total)}
             </span>
-            <span className="text-[10px] text-white/20 font-bold">
+            <span className="text-[10px] text-[var(--text-muted)] font-bold">
               صفحة {currentPage} / {totalPages}
             </span>
           </div>
         )}
       </div>
 
+      </div>
       {/* ── Episode list ── */}
       {displayedEps.length === 0 ? (
         <div className="flex items-center justify-center py-16">
-          <p className="text-white/25 text-sm font-['Cairo']">لا توجد حلقات مطابقة</p>
+          <p className="text-[var(--text-muted)] text-sm font-['Cairo']">لا توجد حلقات مطابقة</p>
         </div>
       ) : (
-        <div className="pb-32">
+        <div className="max-w-[1160px] mx-auto px-4 sm:px-6 pt-5 pb-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {displayedEps.map(n => (
             <EpisodeRow
               key={n} n={n} anime={anime} epData={epData}
@@ -713,7 +717,7 @@ export default function EpisodeListPage() {
           <button
             onClick={() => { setPage(p => Math.max(1, p - 1)); window.scrollTo(0,0); }}
             disabled={currentPage <= 1}
-            className="flex items-center gap-1.5 px-4 py-2.5 bg-white/6 border border-white/10 rounded-xl text-sm font-bold font-['Cairo'] disabled:opacity-30 active:scale-95 transition-transform"
+            className="flex items-center gap-1.5 px-4 py-2.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl text-sm font-bold font-['Cairo'] disabled:opacity-30 active:scale-95 transition-transform"
           >
             <ChevronRight className="w-4 h-4" />
             السابق
@@ -730,7 +734,7 @@ export default function EpisodeListPage() {
               return (
                 <button key={p} onClick={() => { setPage(p); window.scrollTo(0,0); }}
                   className={`w-8 h-8 rounded-lg text-xs font-black transition-all
-                    ${p === currentPage ? "bg-primary text-white" : "bg-white/6 text-white/40 hover:bg-white/10"}`}>
+                    ${p === currentPage ? "bg-primary text-white" : "bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:bg-white/10"}`}>
                   {p}
                 </button>
               );
@@ -740,7 +744,7 @@ export default function EpisodeListPage() {
           <button
             onClick={() => { setPage(p => Math.min(totalPages, p + 1)); window.scrollTo(0,0); }}
             disabled={currentPage >= totalPages}
-            className="flex items-center gap-1.5 px-4 py-2.5 bg-white/6 border border-white/10 rounded-xl text-sm font-bold font-['Cairo'] disabled:opacity-30 active:scale-95 transition-transform"
+            className="flex items-center gap-1.5 px-4 py-2.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl text-sm font-bold font-['Cairo'] disabled:opacity-30 active:scale-95 transition-transform"
           >
             التالي
             <ChevronLeft className="w-4 h-4" />

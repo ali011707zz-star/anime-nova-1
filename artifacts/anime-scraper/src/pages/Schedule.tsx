@@ -50,7 +50,7 @@ function Countdown({ airingAt }: { airingAt: number }) {
   if (diff < 3600) return <span className="text-[10px] font-bold" style={{ color: "#f97316" }}>بعد {m}د</span>;
   if (diff < 86400) return <span className="text-[10px] font-bold" style={{ color: "#a78bfa" }}>بعد {h}س {m}د</span>;
   const d = Math.floor(diff / 86400);
-  return <span className="text-[10px] font-bold text-white/40">بعد {d} يوم</span>;
+  return <span className="text-[10px] font-bold text-[var(--text-muted)]">بعد {d} يوم</span>;
 }
 
 function ScoreBadge({ score }: { score: number }) {
@@ -107,7 +107,7 @@ function AnimeCard({ item, isToday, isPastItem }: { item: any; isToday: boolean;
           />
           {isPast && !isPastItem && (
             <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
-              <span className="text-[8px] font-black text-white/70">بُثّ</span>
+              <span className="text-[8px] font-black text-[var(--text-secondary)]">بُثّ</span>
             </div>
           )}
           {isPastItem && (
@@ -120,22 +120,22 @@ function AnimeCard({ item, isToday, isPastItem }: { item: any; isToday: boolean;
         <div className="flex-1 min-w-0 text-right">
           {media?.title_ar ? (
             <>
-              <h3 dir="rtl" lang="ar" className="text-[13.5px] font-black text-white leading-snug line-clamp-1 font-['Cairo']">
+              <h3 dir="rtl" lang="ar" className="text-[13.5px] font-black text-[var(--text-main)] leading-snug line-clamp-1 font-['Cairo']">
                 {media.title_ar}
               </h3>
               {(media?.title?.english || media?.title?.romaji) && (
-                <p dir="ltr" lang="en" className="text-[10px] text-white/60 font-['Cairo'] line-clamp-1 mt-0.5 text-right">
+                <p dir="ltr" lang="en" className="text-[10px] text-[var(--text-secondary)] font-['Cairo'] line-clamp-1 mt-0.5 text-right">
                   {media?.title?.english || media?.title?.romaji}
                 </p>
               )}
             </>
           ) : (
             <>
-              <h3 className="text-[13px] font-black text-white leading-snug line-clamp-1 font-['Cairo']">
+              <h3 className="text-[13px] font-black text-[var(--text-main)] leading-snug line-clamp-1 font-['Cairo']">
                 {media?.title?.english || media?.title?.romaji}
               </h3>
               {media?.title?.romaji && media.title.romaji !== media.title.english && (
-                <p dir="ltr" lang="ja-Latn" className="text-[8px] text-white/30 font-['Cairo'] line-clamp-1 mt-0.5">
+                <p dir="ltr" lang="ja-Latn" className="text-[8px] text-[var(--text-muted)] font-['Cairo'] line-clamp-1 mt-0.5">
                   {media.title.romaji}
                 </p>
               )}
@@ -261,14 +261,14 @@ export default function Schedule() {
   }, [activeDay]);
 
   if (loading) return (
-    <div className="bg-[#08080F] min-h-screen flex flex-col items-center justify-center gap-4 font-['Cairo']">
+    <div className="min-h-[70vh] flex flex-col items-center justify-center gap-4" style={{ backgroundColor: "var(--bg-base)", color: "var(--text-main)" }}>
       <div className="relative">
         <div className="w-16 h-16 rounded-full"
           style={{ background: "rgba(139,92,246,0.12)", border: "1px solid rgba(139,92,246,0.25)" }} />
         <CalendarDays className="absolute inset-0 m-auto w-7 h-7 text-violet-400" />
       </div>
       <div className="text-center">
-        <p className="text-white/60 text-sm font-bold">جاري تحميل الجدول</p>
+        <p className="text-[var(--text-secondary)] text-sm font-bold">جاري تحميل الجدول</p>
         <Loader2 className="w-4 h-4 text-violet-400 animate-spin mx-auto mt-2" />
       </div>
     </div>
@@ -289,7 +289,7 @@ export default function Schedule() {
   const todayAiredCount = (schedule[todayName] || []).filter(i => i.airingAt < now).length;
 
   return (
-    <div className="bg-[#08080F] min-h-screen text-white font-['Cairo']" dir="rtl">
+    <div className="min-h-screen pb-16" style={{ backgroundColor: "var(--bg-base)", color: "var(--text-main)" }} dir="rtl"><div className="nova-container pt-4">
       <SEO
         title="جدول مواعيد عرض حلقات الأنمي الأسبوعي | انمي نوفا"
         description="تعرّف على جدول مواعيد عرض حلقات الأنمي الموسمية الجديدة طوال أيام الأسبوع بتوقيتك المحلي مع عدّاد تنازلي دقيق عبر انمي نوفا."
@@ -305,12 +305,12 @@ export default function Schedule() {
                 className="w-9 h-9 shrink-0 flex items-center justify-center rounded-xl active:scale-90 transition-transform"
                 style={{ background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.10)" }}
               >
-                <ChevronRight className="w-4 h-4 text-white/55" />
+                <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
               </button>
             </Link>
             <div>
             <h1 className="text-[22px] font-black leading-tight tracking-tight">جدول البث</h1>
-            <p className="text-white/35 text-[12px] mt-0.5">
+            <p className="text-[var(--text-muted)] text-[12px] mt-0.5">
               {isUpdates
                 ? `${dayItems.length} حلقة بُثّت اليوم`
                 : `${dayItems.length} حلقة ${isToday ? "اليوم" : `يوم ${activeDay}`}`}
@@ -328,9 +328,9 @@ export default function Schedule() {
       {/* ── Day Tabs ── */}
       <div
         ref={tabsRef}
-        className="sticky top-0 z-30 overflow-x-auto scrollbar-hide px-4 py-2 flex items-center gap-2"
+        className="overflow-x-auto nova-scrollbar-hide py-3 mb-2 flex items-center gap-2 border-b"
         style={{
-          background: "rgba(8,8,15,0.92)",
+          backgroundColor: "var(--header-bg)",
           backdropFilter: "blur(20px)",
           borderBottom: "1px solid rgba(255,255,255,0.05)",
         }}
@@ -472,7 +472,7 @@ export default function Schedule() {
                     </div>
                   )}
                   {pastCount > 0 && (
-                    <span className="text-white/25 font-bold">{pastCount} بُثّ</span>
+                    <span className="text-[var(--text-muted)] font-bold">{pastCount} بُثّ</span>
                   )}
                 </div>
               )}
@@ -481,8 +481,8 @@ export default function Schedule() {
             {/* Cards */}
             {dayItems.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-24 gap-4">
-                <CalendarDays className="w-12 h-12 text-white/15" />
-                <p className="text-white/35 text-sm font-bold">
+                <CalendarDays className="w-12 h-12 text-[var(--text-muted)]" />
+                <p className="text-[var(--text-muted)] text-sm font-bold">
                   {isUpdates ? "لم تُبثّ أي حلقات اليوم بعد" : "لا توجد حلقات هذا اليوم"}
                 </p>
               </div>
@@ -503,6 +503,7 @@ export default function Schedule() {
           </motion.div>
         </AnimatePresence>
       </div>
+    </div>
     </div>
   );
 }

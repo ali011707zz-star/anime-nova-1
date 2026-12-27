@@ -5,7 +5,10 @@ import { Search as SearchIcon, X, Loader2, SlidersHorizontal, ChevronDown, Camer
 import { Link, useLocation } from 'wouter';
 import SEO from "@/components/SEO";
 import { motion, AnimatePresence } from 'framer-motion';
-import { Star } from 'lucide-react';
+import { Star, LayoutGrid, Grid2X2 } from 'lucide-react';
+import AnimeCard from '@/components/anime/AnimeCard';
+import { useWebPrefs } from '@/hooks/useWebPrefs';
+import { getPosterGridClasses } from '@/lib/webTheme.mjs';
 
 /* ── trace.moe result type ── */
 interface TraceResult {
@@ -491,360 +494,500 @@ export default function Search() {
     setTraceUrl('');
   }
 
+  const { posterSize, togglePosterSize } = useWebPrefs();
+  const gridClasses = getPosterGridClasses(posterSize);
   const activeSeason = SEASON_OPTIONS.find(s => s.value === season);
 
   return (
-    <main className="bg-[#0A0A0F] min-h-screen text-white pb-24" dir="rtl">
+    <main
+      dir="rtl"
+      className="min-h-screen pb-16"
+      style={{ backgroundColor: "var(--bg-base)", color: "var(--text-main)" }}
+    >
       <SEO
-        title="البحث في مكتبة الأنمي والمدبلج | انمي نوفا"
-        description="ابحث بالعربية أو الإنجليزية عن أي أنمي مترجم أو مدبلج أو فيلم في مكتبة انمي نوفا، مع دعم البحث المتقدم والبحث بالصورة. المانجا والمانهوا حصرياً في التطبيق."
+        title="البحث في مكتبة الأنمي | انمي نوفا"
+        description="ابحث بالعربية أو الإنجليزية أو بالصورة عن أي أنمي مترجم في مكتبة انمي نوفا."
         path="/search"
         noIndex
       />
 
-      {/* ── Sticky header ── */}
-      <div className="sticky top-0 z-20 bg-[#0A0A0F]/95 backdrop-blur-xl border-b border-white/5">
+      <div className="nova-container pt-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-extrabold" style={{ color: "var(--text-main)" }}>
+              البحث في مكتبة الأنمي
+            </h1>
+            <p className="text-[13px] mt-1" style={{ color: "var(--text-muted)" }}>
+              ابحث بالاسم العربي أو الإنجليزي أو عبر لقطة شاشة من الحلقة
+            </p>
+          </div>
 
-        {/* Search bar */}
-        <div className="px-4 pt-4 pb-2">
-          <div className="flex items-center gap-3 bg-[#18181B] rounded-2xl px-4 border border-white/[0.07] shadow-inner">
-            <SearchIcon className="w-4.5 h-4.5 text-white/30 shrink-0" />
+          <button
+            type="button"
+            onClick={togglePosterSize}
+            className="h-10 px-3.5 rounded-xl border text-[13px] font-bold inline-flex items-center gap-2 hover:opacity-90"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            {posterSize === "large" ? (
+              <>
+                <LayoutGrid className="w-4 h-4" style={{ color: "var(--accent-primary)" }} />
+                <span>عرض متوسط</span>
+              </>
+            ) : (
+              <>
+                <Grid2X2 className="w-4 h-4" style={{ color: "var(--accent-primary)" }} />
+                <span>تكبير الأغلفة</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Search & Filter Container */}
+        <div
+          className="rounded-2xl border p-4 space-y-3.5"
+          style={{
+            backgroundColor: "var(--bg-card)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <div className="flex items-center gap-3 rounded-xl px-4 border"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <SearchIcon className="w-4 h-4 shrink-0" style={{ color: "var(--text-muted)" }} />
             <input
               ref={inputRef}
               type="text"
               value={query}
-              onChange={e => setQuery(e.target.value)}
+              onChange={(e) => setQuery(e.target.value)}
               placeholder="ابحث عن أنمي..."
-              className="flex-1 bg-transparent text-white py-3.5 outline-none text-[14px] font-bold font-['Cairo'] placeholder:text-white/25"
+              className="flex-1 bg-transparent py-3 outline-none text-[14px] font-semibold"
+              style={{ color: "var(--text-main)" }}
               autoFocus
             />
             {query ? (
-              <button onClick={() => { setQuery(''); inputRef.current?.focus(); }}
-                className="text-white/30 hover:text-white/70 transition-colors active:scale-90">
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  inputRef.current?.focus();
+                }}
+                aria-label="مسح البحث"
+                className="p-1.5"
+                style={{ color: "var(--text-muted)" }}
+              >
                 <X className="w-4 h-4" />
               </button>
             ) : (
               <button
+                type="button"
                 onClick={openTrace}
                 title="ابحث بالصورة (trace.moe)"
-                className="text-white/30 hover:text-violet-400 transition-colors active:scale-90 p-1">
-                <Camera className="w-4.5 h-4.5" />
+                aria-label="ابحث بالصورة"
+                className="p-2 rounded-lg hover:opacity-80"
+                style={{ color: "var(--accent-primary)" }}
+              >
+                <Camera className="w-4 h-4" />
               </button>
             )}
           </div>
-        </div>
 
-        {/* hidden file input for trace.moe */}
-        <input ref={traceFileRef} type="file" accept="image/*" className="hidden" onChange={handleTraceFile} />
+          <input
+            ref={traceFileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={handleTraceFile}
+          />
 
-        {/* Filter toggle row */}
-        <div className="flex items-center gap-2 px-4 pb-2.5">
-          <button onClick={() => setShowFilters(f => !f)}
-            className={`flex items-center gap-1.5 text-[11px] font-black font-['Cairo'] px-3 py-1.5 rounded-xl border transition-all active:scale-95 ${
-              showFilters || activeFilterCount > 0
-                ? "bg-violet-500/15 text-violet-300 border-violet-500/30"
-                : "bg-[#18181B] text-white/45 border-white/5"
-            }`}>
-            <SlidersHorizontal className="w-3 h-3" />
-            فلاتر
+          {/* Sort & Filter Row */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowFilters((f) => !f)}
+              className="flex items-center gap-1.5 text-[12.5px] font-bold px-3.5 py-1.5 rounded-lg border"
+              style={{
+                backgroundColor:
+                  showFilters || activeFilterCount > 0 ? "var(--accent-soft)" : "var(--bg-surface)",
+                borderColor:
+                  showFilters || activeFilterCount > 0 ? "var(--accent-primary)" : "var(--border-subtle)",
+                color:
+                  showFilters || activeFilterCount > 0 ? "var(--accent-primary)" : "var(--text-main)",
+              }}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>فلاتر متقدمة</span>
+              {activeFilterCount > 0 && (
+                <span className="tabular-nums">({activeFilterCount})</span>
+              )}
+            </button>
+
+            <div className="flex flex-wrap gap-2 flex-1">
+              {SORT_OPTIONS.map((opt) => (
+                <FilterPill
+                  key={opt.value}
+                  label={opt.label}
+                  active={sort === opt.value}
+                  onClick={() => setSort(opt.value)}
+                />
+              ))}
+            </div>
+
             {activeFilterCount > 0 && (
-              <span className="bg-violet-500 text-white text-[9px] w-4 h-4 rounded-full flex items-center justify-center font-black">
-                {activeFilterCount}
-              </span>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="text-[12.5px] font-bold text-rose-400 px-3 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10"
+              >
+                مسح الفلاتر
+              </button>
             )}
-          </button>
+          </div>
 
-          {/* Sort horizontal scroll */}
-          <div className="flex gap-1.5 overflow-x-auto flex-1" style={{ scrollbarWidth: "none" }}>
-            {SORT_OPTIONS.map(opt => (
-              <FilterPill key={opt.value} label={opt.label} active={sort === opt.value} onClick={() => setSort(opt.value)} />
+          {/* Season Row */}
+          <div className="flex flex-wrap items-center gap-2">
+            {SEASON_OPTIONS.map((opt) => (
+              <FilterPill
+                key={opt.value}
+                label={opt.label}
+                active={season === opt.value}
+                onClick={() => setSeason(opt.value)}
+              />
             ))}
           </div>
 
-          {activeFilterCount > 0 && (
-            <button onClick={clearFilters}
-              className="shrink-0 text-[10px] text-red-400/70 font-black font-['Cairo'] px-2 py-1 active:scale-90">
-              مسح
-            </button>
-          )}
-        </div>
-
-        {/* Season quick-filter row */}
-        <div className="flex items-center gap-1.5 px-4 pb-2.5 overflow-x-auto" style={{ scrollbarWidth: "none" }}>
-          {SEASON_OPTIONS.map(opt => (
-            <button key={opt.value} onClick={() => setSeason(opt.value)}
-              className={`shrink-0 flex items-center gap-1.5 text-[11px] font-black font-['Cairo'] px-3 py-1.5 rounded-xl border transition-all active:scale-95 ${
-                season === opt.value
-                  ? "bg-primary/20 text-primary border-primary/40 shadow-sm shadow-primary/20"
-                  : "bg-[#18181B] text-white/40 border-white/5"
-              }`}>
-              <span>{opt.emoji}</span>
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Expandable filter panel */}
-        <AnimatePresence>
-          {showFilters && (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2 }}
-              className="overflow-hidden border-t border-white/5 bg-[#0A0A0F]">
-              <div className="px-4 py-3 space-y-3">
-
-                {/* Format */}
+          <AnimatePresence>
+            {showFilters && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                className="overflow-hidden border-t pt-3.5 space-y-3.5"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
                 <div>
-                  <p className="text-[10px] text-white/25 font-['Cairo'] font-bold mb-1.5">النوع</p>
-                  <div className="flex gap-1.5 flex-wrap">
-                    {FORMAT_OPTIONS.map(opt => (
-                      <FilterPill key={opt.value} label={opt.label} active={format === opt.value} onClick={() => setFormat(opt.value)} />
+                  <p className="text-[12px] font-bold mb-2" style={{ color: "var(--text-muted)" }}>
+                    النوع
+                  </p>
+                  <div className="flex gap-2 flex-wrap">
+                    {FORMAT_OPTIONS.map((opt) => (
+                      <FilterPill
+                        key={opt.value}
+                        label={opt.label}
+                        active={format === opt.value}
+                        onClick={() => setFormat(opt.value)}
+                      />
                     ))}
                   </div>
                 </div>
-
-                {/* Status */}
                 <div>
-                  <p className="text-[10px] text-white/25 font-['Cairo'] font-bold mb-1.5">الحالة</p>
-                  <div className="flex gap-1.5 flex-wrap">
-                    {STATUS_OPTIONS.map(opt => (
-                      <FilterPill key={opt.value} label={opt.label} active={status === opt.value} onClick={() => setStatus(opt.value)} />
+                  <p className="text-[12px] font-bold mb-2" style={{ color: "var(--text-muted)" }}>
+                    الحالة
+                  </p>
+                  <div className="flex gap-2 flex-wrap">
+                    {STATUS_OPTIONS.map((opt) => (
+                      <FilterPill
+                        key={opt.value}
+                        label={opt.label}
+                        active={status === opt.value}
+                        onClick={() => setStatus(opt.value)}
+                      />
                     ))}
                   </div>
                 </div>
-
-                {/* Genre */}
                 <div>
-                  <button onClick={() => setShowGenres(g => !g)}
-                    className="flex items-center gap-1 text-[10px] text-white/25 font-['Cairo'] font-bold mb-1.5">
-                    التصنيف
-                    {genre && <span className="text-violet-400 font-black">· {GENRES_AR[genre] || genre}</span>}
-                    <ChevronDown className={`w-3 h-3 transition-transform ${showGenres ? "rotate-180" : ""}`} />
-                  </button>
-                  <AnimatePresence>
-                    {showGenres && (
-                      <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.15 }} className="overflow-hidden">
-                        <div className="flex gap-1.5 flex-wrap pb-1">
-                          <GenreChip genre="الكل" selected={!genre} onToggle={() => setGenre('')} />
-                          {GENRES.map(g => (
-                            <GenreChip key={g} genre={g} selected={genre === g} onToggle={() => setGenre(genre === g ? '' : g)} />
-                          ))}
-                        </div>
-                      </motion.div>
+                  <button
+                    type="button"
+                    onClick={() => setShowGenres((g) => !g)}
+                    className="flex items-center gap-1.5 text-[12px] font-bold mb-2"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <span>التصنيف</span>
+                    {genre && (
+                      <span style={{ color: "var(--accent-primary)" }}>
+                        · {GENRES_AR[genre] || genre}
+                      </span>
                     )}
-                  </AnimatePresence>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${showGenres ? "rotate-180" : ""}`}
+                    />
+                  </button>
+                  {showGenres && (
+                    <div className="flex gap-2 flex-wrap">
+                      <GenreChip genre="الكل" selected={!genre} onToggle={() => setGenre("")} />
+                      {GENRES.map((g) => (
+                        <GenreChip
+                          key={g}
+                          genre={g}
+                          selected={genre === g}
+                          onToggle={() => setGenre(genre === g ? "" : g)}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
 
+        {/* Search History */}
+        {!query && !format && !status && !genre && !season && history.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[13px] font-bold" style={{ color: "var(--text-muted)" }}>
+                عمليات البحث الأخيرة
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setHistory([]);
+                  localStorage.removeItem("searchHistory");
+                }}
+                className="text-[12px] font-bold hover:underline"
+                style={{ color: "var(--accent-primary)" }}
+              >
+                مسح السجل
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {history.map((h, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => setQuery(h)}
+                  className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold px-3 py-1.5 rounded-lg border"
+                  style={{
+                    backgroundColor: "var(--bg-card)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <SearchIcon className="w-3.5 h-3.5 opacity-60" />
+                  <span>{h}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Loading */}
+        {loading && (
+          <div className={gridClasses}>
+            {Array.from({ length: 12 }).map((_, i) => (
+              <div key={i} className="space-y-2">
+                <div
+                  className="aspect-[2/3] rounded-xl animate-pulse border"
+                  style={{
+                    backgroundColor: "var(--bg-card)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                />
+                <div
+                  className="h-3.5 w-3/4 rounded animate-pulse"
+                  style={{ backgroundColor: "var(--bg-elevated)" }}
+                />
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            ))}
+          </div>
+        )}
+
+        {/* Results */}
+        {!loading && results.length > 0 && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-[13px] font-semibold" style={{ color: "var(--text-muted)" }}>
+              <span className="tabular-nums">{results.length} نتيجة</span>
+              {activeSeason && activeSeason.value && (
+                <span>الموسم: {activeSeason.label}</span>
+              )}
+            </div>
+            <div className={gridClasses}>
+              {results.map((anime) => (
+                <AnimeCardSmall key={anime.id} anime={anime} />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Error / Empty states */}
+        {!loading && searchError && (
+          <div
+            className="rounded-2xl border py-16 px-6 text-center"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <p className="font-bold text-sm text-rose-400">{searchError}</p>
+          </div>
+        )}
+
+        {!loading && !searchError && results.length === 0 && (query || format || status || genre || season) && (
+          <div
+            className="rounded-2xl border py-16 px-6 text-center space-y-3"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <p className="font-bold text-base" style={{ color: "var(--text-main)" }}>
+              {query ? `لا توجد نتائج لـ "${query}"` : "لا توجد نتائج بهذه الفلاتر"}
+            </p>
+            {(format || status || genre || season) && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="px-5 py-2.5 rounded-xl font-bold text-sm nova-btn-primary"
+              >
+                إزالة الفلاتر
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* ── Search history ── */}
-      {!query && !format && !status && !genre && !season && history.length > 0 && (
-        <div className="px-4 mt-4 mb-2">
-          <div className="flex items-center justify-between mb-2.5">
-            <h2 className="text-[11px] font-black text-white/30 font-['Cairo'] tracking-wider">البحث الأخير</h2>
-            <button onClick={() => { setHistory([]); localStorage.removeItem('searchHistory'); }}
-              className="text-[10px] text-primary/70 font-bold font-['Cairo'] active:scale-90">
-              مسح
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {history.map((h, i) => (
-              <button key={i} onClick={() => setQuery(h)}
-                className="flex items-center gap-1.5 text-[11px] font-bold bg-[#18181B] text-white/55 px-3 py-1.5 rounded-xl border border-white/5 hover:border-primary/30 transition-all active:scale-95">
-                <SearchIcon className="w-3 h-3 opacity-50" />
-                {h}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Active season badge */}
-      {activeSeason && activeSeason.value && (
-        <div className="flex items-center gap-2 px-4 mt-3">
-          <span className="text-[10px] text-white/25 font-['Cairo']">موسم:</span>
-          <span className="text-[11px] font-black text-primary font-['Cairo'] flex items-center gap-1">
-            {activeSeason.emoji} {activeSeason.label}
-          </span>
-        </div>
-      )}
-
-      {/* ── Loading ── */}
-      {loading && (
-        <div className="flex items-center justify-center py-10">
-          <motion.div animate={{ rotate: 360 }} transition={{ duration: 0.8, repeat: Infinity, ease: "linear" }}
-            className="w-7 h-7 rounded-full border-2 border-primary/20 border-t-primary" />
-        </div>
-      )}
-
-      {/* ── Results ── */}
-      {!loading && results.length > 0 && (
-        <div className="px-4 mt-4">
-          <p className="text-[10px] text-white/20 font-['Cairo'] mb-3 font-bold">
-            {results.length} نتيجة {query ? `لـ "${query}"` : ""}
-          </p>
-          <motion.div className="grid grid-cols-3 gap-3" layout>
-            <AnimatePresence mode="popLayout">
-              {results.map((anime, i) => (
-                <motion.div key={anime.id}
-                  initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(i * 0.025, 0.4), duration: 0.2 }}>
-                  <AnimeCardSmall anime={anime} />
-                </motion.div>
-              ))}
-            </AnimatePresence>
-          </motion.div>
-        </div>
-      )}
-
-      {/* ── Empty state ── */}
-      {!loading && searchError && (
-        <div className="text-center py-20 px-6">
-          <div className="w-16 h-16 rounded-3xl bg-red-500/10 border border-red-400/15 flex items-center justify-center mx-auto mb-4">
-            <SearchIcon className="w-7 h-7 text-red-300/50" />
-          </div>
-          <p className="font-bold text-sm font-['Cairo'] text-red-200/70">{searchError}</p>
-        </div>
-      )}
-
-      {!loading && !searchError && results.length === 0 && (query || format || status || genre || season) && (
-        <div className="text-center py-20 px-6">
-          <div className="w-16 h-16 rounded-3xl bg-white/4 border border-white/8 flex items-center justify-center mx-auto mb-4">
-            <SearchIcon className="w-7 h-7 text-white/15" />
-          </div>
-          <p className="font-bold text-sm font-['Cairo'] text-white/40">
-            {query ? `لا توجد نتائج لـ "${query}"` : "لا توجد نتائج بهذه الفلاتر"}
-          </p>
-          {(format || status || genre || season) && (
-            <button onClick={clearFilters}
-              className="mt-4 text-[12px] text-primary font-black font-['Cairo'] px-4 py-2 rounded-xl bg-primary/10 border border-primary/20 active:scale-95">
-              إزالة الفلاتر
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* ══ trace.moe modal ══ */}
+      {/* trace.moe Image Search Modal */}
       <AnimatePresence>
         {showTrace && (
           <motion.div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm"
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            onClick={e => { if (e.target === e.currentTarget) setShowTrace(false); }}>
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-xs p-0 sm:p-4"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowTrace(false);
+            }}
+          >
             <motion.div
-              className="bg-[#111116] border border-white/10 rounded-t-3xl sm:rounded-3xl w-full sm:max-w-lg max-h-[90vh] overflow-y-auto"
-              initial={{ y: 60, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 60, opacity: 0 }}
-              transition={{ type: 'spring', damping: 25, stiffness: 300 }}>
-
-              {/* header */}
-              <div className="flex items-center justify-between px-5 pt-5 pb-3">
+              className="rounded-t-2xl sm:rounded-2xl border w-full sm:max-w-lg max-h-[88vh] overflow-y-auto p-5 space-y-4"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-strong)",
+              }}
+              initial={{ y: 40, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 40, opacity: 0 }}
+            >
+              <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-violet-500/20 flex items-center justify-center">
-                    <Camera className="w-4 h-4 text-violet-400" />
+                  <div
+                    className="w-9 h-9 rounded-xl flex items-center justify-center"
+                    style={{
+                      backgroundColor: "var(--accent-soft)",
+                      color: "var(--accent-primary)",
+                    }}
+                  >
+                    <Camera className="w-4 h-4" />
                   </div>
                   <div>
-                    <h2 className="text-sm font-black font-['Cairo'] text-white">البحث بالصورة</h2>
-                    <p className="text-[10px] text-white/35 font-['Cairo']">اعثر على الأنمي من لقطة شاشة</p>
+                    <h2 className="text-sm font-extrabold" style={{ color: "var(--text-main)" }}>
+                      البحث بالصورة
+                    </h2>
+                    <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      اعثر على الأنمي من لقطة شاشة
+                    </p>
                   </div>
                 </div>
-                <button onClick={() => setShowTrace(false)}
-                  className="text-white/30 hover:text-white/60 transition-colors active:scale-90">
+                <button
+                  type="button"
+                  onClick={() => setShowTrace(false)}
+                  aria-label="إغلاق"
+                  className="w-8 h-8 rounded-lg flex items-center justify-center"
+                  style={{ color: "var(--text-muted)" }}
+                >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <div className="px-5 pb-5 space-y-3">
-                {/* Upload button — primary action */}
-                <button
-                  onClick={() => traceFileRef.current?.click()}
-                  disabled={traceLoading}
-                  className="w-full flex items-center justify-center gap-2.5 bg-violet-600/20 hover:bg-violet-600/30 border border-violet-500/30 hover:border-violet-500/60 rounded-2xl py-5 text-white disabled:opacity-50">
-                  <Upload className="w-5 h-5" />
-                  ارفع صورة من هاتفك
-                </button>
-                <p className="text-center text-[10px] text-white/25 font-['Cairo']">التقط لقطة شاشة من مشهد الأنمي وارفعها للبحث</p>
+              <button
+                type="button"
+                onClick={() => traceFileRef.current?.click()}
+                disabled={traceLoading}
+                className="w-full h-12 rounded-xl font-bold text-sm flex items-center justify-center gap-2 nova-btn-primary disabled:opacity-50"
+              >
+                <Upload className="w-4 h-4" />
+                <span>ارفع لقطة شاشة من جهازك</span>
+              </button>
 
-                {/* Loading */}
-                {traceLoading && (
-                  <div className="flex items-center justify-center gap-2 py-4">
-                    <Loader2 className="w-5 h-5 text-violet-400 animate-spin" />
-                    <span className="text-[12px] text-white/40 font-['Cairo']">جارٍ البحث في trace.moe...</span>
-                  </div>
-                )}
+              {traceLoading && (
+                <div className="flex items-center justify-center gap-2 py-4">
+                  <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--accent-primary)" }} />
+                  <span className="text-xs font-semibold" style={{ color: "var(--text-muted)" }}>
+                    جارٍ التعرف على المشهد...
+                  </span>
+                </div>
+              )}
 
-                {/* Error */}
-                {traceError && !traceLoading && (
-                  <div className="bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-3 text-[12px] text-red-400 font-['Cairo'] text-center">
-                    {traceError}
-                  </div>
-                )}
+              {traceError && !traceLoading && (
+                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs font-bold text-rose-400 text-center">
+                  {traceError}
+                </div>
+              )}
 
-                {/* Results */}
-                {traceResults.length > 0 && !traceLoading && (
-                  <div className="space-y-2.5">
-                    <p className="text-[10px] text-white/30 font-black font-['Cairo']">
-                      {traceResults.length} نتيجة — انقر للمشاهدة
-                    </p>
-                    {traceResults.map((r, i) => (
-                      <motion.div key={i} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: i * 0.05 }}
-                        className="flex gap-3 bg-[#18181B] rounded-xl p-3 border border-white/[0.06] cursor-pointer hover:border-violet-500/30 transition-all active:scale-[0.98]"
-                        onClick={() => {
-                          setShowTrace(false);
-                          navigate(`/anime/${r.anilistId}?title=${encodeURIComponent(r.title)}&english=${encodeURIComponent(r.titleEn)}`);
-                        }}>
-                        {/* Thumbnail */}
-                        <div className="w-14 h-20 rounded-lg overflow-hidden shrink-0 bg-[#222226]">
-                          {r.previewImage ? (
-                            <img src={r.previewImage} alt="" className="w-full h-full object-cover" />
-                          ) : r.coverImage ? (
-                            <img src={r.coverImage} alt="" className="w-full h-full object-cover" />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <Camera className="w-5 h-5 text-white/10" />
-                            </div>
+              {traceResults.length > 0 && !traceLoading && (
+                <div className="space-y-2.5">
+                  {traceResults.map((r, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => {
+                        setShowTrace(false);
+                        navigate(
+                          `/anime/${r.anilistId}?title=${encodeURIComponent(r.title)}&english=${encodeURIComponent(r.titleEn)}`,
+                        );
+                      }}
+                      className="w-full flex gap-3 rounded-xl p-3 border text-right hover:opacity-90"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div className="w-14 h-20 rounded-lg overflow-hidden shrink-0 bg-black/30">
+                        {r.previewImage || r.coverImage ? (
+                          <img
+                            src={r.previewImage || r.coverImage || ""}
+                            alt=""
+                            className="w-full h-full object-cover"
+                          />
+                        ) : null}
+                      </div>
+                      <div className="flex-1 min-w-0 flex flex-col justify-between">
+                        <div>
+                          <p className="text-[13px] font-bold line-clamp-2" style={{ color: "var(--text-main)" }}>
+                            {r.title}
+                          </p>
+                          {r.titleEn && r.titleEn !== r.title && (
+                            <p className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
+                              {r.titleEn}
+                            </p>
                           )}
                         </div>
-                        {/* Info */}
-                        <div className="flex-1 min-w-0 flex flex-col justify-between">
-                          <div>
-                            <p className="text-[13px] font-black font-['Cairo'] text-white leading-tight line-clamp-2 mb-0.5">
-                              {r.title}
-                            </p>
-                            {r.titleEn && r.titleEn !== r.title && (
-                              <p className="text-[10px] text-white/35 font-['Cairo'] leading-tight line-clamp-1">{r.titleEn}</p>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 mt-1.5">
-                            {r.episode != null && (
-                              <span className="text-[10px] bg-violet-500/15 text-violet-300 px-2 py-0.5 rounded-lg font-black font-['Cairo']">
-                                حلقة {r.episode}
-                              </span>
-                            )}
-                            <span className="text-[10px] text-white/30 font-['Cairo']">
-                              {fmtTime(r.from)} – {fmtTime(r.to)}
-                            </span>
-                            <span className="text-[10px] bg-emerald-500/15 text-emerald-400 px-2 py-0.5 rounded-lg font-black font-['Cairo']">
-                              {r.similarity}% تطابق
-                            </span>
-                          </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold tabular-nums" style={{ color: "var(--text-muted)" }}>
+                          {r.episode != null && (
+                            <span style={{ color: "var(--accent-primary)" }}>الحلقة {r.episode}</span>
+                          )}
+                          <span>
+                            {fmtTime(r.from)} – {fmtTime(r.to)}
+                          </span>
+                          <span className="text-emerald-400">{r.similarity}% تطابق</span>
                         </div>
-                        <ExternalLink className="w-3.5 h-3.5 text-white/20 mt-0.5 shrink-0" />
-                      </motion.div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                      </div>
+                      <ExternalLink className="w-4 h-4 shrink-0 opacity-40" />
+                    </button>
+                  ))}
+                </div>
+              )}
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
-
     </main>
   );
 }

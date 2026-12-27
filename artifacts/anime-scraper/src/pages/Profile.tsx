@@ -74,8 +74,8 @@ function ColorPickerSheet({ current, onPick, onClose }: {
         <div className="flex justify-center mb-1">
           <div className="w-10 h-1 rounded-full bg-white/10 mb-4" />
         </div>
-        <p className="text-[15px] font-black font-['Cairo'] text-white mb-1 text-center">🎨 اختر لون الأفاتار</p>
-        <p className="text-[11px] text-white/30 font-['Cairo'] text-center mb-5">اللون يظهر كخلفية الأحرف الأولى من اسمك</p>
+        <p className="text-[15px] font-black font-['Cairo'] text-[var(--text-main)] mb-1 text-center">🎨 اختر لون الأفاتار</p>
+        <p className="text-[11px] text-[var(--text-muted)] font-['Cairo'] text-center mb-5">اللون يظهر كخلفية الأحرف الأولى من اسمك</p>
         <div className="grid grid-cols-4 gap-4 mb-6">
           {AVATAR_COLORS.map(([g1, g2], i) => (
             <button key={i} onClick={() => { onPick(i); onClose(); }}
@@ -88,7 +88,7 @@ function ColorPickerSheet({ current, onPick, onClose }: {
                 }}>
                 A
               </div>
-              {i === current && <Check className="w-3.5 h-3.5 text-white/70" />}
+              {i === current && <Check className="w-3.5 h-3.5 text-[var(--text-secondary)]" />}
             </button>
           ))}
         </div>
@@ -126,18 +126,18 @@ function Field({ label, value, icon: Icon, iconColor, placeholder, type = "text"
         <Icon className={`w-3.5 h-3.5 ${iconColor}`} />
       </div>
       <div className="flex-1 min-w-0 text-right">
-        <p className="text-[9.5px] text-white/25 font-['Cairo'] mb-0.5 font-bold">{label}</p>
+        <p className="text-[9.5px] text-[var(--text-muted)] font-['Cairo'] mb-0.5 font-bold">{label}</p>
         {editing ? (
           <div className="flex items-center gap-1">
-            {suffix && <span className="text-[12px] text-white/30 font-['Cairo']">{suffix}</span>}
+            {suffix && <span className="text-[12px] text-[var(--text-muted)] font-['Cairo']">{suffix}</span>}
             <input ref={ref} value={draft} onChange={e => setDraft(e.target.value)}
               onKeyDown={e => { if (e.key === "Enter") save(); if (e.key === "Escape") setEditing(false); }}
               type={type}
-              className="flex-1 bg-transparent text-white text-[13px] font-bold font-['Cairo'] outline-none border-b border-violet-400/50 pb-0.5" />
+              className="flex-1 bg-transparent text-[var(--text-main)] text-[13px] font-bold font-['Cairo'] outline-none border-b border-violet-400/50 pb-0.5" />
           </div>
         ) : (
-          <p className="text-[13px] font-bold font-['Cairo'] text-white/80 truncate">
-            {value ? (suffix ? `${suffix}${value}` : value) : <span className="text-white/25">{placeholder}</span>}
+          <p className="text-[13px] font-bold font-['Cairo'] text-[var(--text-main)] truncate">
+            {value ? (suffix ? `${suffix}${value}` : value) : <span className="text-[var(--text-muted)]">{placeholder}</span>}
           </p>
         )}
       </div>
@@ -152,14 +152,14 @@ function Field({ label, value, icon: Icon, iconColor, placeholder, type = "text"
             <button onClick={() => { setDraft(value); setEditing(false); }}
               className="w-7 h-7 rounded-lg flex items-center justify-center active:scale-90 transition-transform"
               style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.08)" }}>
-              <X className="w-3.5 h-3.5 text-white/35" />
+              <X className="w-3.5 h-3.5 text-[var(--text-muted)]" />
             </button>
           </div>
         ) : (
           <button onClick={() => setEditing(true)}
             className="w-8 h-8 rounded-xl flex items-center justify-center active:scale-90 transition-transform shrink-0"
             style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.08)" }}>
-            <Edit2 className="w-3.5 h-3.5 text-white/35" />
+            <Edit2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
           </button>
         )
       )}
@@ -241,21 +241,20 @@ export default function Profile() {
   /* ── Not logged in ── */
   if (!user) {
     return (
-      <main className="min-h-screen text-white pb-32 font-['Cairo'] flex flex-col items-center justify-center gap-6"
+      <main className="min-h-[75vh] pb-16 flex flex-col items-center justify-center gap-6"
         style={{ background: "var(--bg-base,#09090B)" }} dir="rtl">
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
           className="flex flex-col items-center gap-6 text-center px-8">
           <div className="w-24 h-24 rounded-3xl flex items-center justify-center"
-            style={{ background: "linear-gradient(135deg,rgba(124,58,237,0.15),rgba(79,70,229,0.10))", border: "2px solid rgba(139,92,246,0.25)", boxShadow: "0 0 40px rgba(124,58,237,0.12)" }}>
-            <User className="w-10 h-10 text-violet-400" />
+            style={{ backgroundColor: "var(--accent-soft)", border: "1px solid var(--border-subtle)" }}>
+            <User className="w-10 h-10" style={{ color: "var(--accent-primary)" }} />
           </div>
           <div>
-            <p className="text-xl font-black text-white/90">لم تسجّل دخولك بعد</p>
-            <p className="text-sm text-white/35 mt-2 leading-relaxed">سجّل دخولك لحفظ مفضلتك ومتابعة سجل مشاهدتك عبر الأجهزة</p>
+            <p className="text-xl font-extrabold" style={{ color: "var(--text-main)" }}>لم تسجّل دخولك بعد</p>
+            <p className="text-sm mt-2 leading-relaxed" style={{ color: "var(--text-muted)" }}>سجّل دخولك لحفظ مفضلتك ومتابعة سجل مشاهدتك عبر الأجهزة</p>
           </div>
           <button onClick={() => navigate("/auth")}
-            className="flex items-center gap-2.5 px-8 py-3.5 rounded-2xl font-black text-[14px] text-white"
-            style={{ background: "linear-gradient(135deg,#7C3AED,#4F46E5)", boxShadow: "0 8px 28px rgba(124,58,237,0.35)" }}>
+            className="flex items-center gap-2.5 px-8 py-3 rounded-xl font-bold text-[14px] nova-btn-primary">
             <Sparkles className="w-4 h-4" />
             تسجيل الدخول
           </button>
@@ -281,8 +280,7 @@ export default function Profile() {
   const joinDate = user.createdAt ? new Date(user.createdAt).toLocaleDateString("ar-SA", { year: "numeric", month: "long" }) : null;
 
   return (
-    <main className="min-h-screen text-white pb-32 font-['Cairo']"
-      style={{ background: "var(--bg-base,#09090B)" }} dir="rtl">
+    <main className="min-h-screen pb-16" style={{ backgroundColor: "var(--bg-base)", color: "var(--text-main)" }} dir="rtl"><div className="max-w-[820px] mx-auto px-4 sm:px-6 pt-4">
 
       {/* ── Sticky Header ── */}
       <div className="sticky top-0 z-20 flex items-center gap-3 px-4 py-3.5"
@@ -290,7 +288,7 @@ export default function Profile() {
         <Link href="/">
           <button className="w-9 h-9 rounded-xl flex items-center justify-center active:scale-90 transition-transform"
             style={{ background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.08)" }}>
-            <ChevronRight className="w-4 h-4 text-white/50" />
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)]" />
           </button>
         </Link>
         <h1 className="flex-1 text-[17px] font-black text-white">الملف الشخصي</h1>
@@ -351,11 +349,11 @@ export default function Profile() {
           </button>
           {/* Name */}
           <div className="text-center">
-            <h2 className="text-[19px] font-black text-white/95 leading-tight">
+            <h2 className="text-[19px] font-black text-[var(--text-main)] leading-tight">
               {displayName || user.email?.split("@")[0] || "مستخدم Nova"}
             </h2>
-            {username && <p className="text-[12.5px] text-white/35 mt-0.5">@{username}</p>}
-            {!username && user.email && <p className="text-[12px] text-white/25 mt-0.5">{user.email}</p>}
+            {username && <p className="text-[12.5px] text-[var(--text-muted)] mt-0.5">@{username}</p>}
+            {!username && user.email && <p className="text-[12px] text-[var(--text-muted)] mt-0.5">{user.email}</p>}
           </div>
 
           {/* Status badge */}
@@ -368,8 +366,8 @@ export default function Profile() {
             {joinDate && (
               <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full"
                 style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.07)" }}>
-                <Calendar className="w-3 h-3 text-white/30" />
-                <span className="text-[10.5px] text-white/35 font-bold font-['Cairo']">{joinDate}</span>
+                <Calendar className="w-3 h-3 text-[var(--text-muted)]" />
+                <span className="text-[10.5px] text-[var(--text-muted)] font-bold font-['Cairo']">{joinDate}</span>
               </div>
             )}
           </div>
@@ -386,7 +384,7 @@ export default function Profile() {
                 <s.icon className="w-3.5 h-3.5" style={{ color: s.c }} />
                 <div>
                   <p className="text-[16px] font-black leading-none" style={{ color: s.c }}>{s.val}</p>
-                  <p className="text-[9px] text-white/30 font-bold mt-0.5">{s.label}</p>
+                  <p className="text-[9px] text-[var(--text-muted)] font-bold mt-0.5">{s.label}</p>
                 </div>
               </div>
             ))}
@@ -398,7 +396,7 @@ export default function Profile() {
 
         {/* ── Edit Profile ── */}
         <div>
-          <p className="text-[9.5px] font-black text-white/20 tracking-[0.18em] px-1 mb-2.5">✦ تعديل الملف الشخصي</p>
+          <p className="text-[9.5px] font-black text-[var(--text-muted)] tracking-[0.18em] px-1 mb-2.5">✦ تعديل الملف الشخصي</p>
           <div className="rounded-2xl overflow-hidden"
             style={{ background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.06)" }}>
             <Field icon={User} iconColor="text-violet-400" label="الاسم المعروض" value={displayName}
@@ -421,8 +419,8 @@ export default function Profile() {
                 <Palette className="w-3.5 h-3.5 text-pink-400" />
               </div>
               <div className="flex-1 text-right">
-                <p className="text-[9.5px] text-white/25 font-['Cairo'] font-bold">لون الأفاتار</p>
-                <p className="text-[13px] font-bold font-['Cairo'] text-white/80">اختر لوناً للحرف الأول</p>
+                <p className="text-[9.5px] text-[var(--text-muted)] font-['Cairo'] font-bold">لون الأفاتار</p>
+                <p className="text-[13px] font-bold font-['Cairo'] text-[var(--text-main)]">اختر لوناً للحرف الأول</p>
               </div>
               <div className="w-7 h-7 rounded-xl shrink-0 flex items-center justify-center text-white font-black text-xs"
                 style={{ background: `linear-gradient(135deg,${AVATAR_COLORS[colorIdx][0]},${AVATAR_COLORS[colorIdx][1]})` }}>
@@ -449,10 +447,10 @@ export default function Profile() {
 
         {/* ── Account Info ── */}
         <div>
-          <p className="text-[9.5px] font-black text-white/20 tracking-[0.18em] px-1 mb-2.5">🔒 معلومات الحساب</p>
+          <p className="text-[9.5px] font-black text-[var(--text-muted)] tracking-[0.18em] px-1 mb-2.5">🔒 معلومات الحساب</p>
           <div className="rounded-2xl overflow-hidden"
             style={{ background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.06)" }}>
-            <Field icon={Mail} iconColor="text-white/30" label="البريد الإلكتروني"
+            <Field icon={Mail} iconColor="text-[var(--text-muted)]" label="البريد الإلكتروني"
               value={user.email || "—"} placeholder="—" readOnly />
             <Field icon={Shield} iconColor="text-emerald-400" label="نوع الحساب"
               value="حساب بريد إلكتروني" placeholder="—" readOnly />
@@ -461,20 +459,20 @@ export default function Profile() {
 
         {/* ── Quick Links ── */}
         <div>
-          <p className="text-[9.5px] font-black text-white/20 tracking-[0.18em] px-1 mb-2.5">📂 روابط سريعة</p>
+          <p className="text-[9.5px] font-black text-[var(--text-muted)] tracking-[0.18em] px-1 mb-2.5">📂 روابط سريعة</p>
           <div className="grid grid-cols-2 gap-3">
             <Link href="/library">
               <button className="w-full flex items-center gap-2.5 px-4 py-3.5 rounded-2xl transition-colors active:scale-[0.98]"
                 style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                 <Star className="w-4 h-4 text-yellow-400" />
-                <span className="text-[13px] font-bold font-['Cairo'] text-white/70">المكتبة</span>
+                <span className="text-[13px] font-bold font-['Cairo'] text-[var(--text-secondary)]">المكتبة</span>
               </button>
             </Link>
             <Link href="/history">
               <button className="w-full flex items-center gap-2.5 px-4 py-3.5 rounded-2xl transition-colors active:scale-[0.98]"
                 style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
                 <Clock className="w-4 h-4 text-violet-400" />
-                <span className="text-[13px] font-bold font-['Cairo'] text-white/70">التاريخ</span>
+                <span className="text-[13px] font-bold font-['Cairo'] text-[var(--text-secondary)]">التاريخ</span>
               </button>
             </Link>
           </div>
@@ -536,8 +534,8 @@ export default function Profile() {
                   <AlertTriangle className="w-7 h-7 text-red-400" />
                 </div>
               </div>
-              <p className="text-[17px] font-black text-white/90 font-['Cairo'] text-center mb-2">حذف الحساب نهائياً</p>
-              <p className="text-[12px] text-white/35 font-['Cairo'] text-center leading-relaxed mb-6">سيتم حذف حسابك وجميع بياناتك بشكل دائم ولا يمكن استعادتها</p>
+              <p className="text-[17px] font-black text-[var(--text-main)] font-['Cairo'] text-center mb-2">حذف الحساب نهائياً</p>
+              <p className="text-[12px] text-[var(--text-muted)] font-['Cairo'] text-center leading-relaxed mb-6">سيتم حذف حسابك وجميع بياناتك بشكل دائم ولا يمكن استعادتها</p>
               <div className="flex gap-3">
                 <button onClick={() => setShowDeleteConfirm(false)}
                   className="flex-1 py-3.5 rounded-2xl text-[13px] font-black font-['Cairo']"
@@ -568,6 +566,8 @@ export default function Profile() {
       {/* ── Password Modal ── */}
       <AnimatePresence>
       </AnimatePresence>
+    
+    </div>
     </main>
   );
 }

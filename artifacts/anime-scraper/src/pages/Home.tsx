@@ -6,12 +6,16 @@ import {
   Play,
   Star,
   ChevronLeft,
+  ChevronRight,
   Info,
-  Tv2,
   BookOpen,
+  Tv,
+  Download,
+  Film,
 } from "lucide-react";
-import { motion } from "framer-motion";
 import SEO from "@/components/SEO";
+import AnimeCard from "@/components/anime/AnimeCard";
+import { useWebPrefs } from "@/hooks/useWebPrefs";
 
 const TODAY_EPS_STORAGE_KEY = "nova-latest-episodes-v4";
 const TODAY_EPS_CLIENT_TTL = 2 * 60_000;
@@ -31,8 +35,8 @@ const GENRE_AR: Record<string, string> = {
   Psychological: "نفسي",
   Horror: "رعب",
   Mystery: "غموض",
-  Supernatural: "خارق للطبيعة",
-  "Slice of Life": "شريحة من الحياة",
+  Supernatural: "خوارق",
+  "Slice of Life": "حياة يومية",
   Thriller: "إثارة",
 };
 
@@ -77,7 +81,6 @@ function normalizeLatestEpisodeItem(item: any): any {
     typeof item?.title_ar === "string" && /[\u0600-\u06FF]/.test(item.title_ar)
       ? item.title_ar.trim()
       : "";
-
   return {
     ...item,
     animeId: anilistId,
@@ -114,8 +117,7 @@ function loadMergedContinue(): MergedContinueItem[] {
     const h: any[] = JSON.parse(localStorage.getItem("watch-history") || "[]");
     for (const item of h) {
       const t =
-        parseFloat(localStorage.getItem(`wp-${item.id}-${item.ep}`) || "0") ||
-        0;
+        parseFloat(localStorage.getItem(`wp-${item.id}-${item.ep}`) || "0") || 0;
       const href = `/watch?anime=${item.id}&ep=${item.ep}&title=${encodeURIComponent(item.title)}&cover=${encodeURIComponent(item.cover || "")}${item.src ? `&src=${encodeURIComponent(item.src)}` : ""}${item.totalEps ? `&totalEps=${item.totalEps}&episodes=${item.totalEps}` : ""}`;
       out.push({
         key: `anime-${item.id}-${item.ep}`,
@@ -146,7 +148,7 @@ const POPULAR_QUERY = `query ($page: Int, $perPage: Int) {
 const RELEASING_QUERY = `query {
   Page(perPage: 16) {
     media(type: ANIME, status: RELEASING, sort: POPULARITY_DESC, countryOfOrigin: "JP", format_in: [TV, ONA], isAdult: false, genre_not_in: ["Hentai"]) {
-      id title { romaji english } coverImage { large } averageScore episodes status format
+      id title { romaji english } coverImage { large extraLarge } averageScore episodes status format seasonYear
     }
   }
 }`;
@@ -154,7 +156,7 @@ const RELEASING_QUERY = `query {
 const MOVIES_QUERY = `query {
   Page(perPage: 16) {
     media(type: ANIME, sort: POPULARITY_DESC, format: MOVIE, countryOfOrigin: "JP", isAdult: false, genre_not_in: ["Hentai"]) {
-      id title { romaji english } coverImage { large } averageScore format status
+      id title { romaji english } coverImage { large extraLarge } averageScore format status seasonYear
     }
   }
 }`;
@@ -162,146 +164,179 @@ const MOVIES_QUERY = `query {
 const ISEKAI_QUERY = `query {
   Page(perPage: 16) {
     media(type: ANIME, sort: POPULARITY_DESC, genre_in: ["Isekai"], countryOfOrigin: "JP", format_in: [TV, ONA, MOVIE], isAdult: false) {
-      id title { romaji english } coverImage { large } averageScore format status
+      id title { romaji english } coverImage { large extraLarge } averageScore format status seasonYear
     }
   }
 }`;
 
-/* ── Unified SectionHeader matching /artifacts/nova-mobile/components/SectionHeader.tsx ── */
-function SectionHeader({
+function SectionRail({
   title,
   href,
   seeAllLabel = "عرض الكل",
+  children,
 }: {
   title: string;
   href?: string;
   seeAllLabel?: string;
+  children: React.ReactNode;
 }) {
-  return (
-    <div
-      className="flex items-center justify-between px-3.5 mt-4 mb-2.5"
-      dir="ltr"
-    >
-      {href ? (
-        <Link href={href}>
-          <button
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full border transition-transform active:scale-95"
-            style={{
-              backgroundColor: "rgba(15, 23, 42, 0.92)",
-              borderColor: "rgba(148, 163, 184, 0.16)",
-            }}
-          >
-            <ChevronLeft className="w-[15px] h-[15px] text-white" />
-            <span className="text-[12px] font-bold text-white font-['Cairo']">
-              {seeAllLabel}
-            </span>
-          </button>
-        </Link>
-      ) : (
-        <div />
-      )}
+  const railRef = useRef<HTMLDivElement | null>(null);
 
-      <div className="flex items-center gap-2">
-        <h2
-          className="text-[17px] font-bold font-['Cairo'] text-right"
-          style={{ color: "var(--text-main, #F3F4F6)" }}
-        >
-          {title}
-        </h2>
-        <div
-          className="w-1 h-[18px] rounded-sm shrink-0"
-          style={{ backgroundColor: "var(--accent-home, #06b6d4)" }}
-        />
+  const scrollRail = (dir: -1 | 1) => {
+    if (!railRef.current) return;
+    railRef.current.scrollBy({ left: dir * 520, behavior: "smooth" });
+  };
+
+  return (
+    <section className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <span
+            className="w-1 h-5 rounded-full shrink-0"
+            style={{ backgroundColor: "var(--accent-primary)" }}
+          />
+          <h2
+            className="text-[18px] sm:text-[20px] font-extrabold tracking-tight"
+            style={{ color: "var(--text-main)" }}
+          >
+            {title}
+          </h2>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="hidden md:flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => scrollRail(1)}
+              aria-label={`تمرير ${title} لليمين`}
+              className="w-8 h-8 rounded-lg border flex items-center justify-center hover:opacity-90"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollRail(-1)}
+              aria-label={`تمرير ${title} لليسار`}
+              className="w-8 h-8 rounded-lg border flex items-center justify-center hover:opacity-90"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          </div>
+
+          {href && (
+            <Link
+              href={href}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-[12.5px] font-bold hover:opacity-90 whitespace-nowrap"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <span>{seeAllLabel}</span>
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </Link>
+          )}
+        </div>
       </div>
-    </div>
+
+      <div
+        ref={railRef}
+        className="flex gap-3.5 sm:gap-4 overflow-x-auto pb-2 nova-scrollbar-hide"
+      >
+        {children}
+      </div>
+    </section>
   );
 }
 
-/* ── Unified AnimeCard matching /artifacts/nova-mobile/components/AnimeCard.tsx ── */
-function MobileAnimeCard({ anime }: { anime: any }) {
-  const enTitle = anime.title?.english || anime.title?.romaji || "";
-  const arTitle = typeof anime.title_ar === "string" && /[\u0600-\u06FF]/.test(anime.title_ar) ? anime.title_ar.trim() : "";
-  const title = arTitle || enTitle || "أنمي";
+function LatestEpisodeCard({
+  item,
+  href,
+  cardWidthClass,
+}: {
+  item: any;
+  href: string;
+  cardWidthClass: string;
+}) {
+  const [imgErr, setImgErr] = useState(false);
+  const primaryTitle = item.titleAr || item.name || item.english || "حلقة جديدة";
+  const secondaryTitle =
+    item.titleAr && item.name && item.titleAr !== item.name ? item.name : "";
+
   return (
-    <Link href={animeHref(anime)}>
-      <motion.div
-        whileTap={{ scale: 0.95 }}
-        className="shrink-0 w-[120px] sm:w-[136px] cursor-pointer"
+    <Link href={href} className={`shrink-0 ${cardWidthClass} group block`}>
+      <div
+        className="relative aspect-[2/3] w-full rounded-xl overflow-hidden border transition-transform duration-200 group-hover:-translate-y-0.5"
+        style={{
+          backgroundColor: "var(--bg-card)",
+          borderColor: "var(--border-subtle)",
+        }}
       >
-        <div
-          className="relative w-full h-[175px] sm:h-[196px] rounded-[12px] overflow-hidden border"
-          style={{
-            backgroundColor: "var(--bg-card, #14171C)",
-            borderColor: "var(--border-subtle, rgba(255,255,255,0.08))",
-          }}
-        >
-          {anime.coverImage?.large ? (
-            <img
-              src={anime.coverImage.large}
-              alt={title}
-              className="w-full h-full object-cover"
-              loading="lazy"
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).style.display = "none";
-              }}
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <Tv2 className="w-7 h-7 opacity-20" />
-            </div>
-          )}
-
-          {anime.averageScore && (
-            <div className="absolute top-[7px] right-[7px] flex items-center gap-0.5 bg-black/75 px-1.5 py-0.5 rounded-[10px] text-amber-300 text-[9px] font-bold">
-              <Star className="w-2.5 h-2.5 fill-current" />
-              <span>{(anime.averageScore / 10).toFixed(1)}</span>
-            </div>
-          )}
-
-          {anime.format === "MOVIE" && (
-            <div className="absolute top-[7px] left-[7px] bg-[#06b6d4] text-white text-[9px] font-bold px-2 py-0.5 rounded-[10px]">
-              فيلم
-            </div>
-          )}
-
+        {item.cover && !imgErr ? (
+          <img
+            src={item.cover}
+            alt={primaryTitle}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setImgErr(true)}
+            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          />
+        ) : (
           <div
-            className="absolute bottom-0 inset-x-0 px-2 pb-2 pt-12"
-            style={{
-              background:
-                "linear-gradient(to top, rgba(0,0,0,0.95) 0%, transparent 100%)",
-            }}
+            className="w-full h-full flex flex-col items-center justify-center gap-2 p-3 text-center"
+            style={{ backgroundColor: "var(--bg-elevated)" }}
           >
-            <p
-              dir={arTitle ? "rtl" : "ltr"}
-              className={`text-[11px] font-bold text-white leading-[15px] line-clamp-2 font-['Cairo'] ${arTitle ? "text-right" : "text-left"}`}
-            >
-              {title}
-            </p>
-            {arTitle && enTitle && arTitle !== enTitle && (
-              <p
-                dir="ltr"
-                lang="en"
-                className="text-[9px] font-semibold text-white/70 leading-[12px] line-clamp-1 text-right mt-0.5 font-['Cairo']"
-              >
-                {enTitle}
-              </p>
-            )}
+            <Film className="w-7 h-7 opacity-40" style={{ color: "var(--text-muted)" }} />
+            <span className="text-[11px] font-bold line-clamp-2" style={{ color: "var(--text-secondary)" }}>
+              {primaryTitle}
+            </span>
           </div>
+        )}
+
+        <div
+          className="absolute top-2 right-2 px-2 py-0.5 rounded-md text-[11px] font-bold text-white tabular-nums"
+          style={{ backgroundColor: "var(--accent-btn)" }}
+        >
+          الحلقة {item.episode}
         </div>
-      </motion.div>
+      </div>
+
+      <div className="pt-2 px-0.5 text-right">
+        <h3
+          className="text-[13px] sm:text-[13.5px] font-bold leading-snug line-clamp-2"
+          style={{ color: "var(--text-main)" }}
+        >
+          {primaryTitle}
+        </h3>
+        {secondaryTitle && (
+          <p className="mt-0.5 text-[11.5px] truncate" style={{ color: "var(--text-muted)" }}>
+            {secondaryTitle}
+          </p>
+        )}
+      </div>
     </Link>
   );
 }
 
 export default function Home() {
+  const { posterSize } = useWebPrefs();
   const [popular, setPopular] = useState<any[]>([]);
   const [releasing, setReleasing] = useState<any[]>([]);
   const [movies, setMovies] = useState<any[]>([]);
   const [isekaiList, setIsekaiList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [heroIdx, setHeroIdx] = useState(0);
-  const touchStartX = useRef<number>(0);
-
   const [mergedContinue, setMergedContinue] = useState<MergedContinueItem[]>([]);
   const [todayEps, setTodayEps] = useState<any[]>(() => {
     if (_cachedTodayEps?.length) return _cachedTodayEps;
@@ -312,17 +347,16 @@ export default function Home() {
       return [];
     }
   });
-  const [awCards, setAwCards] = useState<any[]>([]);
-  const [stardimaAnim, setStardimaAnim] = useState<any[]>([]);
-  const [dubbedCards, setDubbedCards] = useState<any[]>([]);
-  const [stardimaCartoon, setStardimaCartoon] = useState<any[]>([]);
-  const [spacetoonCards, setSpacetoonCards] = useState<any[]>([]);
+
+  const cardWidthClass =
+    posterSize === "large"
+      ? "w-[162px] sm:w-[186px] md:w-[204px]"
+      : "w-[138px] sm:w-[154px] md:w-[168px]";
 
   useEffect(() => {
     setMergedContinue(loadMergedContinue());
   }, []);
 
-  /* Fetch AniList rails */
   useEffect(() => {
     const post = (query: string, variables?: any) =>
       fetch(`${API_BASE}/api/anilist`, {
@@ -339,18 +373,13 @@ export default function Home() {
         setLoading(false);
       })
       .catch(() => setLoading(false));
-
     post(RELEASING_QUERY).then(setReleasing).catch(() => {});
     post(MOVIES_QUERY).then(setMovies).catch(() => {});
     post(ISEKAI_QUERY).then(setIsekaiList).catch(() => {});
   }, []);
 
-  /* Fetch Latest Episodes */
   useEffect(() => {
-    if (
-      _cachedTodayEps?.length &&
-      Date.now() - _cachedTodayEpsAt < TODAY_EPS_CLIENT_TTL
-    ) {
+    if (_cachedTodayEps?.length && Date.now() - _cachedTodayEpsAt < TODAY_EPS_CLIENT_TTL) {
       return;
     }
     fetch(`${API_BASE}/api/anime/anslayer-latest`, { cache: "no-store" })
@@ -358,13 +387,8 @@ export default function Home() {
       .then((payload) => {
         const raw = Array.isArray(payload) ? payload : payload?.items || [];
         const items = raw
-          .map((item: any) =>
-            normalizeLatestEpisodeItem({ ...item, source: "anslayer" }),
-          )
-          .map((item: any) => ({
-            ...item,
-            cover: item.cover ?? item.poster ?? "",
-          }))
+          .map((item: any) => normalizeLatestEpisodeItem({ ...item, source: "anslayer" }))
+          .map((item: any) => ({ ...item, cover: item.cover ?? item.poster ?? "" }))
           .filter(
             (item: any) =>
               (item.animeId || item.anslayerId || item.awAnimeId) &&
@@ -381,35 +405,6 @@ export default function Home() {
       .catch(() => {});
   }, []);
 
-  /* Fetch Dubbed Animation, Cartoon, Spacetoon (المانجا/المانهوا حصرياً في التطبيق، لا تُجلب في الويب) */
-  useEffect(() => {
-    fetch(`${API_BASE}/api/aw-dubbed/catalog?page=1`)
-      .then((r) => r.json())
-      .then((d) => setAwCards((d?.results || []).slice(0, 12)))
-      .catch(() => {});
-
-    fetch(`${API_BASE}/api/source-catalog/titles?provider=stardima_catalog&section=animation&page=1&limit=8`)
-      .then((r) => r.json())
-      .then((d) => setStardimaAnim((d?.items || d?.results || []).slice(0, 8)))
-      .catch(() => {});
-
-    fetch(`${API_BASE}/api/dubbed/catalog?page=1`)
-      .then((r) => r.json())
-      .then((d) => setDubbedCards((d?.results || d?.items || []).slice(0, 12)))
-      .catch(() => {});
-
-    fetch(`${API_BASE}/api/source-catalog/titles?provider=stardima_catalog&section=cartoon&page=1&limit=8`)
-      .then((r) => r.json())
-      .then((d) => setStardimaCartoon((d?.items || d?.results || []).slice(0, 8)))
-      .catch(() => {});
-
-    fetch(`${API_BASE}/api/dubbed/carateen/catalog?page=1&limit=18&provider=sp`)
-      .then((r) => r.json())
-      .then((d) => setSpacetoonCards((d?.results || []).slice(0, 18)))
-      .catch(() => {});
-
-  }, []);
-
   const heroList = useMemo(
     () => popular.filter((a) => a.bannerImage || a.coverImage?.extraLarge).slice(0, 6),
     [popular],
@@ -420,90 +415,51 @@ export default function Home() {
     if (heroList.length <= 1) return;
     const timer = setInterval(() => {
       setHeroIdx((prev) => (prev + 1) % heroList.length);
-    }, 5500);
+    }, 6500);
     return () => clearInterval(timer);
   }, [heroList.length]);
 
-  const animationHomeItems = useMemo(() => {
-    const legacy = awCards.map((item: any) => ({
-      id: `aw-${item.key || item.title}`,
-      title: item.titleAr || item.title,
-      cover: item.poster || "",
-      badge: "مدبلج",
-      isSub: false,
-      href: `/aw-dubbed/${encodeURIComponent(item.key || item.title)}?title=${encodeURIComponent(item.title)}&seasons=${encodeURIComponent(JSON.stringify(item.seasons || []))}&img=${encodeURIComponent(item.poster || "")}`,
-    }));
-    const stardima = stardimaAnim.map((item: any) => ({
-      id: `sd-anim-${item.provider_title_id}`,
-      title: item.title_ar || item.title || item.title_en,
-      cover: item.poster_url || item.backdrop_url || "",
-      badge: String(item.language_badge || "").includes("مترجم") ? "مترجم" : "مدبلج",
-      isSub: String(item.language_badge || "").includes("مترجم"),
-      href: `/stardima/title/${encodeURIComponent(item.provider_title_id)}`,
-    }));
-    return [...legacy, ...stardima].slice(0, 16);
-  }, [awCards, stardimaAnim]);
+  const heroTitle = currentHero
+    ? currentHero.title_ar || currentHero.title?.english || currentHero.title?.romaji
+    : "";
+  const heroSubtitle =
+    currentHero?.title?.english &&
+    currentHero?.title?.romaji &&
+    currentHero.title.english !== currentHero.title.romaji
+      ? currentHero.title.romaji
+      : currentHero?.title_ar
+        ? currentHero.title?.english || currentHero.title?.romaji
+        : "";
 
-  const cartoonHomeItems = useMemo(() => {
-    const legacy = dubbedCards.map((c: any) => {
-      const rawImg = c.image || c.img || c.poster || "";
-      const imgSrc = rawImg.startsWith("http")
-        ? rawImg
-        : rawImg.startsWith("/api/dubbed/img")
-          ? rawImg
-          : rawImg
-            ? `/api/dubbed/img?f=${encodeURIComponent(rawImg.split("?f=")[1] || rawImg.split("/").pop() || rawImg)}`
-            : "";
-      return {
-        id: `at-${c.key || c.title}`,
-        title: c.title,
-        cover: imgSrc,
-        badge: "مدبلج",
-        isSub: false,
-        href: `/dubbed/${encodeURIComponent(c.key || c.title)}?seasons=${encodeURIComponent(JSON.stringify(c.seasons || [{ label: "الموسم 1", arabicToonsId: c.arabicToonsId }]))}&title=${encodeURIComponent(c.title)}&img=${encodeURIComponent(rawImg)}`,
-      };
-    });
-    const stardima = stardimaCartoon.map((item: any) => ({
-      id: `sd-c-${item.provider_title_id}`,
-      title: item.title_ar || item.title || item.title_en,
-      cover: item.poster_url || item.backdrop_url || "",
-      badge: String(item.language_badge || "").includes("مترجم") ? "مترجم" : "مدبلج",
-      isSub: String(item.language_badge || "").includes("مترجم"),
-      href: `/stardima/title/${encodeURIComponent(item.provider_title_id)}`,
-    }));
-    return [...legacy, ...stardima].slice(0, 16);
-  }, [dubbedCards, stardimaCartoon]);
+  const heroMetaParts: string[] = [];
+  if (currentHero?.averageScore) {
+    heroMetaParts.push(`★ ${(currentHero.averageScore / 10).toFixed(1)}`);
+  }
+  if (currentHero?.seasonYear) heroMetaParts.push(String(currentHero.seasonYear));
+  if (currentHero?.episodes) heroMetaParts.push(`${currentHero.episodes} حلقة`);
+  if (currentHero?.format) heroMetaParts.push(currentHero.format);
 
   return (
     <main
-      className="min-h-screen pb-28 font-['Cairo']"
-      style={{
-        backgroundColor: "var(--bg-base, #090A0C)",
-        color: "var(--text-main, #F3F4F6)",
-      }}
       dir="rtl"
+      className="min-h-screen pb-16"
+      style={{ backgroundColor: "var(--bg-base)", color: "var(--text-main)" }}
     >
       <SEO
-        title="انمي نوفا | مشاهدة الأنمي وسبيستون"
-        description="شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون بجودة FHD بدون إعلانات على موقع انمي نوفا، والمانجا والمانهوا حصرياً في التطبيق للأندرويد وTV."
-        imageAlt="شعار وبوستر انمي نوفا Anime Nova الرسمي للأنمي والمانجا"
+        title="انمي نوفا | مشاهدة الأنمي المترجم بجودة عالية"
+        description="شاهد الأنمي المترجم وأحدث الحلقات بجودة عالية وتجربة مريحة على موقع انمي نوفا، وحمّل التطبيق الرسمي للمانجا والمانهوا والكرتون وسبيستون."
         path="/"
       />
 
-      <div className="max-w-7xl mx-auto pt-2.5">
-        {/* ── 0. HeroSection matching /artifacts/nova-mobile/components/HeroSection.tsx ── */}
-        {currentHero && (
-          <div className="mb-3 px-3.5">
+      <div className="nova-container pt-5 sm:pt-6 space-y-10">
+        {/* ── Hero Banner (Balanced, Readable, Non-Overpowering) ── */}
+        {currentHero ? (
+          <section className="relative">
             <div
-              className="relative w-full h-[300px] sm:h-[360px] rounded-[20px] overflow-hidden select-none bg-[#14141f]"
-              onTouchStart={(e) => {
-                touchStartX.current = e.touches[0].clientX;
-              }}
-              onTouchEnd={(e) => {
-                const dx = e.changedTouches[0].clientX - touchStartX.current;
-                if (Math.abs(dx) < 40 || heroList.length <= 1) return;
-                const dir = dx < 0 ? 1 : -1;
-                setHeroIdx((prev) => (prev + dir + heroList.length) % heroList.length);
+              className="relative h-[340px] sm:h-[400px] lg:h-[440px] rounded-2xl overflow-hidden border"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-subtle)",
               }}
             >
               <img
@@ -512,655 +468,410 @@ export default function Home() {
                   currentHero.coverImage?.extraLarge ||
                   currentHero.coverImage?.large
                 }
-                alt={currentHero.title?.romaji || ""}
-                className="w-full h-full object-cover"
+                alt={heroTitle}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover object-center"
+              />
+              {/* Measured cinematic scrim strictly protecting right-side text legibility */}
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    "linear-gradient(to left, rgba(8,11,18,0.92) 0%, rgba(8,11,18,0.68) 42%, rgba(8,11,18,0.18) 100%)",
+                }}
               />
               <div
                 className="absolute inset-0"
                 style={{
                   background:
-                    "linear-gradient(to bottom, rgba(7,7,14,0.12) 0%, rgba(7,7,14,0.5) 45%, rgba(7,7,14,0.97) 100%)",
+                    "linear-gradient(to top, rgba(8,11,18,0.90) 0%, rgba(8,11,18,0.15) 45%, transparent 100%)",
                 }}
               />
 
-              {/* Top Row: Score Badge (Left) + Season Pick Badge (Right) */}
-              <div
-                className="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between"
-                dir="ltr"
-              >
-                {currentHero.averageScore ? (
-                  <div className="flex items-center gap-1 bg-black/65 px-2.5 py-1 rounded-[10px]">
-                    <Star className="w-3 h-3 text-amber-400 fill-amber-400" />
-                    <span className="text-amber-400 text-[12px] font-bold">
-                      {(currentHero.averageScore / 10).toFixed(1)}
+              <div className="absolute inset-0 p-6 sm:p-9 lg:p-11 flex flex-col justify-end">
+                <div className="max-w-xl text-right space-y-3">
+                  {/* Quiet metadata kicker — zero pill sandwiches */}
+                  <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-bold text-slate-200 tabular-nums">
+                    <span style={{ color: "var(--accent-primary)" }}>
+                      مختارات الموسم #{heroIdx + 1}
                     </span>
+                    {heroMetaParts.map((part) => (
+                      <span key={part} className="inline-flex items-center gap-2">
+                        <span className="opacity-40">·</span>
+                        <span>{part}</span>
+                      </span>
+                    ))}
                   </div>
-                ) : (
-                  <div />
-                )}
 
-                <div
-                  className="px-2.5 py-1 rounded-full border"
-                  style={{
-                    backgroundColor: "rgba(6, 182, 212, 0.25)",
-                    borderColor: "rgba(6, 182, 212, 0.5)",
-                  }}
-                >
-                  <span className="text-[11px] font-bold text-cyan-300 font-['Cairo']">
-                    مختارات الموسم #{heroIdx + 1}
-                  </span>
-                </div>
-              </div>
+                  <h1
+                    className="text-2xl sm:text-4xl font-extrabold text-white leading-tight"
+                    style={{ textWrap: "balance" }}
+                  >
+                    {heroTitle}
+                  </h1>
 
-              {/* Bottom Content */}
-              <div
-                className="absolute bottom-0 left-0 right-0 p-4 flex flex-col items-end"
-                dir="ltr"
-              >
-                {/* Genres */}
-                <div className="flex items-center gap-1.5 mb-2 flex-wrap justify-end">
-                  {currentHero.genres?.slice(0, 3).map((g: string) => (
-                    <span
-                      key={g}
-                      className="bg-white/15 px-2.5 py-0.5 rounded-full text-[10px] font-semibold text-slate-200 font-['Cairo']"
-                    >
-                      {GENRE_AR[g] || g}
-                    </span>
-                  ))}
-                </div>
-
-                {/* Title */}
-                <h2
-                  dir="rtl"
-                  className="text-[20px] sm:text-[26px] font-bold text-white text-right leading-7 line-clamp-2 mb-1 font-['Cairo']"
-                  style={{ textShadow: "0 2px 6px rgba(0,0,0,0.8)" }}
-                >
-                  {currentHero.title_ar ||
-                    currentHero.title?.english ||
-                    currentHero.title?.romaji}
-                </h2>
-
-                {currentHero.title?.english &&
-                  currentHero.title?.romaji &&
-                  currentHero.title.english !== currentHero.title.romaji && (
-                    <p className="text-[11px] text-white/60 text-right line-clamp-1 mb-1">
-                      {currentHero.title.romaji}
+                  {heroSubtitle && (
+                    <p className="text-[13px] sm:text-[14px] text-slate-300 truncate">
+                      {heroSubtitle}
                     </p>
                   )}
 
-                {/* Meta Row */}
-                <div className="flex items-center gap-1.5 mb-3 text-[11px] font-semibold text-slate-400 font-['Cairo']">
-                  {currentHero.episodes && <span>{currentHero.episodes} حلقة</span>}
-                  {currentHero.seasonYear && <span>• {currentHero.seasonYear}</span>}
-                  {currentHero.format && <span>• {currentHero.format}</span>}
-                </div>
+                  {currentHero.genres?.length > 0 && (
+                    <p className="text-[12.5px] text-slate-300/90 font-semibold">
+                      {currentHero.genres
+                        .slice(0, 4)
+                        .map((g: string) => GENRE_AR[g] || g)
+                        .join(" · ")}
+                    </p>
+                  )}
 
-                {/* Action Buttons */}
-                <div className="flex items-center gap-2.5 w-full" dir="ltr">
-                  <Link href={animeHref(currentHero)}>
-                    <button
-                      className="flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-[12px] border text-white text-[13px] font-semibold font-['Cairo'] active:scale-95 transition-transform"
-                      style={{
-                        backgroundColor: "rgba(255,255,255,0.12)",
-                        borderColor: "rgba(255,255,255,0.2)",
-                      }}
+                  {/* Balanced CTA buttons — never stretched full-width on desktop */}
+                  <div className="pt-2 flex flex-wrap items-center gap-3">
+                    <Link
+                      href={episodesHref(currentHero)}
+                      className="h-11 px-6 rounded-xl font-bold text-[14px] inline-flex items-center justify-center gap-2 nova-btn-primary active:scale-[0.98]"
                     >
-                      <Info className="w-[17px] h-[17px]" />
-                      <span>تفاصيل</span>
-                    </button>
-                  </Link>
-
-                  <Link href={episodesHref(currentHero)} className="flex-1">
-                    <button
-                      className="w-full flex items-center justify-center gap-2 py-2.5 px-5 rounded-[12px] text-white text-[14px] font-bold font-['Cairo'] active:scale-[0.98] transition-transform"
-                      style={{ backgroundColor: "#06b6d4" }}
-                    >
-                      <Play className="w-4 h-4 fill-white" />
+                      <Play className="w-4 h-4 fill-current" />
                       <span>مشاهدة الآن</span>
-                    </button>
-                  </Link>
+                    </Link>
+
+                    <Link
+                      href={animeHref(currentHero)}
+                      className="h-11 px-5 rounded-xl font-bold text-[14px] inline-flex items-center justify-center gap-2 bg-white/12 hover:bg-white/20 text-white border border-white/20 backdrop-blur-xs"
+                    >
+                      <Info className="w-4 h-4" />
+                      <span>التفاصيل</span>
+                    </Link>
+                  </div>
                 </div>
               </div>
+
+              {/* Hero Slide Navigation Controls */}
+              {heroList.length > 1 && (
+                <div className="hidden sm:flex items-center gap-2 absolute bottom-6 left-6">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setHeroIdx((prev) => (prev - 1 + heroList.length) % heroList.length)
+                    }
+                    aria-label="الشريحة السابقة"
+                    className="w-9 h-9 rounded-xl bg-black/50 hover:bg-black/75 border border-white/15 text-white flex items-center justify-center"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHeroIdx((prev) => (prev + 1) % heroList.length)}
+                    aria-label="الشريحة التالية"
+                    className="w-9 h-9 rounded-xl bg-black/50 hover:bg-black/75 border border-white/15 text-white flex items-center justify-center"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Dots */}
+            {/* Clean slide indicator dots */}
             {heroList.length > 1 && (
-              <div className="flex items-center justify-center gap-1.5 mt-2.5" dir="ltr">
+              <div className="flex items-center justify-center gap-1.5 mt-3" dir="ltr">
                 {heroList.map((_, i) => (
                   <button
                     key={i}
+                    type="button"
                     onClick={() => setHeroIdx(i)}
                     aria-label={`شريحة ${i + 1}`}
                     className="h-1.5 rounded-full transition-all"
                     style={{
-                      width: i === heroIdx ? 20 : 6,
+                      width: i === heroIdx ? 22 : 7,
                       backgroundColor:
-                        i === heroIdx ? "#06b6d4" : "rgba(255,255,255,0.25)",
+                        i === heroIdx ? "var(--accent-primary)" : "var(--border-strong)",
                     }}
                   />
                 ))}
               </div>
             )}
-          </div>
-        )}
+          </section>
+        ) : loading ? (
+          <div
+            className="h-[340px] sm:h-[420px] rounded-2xl animate-pulse border"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              borderColor: "var(--border-subtle)",
+            }}
+          />
+        ) : null}
 
-        {/* ── 1. متابعة المشاهدة (Continue Watching matching mobile landscape cards) ── */}
+        {/* ── 1. متابعة المشاهدة ── */}
         {mergedContinue.length > 0 && (
-          <div>
-            <SectionHeader
-              title="متابعة المشاهدة"
-              href="/library?tab=continue"
-              seeAllLabel="السجل الكامل"
-            />
-            <div
-              className="flex gap-2.5 overflow-x-auto px-3.5 pb-1"
-              style={{ scrollbarWidth: "none" }}
-            >
-              {mergedContinue.map((item) => {
-                const progress = Math.min(
-                  1,
-                  Math.max(0.05, item.watchTimeSec / (item.durationSec || 1440)),
-                );
-                const remainingMin = Math.max(
-                  1,
-                  Math.ceil(((1 - progress) * (item.durationSec || 1440)) / 60),
-                );
-                return (
-                  <Link key={item.key} href={item.href}>
-                    <motion.div
-                      whileTap={{ scale: 0.95 }}
-                      className="shrink-0 w-[150px] h-[126px] rounded-[14px] overflow-hidden relative cursor-pointer border"
-                      style={{
-                        backgroundColor: "var(--bg-card, #14171C)",
-                        borderColor: "var(--border-subtle, rgba(255,255,255,0.08))",
-                      }}
-                    >
-                      {item.cover && (
-                        <img
-                          src={item.cover}
-                          alt={item.title}
-                          className="w-full h-full object-cover"
-                          loading="lazy"
-                        />
-                      )}
+          <SectionRail
+            title="متابعة المشاهدة"
+            href="/library?tab=continue"
+            seeAllLabel="السجل الكامل"
+          >
+            {mergedContinue.map((item) => {
+              const progress = Math.min(
+                1,
+                Math.max(0.06, item.watchTimeSec / (item.durationSec || 1440)),
+              );
+              const remainingMin = Math.max(
+                1,
+                Math.ceil(((1 - progress) * (item.durationSec || 1440)) / 60),
+              );
+              return (
+                <Link
+                  key={item.key}
+                  href={item.href}
+                  className="shrink-0 w-[236px] sm:w-[264px] group block"
+                >
+                  <div
+                    className="relative h-[134px] rounded-xl overflow-hidden border"
+                    style={{
+                      backgroundColor: "var(--bg-card)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    {item.cover && (
+                      <img
+                        src={item.cover}
+                        alt={item.title}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
+                    <div className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md text-[11px] font-bold text-white bg-black/70 tabular-nums">
+                      الحلقة {item.ep}
+                    </div>
+                    <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[11px] font-semibold text-slate-200 bg-black/70 tabular-nums">
+                      متبقي {remainingMin} د
+                    </div>
+                    <div className="absolute inset-0 flex items-center justify-center">
                       <div
-                        className="absolute inset-0"
+                        className="w-10 h-10 rounded-full flex items-center justify-center text-white shadow-md"
+                        style={{ backgroundColor: "var(--accent-btn)" }}
+                      >
+                        <Play className="w-4 h-4 fill-current" />
+                      </div>
+                    </div>
+                    <div className="absolute bottom-0 inset-x-0 h-1 bg-white/20">
+                      <div
+                        className="h-full"
                         style={{
-                          background:
-                            "linear-gradient(to top, rgba(3,7,18,0.96) 0%, rgba(3,7,18,0.28) 55%, rgba(3,7,18,0.12) 100%)",
+                          width: `${Math.round(progress * 100)}%`,
+                          backgroundColor: "var(--accent-primary)",
                         }}
                       />
-
-                      <div
-                        className="absolute top-2 left-2 right-2 flex items-center justify-between"
-                        dir="ltr"
-                      >
-                        <span className="px-2 py-0.5 rounded-full bg-slate-900/80 text-slate-200 text-[9px] font-bold font-['Cairo']">
-                          متبقي {remainingMin} د
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-cyan-600/90 text-white text-[9px] font-extrabold font-['Cairo']">
-                          الحلقة {item.ep}
-                        </span>
-                      </div>
-
-                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                        <div className="w-[34px] h-[34px] rounded-full bg-cyan-500/90 border border-white/35 flex items-center justify-center">
-                          <Play className="w-3.5 h-3.5 text-white fill-white" />
-                        </div>
-                      </div>
-
-                      <div className="absolute bottom-2 left-2.5 right-2.5 text-right">
-                        <p className="text-white text-[11px] font-bold truncate font-['Cairo']">
-                          {item.title}
-                        </p>
-                        <p className="text-cyan-300 text-[9px] font-semibold font-['Cairo'] mt-0.5 mb-1.5">
-                          استئناف المشاهدة الآن
-                        </p>
-                        <div className="h-1 rounded-full bg-white/20 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-[#06b6d4]"
-                            style={{ width: `${Math.round(progress * 100)}%` }}
-                          />
-                        </div>
-                      </div>
-                    </motion.div>
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
+                    </div>
+                  </div>
+                  <p
+                    className="mt-2 text-[13px] font-bold truncate"
+                    style={{ color: "var(--text-main)" }}
+                  >
+                    {item.title}
+                  </p>
+                </Link>
+              );
+            })}
+          </SectionRail>
         )}
 
-        {/* ── 2. أحدث الحلقات 📺 ── */}
-        <div>
-          <SectionHeader title="أحدث الحلقات 📺" href="/latest" />
-          <div
-            className="flex gap-2.5 overflow-x-auto px-3.5 pb-1"
-            style={{ scrollbarWidth: "none" }}
-          >
-            {todayEps.length === 0
-              ? Array.from({ length: 6 }).map((_, idx) => (
+        {/* ── 2. أحدث الحلقات ── */}
+        <SectionRail title="أحدث الحلقات" href="/latest">
+          {todayEps.length === 0
+            ? Array.from({ length: 7 }).map((_, idx) => (
+                <div key={idx} className={`shrink-0 ${cardWidthClass} space-y-2`}>
                   <div
-                    key={idx}
-                    className="shrink-0 w-[120px] sm:w-[136px] h-[175px] sm:h-[196px] rounded-[12px] animate-pulse border"
+                    className="aspect-[2/3] w-full rounded-xl animate-pulse border"
                     style={{
-                      backgroundColor: "var(--bg-card, #14171C)",
-                      borderColor: "var(--border-subtle, rgba(255,255,255,0.08))",
+                      backgroundColor: "var(--bg-card)",
+                      borderColor: "var(--border-subtle)",
                     }}
                   />
-                ))
-              : todayEps.slice(0, 18).map((it: any, i: number) => {
-                  const titleVariants = Array.from(
-                    new Set(
-                      [
-                        ...(Array.isArray(it.titleVariants) ? it.titleVariants : []),
-                        it.romaji,
-                        it.english,
-                        it.native,
-                        it.name,
-                      ].filter(
-                        (value: unknown): value is string =>
-                          typeof value === "string" && value.trim().length > 1,
-                      ),
+                  <div
+                    className="h-3.5 w-3/4 rounded animate-pulse"
+                    style={{ backgroundColor: "var(--bg-elevated)" }}
+                  />
+                </div>
+              ))
+            : todayEps.slice(0, 18).map((it: any, i: number) => {
+                const titleVariants = Array.from(
+                  new Set(
+                    [
+                      ...(Array.isArray(it.titleVariants) ? it.titleVariants : []),
+                      it.romaji,
+                      it.english,
+                      it.native,
+                      it.name,
+                    ].filter(
+                      (value: unknown): value is string =>
+                        typeof value === "string" && value.trim().length > 1,
                     ),
-                  );
-                  const canonicalTitle = it.romaji || it.name || "";
-                  const canonicalEnglish = it.english || "";
-                  const href = `/watch?anime=${encodeURIComponent(String(it.animeId || 0))}&anilistId=${encodeURIComponent(String(it.anilistId || it.animeId || 0))}&anslayerId=${encodeURIComponent(String(it.anslayerId || ""))}&awAnimeId=${encodeURIComponent(String(it.awAnimeId || ""))}&anifoxId=${encodeURIComponent(String(it.anifoxId || ""))}&season=${encodeURIComponent(String(it.season || 1))}&ep=${it.episode}&totalEps=${it.episode}&title=${encodeURIComponent(canonicalTitle)}&english=${encodeURIComponent(canonicalEnglish)}&native=${encodeURIComponent(String(it.native || ""))}&titles=${encodeURIComponent(JSON.stringify(titleVariants))}&cover=${encodeURIComponent(it.cover || "")}&titleAr=${encodeURIComponent(it.titleAr || "")}&site=${encodeURIComponent(it.source || "anslayer")}&fromLatest=1&latestSource=${encodeURIComponent(it.source || "anslayer")}`;
-                  return (
-                    <Link
-                      href={href}
-                      key={`${it.source}-${it.anslayerId || it.animeId || i}-${it.episode}`}
-                    >
-                      <motion.div
-                        whileTap={{ scale: 0.95 }}
-                        className="shrink-0 w-[120px] sm:w-[136px] cursor-pointer"
-                      >
-                        <div
-                          className="relative w-full h-[175px] sm:h-[196px] rounded-[12px] overflow-hidden border"
-                          style={{
-                            backgroundColor: "var(--bg-card, #14171C)",
-                            borderColor: "var(--border-subtle, rgba(255,255,255,0.08))",
-                          }}
-                        >
-                          {it.cover ? (
-                            <img
-                              src={it.cover}
-                              alt={it.name || ""}
-                              className="w-full h-full object-cover"
-                              loading="lazy"
-                              onError={(e) => {
-                                const target = e.currentTarget;
-                                const fallback = it.animeId
-                                  ? `https://img.anili.st/media/${it.animeId}`
-                                  : "";
-                                if (fallback && target.src !== fallback) {
-                                  target.src = fallback;
-                                } else {
-                                  target.style.display = "none";
-                                }
-                              }}
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <Tv2 className="w-7 h-7 opacity-20" />
-                            </div>
-                          )}
-
-                          <div
-                            className="absolute top-[7px] right-[7px] z-10 px-2 py-0.5 rounded-[12px]"
-                            style={{ backgroundColor: "rgba(7,9,13,0.78)" }}
-                          >
-                            <span className="text-[9px] font-bold text-white font-['Cairo']">
-                              الحلقة {it.episode}
-                            </span>
-                          </div>
-
-                          <div
-                            className="absolute bottom-0 inset-x-0 px-2 pb-2 pt-12"
-                            style={{
-                              background:
-                                "linear-gradient(to top, rgba(0,0,0,0.95) 0%, transparent 100%)",
-                            }}
-                          >
-                            <p
-                              dir="rtl"
-                              className="text-[11px] font-semibold text-white leading-[15px] line-clamp-2 text-right font-['Cairo']"
-                            >
-                              {it.titleAr || it.name}
-                            </p>
-                          </div>
-                        </div>
-                      </motion.div>
-                    </Link>
-                  );
-                })}
-          </div>
-        </div>
-
-        {/* ── 3. انميشن مدبلج ✨ ── */}
-        {animationHomeItems.length > 0 && (
-          <div>
-            <SectionHeader title="انميشن مدبلج ✨" href="/animation" />
-            <div
-              className="flex gap-2.5 overflow-x-auto px-3.5 pb-1"
-              style={{ scrollbarWidth: "none" }}
-            >
-              {animationHomeItems.map((item) => (
-                <Link key={item.id} href={item.href}>
-                  <motion.div
-                    whileTap={{ scale: 0.95 }}
-                    className="shrink-0 w-[120px] sm:w-[136px] cursor-pointer"
-                  >
-                    <div
-                      className="relative w-full h-[175px] sm:h-[196px] rounded-[12px] overflow-hidden border"
-                      style={{
-                        backgroundColor: "var(--bg-card, #14171C)",
-                        borderColor: "var(--border-subtle, rgba(255,255,255,0.08))",
-                      }}
-                    >
-                      {item.cover && (
-                        <img
-                          src={item.cover}
-                          alt={item.title}
-                          className="w-full h-full object-cover"
-                          loading="lazy"
-                        />
-                      )}
-                      <div
-                        className="absolute top-[7px] right-[7px] px-2 py-0.5 rounded-[12px] text-[9px] font-bold text-white"
-                        style={{
-                          backgroundColor: item.isSub
-                            ? "rgba(220,38,38,0.88)"
-                            : "rgba(16,185,129,0.86)",
-                        }}
-                      >
-                        {item.badge}
-                      </div>
-                      <div
-                        className="absolute bottom-0 inset-x-0 px-2 pb-2 pt-12"
-                        style={{
-                          background:
-                            "linear-gradient(to top, rgba(0,0,0,0.95) 0%, transparent 100%)",
-                        }}
-                      >
-                        <p className="text-[11px] font-semibold text-white leading-[15px] line-clamp-2 text-right font-['Cairo']">
-                          {item.title}
-                        </p>
-                      </div>
-                    </div>
-                  </motion.div>
-                </Link>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* ── 4. كرتون مدبلج ومترجم 🎬 ── */}
-        {cartoonHomeItems.length > 0 && (
-          <div>
-            <SectionHeader title="كرتون مدبلج ومترجم 🎬" href="/cartoon" />
-            <div
-              className="flex gap-2.5 overflow-x-auto px-3.5 pb-1"
-              style={{ scrollbarWidth: "none" }}
-            >
-              {cartoonHomeItems.map((item) => (
-                <Link key={item.id} href={item.href}>
-                  <motion.div
-                    whileTap={{ scale: 0.95 }}
-                    className="shrink-0 w-[120px] sm:w-[136px] cursor-pointer"
-                  >
-                    <div
-                      className="relative w-full h-[175px] sm:h-[196px] rounded-[12px] overflow-hidden border"
-                      style={{
-                        backgroundColor: "var(--bg-card, #14171C)",
-                        borderColor: "var(--border-subtle, rgba(255,255,255,0.08))",
-                      }}
-                    >
-                      {item.cover && (
-                        <img
-                          src={item.cover}
-                          alt={item.title}
-                          className="w-full h-full object-cover"
-                          loading="lazy"
-                        />
-                      )}
-                      <div
-                        className="absolute top-[7px] right-[7px] px-2 py-0.5 rounded-[12px] text-[9px] font-bold text-white"
-                        style={{
-                          backgroundColor: item.isSub
-                            ? "rgba(220,38,38,0.88)"
-                            : "rgba(16,185,129,0.86)",
-                        }}
-                      >
-                        {item.badge}
-                      </div>
-                      <div
-                        className="absolute bottom-0 inset-x-0 px-2 pb-2 pt-12"
-                        style={{
-                          background:
-                            "linear-gradient(to top, rgba(0,0,0,0.95) 0%, transparent 100%)",
-                        }}
-                      >
-                        <p className="text-[11px] font-semibold text-white leading-[15px] line-clamp-2 text-right font-['Cairo']">
-                          {item.title}
-                        </p>
-                      </div>
-                    </div>
-                  </motion.div>
-                </Link>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* ── 5. سبيستون مدبلج 🚀 ── */}
-        {spacetoonCards.length > 0 && (
-          <div>
-            <SectionHeader title="سبيستون مدبلج 🚀" href="/spacetoon" />
-            <div
-              className="flex gap-2.5 overflow-x-auto px-3.5 pb-1"
-              style={{ scrollbarWidth: "none" }}
-            >
-              {spacetoonCards.map((s: any) => {
-                const key = encodeURIComponent(`${s.provider}-${s.id}`);
-                const seasons = encodeURIComponent(
-                  JSON.stringify([
-                    { label: "قائمة الحلقات", arabicToonsId: `${s.provider}:${s.id}` },
-                  ]),
+                  ),
                 );
-                const href = `/dubbed/${key}?provider=${s.provider}&showId=${s.id}&title=${encodeURIComponent(s.title)}&img=${encodeURIComponent(s.image || "")}&seasons=${seasons}&isMovie=${s.isMovie ? "1" : "0"}&tab=spacetoon`;
+                const canonicalTitle = it.romaji || it.name || "";
+                const canonicalEnglish = it.english || "";
+                const href = `/watch?anime=${encodeURIComponent(String(it.animeId || 0))}&anilistId=${encodeURIComponent(String(it.anilistId || it.animeId || 0))}&anslayerId=${encodeURIComponent(String(it.anslayerId || ""))}&awAnimeId=${encodeURIComponent(String(it.awAnimeId || ""))}&anifoxId=${encodeURIComponent(String(it.anifoxId || ""))}&season=${encodeURIComponent(String(it.season || 1))}&ep=${it.episode}&totalEps=${it.episode}&title=${encodeURIComponent(canonicalTitle)}&english=${encodeURIComponent(canonicalEnglish)}&native=${encodeURIComponent(String(it.native || ""))}&titles=${encodeURIComponent(JSON.stringify(titleVariants))}&cover=${encodeURIComponent(it.cover || "")}&titleAr=${encodeURIComponent(it.titleAr || "")}&site=${encodeURIComponent(it.source || "anslayer")}&fromLatest=1&latestSource=${encodeURIComponent(it.source || "anslayer")}`;
                 return (
-                  <Link key={`${s.provider}-${s.id}`} href={href}>
-                    <motion.div
-                      whileTap={{ scale: 0.95 }}
-                      className="shrink-0 w-[120px] sm:w-[136px] cursor-pointer"
-                    >
-                      <div
-                        className="relative w-full h-[175px] sm:h-[196px] rounded-[12px] overflow-hidden border"
-                        style={{
-                          backgroundColor: "var(--bg-card, #14171C)",
-                          borderColor: "var(--border-subtle, rgba(255,255,255,0.08))",
-                        }}
-                      >
-                        {s.image && (
-                          <img
-                            src={s.image}
-                            alt={s.title}
-                            className="w-full h-full object-cover"
-                            loading="lazy"
-                          />
-                        )}
-                        <div
-                          className="absolute top-[7px] right-[7px] px-2 py-0.5 rounded-[12px] text-[9px] font-bold text-white"
-                          style={{ backgroundColor: "rgba(8, 145, 178, 0.9)" }}
-                        >
-                          سبيستون
-                        </div>
-                        <div
-                          className="absolute bottom-0 inset-x-0 px-2 pb-2 pt-12"
-                          style={{
-                            background:
-                              "linear-gradient(to top, rgba(0,0,0,0.95) 0%, transparent 100%)",
-                          }}
-                        >
-                          <p className="text-[11px] font-semibold text-white leading-[15px] line-clamp-2 text-right font-['Cairo']">
-                            {s.title}
-                          </p>
-                        </div>
-                      </div>
-                    </motion.div>
-                  </Link>
+                  <LatestEpisodeCard
+                    key={`${it.source}-${it.anslayerId || it.animeId || i}-${it.episode}`}
+                    item={it}
+                    href={href}
+                    cardWidthClass={cardWidthClass}
+                  />
                 );
               })}
-            </div>
-          </div>
-        )}
+        </SectionRail>
 
-        {/* ── 8. يُعرض حالياً ── */}
+        {/* ── 3. يُعرض حالياً ── */}
         {releasing.length > 0 && (
-          <div>
-            <SectionHeader title="يُعرض حالياً" href="/browse?status=RELEASING" />
-            <div
-              className="flex gap-2.5 overflow-x-auto px-3.5 pb-1"
-              style={{ scrollbarWidth: "none" }}
-            >
-              {releasing.map((anime) => (
-                <MobileAnimeCard key={anime.id} anime={anime} />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* ── 9. ⭐ الأكثر شعبية ── */}
-        {popular.length > 0 && (
-          <div>
-            <SectionHeader title="⭐ الأكثر شعبية" href="/browse" />
-            <div
-              className="flex gap-2.5 overflow-x-auto px-3.5 pb-1"
-              style={{ scrollbarWidth: "none" }}
-            >
-              {popular.map((anime) => (
-                <MobileAnimeCard key={anime.id} anime={anime} />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* ── 10. 🎬 أفلام الأنمي ── */}
-        {movies.length > 0 && (
-          <div>
-            <SectionHeader title="🎬 أفلام الأنمي" href="/browse?format=MOVIE" />
-            <div
-              className="flex gap-2.5 overflow-x-auto px-3.5 pb-1"
-              style={{ scrollbarWidth: "none" }}
-            >
-              {movies.map((anime) => (
-                <MobileAnimeCard key={anime.id} anime={anime} />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* ── 11. إيسيكاي ── */}
-        {isekaiList.length > 0 && (
-          <div>
-            <SectionHeader title="إيسيكاي" href="/browse?genre=Isekai" />
-            <div
-              className="flex gap-2.5 overflow-x-auto px-3.5 pb-1"
-              style={{ scrollbarWidth: "none" }}
-            >
-              {isekaiList.map((anime) => (
-                <MobileAnimeCard key={anime.id} anime={anime} />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {loading && popular.length === 0 && (
-          <div className="px-3.5 pt-4 grid grid-cols-3 sm:grid-cols-6 gap-2.5">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div
-                key={i}
-                className="h-[175px] rounded-[12px] bg-white/5 animate-pulse"
-              />
+          <SectionRail title="يُعرض حالياً" href="/browse?status=RELEASING">
+            {releasing.map((anime) => (
+              <div key={anime.id} className={`shrink-0 ${cardWidthClass}`}>
+                <AnimeCard anime={anime} />
+              </div>
             ))}
-          </div>
+          </SectionRail>
         )}
 
-        {/* ── قسم تعريفي وفهرسة محركات البحث (SEO Semantic Section) ── */}
-        <section
-          aria-label="عن تطبيق وموقع انمي نوفا"
-          className="mt-10 mx-3.5 rounded-2xl border border-white/10 bg-white/[0.02] p-5 text-right"
-        >
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 mb-3">
-            <img
-              src="/og-square.jpg"
-              alt="شعار وبوستر انمي نوفا Anime Nova الرسمي للأنمي والمانجا"
-              width={160}
-              height={160}
-              className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-white/10 shrink-0"
-            />
-            <div>
-              <h1 className="text-base sm:text-lg font-black text-white mb-1.5">
-                انمي نوفا
-              </h1>
-              <p className="text-xs sm:text-sm leading-relaxed text-zinc-400">
-                <strong>انمي نوفا (Anime Nova)</strong>: شاهد وحمّل الأنمي المترجم والمدبلج والدونغهوا وسبيستون بجودة FHD بدون إعلانات على موقع انمي نوفا، والمانجا والمانهوا حصرياً في التطبيق للأندرويد وTV.
-              </p>
+        {/* ── 4. الأقسام الحصرية للتطبيق (المانجا والمانهوا + جميع أقسام الكرتون وسبيستون) ── */}
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span
+                className="w-1 h-5 rounded-full shrink-0"
+                style={{ backgroundColor: "var(--accent-primary)" }}
+              />
+              <h2
+                className="text-[18px] sm:text-[20px] font-extrabold tracking-tight"
+                style={{ color: "var(--text-main)" }}
+              >
+                حصري في تطبيق انمي نوفا
+              </h2>
             </div>
+            <Link
+              href="/app"
+              className="inline-flex items-center gap-1.5 text-[13px] font-bold hover:underline"
+              style={{ color: "var(--accent-primary)" }}
+            >
+              <Download className="w-4 h-4" />
+              <span>تحميل التطبيق</span>
+            </Link>
           </div>
-          <h2 className="text-sm sm:text-base font-extrabold text-cyan-400 mb-1.5">
-            تحميل تطبيق انمي نوفا للأندرويد والتلفاز الذكي (Anime NOVA APK v1.0.15)
-          </h2>
-          <p className="text-xs sm:text-sm leading-relaxed text-zinc-400 mb-4">
-            يمكنك تحميل <strong>تطبيق انمي نوفا</strong> الرسمي لهواتف الأندرويد وشاشات التلفاز الذكية (Android TV / Google TV / Fire TV) عبر صفحة التحميل الرسمية أو بإدخال كود تطبيق Downloader رقم <strong>2576388</strong> مباشرة على التلفاز.
-          </p>
-          <div className="mb-4 grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            <details className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-              <summary className="cursor-pointer text-xs sm:text-sm font-extrabold text-white">
-                ما هو موقع وتطبيق انمي نوفا (Anime Nova) الرسمي؟
-              </summary>
-              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-                انمي نوفا (أنمي نوفا - Anime Nova) هو الموقع والتطبيق العربي الرسمي لمشاهدة وتحميل الأنمي المترجم والمدبلج والدونغهوا ومسلسلات سبيستون والكرتون بجودة FHD مجاناً وبدون إعلانات، والمانجا والمانهوا حصرياً في التطبيق.
-              </p>
-            </details>
-            <details className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-              <summary className="cursor-pointer text-xs sm:text-sm font-extrabold text-white">
-                كيف أحمّل تطبيق انمي نوفا APK للأندرويد والتلفاز الذكي؟
-              </summary>
-              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-                يمكنك تحميل تطبيق انمي نوفا الرسمي (Anime Nova APK v1.0.15) مباشرة من صفحة التحميل الرسمية /app، أو عبر تطبيق Downloader على Android TV بإدخال الكود 2576388.
-              </p>
-            </details>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Link
+              href="/manga"
+              className="group rounded-2xl border p-5 sm:p-6 flex items-start justify-between gap-4 hover:opacity-95"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <div className="space-y-2 text-right">
+                <p
+                  className="text-[12px] font-bold"
+                  style={{ color: "var(--accent-primary)" }}
+                >
+                  حصري للتطبيق · أندرويد و TV
+                </p>
+                <h3
+                  className="text-[17px] sm:text-[18px] font-extrabold"
+                  style={{ color: "var(--text-main)" }}
+                >
+                  قسم المانجا والمانهوا الملونة
+                </h3>
+                <p
+                  className="text-[13.5px] leading-relaxed"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  قراءة آلاف فصول المانجا والمانهوا بجودة عالية وحفظ التقدم متوفرة حصرياً داخل التطبيق الرسمي.
+                </p>
+              </div>
+              <div
+                className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: "var(--accent-soft)",
+                  color: "var(--accent-primary)",
+                }}
+              >
+                <BookOpen className="w-6 h-6" />
+              </div>
+            </Link>
+
+            <Link
+              href="/cartoon"
+              className="group rounded-2xl border p-5 sm:p-6 flex items-start justify-between gap-4 hover:opacity-95"
+              style={{
+                backgroundColor: "var(--bg-card)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <div className="space-y-2 text-right">
+                <p
+                  className="text-[12px] font-bold"
+                  style={{ color: "var(--accent-primary)" }}
+                >
+                  حصري للتطبيق · أندرويد و TV
+                </p>
+                <h3
+                  className="text-[17px] sm:text-[18px] font-extrabold"
+                  style={{ color: "var(--text-main)" }}
+                >
+                  جميع أقسام الكرتون والأنيميشن وسبيستون
+                </h3>
+                <p
+                  className="text-[13.5px] leading-relaxed"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  مكتبة الكرتون المدبلج والمترجم ومسلسلات سبيستون وأفلام الأنيميشن متاحة بالكامل وحصرياً داخل التطبيق.
+                </p>
+              </div>
+              <div
+                className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: "var(--accent-soft)",
+                  color: "var(--accent-primary)",
+                }}
+              >
+                <Tv className="w-6 h-6" />
+              </div>
+            </Link>
           </div>
-          <nav aria-label="روابط سريعة في انمي نوفا" className="flex flex-wrap gap-2 text-xs font-bold">
-            <a href="/app" className="rounded-lg bg-cyan-500/15 border border-cyan-400/30 px-3 py-1.5 text-cyan-300 hover:bg-cyan-500/25">
-              تحميل تطبيق انمي نوفا APK
-            </a>
-            <a href="/film" className="rounded-lg bg-amber-500/15 border border-amber-400/30 px-3 py-1.5 text-amber-300 hover:bg-amber-500/25">
-              تحميل تطبيق نوفا فيلم للأفلام والدراما
-            </a>
-            <a href="/browse" className="rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-zinc-300 hover:bg-white/10">
-              تصفح الأنمي المترجم
-            </a>
-            <a href="/spacetoon" className="rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-zinc-300 hover:bg-white/10">
-              مسلسلات سبيستون المدبلجة
-            </a>
-            <a href="/cartoon" className="rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-zinc-300 hover:bg-white/10">
-              كرتون مدبلج ومترجم
-            </a>
-            <a href="/animation" className="rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-zinc-300 hover:bg-white/10">
-              أفلام ومسلسلات الأنيميشن
-            </a>
-            <a href="/updates" className="rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-zinc-300 hover:bg-white/10">
-              أحدث حلقات الأنمي اليوم
-            </a>
-            <a href="/schedule" className="rounded-lg bg-white/5 border border-white/10 px-3 py-1.5 text-zinc-300 hover:bg-white/10">
-              جدول مواعيد عرض الأنمي
-            </a>
-          </nav>
         </section>
+
+        {/* ── 5. الأكثر شعبية ── */}
+        {popular.length > 0 && (
+          <SectionRail title="الأكثر شعبية" href="/browse">
+            {popular.map((anime) => (
+              <div key={anime.id} className={`shrink-0 ${cardWidthClass}`}>
+                <AnimeCard anime={anime} />
+              </div>
+            ))}
+          </SectionRail>
+        )}
+
+        {/* ── 6. أفلام الأنمي ── */}
+        {movies.length > 0 && (
+          <SectionRail title="أفلام الأنمي" href="/browse?format=MOVIE">
+            {movies.map((anime) => (
+              <div key={anime.id} className={`shrink-0 ${cardWidthClass}`}>
+                <AnimeCard anime={anime} badgeText="فيلم" />
+              </div>
+            ))}
+          </SectionRail>
+        )}
+
+        {/* ── 7. إيسيكاي ── */}
+        {isekaiList.length > 0 && (
+          <SectionRail title="أعمال إيسيكاي" href="/browse?genre=Isekai">
+            {isekaiList.map((anime) => (
+              <div key={anime.id} className={`shrink-0 ${cardWidthClass}`}>
+                <AnimeCard anime={anime} />
+              </div>
+            ))}
+          </SectionRail>
+        )}
       </div>
     </main>
   );

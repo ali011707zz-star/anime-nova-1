@@ -1,51 +1,118 @@
-import { Link } from 'wouter';
-import { motion } from 'framer-motion';
-import { Star } from 'lucide-react';
-import { watchHref } from '@/lib/animeLink';
+import { useState } from "react";
+import { Link } from "wouter";
+import { Star, Film } from "lucide-react";
+import { animeHref } from "@/lib/animeLink";
 
-type AniListAnime = {
+export interface AnimeCardItem {
   id: number;
   idSource?: string;
-  title: { romaji: string; english?: string };
+  title: { romaji: string; english?: string; native?: string };
   title_ar?: string;
-  coverImage: { large: string };
+  coverImage?: { extraLarge?: string; large?: string; medium?: string };
   averageScore?: number;
   episodes?: number;
-};
+  seasonYear?: number;
+  format?: string;
+}
 
-export default function AnimeCard({ anime }: { anime: AniListAnime }) {
+export default function AnimeCard({
+  anime,
+  href,
+  subtitle,
+  badgeText,
+}: {
+  anime: AnimeCardItem;
+  href?: string;
+  subtitle?: string;
+  badgeText?: string;
+}) {
+  const [imgErr, setImgErr] = useState(false);
+  const cover =
+    anime.coverImage?.extraLarge ||
+    anime.coverImage?.large ||
+    anime.coverImage?.medium ||
+    "";
+  const primaryTitle =
+    anime.title_ar || anime.title?.english || anime.title?.romaji || "";
+  const secondaryTitle =
+    subtitle ||
+    (anime.title_ar && (anime.title?.english || anime.title?.romaji)
+      ? anime.title?.english || anime.title?.romaji
+      : anime.seasonYear
+        ? String(anime.seasonYear)
+        : "");
+  const score = anime.averageScore ? (anime.averageScore / 10).toFixed(1) : null;
+
   return (
-    <Link href={watchHref(anime, 1)}>
-      <motion.div whileTap={{ scale: 0.93 }} className="group cursor-pointer">
-        <div className="relative aspect-[2/3] w-full rounded-2xl overflow-hidden bg-[#18181B] border border-white/[0.07]">
-          {anime.coverImage?.large ? (
-            <img
-              src={anime.coverImage.large}
-              alt={anime.title.romaji}
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-              loading="lazy"
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <p className="text-white/20 text-[9px] font-bold text-center p-2">{anime.title.romaji}</p>
-            </div>
-          )}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
-          {anime.averageScore && (
-            <div className="absolute top-2 right-2 bg-black/70 backdrop-blur-sm text-yellow-400 text-[8px] px-1.5 py-0.5 rounded-lg font-black flex items-center gap-0.5">
-              <Star className="w-2 h-2 fill-current" /> {(anime.averageScore / 10).toFixed(1)}
-            </div>
-          )}
-        </div>
-        <h3 className="mt-1.5 text-[11px] text-white/65 truncate font-bold group-hover:text-primary transition-colors">
-          {anime.title.english || anime.title.romaji}
+    <Link href={href || animeHref(anime)} className="group block focus:outline-none">
+      <div
+        className="relative aspect-[2/3] w-full rounded-xl overflow-hidden border transition-transform duration-200 group-hover:-translate-y-0.5"
+        style={{
+          backgroundColor: "var(--bg-card)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        {cover && !imgErr ? (
+          <img
+            src={cover}
+            alt={primaryTitle}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setImgErr(true)}
+            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          />
+        ) : (
+          <div
+            className="w-full h-full flex flex-col items-center justify-center gap-2 p-3 text-center"
+            style={{ backgroundColor: "var(--bg-elevated)" }}
+          >
+            <Film className="w-7 h-7 opacity-40" style={{ color: "var(--text-muted)" }} />
+            <span
+              className="text-[11px] font-bold line-clamp-3 leading-snug"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {primaryTitle}
+            </span>
+          </div>
+        )}
+
+        {score && (
+          <div
+            className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-black/75 backdrop-blur-xs text-[11px] font-bold flex items-center gap-1 tabular-nums"
+            style={{ color: "#FBBF24" }}
+          >
+            <Star className="w-3 h-3 fill-current" />
+            <span>{score}</span>
+          </div>
+        )}
+
+        {badgeText && (
+          <div
+            className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-bold text-white"
+            style={{ backgroundColor: "var(--accent-btn)" }}
+          >
+            {badgeText}
+          </div>
+        )}
+      </div>
+
+      {/* Title cleanly BELOW poster — zero dark gradient obscuring artwork */}
+      <div className="pt-2 px-0.5 text-right">
+        <h3
+          className="text-[13px] sm:text-[13.5px] font-bold leading-snug line-clamp-2 transition-colors"
+          style={{ color: "var(--text-main)" }}
+        >
+          {primaryTitle}
         </h3>
-        {anime.title_ar && (
-          <p dir="rtl" lang="ar" className="text-[9px] text-white/45 truncate font-['Cairo'] mt-0.5">
-            {anime.title_ar}
+        {secondaryTitle && (
+          <p
+            className="mt-0.5 text-[11.5px] truncate tabular-nums"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {secondaryTitle}
           </p>
         )}
-      </motion.div>
+      </div>
     </Link>
   );
 }

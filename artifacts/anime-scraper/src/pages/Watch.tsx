@@ -2372,10 +2372,10 @@ function ScraperPicker({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#07070d]" dir="rtl">
+    <div className="fixed inset-0 z-50 flex flex-col" style={{ backgroundColor: "var(--bg-base, #0A0D14)" }} dir="rtl">
       {/* ── Scrollable content ── */}
       <div
-        className="flex-1 overflow-y-auto relative"
+        className="flex-1 overflow-y-auto relative max-w-3xl w-full mx-auto"
         style={{ scrollbarWidth: "none" }}
       >
         {HeroSection}

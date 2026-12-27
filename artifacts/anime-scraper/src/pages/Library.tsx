@@ -319,12 +319,12 @@ export default function Library() {
   };
 
   return (
-    <main className="bg-[#09090B] min-h-screen text-white pb-28" dir="rtl">
+    <main className="min-h-screen pb-16" style={{ backgroundColor: "var(--bg-base)", color: "var(--text-main)" }} dir="rtl"><div className="nova-container pt-6">
 
       {/* ── Header ── */}
-      <div className="sticky top-0 z-20 bg-[#09090B]/95 backdrop-blur-xl border-b border-white/5 px-4 pt-4 pb-3">
-        <h1 className="text-xl font-black font-['Cairo'] mb-3">قائمتي</h1>
-        <div className="flex gap-1 bg-[#18181B] p-1 rounded-2xl mb-3">
+      <div className="mb-6 space-y-4">
+        <h1 className="text-2xl font-extrabold" style={{ color: "var(--text-main)" }}>قائمتي</h1>
+        <div className="flex gap-1.5 p-1.5 rounded-xl border max-w-2xl" style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-subtle)" }}>
           {(["continue", "history", "saved", "chars"] as const).map(t => {
             const labels = { continue: "متابعة", history: "السجل", saved: "المحفوظة", chars: "الشخصيات" };
             const icons = {
@@ -336,11 +336,11 @@ export default function Library() {
             return (
               <button key={t} onClick={() => { setTab(t); if (t === "chars") setFavChars(loadFavChars()); }}
                 className={`flex-1 py-2.5 rounded-xl text-[10px] font-black font-['Cairo'] transition-all flex items-center justify-center gap-1
-                  ${tab === t ? "bg-primary text-white shadow-lg shadow-primary/20" : "text-white/40"}`}>
+                  ${tab === t ? "bg-primary text-white shadow-lg shadow-primary/20" : "text-[var(--text-muted)]"}`}>
                 {icons[t]}
                 {labels[t]}
                 {tabCount[t] > 0 && (
-                  <span className={`text-[8px] px-1 py-0.5 rounded-full font-black ${tab === t ? "bg-white/20" : "bg-white/8 text-white/40"}`}>
+                  <span className={`text-[8px] px-1 py-0.5 rounded-full font-black ${tab === t ? "bg-white/20" : "bg-[var(--bg-elevated)] text-[var(--text-muted)]"}`}>
                     {tabCount[t]}
                   </span>
                 )}
@@ -349,16 +349,16 @@ export default function Library() {
           })}
         </div>
         {/* Search bar */}
-        <div className="flex items-center gap-2 bg-[#111116] rounded-xl px-3 border border-white/[0.06]">
-          <SearchIcon className="w-4 h-4 text-white/25 shrink-0" />
+        <div className="flex items-center gap-2 rounded-xl px-3.5 border max-w-md" style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-subtle)" }}>
+          <SearchIcon className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
           <input
             type="text" value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             placeholder="ابحث في قائمتك..."
-            className="flex-1 bg-transparent text-white py-2.5 outline-none text-[13px] font-['Cairo'] placeholder:text-white/22"
+            className="flex-1 bg-transparent py-2.5 outline-none text-[13.5px] font-semibold" style={{ color: "var(--text-main)" }}
           />
           {searchQuery && (
-            <button onClick={() => setSearchQuery("")} className="text-white/25 hover:text-white/60 active:scale-90">
+            <button onClick={() => setSearchQuery("")} className="text-[var(--text-muted)] hover:text-[var(--text-secondary)] active:scale-90">
               <X className="w-3.5 h-3.5" />
             </button>
           )}
@@ -366,11 +366,11 @@ export default function Library() {
         {/* Sort bar — only on saved tab */}
         {tab === "saved" && savedAnime.length > 1 && (
           <div className="flex items-center gap-1.5 mt-2">
-            <span className="text-[9px] text-white/25 font-['Cairo'] font-bold shrink-0">ترتيب:</span>
+            <span className="text-[9px] text-[var(--text-muted)] font-['Cairo'] font-bold shrink-0">ترتيب:</span>
             {([["date", "الأحدث"], ["score", "التقييم"], ["name", "الاسم"]] as const).map(([v, lbl]) => (
               <button key={v} onClick={() => setSortBy(v)}
                 className={`px-2.5 py-1 rounded-lg text-[10px] font-black font-['Cairo'] transition-all active:scale-95
-                  ${sortBy === v ? "bg-primary/20 text-primary border border-primary/30" : "bg-white/4 text-white/35 border border-white/6"}`}>
+                  ${sortBy === v ? "bg-primary/20 text-primary border border-primary/30" : "bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-subtle)]"}`}>
                 {lbl}
               </button>
             ))}
@@ -385,12 +385,12 @@ export default function Library() {
             className="px-4 mt-4">
             {filteredContinue.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-24 gap-5">
-                <div className="w-20 h-20 rounded-full bg-white/4 border border-white/8 flex items-center justify-center">
-                  <PlayCircle className="w-9 h-9 text-white/15" />
+                <div className="w-20 h-20 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center">
+                  <PlayCircle className="w-9 h-9 text-[var(--text-muted)]" />
                 </div>
                 <div className="text-center">
-                  <p className="text-white/40 font-black font-['Cairo'] text-sm">لا توجد حلقات قيد المشاهدة</p>
-                  <p className="text-white/20 text-xs font-['Cairo'] mt-1">ابدأ مشاهدة أنمي أو أنيميشن وسيظهر هنا</p>
+                  <p className="text-[var(--text-muted)] font-black font-['Cairo'] text-sm">لا توجد حلقات قيد المشاهدة</p>
+                  <p className="text-[var(--text-muted)] text-xs font-['Cairo'] mt-1">ابدأ مشاهدة أنمي أو أنيميشن وسيظهر هنا</p>
                 </div>
                 <Link href="/">
                   <button className="flex items-center gap-2 bg-primary/15 border border-primary/25 text-primary px-5 py-2.5 rounded-xl text-sm font-black font-['Cairo'] active:scale-95">
@@ -416,18 +416,18 @@ export default function Library() {
                       initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: i * 0.04 }}>
                       <Link href={watchUrl}>
-                        <div className="flex items-center gap-3 p-3 bg-[#111116] rounded-2xl border border-white/5 transition-all cursor-pointer active:scale-[0.98]"
+                        <div className="flex items-center gap-3 p-3 bg-[var(--bg-card)] rounded-2xl border border-[var(--border-subtle)] transition-all cursor-pointer active:scale-[0.98]"
                           style={{ borderColor: "rgba(255,255,255,0.05)" }}>
                           {/* Cover */}
                           <div className="relative shrink-0">
                             {cover
-                              ? <img src={isAnim && cover ? `https://image.tmdb.org/t/p/w200${cover}` : cover} alt="" className="w-12 h-[64px] rounded-xl object-cover border border-white/10"
+                              ? <img src={isAnim && cover ? `https://image.tmdb.org/t/p/w200${cover}` : cover} alt="" className="w-12 h-[64px] rounded-xl object-cover border border-[var(--border-subtle)]"
                                   onError={!isAnim && item.id ? (e) => {
                                     const img = e.currentTarget; img.onerror = null;
                                     fetch(`${API_BASE}/api/anime/poster/${item.id}`).then(r => r.json()).then(d => { if (d.coverUrl) img.src = d.coverUrl; }).catch(() => {});
                                   } : undefined} />
-                              : <div className="w-12 h-[64px] rounded-xl bg-white/5 flex items-center justify-center border border-white/10">
-                                  {isAnim ? <Clapperboard className="w-6 h-6 text-white/20" /> : <PlayCircle className="w-6 h-6 text-white/20" />}
+                              : <div className="w-12 h-[64px] rounded-xl bg-[var(--bg-surface)] flex items-center justify-center border border-[var(--border-subtle)]">
+                                  {isAnim ? <Clapperboard className="w-6 h-6 text-[var(--text-muted)]" /> : <PlayCircle className="w-6 h-6 text-[var(--text-muted)]" />}
                                 </div>
                             }
                             <div className="absolute inset-0 rounded-xl bg-black/30 flex items-center justify-center">
@@ -450,25 +450,25 @@ export default function Library() {
                                 {isAnim ? "أنيميشن" : "أنمي"}
                               </span>
                             </div>
-                            <p className="text-sm font-black text-white line-clamp-1 font-['Cairo'] leading-tight">{item.title}</p>
+                            <p className="text-sm font-black text-[var(--text-main)] line-clamp-1 font-['Cairo'] leading-tight">{item.title}</p>
                             <div className="flex items-center gap-2 mt-1">
                               <span className="text-[10px] font-black font-['Cairo'] px-2 py-0.5 rounded-lg"
                                 style={{ color: accent, background: `${accent}15`, border: `1px solid ${accent}25` }}>
                                 {epLabel}
                               </span>
                             </div>
-                            <div className="mt-2 w-full h-1.5 bg-white/8 rounded-full overflow-hidden">
+                            <div className="mt-2 w-full h-1.5 bg-[var(--bg-elevated)] rounded-full overflow-hidden">
                               <div className="h-full rounded-full transition-all"
                                 style={{ width: `${pct || 3}%`, background: `linear-gradient(90deg,${accent},${accent}99)` }} />
                             </div>
                             <div className="flex items-center justify-between mt-1">
-                              <span className="text-white/30 text-[9px] font-mono">{fmtTime(item.progressSec)}</span>
+                              <span className="text-[var(--text-muted)] text-[9px] font-mono">{fmtTime(item.progressSec)}</span>
                               {item.date && (
-                                <span className="text-white/20 text-[9px] font-['Cairo']">منذ {timeAgo(item.date)}</span>
+                                <span className="text-[var(--text-muted)] text-[9px] font-['Cairo']">منذ {timeAgo(item.date)}</span>
                               )}
                             </div>
                           </div>
-                          <ChevronRight className="w-4 h-4 text-white/20 shrink-0" />
+                          <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
                         </div>
                       </Link>
                     </motion.div>
@@ -493,12 +493,12 @@ export default function Library() {
 
               if (merged.length === 0) return (
                 <div className="flex flex-col items-center justify-center py-24 gap-5">
-                  <div className="w-20 h-20 rounded-full bg-white/4 border border-white/8 flex items-center justify-center">
-                    <History className="w-9 h-9 text-white/15" />
+                  <div className="w-20 h-20 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center">
+                    <History className="w-9 h-9 text-[var(--text-muted)]" />
                   </div>
                   <div className="text-center">
-                    <p className="text-white/40 font-black font-['Cairo'] text-sm">لا توجد مشاهدات بعد</p>
-                    <p className="text-white/20 text-xs font-['Cairo'] mt-1">ابدأ مشاهدة أنمي أو أنيميشن</p>
+                    <p className="text-[var(--text-muted)] font-black font-['Cairo'] text-sm">لا توجد مشاهدات بعد</p>
+                    <p className="text-[var(--text-muted)] text-xs font-['Cairo'] mt-1">ابدأ مشاهدة أنمي أو أنيميشن</p>
                   </div>
                   <Link href="/">
                     <button className="flex items-center gap-2 bg-primary/15 border border-primary/25 text-primary px-5 py-2.5 rounded-xl text-sm font-black font-['Cairo'] active:scale-95">
@@ -511,7 +511,7 @@ export default function Library() {
               return (
                 <>
                   <div className="flex items-center justify-between mb-4">
-                    <p className="text-[10px] text-white/30 font-['Cairo'] font-bold">{merged.length} عنصر</p>
+                    <p className="text-[10px] text-[var(--text-muted)] font-['Cairo'] font-bold">{merged.length} عنصر</p>
                     <button onClick={() => { clearHistory(); localStorage.removeItem("anim-watch-history"); setAnimHistory([]); }}
                       className="flex items-center gap-1.5 text-red-400/60 text-[10px] font-bold font-['Cairo'] hover:text-red-400 active:scale-95">
                       <Trash2 className="w-3 h-3" /> مسح الكل
@@ -542,18 +542,18 @@ export default function Library() {
                           initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
                           transition={{ delay: i * 0.04 }}>
                           <Link href={watchUrl}>
-                            <div className="flex items-center gap-3 p-3 bg-[#111116] rounded-2xl border border-white/5 transition-all cursor-pointer active:scale-[0.98]"
+                            <div className="flex items-center gap-3 p-3 bg-[var(--bg-card)] rounded-2xl border border-[var(--border-subtle)] transition-all cursor-pointer active:scale-[0.98]"
                               style={{ borderColor: "rgba(255,255,255,0.05)" }}>
                               {/* Cover */}
                               <div className="relative shrink-0">
                                 {coverSrc
-                                  ? <img src={coverSrc} alt="" className="w-11 h-[58px] rounded-xl object-cover border border-white/10"
+                                  ? <img src={coverSrc} alt="" className="w-11 h-[58px] rounded-xl object-cover border border-[var(--border-subtle)]"
                                       onError={!isAnim && item.id ? (e) => {
                                         const img = e.currentTarget; img.onerror = null;
                                         fetch(`${API_BASE}/api/anime/poster/${item.id}`).then(r => r.json()).then(d => { if (d.coverUrl) img.src = d.coverUrl; }).catch(() => {});
                                       } : undefined} />
-                                  : <div className="w-11 h-[58px] rounded-xl bg-white/5 flex items-center justify-center border border-white/10">
-                                      {isAnim ? <Clapperboard className="w-5 h-5 text-white/20" /> : <PlayCircle className="w-5 h-5 text-white/20" />}
+                                  : <div className="w-11 h-[58px] rounded-xl bg-[var(--bg-surface)] flex items-center justify-center border border-[var(--border-subtle)]">
+                                      {isAnim ? <Clapperboard className="w-5 h-5 text-[var(--text-muted)]" /> : <PlayCircle className="w-5 h-5 text-[var(--text-muted)]" />}
                                     </div>
                                 }
                                 <div className="absolute inset-0 rounded-xl bg-black/25 flex items-center justify-center">
@@ -572,17 +572,17 @@ export default function Library() {
                                     {kindLabel}
                                   </span>
                                 </div>
-                                <p className="text-sm font-black text-white line-clamp-1 font-['Cairo'] leading-tight">{item.title}</p>
+                                <p className="text-sm font-black text-[var(--text-main)] line-clamp-1 font-['Cairo'] leading-tight">{item.title}</p>
                                 <div className="flex items-center gap-2 mt-1">
                                   <span className="text-[10px] font-black font-['Cairo'] px-2 py-0.5 rounded-lg"
                                     style={{ color: accent, background: `${accent}15`, border: `1px solid ${accent}25` }}>
                                     {epLabel}
                                   </span>
                                   {!isAnim && item.totalEps > 0 && (
-                                    <span className="text-white/25 text-[9px] font-['Cairo']">من {item.totalEps}</span>
+                                    <span className="text-[var(--text-muted)] text-[9px] font-['Cairo']">من {item.totalEps}</span>
                                   )}
                                 </div>
-                                <div className="mt-2 w-full h-1 bg-white/8 rounded-full overflow-hidden">
+                                <div className="mt-2 w-full h-1 bg-[var(--bg-elevated)] rounded-full overflow-hidden">
                                   <div className="h-full rounded-full transition-all"
                                     style={{
                                       width: `${pct || 3}%`,
@@ -593,13 +593,13 @@ export default function Library() {
                                 </div>
                                 <div className="flex items-center justify-between mt-1">
                                   {progressSec > 0
-                                    ? <span className="text-white/25 text-[9px] font-mono">{fmtTime(progressSec)} · {pct}%</span>
-                                    : <span className="text-white/20 text-[9px] font-['Cairo']">لم يُسجَّل تقدم</span>
+                                    ? <span className="text-[var(--text-muted)] text-[9px] font-mono">{fmtTime(progressSec)} · {pct}%</span>
+                                    : <span className="text-[var(--text-muted)] text-[9px] font-['Cairo']">لم يُسجَّل تقدم</span>
                                   }
                                   {item.date && (
                                     <div className="flex items-center gap-0.5">
-                                      <Clock className="w-2.5 h-2.5 text-white/20" />
-                                      <span className="text-white/20 text-[9px] font-['Cairo']">منذ {timeAgo(item.date)}</span>
+                                      <Clock className="w-2.5 h-2.5 text-[var(--text-muted)]" />
+                                      <span className="text-[var(--text-muted)] text-[9px] font-['Cairo']">منذ {timeAgo(item.date)}</span>
                                     </div>
                                   )}
                                 </div>
@@ -619,7 +619,7 @@ export default function Library() {
                                     removeHistory(item.id, item.ep);
                                   }
                                 }}
-                                className="w-7 h-7 bg-white/5 rounded-xl flex items-center justify-center text-white/25 hover:text-red-400 hover:bg-red-500/10 transition-all shrink-0 active:scale-90"
+                                className="w-7 h-7 bg-[var(--bg-surface)] rounded-xl flex items-center justify-center text-[var(--text-muted)] hover:text-red-400 hover:bg-red-500/10 transition-all shrink-0 active:scale-90"
                               >
                                 <Trash2 className="w-3 h-3" />
                               </button>
@@ -648,7 +648,7 @@ export default function Library() {
                   className={`shrink-0 px-3 py-1.5 rounded-xl text-[10px] font-black font-['Cairo'] border transition-all ${
                     statusFilter === "all"
                       ? "bg-primary/20 text-primary border-primary/40"
-                      : "bg-white/[0.03] text-white/45 border-white/10"
+                      : "bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-subtle)]"
                   }`}
                 >
                   الكل ({statusCounts.all})
@@ -677,11 +677,11 @@ export default function Library() {
             {/* Sort bar */}
             {savedAnime.length > 0 && (
               <div className="flex items-center gap-2 mb-4">
-                <span className="text-[9px] text-white/25 font-bold font-['Cairo']">ترتيب بـ</span>
+                <span className="text-[9px] text-[var(--text-muted)] font-bold font-['Cairo']">ترتيب بـ</span>
                 {([["date", "التاريخ"], ["name", "الاسم"], ["score", "التقييم"]] as const).map(([id, label]) => (
                   <button key={id} onClick={() => setSortBy(id)}
                     className={`text-[10px] font-black px-2.5 py-1 rounded-lg font-['Cairo'] transition-all
-                      ${sortBy === id ? "bg-primary/20 text-primary border border-primary/25" : "text-white/30 border border-white/8"}`}>
+                      ${sortBy === id ? "bg-primary/20 text-primary border border-primary/25" : "text-[var(--text-muted)] border border-[var(--border-subtle)]"}`}>
                     {label}
                   </button>
                 ))}
@@ -689,19 +689,19 @@ export default function Library() {
             )}
 
             {loading ? (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
                 {Array.from({ length: 6 }).map((_, i) => (
-                  <div key={i} className="aspect-[2/3] rounded-2xl bg-white/5 animate-pulse" />
+                  <div key={i} className="aspect-[2/3] rounded-2xl bg-[var(--bg-surface)] animate-pulse" />
                 ))}
               </div>
             ) : savedAnime.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-24 gap-5">
-                <div className="w-20 h-20 rounded-full bg-white/4 border border-white/8 flex items-center justify-center">
-                  <BookMarked className="w-9 h-9 text-white/15" />
+                <div className="w-20 h-20 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center">
+                  <BookMarked className="w-9 h-9 text-[var(--text-muted)]" />
                 </div>
                 <div className="text-center">
-                  <p className="text-white/40 font-black font-['Cairo'] text-sm">لا توجد أنمي محفوظة</p>
-                  <p className="text-white/20 text-xs font-['Cairo'] mt-1">احفظ الأنمي من صفحة التفاصيل</p>
+                  <p className="text-[var(--text-muted)] font-black font-['Cairo'] text-sm">لا توجد أنمي محفوظة</p>
+                  <p className="text-[var(--text-muted)] text-xs font-['Cairo'] mt-1">احفظ الأنمي من صفحة التفاصيل</p>
                 </div>
                 <Link href="/browse">
                   <button className="flex items-center gap-2 bg-primary/15 border border-primary/25 text-primary px-5 py-2.5 rounded-xl text-sm font-black font-['Cairo'] active:scale-95">
@@ -711,7 +711,7 @@ export default function Library() {
               </div>
             ) : (
               <>
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
                 {sortedSaved.slice(0, savedVisible).map((anime, i) => {
                   const status = STATUS_LABEL[anime.status] || { ar: anime.status, cls: "bg-zinc-600 text-white" };
                   const year = anime.startDate?.year;
@@ -727,7 +727,7 @@ export default function Library() {
                       <Link href={`/watch?anime=${anime.id}&ep=1&title=${encodeURIComponent(anime.title?.romaji ?? "")}&english=${encodeURIComponent(anime.title?.english ?? "")}`}>
                         <div className="group cursor-pointer">
                           {/* Image */}
-                          <div className="relative aspect-[2/3] rounded-2xl overflow-hidden bg-[#18181B] border border-white/[0.07]">
+                          <div className="relative aspect-[2/3] rounded-2xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-subtle)]">
                             <img
                               src={anime.coverImage?.large} alt=""
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
@@ -763,7 +763,7 @@ export default function Library() {
                                 <div className="mb-1.5">
                                   <div className="flex items-center justify-between mb-1">
                                     <span className="text-[8px] text-primary/90 font-black font-['Cairo']">ح {lastSeen.ep}</span>
-                                    {lastPct > 0 && <span className="text-[8px] text-white/50 font-mono">{lastPct}%</span>}
+                                    {lastPct > 0 && <span className="text-[8px] text-[var(--text-muted)] font-mono">{lastPct}%</span>}
                                   </div>
                                   <div className="w-full h-1 bg-white/15 rounded-full overflow-hidden">
                                     <div className="h-full rounded-full"
@@ -771,7 +771,7 @@ export default function Library() {
                                   </div>
                                 </div>
                               )}
-                              <p className="text-white/50 text-[8px] font-bold font-['Cairo']">
+                              <p className="text-[var(--text-muted)] text-[8px] font-bold font-['Cairo']">
                                 {year && `${year} · `}{format}
                               </p>
                             </div>
@@ -788,16 +788,16 @@ export default function Library() {
                             <div className="flex-1 min-w-0">
                               {anime.title_ar ? (
                                 <>
-                                  <p dir="rtl" lang="ar" className="text-[11.5px] text-white/95 font-black font-['Cairo'] line-clamp-1">{anime.title_ar}</p>
+                                  <p dir="rtl" lang="ar" className="text-[11.5px] text-[var(--text-main)] font-black font-['Cairo'] line-clamp-1">{anime.title_ar}</p>
                                   {(anime.title?.english || anime.title?.romaji) && (
-                                    <p dir="ltr" lang="en" className="text-[9px] text-white/55 font-['Cairo'] line-clamp-1 mt-0.5 text-right">{anime.title?.english || anime.title?.romaji}</p>
+                                    <p dir="ltr" lang="en" className="text-[9px] text-[var(--text-secondary)] font-['Cairo'] line-clamp-1 mt-0.5 text-right">{anime.title?.english || anime.title?.romaji}</p>
                                   )}
                                 </>
                               ) : (
-                                <p className="text-[11px] text-white/75 font-black font-['Cairo'] line-clamp-1">{anime.title?.english || anime.title?.romaji}</p>
+                                <p className="text-[11px] text-[var(--text-main)] font-black font-['Cairo'] line-clamp-1">{anime.title?.english || anime.title?.romaji}</p>
                               )}
                             </div>
-                            <ChevronRight className="w-3.5 h-3.5 text-white/20 mt-0.5 shrink-0" />
+                            <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] mt-0.5 shrink-0" />
                           </div>
                         </div>
                       </Link>
@@ -812,7 +812,7 @@ export default function Library() {
                 </div>
               )}
               {savedVisible >= sortedSaved.length && sortedSaved.length > 0 && (
-                <p className="text-center text-white/15 text-[10px] font-['Cairo'] mt-6 pb-2">تم عرض كل الأنمي المحفوظة</p>
+                <p className="text-center text-[var(--text-muted)] text-[10px] font-['Cairo'] mt-6 pb-2">تم عرض كل الأنمي المحفوظة</p>
               )}
               </>
             )}
@@ -831,8 +831,8 @@ export default function Library() {
                   <Heart className="w-9 h-9 text-pink-400/30" />
                 </div>
                 <div className="text-center">
-                  <p className="text-white/40 font-black font-['Cairo'] text-sm">لا توجد شخصيات مفضلة</p>
-                  <p className="text-white/20 text-xs font-['Cairo'] mt-1">اضغط ❤ على أي شخصية في صفحة الأنمي لحفظها</p>
+                  <p className="text-[var(--text-muted)] font-black font-['Cairo'] text-sm">لا توجد شخصيات مفضلة</p>
+                  <p className="text-[var(--text-muted)] text-xs font-['Cairo'] mt-1">اضغط ❤ على أي شخصية في صفحة الأنمي لحفظها</p>
                 </div>
                 <Link href="/">
                   <button className="flex items-center gap-2 bg-pink-500/10 border border-pink-500/20 text-pink-400 px-5 py-2.5 rounded-xl text-sm font-black font-['Cairo'] active:scale-95">
@@ -841,14 +841,14 @@ export default function Library() {
                 </Link>
               </div>
             ) : (
-              <div className="grid grid-cols-4 gap-3">
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-3 sm:gap-4">
                 {favChars.map((char: any, i: number) => (
                   <motion.div key={char.id}
                     initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
                     transition={{ delay: i * 0.05 }}
                     className="flex flex-col items-center gap-1.5">
                     <Link href={`/anime/${char.animeId}`}>
-                      <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden border border-white/8 cursor-pointer">
+                      <div className="relative w-full aspect-[3/4] rounded-xl overflow-hidden border border-[var(--border-subtle)] cursor-pointer">
                         <img src={char.image} alt={char.name}
                           className="w-full h-full object-cover object-top" loading="lazy" />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
@@ -861,7 +861,7 @@ export default function Library() {
                         </button>
                       </div>
                     </Link>
-                    <p className="text-[8px] text-white/60 font-bold text-center line-clamp-2 leading-tight px-0.5 w-full">
+                    <p className="text-[8px] text-[var(--text-secondary)] font-bold text-center line-clamp-2 leading-tight px-0.5 w-full">
                       {char.name}
                     </p>
                     <p className="text-[7px] text-primary/60 font-bold text-center line-clamp-1 px-0.5 w-full -mt-0.5">
@@ -887,6 +887,8 @@ export default function Library() {
         onRemove={editingAnime ? () => removeFromSaved(editingAnime.id) : undefined}
         onClose={() => setEditingAnime(null)}
       />
+    
+    </div>
     </main>
   );
 }

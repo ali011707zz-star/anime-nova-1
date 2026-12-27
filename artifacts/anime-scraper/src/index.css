@@ -1,8 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@plugin "@tailwindcss/typography";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
   --color-background: hsl(var(--background));
@@ -10,400 +9,223 @@
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
-
   --color-card: hsl(var(--card));
   --color-card-foreground: hsl(var(--card-foreground));
-  --color-card-border: hsl(var(--card-border));
-
   --color-popover: hsl(var(--popover));
   --color-popover-foreground: hsl(var(--popover-foreground));
-  --color-popover-border: hsl(var(--popover-border));
-
   --color-primary: hsl(var(--primary));
   --color-primary-foreground: hsl(var(--primary-foreground));
-  --color-primary-border: var(--primary-border);
-
   --color-secondary: hsl(var(--secondary));
   --color-secondary-foreground: hsl(var(--secondary-foreground));
-  --color-secondary-border: var(--secondary-border);
-
   --color-muted: hsl(var(--muted));
   --color-muted-foreground: hsl(var(--muted-foreground));
-  --color-muted-border: var(--muted-border);
-
   --color-accent: hsl(var(--accent));
   --color-accent-foreground: hsl(var(--accent-foreground));
-  --color-accent-border: var(--accent-border);
-
   --color-destructive: hsl(var(--destructive));
   --color-destructive-foreground: hsl(var(--destructive-foreground));
-  --color-destructive-border: var(--destructive-border);
-
-  --color-chart-1: hsl(var(--chart-1));
-  --color-chart-2: hsl(var(--chart-2));
-  --color-chart-3: hsl(var(--chart-3));
-  --color-chart-4: hsl(var(--chart-4));
-  --color-chart-5: hsl(var(--chart-5));
-
-  --color-sidebar: hsl(var(--sidebar));
-  --color-sidebar-foreground: hsl(var(--sidebar-foreground));
-  --color-sidebar-border: hsl(var(--sidebar-border));
-  --color-sidebar-primary: hsl(var(--sidebar-primary));
-  --color-sidebar-primary-foreground: hsl(var(--sidebar-primary-foreground));
-  --color-sidebar-primary-border: var(--sidebar-primary-border);
-  --color-sidebar-accent: hsl(var(--sidebar-accent));
-  --color-sidebar-accent-foreground: hsl(var(--sidebar-accent-foreground));
-  --color-sidebar-accent-border: var(--sidebar-accent-border);
-  --color-sidebar-ring: hsl(var(--sidebar-ring));
-
   --font-sans: var(--app-font-sans);
-  --font-serif: var(--app-font-serif);
   --font-mono: var(--app-font-mono);
-
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
 }
 
-/* LIGHT MODE */
-:root {
-  --button-outline: rgba(0,0,0, .10);
-  --badge-outline: rgba(0,0,0, .05);
+:root,
+html[data-theme="dark"],
+html[data-theme="black"] {
+  --bg-base: #0A0D14;
+  --bg-surface: #111622;
+  --bg-card: #151B28;
+  --bg-elevated: #1D2536;
+  --bg-hover: #232D42;
+  --text-main: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --accent-primary: #38BDF8;
+  --accent-home: #38BDF8;
+  --accent-btn: #0284C7;
+  --accent-btn-hover: #0369A1;
+  --accent-btn-text: #FFFFFF;
+  --accent-soft: rgba(56, 189, 248, 0.12);
+  --accent-gold: #FBBF24;
+  --header-bg: rgba(10, 13, 20, 0.86);
 
-  --opaque-button-border-intensity: -8;
-
-  --elevate-1: rgba(0,0,0, .03);
-  --elevate-2: rgba(0,0,0, .08);
-
-  --background: 248 18% 7%;
-  --foreground: 0 0% 91%;
-  --border: 245 8% 18%;
-  --card: 248 18% 9%;
-  --card-foreground: 0 0% 91%;
-  --card-border: 245 8% 18%;
-  --sidebar: 248 18% 7%;
-  --sidebar-foreground: 0 0% 91%;
-  --sidebar-border: 245 8% 18%;
-  --sidebar-primary: 258 65% 60%;
-  --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 258 65% 60%;
-  --sidebar-accent-foreground: 0 0% 100%;
-  --sidebar-ring: 258 65% 60%;
-  --popover: 248 18% 7%;
-  --popover-foreground: 0 0% 91%;
-  --popover-border: 245 8% 18%;
-  --primary: 258 65% 60%;
+  --background: 222 33% 6%;
+  --foreground: 210 40% 96%;
+  --card: 221 31% 12%;
+  --card-foreground: 210 40% 96%;
+  --popover: 221 31% 11%;
+  --popover-foreground: 210 40% 96%;
+  --primary: 199 89% 48%;
   --primary-foreground: 0 0% 100%;
-  --secondary: 248 14% 13%;
-  --secondary-foreground: 0 0% 91%;
-  --muted: 248 14% 13%;
-  --muted-foreground: 240 6% 60%;
-  --accent: 258 65% 60%;
+  --secondary: 221 28% 16%;
+  --secondary-foreground: 210 40% 96%;
+  --muted: 221 26% 15%;
+  --muted-foreground: 215 20% 65%;
+  --accent: 199 89% 48%;
   --accent-foreground: 0 0% 100%;
-  --destructive: 0 84% 60%;
+  --destructive: 0 72% 51%;
   --destructive-foreground: 0 0% 100%;
-  --input: 240 6% 16%;
-  --ring: 258 91% 66%;
-  --chart-1: 258 91% 66%;
-  --chart-2: 220 70% 50%;
-  --chart-3: 160 60% 45%;
-  --chart-4: 30 80% 55%;
-  --chart-5: 0 70% 55%;
-
-  --app-font-sans: 'Inter', sans-serif;
-  --app-font-serif: Georgia, serif;
-  --app-font-mono: Menlo, monospace;
-  --radius: .5rem; /* 8px */
-  --shadow-2xs: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00); /*replace with H S L */
-  --shadow-xs: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00); /*replace with H S L */
-  --shadow-sm: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00), 0px 1px 2px -1px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --shadow: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00), 0px 1px 2px -1px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --shadow-md: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00), 0px 2px 4px -1px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --shadow-lg: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00), 0px 4px 6px -1px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --shadow-xl: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00), 0px 8px 10px -1px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --shadow-2xl: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --tracking-normal: 0em;
-  --spacing: 0.25rem;
-
-  /* Automatically computed borders - intensity can be controlled by the user by the --opaque-button-border-intensity setting */
-
-  /* Fallback for older browsers */
-  --sidebar-primary-border: hsl(var(--sidebar-primary));
-  --sidebar-primary-border: hsl(from hsl(var(--sidebar-primary)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
-
-  /* Fallback for older browsers */
-  --sidebar-accent-border: hsl(var(--sidebar-accent));
-  --sidebar-accent-border: hsl(from hsl(var(--sidebar-accent)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
-
-  /* Fallback for older browsers */
-  --primary-border: hsl(var(--primary));
-  --primary-border: hsl(from hsl(var(--primary)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
-
-  /* Fallback for older browsers */
-  --secondary-border: hsl(var(--secondary));
-  --secondary-border: hsl(from hsl(var(--secondary)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
-
-  /* Fallback for older browsers */
-  --muted-border: hsl(var(--muted));
-  --muted-border: hsl(from hsl(var(--muted)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
-
-  /* Fallback for older browsers */
-  --accent-border: hsl(var(--accent));
-  --accent-border: hsl(from hsl(var(--accent)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
-
-  /* Fallback for older browsers */
-  --destructive-border: hsl(var(--destructive));
-  --destructive-border: hsl(from hsl(var(--destructive)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
+  --border: 217 20% 18%;
+  --input: 217 20% 18%;
+  --ring: 199 89% 48%;
+  --radius: 0.75rem;
+  --app-font-sans: 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --app-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-.dark {
-  --button-outline: rgba(255,255,255, .08);
-  --badge-outline: rgba(255,255,255, .04);
+html[data-theme="vivid"] {
+  --bg-base: #070B14;
+  --bg-surface: #0E1525;
+  --bg-card: #131D33;
+  --bg-elevated: #1B2947;
+  --bg-hover: #23355C;
+  --text-main: #FFFFFF;
+  --text-secondary: #E2E8F0;
+  --text-muted: #93A8C8;
+  --border-subtle: rgba(96, 165, 250, 0.18);
+  --border-strong: rgba(96, 165, 250, 0.32);
+  --accent-primary: #60A5FA;
+  --accent-home: #FACC15;
+  --accent-btn: #2563EB;
+  --accent-btn-hover: #1D4ED8;
+  --accent-btn-text: #FFFFFF;
+  --accent-soft: rgba(37, 99, 235, 0.18);
+  --accent-gold: #FACC15;
+  --header-bg: rgba(7, 11, 20, 0.90);
+}
 
-  --opaque-button-border-intensity: 7;
+html[data-theme="amoled"] {
+  --bg-base: #000000;
+  --bg-surface: #090B0F;
+  --bg-card: #0F1218;
+  --bg-elevated: #171C24;
+  --bg-hover: #1F2631;
+  --text-main: #F8FAFC;
+  --text-secondary: #CBD5E1;
+  --text-muted: #8B97AA;
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --accent-primary: #38BDF8;
+  --accent-home: #38BDF8;
+  --accent-btn: #0284C7;
+  --accent-btn-hover: #0369A1;
+  --accent-btn-text: #FFFFFF;
+  --accent-soft: rgba(56, 189, 248, 0.13);
+  --accent-gold: #FBBF24;
+  --header-bg: rgba(0, 0, 0, 0.90);
+}
 
-  --elevate-1: rgba(255,255,255, .03);
-  --elevate-2: rgba(255,255,255, .07);
-
-  --background: 248 18% 7%;
-  --foreground: 0 0% 91%;
-  --border: 245 8% 18%;
-  --card: 248 18% 9%;
-  --card-foreground: 0 0% 91%;
-  --card-border: 245 8% 18%;
-  --sidebar: 248 18% 7%;
-  --sidebar-foreground: 0 0% 91%;
-  --sidebar-border: 245 8% 18%;
-  --sidebar-primary: 258 65% 60%;
-  --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 258 65% 60%;
-  --sidebar-accent-foreground: 0 0% 100%;
-  --sidebar-ring: 258 65% 60%;
-  --popover: 248 18% 7%;
-  --popover-foreground: 0 0% 91%;
-  --popover-border: 245 8% 18%;
-  --primary: 258 65% 60%;
-  --primary-foreground: 0 0% 100%;
-  --secondary: 248 14% 13%;
-  --secondary-foreground: 0 0% 91%;
-  --muted: 248 14% 13%;
-  --muted-foreground: 240 6% 60%;
-  --accent: 258 65% 60%;
-  --accent-foreground: 0 0% 100%;
-  --destructive: 0 84% 60%;
-  --destructive-foreground: 0 0% 100%;
-  --input: 240 6% 20%;
-  --ring: 258 91% 66%;
-  --chart-1: 258 91% 66%;
-  --chart-2: 220 70% 50%;
-  --chart-3: 160 60% 45%;
-  --chart-4: 30 80% 55%;
-  --chart-5: 0 70% 55%;
-
-  --shadow-2xs: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --shadow-xs: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --shadow-sm: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00), 0px 1px 2px -1px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --shadow: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00), 0px 1px 2px -1px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --shadow-md: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00), 0px 2px 4px -1px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --shadow-lg: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00), 0px 4px 6px -1px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --shadow-xl: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00), 0px 8px 10px -1px hsl(202.8169 89.1213% 53.1373% / 0.00);
-  --shadow-2xl: 0px 2px 0px 0px hsl(202.8169 89.1213% 53.1373% / 0.00);
-
+html[data-theme="light"],
+html[data-theme="white"] {
+  --bg-base: #F4F6FA;
+  --bg-surface: #EBF0F6;
+  --bg-card: #FFFFFF;
+  --bg-elevated: #E3E9F2;
+  --bg-hover: #DAE2EE;
+  --text-main: #0F172A;
+  --text-secondary: #334155;
+  --text-muted: #64748B;
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --accent-primary: #0284C7;
+  --accent-home: #0284C7;
+  --accent-btn: #0284C7;
+  --accent-btn-hover: #0369A1;
+  --accent-btn-text: #FFFFFF;
+  --accent-soft: rgba(2, 132, 199, 0.10);
+  --accent-gold: #D97706;
+  --header-bg: rgba(244, 246, 250, 0.90);
 }
 
 @layer base {
   * {
-    @apply border-border;
+    border-color: var(--border-subtle);
   }
-
-  body {
-    @apply font-sans antialiased bg-background text-foreground;
+  html {
+    background-color: var(--bg-base);
+    color: var(--text-main);
+    font-family: var(--app-font-sans);
     scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
   }
-
-  /* GPU acceleration for animated elements */
-  a, button, [role="button"],
-  [class*="transition-"], [class*="duration-"],
-  [class*="animate-"] {
-    will-change: auto;
-    transform: translateZ(0);
+  body {
+    background-color: var(--bg-base);
+    color: var(--text-main);
+    font-family: var(--app-font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
   }
-
-  /* Snappier default interaction transitions */
   a, button, [role="button"] {
     transition-property: opacity, background-color, border-color, color, transform, box-shadow;
-    transition-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1);
-    transition-duration: 120ms;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    transition-duration: 150ms;
+  }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
   }
 }
 
-/* ── Theme system: CSS variable defaults (Mobile Black & White themes) ── */
-:root,
-html[data-theme="black"],
-html[data-theme="dark"] {
-  --bg-base: #090A0C;
-  --bg-surface: #111317;
-  --bg-card: #14171C;
-  --bg-elevated: #1B1F26;
-  --text-main: #F3F4F6;
-  --text-secondary: #CBD5E1;
-  --text-muted: #94A3B8;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --accent-home: #06b6d4;
-  --accent-primary: #7654C8;
+.nova-container {
+  width: 100%;
+  max-width: 1320px;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: 1rem;
+  padding-right: 1rem;
 }
 
-html[data-theme="white"] {
-  --bg-base: #EEECE6;
-  --bg-surface: #F5F3ED;
-  --bg-card: #F7F5F0;
-  --bg-elevated: #EAE6DD;
-  --text-main: #202127;
-  --text-secondary: #373A44;
-  --text-muted: #696E7B;
-  --border-subtle: rgba(32, 33, 39, 0.12);
-  --accent-home: #087DA8;
-  --accent-primary: #6047B4;
+@media (min-width: 640px) {
+  .nova-container {
+    padding-left: 1.5rem;
+    padding-right: 1.5rem;
+  }
 }
 
-/* Override hardcoded page backgrounds so themes apply everywhere */
+.nova-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.nova-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.nova-btn-primary {
+  background-color: var(--accent-btn);
+  color: var(--accent-btn-text);
+}
+.nova-btn-primary:hover {
+  background-color: var(--accent-btn-hover);
+}
+
+.nova-scrollbar-hide {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.nova-scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+/* Smooth alignment for any legacy hardcoded dark page containers */
 .bg-\[\#09090B\],
 .bg-\[\#090A0C\],
 .bg-\[\#0A0A0F\],
 .bg-\[\#0a0a0f\],
 .bg-\[\#020617\] {
-  background-color: var(--bg-base) !important;
-}
-
-html[data-theme="white"] body,
-html[data-theme="white"] main {
-  background-color: var(--bg-base) !important;
-  color: var(--text-main) !important;
-}
-
-html[data-theme="white"] .bg-\[\#111116\],
-html[data-theme="white"] .bg-\[\#14171C\],
-html[data-theme="white"] .bg-\[\#18181B\],
-html[data-theme="white"] .bg-\[\#0f172a\] {
-  background-color: var(--bg-card) !important;
-  border-color: var(--border-subtle) !important;
-}
-
-/* Keep body in sync with the theme variable */
-body {
   background-color: var(--bg-base);
-  color: var(--text-main);
 }
 
-/**
- * Using the elevate system.
- * Automatic contrast adjustment.
- *
- * <element className="hover-elevate" />
- * <element className="active-elevate-2" />
- *
- * // Using the tailwind utility when a data attribute is "on"
- * <element className="toggle-elevate data-[state=on]:toggle-elevated" />
- * // Or manually controlling the toggle state
- * <element className="toggle-elevate toggle-elevated" />
- *
- * Elevation systems have to handle many states.
- * - not-hovered, vs. hovered vs. active  (three mutually exclusive states)
- * - toggled or not
- * - focused or not (this is not handled with these utilities)
- *
- * Even without handling focused or not, this is six possible combinations that
- * need to be distinguished from eachother visually.
- */
-@layer utilities {
-
-  /* Hide ugly search cancel button in Chrome until we can style it properly */
-  input[type="search"]::-webkit-search-cancel-button {
-    @apply hidden;
-  }
-
-  /* Placeholder styling for contentEditable div */
-  [contenteditable][data-placeholder]:empty::before {
-    content: attr(data-placeholder);
-    color: hsl(var(--muted-foreground));
-    pointer-events: none;
-  }
-
-  /* .no-default-hover-elevate/no-default-active-elevate is an escape hatch so consumers of
-   * buttons/badges can remove the automatic brightness adjustment on interactions
-   * and program their own. */
-  .no-default-hover-elevate {}
-
-  .no-default-active-elevate {}
-
-
-  /**
-   * Toggleable backgrounds go behind the content. Hoverable/active goes on top.
-   * This way they can stack/compound. Both will overlap the parent's borders!
-   * So borders will be automatically adjusted both on toggle, and hover/active,
-   * and they will be compounded.
-   */
-  .toggle-elevate::before,
-  .toggle-elevate-2::before {
-    content: "";
-    pointer-events: none;
-    position: absolute;
-    inset: 0px;
-    /*border-radius: inherit;   match rounded corners */
-    border-radius: inherit;
-    z-index: -1;
-    /* sits behind content but above backdrop */
-  }
-
-  .toggle-elevate.toggle-elevated::before {
-    background-color: var(--elevate-2);
-  }
-
-  /* If there's a 1px border, adjust the inset so that it covers that parent's border */
-  .border.toggle-elevate::before {
-    inset: -1px;
-  }
-
-  /* Does not work on elements with overflow:hidden! */
-  .hover-elevate:not(.no-default-hover-elevate),
-  .active-elevate:not(.no-default-active-elevate),
-  .hover-elevate-2:not(.no-default-hover-elevate),
-  .active-elevate-2:not(.no-default-active-elevate) {
-    position: relative;
-    z-index: 0;
-  }
-
-  .hover-elevate:not(.no-default-hover-elevate)::after,
-  .active-elevate:not(.no-default-active-elevate)::after,
-  .hover-elevate-2:not(.no-default-hover-elevate)::after,
-  .active-elevate-2:not(.no-default-active-elevate)::after {
-    content: "";
-    pointer-events: none;
-    position: absolute;
-    inset: 0px;
-    /*border-radius: inherit;   match rounded corners */
-    border-radius: inherit;
-    z-index: 999;
-    /* sits in front of content */
-  }
-
-  .hover-elevate:hover:not(.no-default-hover-elevate)::after,
-  .active-elevate:active:not(.no-default-active-elevate)::after {
-    background-color: var(--elevate-1);
-  }
-
-  .hover-elevate-2:hover:not(.no-default-hover-elevate)::after,
-  .active-elevate-2:active:not(.no-default-active-elevate)::after {
-    background-color: var(--elevate-2);
-  }
-
-  /* If there's a 1px border, adjust the inset so that it covers that parent's border */
-  .border.hover-elevate:not(.no-hover-interaction-elevate)::after,
-  .border.active-elevate:not(.no-active-interaction-elevate)::after,
-  .border.hover-elevate-2:not(.no-hover-interaction-elevate)::after,
-  .border.active-elevate-2:not(.no-active-interaction-elevate)::after,
-  .border.hover-elevate:not(.no-hover-interaction-elevate)::after {
-    inset: -1px;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

@@ -1,115 +1,195 @@
+import { Menu, Search, Download, User, X, Send } from "lucide-react";
 import { Link, useLocation } from "wouter";
-import { Menu, Search, Download } from "lucide-react";
+import { useState } from "react";
+import { useAuth } from "@/lib/auth-context";
 
-interface HeaderProps {
-  onMenuClick: () => void;
-}
+const DESKTOP_LINKS = [
+  { label: "الرئيسية", href: "/" },
+  { label: "تصفح الأنمي", href: "/browse" },
+  { label: "الجدول", href: "/schedule" },
+  { label: "المانجا", href: "/manga" },
+  { label: "الكرتون", href: "/cartoon" },
+];
 
-export function Header({ onMenuClick }: HeaderProps) {
+export function Header({ onMenuClick }: { onMenuClick: () => void }) {
   const [location, navigate] = useLocation();
+  const { user } = useAuth();
+  const [showTg, setShowTg] = useState(() => {
+    try {
+      return sessionStorage.getItem("nova-tg-banner-dismissed") !== "1";
+    } catch {
+      return true;
+    }
+  });
 
-  if (location.startsWith("/watch")) return null;
+  const dismissTg = () => {
+    setShowTg(false);
+    try {
+      sessionStorage.setItem("nova-tg-banner-dismissed", "1");
+    } catch {}
+  };
+
+  const isLinkActive = (href: string) => {
+    if (href === "/") return location === "/" || location === "";
+    if (href === "/cartoon") {
+      return (
+        location.startsWith("/cartoon") ||
+        location.startsWith("/spacetoon") ||
+        location.startsWith("/animation") ||
+        location.startsWith("/dubbed") ||
+        location.startsWith("/aw-dubbed") ||
+        location.startsWith("/stardima")
+      );
+    }
+    return location.startsWith(href);
+  };
 
   return (
     <header
-      className="sticky top-0 z-50 w-full backdrop-blur-xl border-b"
+      className="sticky top-0 z-50 backdrop-blur-xl border-b"
       style={{
-        backgroundColor: "var(--bg-base, #090A0C)",
-        borderColor: "var(--border-subtle, rgba(255,255,255,0.08))",
+        backgroundColor: "var(--header-bg)",
+        borderColor: "var(--border-subtle)",
       }}
+      dir="rtl"
     >
-      <a
-        href="https://t.me/Anime_NOVA_0"
-        target="_blank"
-        rel="noreferrer"
-        dir="rtl"
-        className="flex min-h-6 items-center justify-center gap-1.5 border-b border-cyan-500/15 bg-cyan-500/[0.07] px-3 py-0.5 text-center text-[10px] font-bold font-['Cairo'] text-cyan-300/90 transition-colors hover:bg-cyan-500/[0.14]"
-      >
-        <span aria-hidden="true">✈</span>
-        <span>قناة انمي نوفا على تلجرام — انضم الآن</span>
-      </a>
-
-      {/* Unified Mobile Header Layout: Left Menu button | Right Search Pill + | ANIME NOVA */}
-      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2.5 max-w-7xl mx-auto" dir="ltr">
-        {/* Menu Button (Matches mobile menuBtn: 42x42 rounded-[13px]) */}
-        <button
-          onClick={onMenuClick}
-          aria-label="القائمة الجانبية"
-          className="w-[42px] h-[42px] rounded-[13px] flex items-center justify-center shrink-0 transition-transform active:scale-95"
+      {showTg && (
+        <div
+          className="relative flex items-center justify-center gap-2 px-9 py-1.5 text-[11px] border-b"
           style={{
-            backgroundColor: "var(--bg-surface, #111317)",
-            border: "1px solid var(--border-subtle, rgba(255,255,255,0.08))",
-            color: "var(--text-main, #F3F4F6)",
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-secondary)",
           }}
         >
-          <Menu className="w-[21px] h-[21px]" />
-        </button>
-
-        {/* App Download Page Quick Link (crawlable <a> for SEO internal link equity) */}
-        <Link
-          href="/app"
-          aria-label="تحميل تطبيق انمي نوفا APK"
-          className="h-[38px] px-3 rounded-[13px] bg-[#FF6B00] text-white text-[11px] font-black font-[Cairo] flex items-center gap-1.5 shrink-0 shadow-sm active:scale-95 transition-transform"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>التطبيق</span>
-        </Link>
-
-        {/* Right Group: Compact Search Trigger + Brand Logo */}
-        <div className="flex items-center gap-2.5 flex-1 justify-end">
+          <Send className="w-3 h-3 shrink-0" style={{ color: "var(--accent-primary)" }} />
+          <a
+            href="https://t.me/Anime_NOVA_0"
+            target="_blank"
+            rel="noreferrer"
+            className="font-semibold truncate hover:underline"
+          >
+            قناة انمي نوفا الرسمية على تيليجرام — انضم الآن
+          </a>
           <button
-            onClick={() => navigate("/search")}
-            aria-label="البحث"
-            className="flex-1 max-w-[165px] sm:max-w-[260px] h-[38px] rounded-[13px] px-3 flex items-center justify-between gap-1.5 transition-transform active:scale-95"
+            type="button"
+            onClick={dismissTg}
+            aria-label="إغلاق شريط تيليجرام"
+            className="absolute left-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md flex items-center justify-center opacity-60 hover:opacity-100"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      <div className="nova-container h-14 md:h-16 flex items-center justify-between gap-4 md:gap-8">
+        {/* Zone 1: Brand + Mobile Menu Trigger */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onMenuClick}
+            aria-label="القائمة الجانبية"
+            className="w-10 h-10 rounded-xl flex items-center justify-center border hover:opacity-90 active:scale-95"
             style={{
-              backgroundColor: "var(--bg-surface, #111317)",
-              border: "1px solid var(--border-subtle, rgba(255,255,255,0.08))",
+              backgroundColor: "var(--bg-card)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-main)",
             }}
           >
-            <span
-              className="text-[12px] font-semibold font-['Cairo'] truncate"
-              style={{ color: "var(--text-muted, #94A3B8)" }}
-            >
-              ...بحث
-            </span>
-            <Search
-              className="w-[15px] h-[15px] shrink-0"
-              style={{ color: "var(--text-muted, #94A3B8)" }}
-            />
+            <Menu className="w-5 h-5" />
           </button>
 
           <Link
             href="/"
             aria-label="انمي نوفا — الصفحة الرئيسية"
-            className="flex items-center gap-1.5 shrink-0 active:opacity-80 transition-opacity"
+            className="flex items-center gap-2 shrink-0 select-none"
+            dir="ltr"
           >
-            <div className="flex flex-col items-end leading-none">
-              <div className="flex items-center gap-[4px]">
-                <span
-                  className="text-[16px] font-extrabold tracking-[0.5px] font-['Cairo'] leading-none"
-                  style={{ color: "var(--text-main, #F3F4F6)" }}
-                >
-                  ANIME
-                </span>
-                <span
-                  className="text-[16px] font-extrabold tracking-[1px] font-['Cairo'] leading-none"
-                  style={{ color: "var(--accent-home, #06b6d4)" }}
-                >
-                  NOVA
-                </span>
-              </div>
-              <span
-                dir="rtl"
-                className="text-[10px] font-bold font-['Cairo'] leading-tight mt-[2px]"
-                style={{ color: "var(--text-muted, #94A3B8)" }}
-              >
-                انمي نوفا
-              </span>
-            </div>
-            <div
-              className="w-[3px] h-[24px] rounded-full ml-0.5"
-              style={{ backgroundColor: "var(--accent-home, #06b6d4)" }}
+            <span
+              className="w-1 h-6 rounded-full"
+              style={{ backgroundColor: "var(--accent-primary)" }}
             />
+            <span className="text-[17px] md:text-[18px] font-extrabold tracking-wide whitespace-nowrap leading-none">
+              <span style={{ color: "var(--text-main)" }}>ANIME </span>
+              <span style={{ color: "var(--accent-primary)" }}>NOVA</span>
+            </span>
+          </Link>
+        </div>
+
+        {/* Zone 2: Clean Desktop Navigation Links (5 single-line items) */}
+        <nav
+          aria-label="التنقل الرئيسي"
+          className="hidden md:flex items-center gap-6 lg:gap-7"
+        >
+          {DESKTOP_LINKS.map((item) => {
+            const active = isLinkActive(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="relative py-2 text-[14px] font-bold whitespace-nowrap shrink-0 transition-colors"
+                style={{
+                  color: active ? "var(--text-main)" : "var(--text-muted)",
+                }}
+              >
+                <span className="hover:opacity-100">{item.label}</span>
+                {active && (
+                  <span
+                    className="absolute bottom-0 inset-x-0 h-[2px] rounded-full"
+                    style={{ backgroundColor: "var(--accent-primary)" }}
+                  />
+                )}
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* Zone 3: Search + Account + Primary App CTA */}
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => navigate("/search")}
+            aria-label="البحث عن أنمي"
+            className="h-10 px-3 sm:px-3.5 rounded-xl border flex items-center gap-2 text-[13px] font-semibold hover:opacity-90"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-muted)",
+            }}
+          >
+            <Search className="w-4 h-4 shrink-0" />
+            <span className="hidden lg:inline whitespace-nowrap">ابحث عن أنمي...</span>
+          </button>
+
+          <Link
+            href={user ? "/profile" : "/library"}
+            aria-label={user ? "الملف الشخصي" : "قائمتي"}
+            className="hidden md:flex w-10 h-10 rounded-xl border items-center justify-center overflow-hidden hover:opacity-90"
+            style={{
+              backgroundColor: "var(--bg-card)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            {user?.profileImageUrl ? (
+              <img
+                src={user.profileImageUrl}
+                alt={user.displayName || "الحساب"}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <User className="w-4 h-4" />
+            )}
+          </Link>
+
+          <Link
+            href="/app"
+            aria-label="تحميل تطبيق انمي نوفا"
+            className="h-10 px-3.5 sm:px-4 rounded-xl text-[13px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 nova-btn-primary active:scale-95"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            <span>التطبيق</span>
           </Link>
         </div>
       </div>
