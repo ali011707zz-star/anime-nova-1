@@ -58,6 +58,7 @@ import {
   computeIdleTimeoutMs,
   shouldTriggerInPlaceLinkRefresh,
   computeAdaptiveMp4ChunkBytes,
+  formatDownloadErrorAr,
 } from "./downloadProbeLogic.mjs";
 import {
   canReconcileNativeRecordWithoutCancel,
@@ -1667,7 +1668,7 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
       if (await recoverOrFallback(entry, record.reasonMessage)) return;
       entry.status = "error";
       entry.statusText = undefined;
-      entry.errorMessage = record.reasonMessage || "تعذر تنزيل مقاطع البث لهذا السيرفر.";
+      entry.errorMessage = formatDownloadErrorAr(record.reasonMessage, "تعذر تنزيل مقاطع البث لهذا السيرفر.");
       completeNotification(entry, true);
       notifyListeners();
       dispatchQueuedDownloads();
@@ -1691,13 +1692,22 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
     // candidates; it resumes from the cached segments. Only after
     // repeated stalls fall back to the JS engine, still without deleting
     // the partial files (forget drops the record, not the data).
+    const stuckBeforeFirstSegment =
+      Math.max(0, entry.bytesWritten || 0) === 0 && !entry.segmentsTotal;
     if ((record.status === "running" || record.status === "pending") &&
-        isDownloadStalled({ lastProgressAt: entry.lastProgressAt, now: Date.now() })) {
+        isDownloadStalled({
+          lastProgressAt: entry.lastProgressAt,
+          now: Date.now(),
+          stallMs: stuckBeforeFirstSegment ? 22_000 : 50_000,
+        })) {
       entry.nativePollTimer = undefined;
       entry.lastProgressAt = Date.now();
       await pauseNativeHlsDownload(entry.id).catch(() => false);
       if (!active.has(entry.id) || isPaused(entry)) return;
-      if (planStallRecovery({ attempts: entry.stallResumeAttempts || 0 }) === "resume_same_engine") {
+      const canRetrySameEngine = stuckBeforeFirstSegment
+        ? (entry.stallResumeAttempts || 0) < 1
+        : planStallRecovery({ attempts: entry.stallResumeAttempts || 0 }) === "resume_same_engine";
+      if (canRetrySameEngine) {
         entry.stallResumeAttempts = (entry.stallResumeAttempts || 0) + 1;
         entry.status = "downloading";
         entry.statusText = "توقف مؤقتاً… نستأنف من نفس النقطة";
@@ -2226,7 +2236,7 @@ async function fetchManifestWithMeta(
   headers: Record<string, string>,
   signal: AbortSignal,
   timeoutMs = 12_000,
-): Promise<{ text: string; directSegsHeader: string | null; segReferer: string }> {
+): Promise<{ text: string; directSegsHeader: string | null; segReferer: string; finalUrl: string }> {
   const localCtrl = new AbortController();
   const onParentAbort = () => localCtrl.abort();
   signal.addEventListener("abort", onParentAbort);
@@ -2246,7 +2256,7 @@ async function fetchManifestWithMeta(
     const encodedRef = res.headers?.get("x-nova-seg-referer") ?? "";
     const segReferer = encodedRef ? decodeBase64Utf8(encodedRef) : "";
     const text = await res.text();
-    return { text, directSegsHeader, segReferer };
+    return { text, directSegsHeader, segReferer, finalUrl: res.url || url };
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", onParentAbort);
@@ -2468,7 +2478,11 @@ async function downloadHlsDirectToPhone(
   // Re-resolve the manifest (fresh signed URLs) for up to 3 rounds while
   // keeping every already-written segment in .part; never restart from zero
   // because one segment or a network drop failed.
+  // If 0 segments were ever fetched, stop after 2 rounds so a dead manifest
+  // falls back promptly instead of hanging on 'تجهيز'.
+  let anySegmentDownloaded = false;
   for (let round = 0; round < 4; round += 1) {
+    if (round >= 2 && !anySegmentDownloaded) break;
   await refreshEntryTokens(entry);
   for (const candidate of candidates) {
     if (!active.has(entry.id) || isPaused(entry) || ctrl.signal.aborted) {
@@ -2480,6 +2494,7 @@ async function downloadHlsDirectToPhone(
       const hdrs = requestHeaders(entry.params, candidate.url, candidate.headers);
       let playlistUrl = candidate.url;
       const rootMeta = await fetchManifestWithMeta(playlistUrl, hdrs, ctrl.signal);
+      playlistUrl = rootMeta.finalUrl || playlistUrl;
       let playlistText = rootMeta.text;
       let directSegsConfirmed = rootMeta.directSegsHeader !== "0";
       let segReferer = rootMeta.segReferer;
@@ -2500,14 +2515,15 @@ async function downloadHlsDirectToPhone(
           try {
             const variantHdrs = requestHeaders(entry.params, variant.uri, candidate.headers);
             const variantMeta = await fetchManifestWithMeta(variant.uri, variantHdrs, ctrl.signal);
-            const parsed = parseMediaM3u8(variantMeta.text, variant.uri);
+            const resolvedVariantUrl = variantMeta.finalUrl || variant.uri;
+            const parsed = parseMediaM3u8(variantMeta.text, resolvedVariantUrl);
             if (!parsed.supported || !parsed.segments.length) {
               if (parsed.reason.startsWith("encrypted_")) {
                 entry.hlsLastErrorAr = "بث هذا السيرفر محمي بتشفير لا يمكن تنزيله. جرّب سيرفراً آخر.";
               }
               continue;
             }
-            playlistUrl = variant.uri;
+            playlistUrl = resolvedVariantUrl;
             playlistText = variantMeta.text;
             media = parsed;
             variantBandwidth = variant.bandwidth || 0;
@@ -2516,9 +2532,7 @@ async function downloadHlsDirectToPhone(
             found = true;
             break;
           } catch (err) {
-            entry.hlsLastErrorAr = err instanceof Error && err.message
-              ? `تعذر جلب قائمة البث: ${err.message}`
-              : entry.hlsLastErrorAr;
+            entry.hlsLastErrorAr = formatDownloadErrorAr(err, entry.hlsLastErrorAr || "تعذر جلب قائمة البث من هذا السيرفر.");
           }
         }
         if (!found) continue;
@@ -2680,6 +2694,7 @@ async function downloadHlsDirectToPhone(
           finishedChunks += 1;
           flushOrdered();
 
+          if (finishedChunks > 0) anySegmentDownloaded = true;
           entry.segmentsDone = finishedChunks;
           refreshHlsProgress();
         }
@@ -2757,7 +2772,7 @@ async function downloadHlsDirectToPhone(
         handle = null;
       }
       if (err instanceof Error && err.message && !(err as any).validationFailed) {
-        entry.hlsLastErrorAr = err.message;
+        entry.hlsLastErrorAr = formatDownloadErrorAr(err, entry.hlsLastErrorAr || "تعذر تنزيل مقاطع البث لهذا السيرفر.");
       }
       if ((err as any)?.validationFailed) throw err;
       // Preserve partial progress for resume / next press.
@@ -3723,8 +3738,10 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
         if (active.has(entry.id) && !await recoverOrFallback(entry, entry.hlsLastErrorAr, false)) {
           entry.status = "error";
           entry.statusText = undefined;
-          entry.errorMessage = entry.hlsLastErrorAr
-            || "تعذر تنزيل مقاطع البث لهذا السيرفر. جرّب سيرفراً آخر أو أعد المحاولة.";
+          entry.errorMessage = formatDownloadErrorAr(
+            entry.hlsLastErrorAr,
+            "تعذر تنزيل مقاطع البث لهذا السيرفر. جرّب سيرفراً آخر أو أعد المحاولة.",
+          );
           notifyListeners();
           completeNotification(entry, true);
         }
@@ -3750,9 +3767,10 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
         && !await recoverOrFallback(entry, err instanceof Error ? err.message : undefined, false)) {
       entry.status = "error";
       entry.statusText = undefined;
-      entry.errorMessage = err instanceof Error && err.message
-        ? err.message
-        : "تعذر إكمال التنزيل. أعد المحاولة أو جرّب سيرفراً آخر.";
+      entry.errorMessage = formatDownloadErrorAr(
+        err,
+        "تعذر إكمال التنزيل. أعد المحاولة أو جرّب سيرفراً آخر.",
+      );
       notifyListeners();
       completeNotification(entry, true);
     }

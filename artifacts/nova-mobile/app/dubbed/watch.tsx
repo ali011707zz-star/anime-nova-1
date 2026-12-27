@@ -80,6 +80,7 @@ import {
   startGlobalDownload,
   subscribeActiveDownloads,
 } from "@/utils/downloadManager";
+import { formatDownloadErrorAr } from "@/utils/downloadProbeLogic.mjs";
 import { DownloadMethodModal } from "@/components/DownloadMethodModal";
 import { PosterZoomModal } from "@/components/PosterZoomModal";
 import { copyTextToClipboard } from "@/utils/clipboard";
@@ -2109,7 +2110,7 @@ export default function DubbedWatchScreen() {
     } catch (err) {
       startingDlKeysRef.current.delete(slot.key);
       setDlStates((p) => ({ ...p, [slot.key]: "error" }));
-      Alert.alert("تعذر التنزيل", err instanceof Error && err.message ? err.message : "حدث خطأ أثناء بدء التنزيل. جرّب سيرفراً آخر.");
+      Alert.alert("تعذر التنزيل", formatDownloadErrorAr(err, "حدث خطأ أثناء بدء التنزيل. جرّب سيرفراً آخر."));
     }
   }, [dlStates, episodeNumber, extractPlayableSource, isAzSource, isCarateenSource, isSd2Source, numericAnimeId, posterUrl, provider, title]);
 
