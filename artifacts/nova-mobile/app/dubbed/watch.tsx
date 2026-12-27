@@ -200,6 +200,10 @@ export default function DubbedWatchScreen() {
 
   const { addToHistory, watchHistory } = useApp();
   const [screen, setScreen] = useState<"picker" | "player">("picker");
+  const [serverSectionTab, setServerSectionTab] = useState<"watch" | "download">("watch");
+  useEffect(() => {
+    setServerSectionTab("watch");
+  }, [epUrl, episodeIdParam, ep]);
   const [sources, setSources] = useState<PlayerSource[]>([]);
   const [selectedSlotKey, setSelectedSlotKey] = useState<string | null>(null);
   const slotsRef = useRef<DubbedServerSlot[]>([]);
@@ -2729,8 +2733,104 @@ export default function DubbedWatchScreen() {
           <ServerSkeletonList rows={3} label="جارٍ تجهيز أسرع السيرفرات…" />
         )}
 
+        {/* ── Watch / Download top segmented bar ── */}
+        {slots.length > 0 && (
+          <View
+            style={{
+              flexDirection: ROW_RTL,
+              alignItems: "center",
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              borderWidth: 1,
+              borderRadius: 12,
+              padding: 4,
+              gap: 6,
+              marginBottom: 8,
+            }}
+          >
+            <Pressable
+              onPress={() => setServerSectionTab("watch")}
+              focusable={tvMode}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: serverSectionTab === "watch" }}
+              style={({ focused, pressed }) => [
+                {
+                  flex: 1,
+                  minHeight: tvMode ? 46 : 38,
+                  borderRadius: 9,
+                  borderWidth: 1,
+                  flexDirection: ROW_RTL,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                  paddingHorizontal: 10,
+                  backgroundColor: serverSectionTab === "watch" ? colors.accentSurface : "transparent",
+                  borderColor: serverSectionTab === "watch" ? colors.accentBorder : "transparent",
+                },
+                tvMode && tvFocusStyle(focused),
+                pressed && { opacity: 0.82 },
+              ]}
+            >
+              <Ionicons
+                name="play-circle-outline"
+                size={tvMode ? 19 : 16}
+                color={serverSectionTab === "watch" ? colors.textPrimary : colors.textSecondary}
+              />
+              <Text
+                style={{
+                  color: serverSectionTab === "watch" ? colors.textPrimary : colors.textSecondary,
+                  fontSize: tvMode ? 15 : 13,
+                  fontFamily: "Cairo_800ExtraBold",
+                }}
+                numberOfLines={1}
+              >
+                المشاهدة ({slots.length})
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setServerSectionTab("download")}
+              focusable={tvMode}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: serverSectionTab === "download" }}
+              style={({ focused, pressed }) => [
+                {
+                  flex: 1,
+                  minHeight: tvMode ? 46 : 38,
+                  borderRadius: 9,
+                  borderWidth: 1,
+                  flexDirection: ROW_RTL,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                  paddingHorizontal: 10,
+                  backgroundColor: serverSectionTab === "download" ? "rgba(2, 132, 199, 0.20)" : "transparent",
+                  borderColor: serverSectionTab === "download" ? "rgba(56, 189, 248, 0.48)" : "transparent",
+                },
+                tvMode && tvFocusStyle(focused),
+                pressed && { opacity: 0.82 },
+              ]}
+            >
+              <Ionicons
+                name="cloud-download-outline"
+                size={tvMode ? 19 : 16}
+                color={serverSectionTab === "download" ? "#38bdf8" : colors.textSecondary}
+              />
+              <Text
+                style={{
+                  color: serverSectionTab === "download" ? colors.textPrimary : colors.textSecondary,
+                  fontSize: tvMode ? 15 : 13,
+                  fontFamily: "Cairo_800ExtraBold",
+                }}
+                numberOfLines={1}
+              >
+                التحميل ({slots.length})
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
         {/* ── Quality Sections (Matching app/watch.tsx) ── */}
-        {tierGroups.map((group, gIdx) => (
+        {serverSectionTab === "watch" && tierGroups.map((group, gIdx) => (
           <SmoothServerGroup key={group.quality} index={gIdx} tvMode={tvMode} animate={!hasReturnedFromPlayerRef.current} style={styles.qualityBlock}>
             <View style={styles.qualityHeader}>
               <Text style={[styles.qualityTitle, { color: group.dotColor }]}>{group.label}</Text>
@@ -2745,15 +2845,73 @@ export default function DubbedWatchScreen() {
               {group.items.map((slot, idx) => {
                 const isBusy = slot.state === "fetching";
                 const isFailed = slot.state === "failed";
+                const inlineDlState = dlStates[slot.key] ?? "idle";
+                const inlineDlProg = dlProgress[slot.key] ?? 0;
+                const inlineDlBusy = inlineDlState === "fetching" || inlineDlState === "downloading";
                 return (
                   <SmoothServerRow key={slot.key} index={idx} tvMode={tvMode} animate={!hasReturnedFromPlayerRef.current}>
+                  <View
+                    style={[
+                      { flexDirection: "row", alignItems: "center" },
+                      idx < group.items.length - 1 && [styles.serverRowBorder, { borderBottomColor: colors.border }],
+                    ]}
+                  >
+                  {!tvMode && (
+                    <Pressable
+                      onPress={() => void handleDownloadSlotPress(slot)}
+                      disabled={inlineDlBusy || inlineDlState === "done"}
+                      accessibilityRole="button"
+                      accessibilityLabel={`تحميل السيرفر ${slot.shortName}`}
+                      hitSlop={6}
+                      style={({ pressed }) => [
+                        {
+                          marginLeft: 10,
+                          width: inlineDlState === "downloading" ? 46 : 36,
+                          height: 36,
+                          borderRadius: 9,
+                          borderWidth: 1,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor:
+                            inlineDlState === "done"
+                              ? "rgba(46, 158, 107, 0.16)"
+                              : inlineDlState === "error"
+                                ? "rgba(239, 68, 68, 0.16)"
+                                : "rgba(2, 132, 199, 0.16)",
+                          borderColor:
+                            inlineDlState === "done"
+                              ? "rgba(46, 158, 107, 0.40)"
+                              : inlineDlState === "error"
+                                ? "rgba(239, 68, 68, 0.42)"
+                                : "rgba(56, 189, 248, 0.36)",
+                          opacity: pressed && !inlineDlBusy && inlineDlState !== "done" ? 0.75 : 1,
+                          flexShrink: 0,
+                        },
+                      ]}
+                    >
+                      {inlineDlState === "fetching" ? (
+                        <ActivityIndicator size={14} color="#38bdf8" />
+                      ) : inlineDlState === "downloading" ? (
+                        <Text style={{ color: "#38bdf8", fontSize: 10, fontFamily: "Cairo_800ExtraBold" }}>
+                          {Math.max(1, inlineDlProg)}%
+                        </Text>
+                      ) : inlineDlState === "done" ? (
+                        <Ionicons name="checkmark" size={17} color="#2E9E6B" />
+                      ) : inlineDlState === "error" ? (
+                        <Ionicons name="refresh" size={16} color="#f87171" />
+                      ) : (
+                        <Ionicons name="arrow-down-outline" size={17} color="#38bdf8" />
+                      )}
+                    </Pressable>
+                  )}
                   <Pressable
                     onPress={() => void handlePickSlot(slot)}
                     disabled={isBusy}
                     focusable={tvMode}
                     style={({ focused, pressed }) => [
                       styles.serverRow,
-                      idx < group.items.length - 1 && [styles.serverRowBorder, { borderBottomColor: colors.border }],
+                      { flex: 1 },
+                      !tvMode && { paddingLeft: 8 },
                       tvMode && tvFocusStyle(focused),
                       pressed && { opacity: 0.75 },
                     ]}
@@ -2792,6 +2950,7 @@ export default function DubbedWatchScreen() {
                       )}
                     </View>
                   </Pressable>
+                  </View>
                   </SmoothServerRow>
                 );
               })}
@@ -2800,10 +2959,11 @@ export default function DubbedWatchScreen() {
         ))}
 
         {/* ── Download Servers Section (سيرفرات التحميل المباشر) ── */}
-        {slots.length > 0 && (
+        {serverSectionTab === "download" && slots.length > 0 && (
           <View
             style={[
               styles.dlSection,
+              { marginTop: 4 },
               {
                 backgroundColor: colors.card,
                 borderColor: isLightTheme ? "rgba(2, 132, 199, 0.30)" : "rgba(6, 182, 212, 0.24)",

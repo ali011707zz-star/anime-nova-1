@@ -3429,7 +3429,7 @@ function RiftPlayerInner({
     } catch {}
   }, [player, fadeIn, schedHide, animePlayback]);
 
-  const applySeek = useCallback((secs: number) => {
+  const applySeek = useCallback((secs: number, forceDirect = false) => {
     const maxDuration = durationRef.current || Number((player as any)?.duration) || 0;
     if (maxDuration > 0 && durationRef.current <= 0) durationRef.current = maxDuration;
     if (!Number.isFinite(secs) || secs < 0) return;
@@ -3448,7 +3448,7 @@ function RiftPlayerInner({
         const seekPlayer = player as typeof player & {
           seekTo?: (seconds: number, toleranceBefore?: number, toleranceAfter?: number) => void;
         };
-        if (animePlayback && typeof seekPlayer.seekTo === "function") {
+        if (!forceDirect && animePlayback && typeof seekPlayer.seekTo === "function") {
           try { seekPlayer.seekTo(secs, 0.5, 0.5); } catch { player.currentTime = secs; }
         } else {
           player.currentTime = secs;
@@ -3489,7 +3489,7 @@ function RiftPlayerInner({
       const seekPlayer = player as typeof player & {
         seekTo?: (seconds: number, toleranceBefore?: number, toleranceAfter?: number) => void;
       };
-      if (animePlayback && typeof seekPlayer.seekTo === "function") {
+      if (!forceDirect && animePlayback && typeof seekPlayer.seekTo === "function") {
         try {
           seekPlayer.seekTo(target, 0.5, 0.5);
         } catch {
@@ -3905,6 +3905,9 @@ function RiftPlayerInner({
         if (nextTag != null && (nextTag === introTag || nextTag === outroTag)) {
           skipBtnFocusedRef.current = true;
           skipFocusedSegmentRef.current = nextTag === introTag ? "intro" : "outro";
+          skipUserNavRef.current = false;
+          progressFocusedRef.current = false;
+          activeTvProgressSlotRef.current = null;
         } else {
           skipBtnFocusedRef.current = false;
           skipFocusedSegmentRef.current = null;
@@ -3948,6 +3951,9 @@ function RiftPlayerInner({
              doing nothing on the pill. Record WHICH pill holds it. */
           skipBtnFocusedRef.current = true;
           skipFocusedSegmentRef.current = nextTag === introTag ? "intro" : "outro";
+          skipUserNavRef.current = false;
+          progressFocusedRef.current = false;
+          activeTvProgressSlotRef.current = null;
         } else {
           skipBtnFocusedRef.current = false;
           skipFocusedSegmentRef.current = null;
@@ -4751,7 +4757,7 @@ function RiftPlayerInner({
           end: effectiveEnd,
           duration: durationRef.current,
           attempt,
-          maxAttempts: 6,
+          maxAttempts: 4,
           isSeeking: isSeekingInFlight,
           startPosition: startPos,
         });
@@ -4764,8 +4770,8 @@ function RiftPlayerInner({
           return;
         }
         if (decision === "retry") {
-          try { (player as any).currentTime = effectiveEnd; } catch {}
-          seekSilent(effectiveEnd);
+          // Always use direct currentTime assignment on retry so tolerant seekTo never overwrites it
+          applySeek(effectiveEnd, true);
           try { if (isPlayingRef.current) (player as any)?.play?.(); } catch {}
           confirm(attempt + 1);
           return;
@@ -4783,12 +4789,13 @@ function RiftPlayerInner({
           const failedPill = segment === "outro" ? skipOutroBtnRef.current : skipBtnRef.current;
           try { (failedPill as any)?.focus?.(); } catch {}
         }
-      }, attempt === 1 ? 1100 : 1500);
+      }, attempt === 1 ? 800 : attempt === 2 ? 1100 : 1400);
     };
 
-    seekSilent(effectiveEnd);
+    // On TV boxes, direct currentTime assignment is far more reliable than strict 0.5s seekTo tolerances
+    applySeek(effectiveEnd, tvMode);
     confirm(1);
-  }, [player, schedHide, seekSilent, skipScopeKey, tvMode]);
+  }, [applySeek, player, schedHide, skipScopeKey, tvMode]);
 
   const doSkipIntro = useCallback(() => {
     performSkip("intro", skipIntro);
@@ -4825,6 +4832,7 @@ function RiftPlayerInner({
        so focus is never stolen from a chosen control. */
     const timers: ReturnType<typeof setTimeout>[] = [];
     const focusSkipBtn = () => {
+      try { syncTvProgressHandles(); } catch {}
       if (skipUserNavRef.current) return;
       try {
         const target = (inIntroRange ? skipBtnRef.current : skipOutroBtnRef.current)
@@ -4836,7 +4844,6 @@ function RiftPlayerInner({
         if (confirmed) return;
         (target as any)?.focus?.();
         (target as any)?.setNativeProps?.({ hasTVPreferredFocus: true });
-        syncTvProgressHandles();
       } catch {}
     };
     focusSkipBtn();
@@ -6911,6 +6918,8 @@ function RiftPlayerInner({
                 skipBtnFocusedRef.current = true;
                 skipFocusedSegmentRef.current = "intro";
                 skipUserNavRef.current = false;
+                progressFocusedRef.current = false;
+                activeTvProgressSlotRef.current = null;
                 const tag = findNodeHandle(skipBtnRef.current);
                 if (tag != null) lastNativeFocusTagRef.current = tag;
               }}
@@ -6959,6 +6968,8 @@ function RiftPlayerInner({
                 skipBtnFocusedRef.current = true;
                 skipFocusedSegmentRef.current = "outro";
                 skipUserNavRef.current = false;
+                progressFocusedRef.current = false;
+                activeTvProgressSlotRef.current = null;
                 const tag = findNodeHandle(skipOutroBtnRef.current);
                 if (tag != null) lastNativeFocusTagRef.current = tag;
               }}

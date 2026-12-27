@@ -1483,6 +1483,10 @@ export default function WatchScreen() {
 
   /* ── State ── */
   const [screen,      setScreen]      = useState<Screen>("picker"); // يبدأ مباشرةً بالـ picker — بدون تشغيل تلقائي
+  const [serverSectionTab, setServerSectionTab] = useState<"watch" | "download">("watch");
+  useEffect(() => {
+    setServerSectionTab("watch");
+  }, [anime, epNum]);
   useEffect(() => {
     if (screen !== "embed") return;
     let syntheticPos = 0;
@@ -5679,6 +5683,109 @@ export default function WatchScreen() {
               }
 
               const compactTabs = !tvMode && audioTabCount >= 3;
+              const watchTotalCount = Object.entries(availableSlots).reduce((sum, [site, tiers]) => {
+                if (BLOCKED_SOURCE_SITES.has(site.toLowerCase())) return sum;
+                if (isDonghuaOrigin && !isAllowedSlotForDonghua(site)) return sum;
+                return sum + Object.keys(tiers).length;
+              }, 0);
+              const effectiveSectionTab: "watch" | "download" =
+                serverSectionTab === "download" && downloadSlots.length > 0 ? "download" : "watch";
+              const sectionToggleBar = (hasAvailableSlot && downloadSlots.length > 0) ? (
+                <View
+                  style={{
+                    flexDirection: ROW_RTL,
+                    alignItems: "center",
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                    borderWidth: 1,
+                    borderRadius: 12,
+                    padding: 4,
+                    gap: 6,
+                    marginBottom: 8,
+                  }}
+                >
+                  <Pressable
+                    onPress={() => setServerSectionTab("watch")}
+                    focusable={tvMode}
+                    nativeFocusOnly
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: effectiveSectionTab === "watch" }}
+                    style={({ focused, pressed }) => [
+                      {
+                        flex: 1,
+                        minHeight: tvMode ? 46 : 38,
+                        borderRadius: 9,
+                        borderWidth: 1,
+                        flexDirection: ROW_RTL,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 6,
+                        paddingHorizontal: 10,
+                        backgroundColor: effectiveSectionTab === "watch" ? colors.accentSurface : "transparent",
+                        borderColor: effectiveSectionTab === "watch" ? colors.accentBorder : "transparent",
+                      },
+                      tvMode && tvFocusStyle(focused),
+                      pressed && { opacity: 0.82 },
+                    ]}
+                  >
+                    <Ionicons
+                      name="play-circle-outline"
+                      size={tvMode ? 19 : 16}
+                      color={effectiveSectionTab === "watch" ? colors.textPrimary : colors.textSecondary}
+                    />
+                    <Text
+                      style={{
+                        color: effectiveSectionTab === "watch" ? colors.textPrimary : colors.textSecondary,
+                        fontSize: tvMode ? 15 : 13,
+                        fontFamily: "Cairo_800ExtraBold",
+                      }}
+                      numberOfLines={1}
+                    >
+                      المشاهدة ({watchTotalCount})
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setServerSectionTab("download")}
+                    focusable={tvMode}
+                    nativeFocusOnly
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: effectiveSectionTab === "download" }}
+                    style={({ focused, pressed }) => [
+                      {
+                        flex: 1,
+                        minHeight: tvMode ? 46 : 38,
+                        borderRadius: 9,
+                        borderWidth: 1,
+                        flexDirection: ROW_RTL,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 6,
+                        paddingHorizontal: 10,
+                        backgroundColor: effectiveSectionTab === "download" ? "rgba(2, 132, 199, 0.20)" : "transparent",
+                        borderColor: effectiveSectionTab === "download" ? "rgba(56, 189, 248, 0.48)" : "transparent",
+                      },
+                      tvMode && tvFocusStyle(focused),
+                      pressed && { opacity: 0.82 },
+                    ]}
+                  >
+                    <Ionicons
+                      name="cloud-download-outline"
+                      size={tvMode ? 19 : 16}
+                      color={effectiveSectionTab === "download" ? "#38bdf8" : colors.textSecondary}
+                    />
+                    <Text
+                      style={{
+                        color: effectiveSectionTab === "download" ? colors.textPrimary : colors.textSecondary,
+                        fontSize: tvMode ? 15 : 13,
+                        fontFamily: "Cairo_800ExtraBold",
+                      }}
+                      numberOfLines={1}
+                    >
+                      التحميل ({downloadSlots.length})
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null;
               const audioToggleBar = hasAvailableSlot && audioTabCount >= 2 ? (
                 <View
                   style={{
@@ -5812,6 +5919,9 @@ export default function WatchScreen() {
 
               return (
                 <>
+                  {sectionToggleBar}
+                  {effectiveSectionTab === "watch" && (
+                  <>
                   {audioToggleBar}
                   {hasAvailableSlot && !showingAvailabilityHints && !tvMode && (
                     <View style={[d.availabilityPartialState, { paddingVertical: 2, marginBottom: 2 }]}>
@@ -5877,8 +5987,75 @@ export default function WatchScreen() {
                             ? pickerFocusKey === slotKey
                             : firstAvailableKey === slotKey)
                         );
+                        const canInlineDl = !tvMode && (isAwDubbed || DOWNLOAD_SOURCE_SITES.has(slot.site));
+                        const inlineDlStateKey = `${slot.site}:${qk}`;
+                        const inlineDlState = downloadStates[inlineDlStateKey] || "idle";
+                        const inlineDlPct = Math.round((downloadProgress[inlineDlStateKey] || 0) * 100);
+                        const inlineDlFetching = dlFetchingSites.has(inlineDlStateKey);
+                        const canTriggerInlineDl = inlineDlState === "idle" || inlineDlState === "error";
                         return (
                           <SmoothServerRow key={slot.site} index={idx} tvMode={tvMode} animate={!hasReturnedFromPlayerRef.current}>
+                          <View
+                            style={[
+                              {
+                                flexDirection: "row",
+                                alignItems: "center",
+                              },
+                              !tvMode && idx < slots.length - 1 && d.webRowBorder,
+                            ]}
+                          >
+                            {canInlineDl && (
+                              <Pressable
+                                onPress={() => {
+                                  if (canTriggerInlineDl && !inlineDlFetching) {
+                                    void handleDownloadSlotPress({ site: slot.site, quality: qk, tag: slot.tag });
+                                  }
+                                }}
+                                disabled={!canTriggerInlineDl || inlineDlFetching}
+                                accessibilityRole="button"
+                                accessibilityLabel={`تحميل سيرفر ${slot.tag} بجودة ${qk}`}
+                                hitSlop={6}
+                                style={({ pressed }) => [
+                                  {
+                                    marginLeft: 10,
+                                    width: inlineDlState === "downloading" ? 46 : 36,
+                                    height: 36,
+                                    borderRadius: 9,
+                                    borderWidth: 1,
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    backgroundColor:
+                                      inlineDlState === "done"
+                                        ? "rgba(46, 158, 107, 0.16)"
+                                        : inlineDlState === "error"
+                                          ? "rgba(239, 68, 68, 0.16)"
+                                          : "rgba(2, 132, 199, 0.16)",
+                                    borderColor:
+                                      inlineDlState === "done"
+                                        ? "rgba(46, 158, 107, 0.40)"
+                                        : inlineDlState === "error"
+                                          ? "rgba(239, 68, 68, 0.42)"
+                                          : "rgba(56, 189, 248, 0.36)",
+                                    opacity: pressed && canTriggerInlineDl ? 0.75 : 1,
+                                    flexShrink: 0,
+                                  },
+                                ]}
+                              >
+                                {inlineDlFetching ? (
+                                  <SpinRing size={15} />
+                                ) : inlineDlState === "downloading" ? (
+                                  <Text style={{ color: "#38bdf8", fontSize: 10, fontFamily: "Cairo_800ExtraBold" }}>
+                                    {downloadQueuedKeys.has(inlineDlStateKey) ? "…" : `${inlineDlPct}%`}
+                                  </Text>
+                                ) : inlineDlState === "done" ? (
+                                  <Ionicons name="checkmark" size={17} color="#2E9E6B" />
+                                ) : inlineDlState === "error" ? (
+                                  <Ionicons name="refresh" size={16} color="#f87171" />
+                                ) : (
+                                  <Ionicons name="arrow-down-outline" size={17} color="#38bdf8" />
+                                )}
+                              </Pressable>
+                            )}
                           <Pressable
                             testID={shouldPreferTvFocus ? "nova-tv-preferred-focus" : undefined}
                             onPress={() => handlePickSite(slot.site, qk)}
@@ -5892,10 +6069,10 @@ export default function WatchScreen() {
                             style={({ focused, pressed }) => [
                               d.webRow,
                               tvMode && d.tvWebRow,
-                              !tvMode && idx < slots.length - 1 && d.webRowBorder,
                               {
+                                flex: 1,
                                 minHeight: tvMode ? 58 : 48,
-                                paddingHorizontal: tvMode ? 16 : 12,
+                                paddingHorizontal: tvMode ? 16 : (canInlineDl ? 10 : 12),
                                 paddingVertical: tvMode ? 10 : 8,
                                 justifyContent: "space-between",
                                 borderRadius: tvMode ? 12 : 0,
@@ -6004,6 +6181,7 @@ export default function WatchScreen() {
                               )}
                             </View>
                           </Pressable>
+                          </View>
                           </SmoothServerRow>
                         );
                       })}
@@ -6011,12 +6189,10 @@ export default function WatchScreen() {
                   </SmoothServerGroup>
                 );
               })}
-                </>
-              );
-            })()}
-
-        { downloadSlots.length > 0 && (
-          <View style={[d.downloadSection, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, borderRadius: 18, padding: 14, marginTop: 18 }]}>
+                  </>
+                  )}
+                  {effectiveSectionTab === "download" && downloadSlots.length > 0 && (
+          <View style={[d.downloadSection, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, borderRadius: 18, padding: 14, marginTop: 4 }]}>
             <View style={[d.downloadHeader, { flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", gap: 10 }]}>
               <View style={{ flexDirection: "row-reverse", alignItems: "center", gap: 10, flex: 1 }}>
                 <View style={[d.downloadHeaderIcon, { width: 38, height: 38, borderRadius: 12, backgroundColor: "rgba(255, 255, 255, 0.14)", borderColor: "rgba(255, 255, 255, 0.35)" }]}>
@@ -6203,9 +6379,10 @@ export default function WatchScreen() {
               })}
             </View>
           </View>
-        )}
-
-
+                  )}
+                </>
+              );
+            })()}
 
         </ScrollView>
       </TvFocusGuideView>
