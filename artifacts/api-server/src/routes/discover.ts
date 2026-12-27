@@ -30,6 +30,8 @@ const watchOrderCache = new Map<number, CacheEntry<any>>();
 const recapCache = new Map<number, CacheEntry<any>>();
 const bridgeCache = new Map<string, CacheEntry<any>>();
 const randomPoolCache = new Map<string, CacheEntry<any[]>>();
+const popularCharsCache = new Map<string, CacheEntry<any>>();
+const CACHE_TTL_1H = 60 * 60 * 1000;
 const arTranslateCache = new Map<string, string>();
 
 function setBoundedCache<K, V>(map: Map<K, CacheEntry<V>>, key: K, data: V, ttlMs: number): void {
@@ -746,6 +748,98 @@ router.get("/anime/:id/manga-bridge", async (req: Request, res: Response) => {
   } catch (err: any) {
     logger.error({ err: err?.message, animeId }, "[discover/manga-bridge] failed");
     res.status(500).json({ error: "تعذر فحص الربط مع المانجا/المانهوا" });
+  }
+});
+
+
+// ── Popular Characters (AniList FAVOURITES_DESC with search & pagination) ──
+router.get("/discover/popular-characters", async (req: Request, res: Response) => {
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`discover-chars:${ip}`, 60, 60_000)) {
+    return res.status(429).json({ error: "Too many requests" });
+  }
+  const page = Math.max(1, Math.min(50, Number(req.query.page) || 1));
+  const perPage = Math.max(6, Math.min(48, Number(req.query.perPage) || 24));
+  const search = String(req.query.search || "").trim().slice(0, 80);
+  const cacheKey = `${page}:${perPage}:${search.toLowerCase()}`;
+  const cached = getBoundedCache(popularCharsCache, cacheKey);
+  if (cached) {
+    res.setHeader("Cache-Control", "public, max-age=1800");
+    return res.json(cached);
+  }
+  try {
+    const query = search
+      ? `query ($page: Int, $perPage: Int, $search: String) {
+          Page(page: $page, perPage: $perPage) {
+            pageInfo { hasNextPage total }
+            characters(search: $search, sort: [FAVOURITES_DESC, SEARCH_MATCH]) {
+              id
+              name { full native }
+              image { large medium }
+              favourites
+              description(asHtml: false)
+              media(sort: POPULARITY_DESC, perPage: 1) {
+                nodes { id title { romaji english } }
+              }
+            }
+          }
+        }`
+      : `query ($page: Int, $perPage: Int) {
+          Page(page: $page, perPage: $perPage) {
+            pageInfo { hasNextPage total }
+            characters(sort: FAVOURITES_DESC) {
+              id
+              name { full native }
+              image { large medium }
+              favourites
+              description(asHtml: false)
+              media(sort: POPULARITY_DESC, perPage: 1) {
+                nodes { id title { romaji english } }
+              }
+            }
+          }
+        }`;
+    const variables: Record<string, any> = { page, perPage };
+    if (search) variables.search = search;
+    const response = await fetch(ANILIST_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!response.ok) {
+      throw new Error(`AniList status ${response.status}`);
+    }
+    const json: any = await response.json();
+    const pageObj = json?.data?.Page;
+    const rawList: any[] = Array.isArray(pageObj?.characters) ? pageObj.characters : [];
+    const characters = rawList.map((c) => {
+      const topMedia = c?.media?.nodes?.[0] || null;
+      const desc = typeof c?.description === "string"
+        ? stripHtml(c.description).replace(/~!|!~/g, "").replace(/\s+/g, " ").trim().slice(0, 420)
+        : "";
+      return {
+        id: Number(c?.id || 0),
+        name: String(c?.name?.full || c?.name?.native || "").trim(),
+        image: String(c?.image?.large || c?.image?.medium || ""),
+        favourites: Number(c?.favourites || 0),
+        animeId: topMedia?.id ? Number(topMedia.id) : null,
+        animeTitle: String(topMedia?.title?.english || topMedia?.title?.romaji || "").trim() || null,
+        description: desc || null,
+      };
+    }).filter((c) => c.id > 0 && c.name && c.image);
+    const payload = {
+      characters,
+      hasNextPage: Boolean(pageObj?.pageInfo?.hasNextPage),
+      total: Number(pageObj?.pageInfo?.total || characters.length),
+      page,
+    };
+    setBoundedCache(popularCharsCache, cacheKey, payload, CACHE_TTL_1H);
+    res.setHeader("Cache-Control", "public, max-age=1800");
+    return res.json(payload);
+  } catch (err: any) {
+    logger.error({ err: err?.message, page, search }, "[discover/popular-characters] failed");
+    return res.status(502).json({ error: "تعذر تحميل الشخصيات الآن" });
   }
 });
 
