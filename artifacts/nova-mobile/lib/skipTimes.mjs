@@ -144,6 +144,31 @@ export function isSkipInRange(interval, position, duration = 0, dismissed = fals
  * budget the optimistic position is rolled back so the button reappears
  * instead of vanishing without advancing.
  */
+/**
+ * Returns true when native playback has unmistakably landed in the post-skip
+ * keyframe window (covering 6-10s HLS segment boundaries on Android TV) so we
+ * confirm and dismiss instead of re-seeking or snapping back to startPosition.
+ */
+export function isSkipKeyframeLanded({
+  rawPosition,
+  startPosition,
+  end,
+  duration = 0,
+} = {}) {
+  const pos = readFiniteNumber(rawPosition);
+  const target = readFiniteNumber(end);
+  if (pos === undefined || target === undefined || target <= 0) return false;
+  if (pos >= target - 1.5) return true;
+  if (Number.isFinite(duration) && duration > 0 && pos >= duration - 0.5) return true;
+  const origin = readFiniteNumber(startPosition);
+  if (origin === undefined) return false;
+  const span = target - origin;
+  if (span <= 10) return false;
+  const maxKeyframeLead = span >= 25 ? 12 : 6;
+  const minForwardJump = Math.max(8, span * 0.55);
+  return pos >= target - maxKeyframeLead && pos >= origin + minForwardJump;
+}
+
 export function decideSkipConfirmation({
   rawPosition,
   end,
@@ -163,19 +188,13 @@ export function decideSkipConfirmation({
     && duration > 0
     && pos >= duration - 0.5
   ) return "confirmed";
-  // Keyframe-aligned HLS/MP4 seeks often settle on an I-frame a few seconds
-  // before `end`. Once buffering stops and playback clearly jumped from
-  // `startPosition` into the final keyframe window before `end`, confirm and
-  // dismiss instead of re-seeking the same keyframe or rolling back.
-  const origin = readFiniteNumber(startPosition);
-  if (
-    !isSeeking
-    && pos !== undefined
-    && origin !== undefined
-    && target - origin > 10
-    && pos >= target - 6
-    && pos >= origin + (target - origin) * 0.6
-  ) return "confirmed";
+  // Keyframe-aligned HLS/MP4 seeks (6-10s TS segments on TV/mobile) often
+  // settle on an I-frame up to ~12s before `end`. Once playback has clearly
+  // jumped forward from `startPosition` into that post-intro keyframe window,
+  // confirm immediately instead of re-seeking or rolling back to startPosition.
+  if (isSkipKeyframeLanded({ rawPosition: pos, startPosition, end: target, duration })) {
+    return "confirmed";
+  }
   if (attempt < maxAttempts) {
     return isSeeking ? "wait" : "retry";
   }

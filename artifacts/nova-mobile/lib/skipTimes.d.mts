@@ -68,3 +68,10 @@ export function shouldRemoteOkSkip(input?: {
 }): boolean;
 
 export function computeEffectiveSkipTarget(interval: { start: number; end: number } | undefined, duration: number): number;
+
+export function isSkipKeyframeLanded(params?: {
+  rawPosition?: number;
+  startPosition?: number;
+  end?: number;
+  duration?: number;
+}): boolean;

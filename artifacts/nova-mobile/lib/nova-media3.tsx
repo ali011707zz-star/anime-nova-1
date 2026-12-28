@@ -130,6 +130,7 @@ export function useNovaMedia3Player(
   const inFlightCommitRef = useRef(false);
 
   const currentTimeRef = useRef(safeInitPos);
+  const pendingSeekGuardRef = useRef<{ target: number; expiresAt: number } | null>(null);
   const progressAnchorRef = useRef<{ pos: number; at: number }>({
     pos: safeInitPos,
     at: Date.now(),
@@ -207,11 +208,23 @@ export function useNovaMedia3Player(
     (rawEvent: NativePlaybackEvent) => {
       const event = unwrapNativeEvent(rawEvent);
       if (typeof event.currentTime === "number" && Number.isFinite(event.currentTime)) {
-        const prevPos = progressAnchorRef.current.pos;
-        const moved = Math.abs(event.currentTime - prevPos) > 0.01;
-        currentTimeRef.current = event.currentTime;
-        if (moved) {
-          progressAnchorRef.current = { pos: event.currentTime, at: Date.now() };
+        const guard = pendingSeekGuardRef.current;
+        const nowMs = Date.now();
+        let acceptNativePos = true;
+        if (guard) {
+          if (Math.abs(event.currentTime - guard.target) <= 12 || nowMs >= guard.expiresAt) {
+            pendingSeekGuardRef.current = null;
+          } else {
+            acceptNativePos = false;
+          }
+        }
+        if (acceptNativePos) {
+          const prevPos = progressAnchorRef.current.pos;
+          const moved = Math.abs(event.currentTime - prevPos) > 0.01;
+          currentTimeRef.current = event.currentTime;
+          if (moved) {
+            progressAnchorRef.current = { pos: event.currentTime, at: nowMs };
+          }
         }
       }
       if (typeof event.duration === "number" && Number.isFinite(event.duration)) {
@@ -281,6 +294,7 @@ export function useNovaMedia3Player(
         const target = Math.max(0, Number.isFinite(value) ? value : 0);
         currentTimeRef.current = target;
         progressAnchorRef.current = { pos: target, at: Date.now() };
+        pendingSeekGuardRef.current = { target, expiresAt: Date.now() + 3200 };
         send("seek", target);
       },
       get duration() {
