@@ -21,6 +21,9 @@ import { JoinPartyModalHost } from "@/components/JoinPartyModal";
 import { RequestContentModalHost } from "@/components/RequestContentModal";
 import { AppProvider, useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
+import FirstLaunchWelcome, { WELCOME_SEEN_KEY } from "@/components/FirstLaunchWelcome";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
 import { loadRuntimeApiUrl } from "@/utils/baseUrl";
 import { installGlobalCrashHandlers, setCurrentCrashScreen } from "@/utils/crashLogger";
 import { getRuntimeIntegrity, runtimeIntegrityMessage } from "@/utils/runtimeIntegrity";
@@ -540,8 +543,38 @@ function RootContent({
   onCloseAnnouncement: () => void;
 }) {
   const colors = useColors();
-  const { themeHydrated } = useApp();
+  const { themeHydrated, authReady, currentUser } = useApp();
   const { tv: tvMode } = useTvMetrics();
+  const [welcomeChecked, setWelcomeChecked] = useState(Platform.OS === "web");
+  const [welcomeVisible, setWelcomeVisible] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS === "web" || !themeHydrated || !authReady) return;
+    let cancelled = false;
+    void AsyncStorage.getItem(WELCOME_SEEN_KEY)
+      .then((val) => {
+        if (cancelled) return;
+        if (currentUser) {
+          if (val !== "1") void AsyncStorage.setItem(WELCOME_SEEN_KEY, "1").catch(() => {});
+          setWelcomeVisible(false);
+          setWelcomeChecked(true);
+          return;
+        }
+        setWelcomeVisible(val !== "1");
+        setWelcomeChecked(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setWelcomeVisible(false);
+          setWelcomeChecked(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [themeHydrated, authReady, currentUser]);
+
+  const holdOverlays = brandSplashVisible || !welcomeChecked || welcomeVisible;
 
   if (!themeHydrated || (!fontsReady && brandSplashVisible)) {
     return <BrandSplash />;
@@ -588,7 +621,10 @@ function RootContent({
           <BrandSplash />
         </View>
       )}
-      {!tvMode && telegramAnnouncementVisible && (
+      {!brandSplashVisible && welcomeVisible && (
+        <FirstLaunchWelcome onDone={() => setWelcomeVisible(false)} />
+      )}
+      {!holdOverlays && !tvMode && telegramAnnouncementVisible && (
         <Suspense fallback={null}>
           <LazyTelegramAnnouncementModal
             visible={telegramAnnouncementVisible}
@@ -596,9 +632,9 @@ function RootContent({
           />
         </Suspense>
       )}
-      {!brandSplashVisible && <AppUpdateModal />}
-      {!brandSplashVisible && <JoinPartyModalHost />}
-      {!brandSplashVisible && <RequestContentModalHost />}
+      {!holdOverlays && <AppUpdateModal />}
+      {!holdOverlays && <JoinPartyModalHost />}
+      {!holdOverlays && <RequestContentModalHost />}
     </GestureHandlerRootView>
   );
 }
