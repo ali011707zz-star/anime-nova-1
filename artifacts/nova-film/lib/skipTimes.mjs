@@ -144,12 +144,39 @@ export function isSkipInRange(interval, position, duration = 0, dismissed = fals
  * budget the optimistic position is rolled back so the button reappears
  * instead of vanishing without advancing.
  */
+/**
+ * Returns true when native playback has unmistakably landed in the post-skip
+ * keyframe window (covering 6-10s HLS segment boundaries on Android TV) so we
+ * confirm and dismiss instead of re-seeking or snapping back to startPosition.
+ */
+export function isSkipKeyframeLanded({
+  rawPosition,
+  startPosition,
+  end,
+  duration = 0,
+} = {}) {
+  const pos = readFiniteNumber(rawPosition);
+  const target = readFiniteNumber(end);
+  if (pos === undefined || target === undefined || target <= 0) return false;
+  if (pos >= target - 1.5) return true;
+  if (Number.isFinite(duration) && duration > 0 && pos >= duration - 0.5) return true;
+  const origin = readFiniteNumber(startPosition);
+  if (origin === undefined) return false;
+  const span = target - origin;
+  if (span <= 10) return false;
+  const maxKeyframeLead = span >= 25 ? 12 : 6;
+  const minForwardJump = Math.max(8, span * 0.55);
+  return pos >= target - maxKeyframeLead && pos >= origin + minForwardJump;
+}
+
 export function decideSkipConfirmation({
   rawPosition,
   end,
   duration = 0,
   attempt = 0,
   maxAttempts = 3,
+  isSeeking = false,
+  startPosition,
 } = {}) {
   const pos = readFiniteNumber(rawPosition);
   const target = readFiniteNumber(end);
@@ -161,7 +188,17 @@ export function decideSkipConfirmation({
     && duration > 0
     && pos >= duration - 0.5
   ) return "confirmed";
-  return attempt < maxAttempts ? "retry" : "restore";
+  // Keyframe-aligned HLS/MP4 seeks (6-10s TS segments on TV/mobile) often
+  // settle on an I-frame up to ~12s before `end`. Once playback has clearly
+  // jumped forward from `startPosition` into that post-intro keyframe window,
+  // confirm immediately instead of re-seeking or rolling back to startPosition.
+  if (isSkipKeyframeLanded({ rawPosition: pos, startPosition, end: target, duration })) {
+    return "confirmed";
+  }
+  if (attempt < maxAttempts) {
+    return isSeeking ? "wait" : "retry";
+  }
+  return "restore";
 }
 
 /** A repeated OK (native key bridge + Pressable onPress) is one press. */
@@ -178,10 +215,36 @@ export function isDuplicateSkipPress(last, next, windowMs = 900) {
  * With the chrome hidden the skip pill is the only visible action, so a
  * remote OK must skip even if native focus was lost to the (now
  * non-focusable) reveal target. With the chrome visible OK belongs to
- * whichever control actually holds focus.
+ * whichever control actually holds focus: when that control IS the skip
+ * pill, the explicit remote path must still fire, because on TV the
+ * native key bridge can deliver OK to JS while the Pressable onPress
+ * never arrives, leaving the pill pressed-looking but unmoved. A
+ * duplicate onPress is deduped in performSkip.
  */
-export function shouldRemoteOkSkip({ showControls, inSkipRange, isSelect } = {}) {
-  return Boolean(isSelect && inSkipRange && !showControls);
+export function shouldRemoteOkSkip({
+  showControls,
+  inSkipRange,
+  isSelect,
+  skipFocused,
+  otherControlFocused,
+  progressFocused,
+  userNavigated,
+  menuOpen,
+} = {}) {
+  /* The native TV bridge consumes OK (performClick on the focused view
+     never reaches JS onPress), so this handler is the only path. When the
+     chrome is visible but focus tracking was lost (no known control holds
+     native focus) OK would otherwise do nothing at all while the skip
+     pill is the preferred-focus target in range: skip then too.
+     The progress bar is the default focus when controls appear at the
+     start of an episode; it is not a deliberate choice, so it must not
+     veto the skip (that veto is exactly why OK on the intro pill did
+     nothing). Only a control the viewer deliberately navigated to with
+     the arrows since entering the range, or an open menu/panel, keeps OK. */
+  if (!isSelect || !inSkipRange || menuOpen) return false;
+  if (!showControls || skipFocused) return true;
+  if (!otherControlFocused) return true;
+  return Boolean(progressFocused && !userNavigated);
 }
 
 /**

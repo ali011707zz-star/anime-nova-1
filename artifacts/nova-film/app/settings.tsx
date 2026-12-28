@@ -17,6 +17,7 @@ import { TvPressable, tvFocusStyle, useTvModeOverride, type TvModeOverride, useT
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useColors } from "@/hooks/useColors";
+import { usePlayerStyle } from "@/utils/playerThemeStore";
 import paletteColors from "@/constants/colors";
 import { useApp } from "@/context/AppContext";
 import type { MobileUser } from "@/context/AppContext";
@@ -1921,6 +1922,7 @@ export default function SettingsScreen() {
     setCurrentUser: setGlobalUser,
   } = useApp();
   const colors = useColors();
+  const [playerStyle, setPlayerStyle] = usePlayerStyle();
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   const [tvOverride, updateTvOverride] = useTvModeOverride();
   const { tv: tvMode } = useTvMetrics();
@@ -2404,6 +2406,61 @@ export default function SettingsScreen() {
                         )}
                       </View>
                       <Text style={[ts.themeLabel, { color: active ? colors.textPrimary : colors.textMuted }]}>{t.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </Card>
+
+          <Card>
+            <View style={{ padding: 16 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 }}>
+                <View style={[ts.navIcon, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
+                  <Ionicons name="play-circle-outline" size={18} color={colors.accent} />
+                </View>
+                <View style={{ flex: 1, alignItems: "flex-end" }}>
+                  <Text style={[ts.navLabel, { color: colors.textPrimary }]}>تصميم المشغل الداخلي</Text>
+                  <Text style={[ts.navSub, { color: colors.textMuted }]}>
+                    {playerStyle === "crimson"
+                      ? "القرمزي السينمائي · أزرار زجاجية فحمية ولمسة قرمزية"
+                      : "كلاسيكي · الشكل السابق للمشغل كما كان"}
+                  </Text>
+                </View>
+              </View>
+              <View style={{ flexDirection: "row", gap: 10 }}>
+                {([
+                  { value: "crimson" as const, label: "قرمزي سينمائي", dot: "#E11D48" },
+                  { value: "classic" as const, label: "كلاسيكي (القديم)", dot: "#3B3158" },
+                ]).map((opt) => {
+                  const active = playerStyle === opt.value;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      onPress={() => setPlayerStyle(opt.value)}
+                      android_ripple={{ color: colors.pressFeedback }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={[
+                        ts.themeBtn,
+                        {
+                          flex: 1,
+                          minWidth: 0,
+                          backgroundColor: active ? colors.surfaceElevated : colors.surface,
+                          borderColor: active ? colors.accent : colors.border,
+                        },
+                      ]}
+                    >
+                      <View style={[ts.themeDot, { backgroundColor: opt.dot, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.28)" }]}>
+                        {active && (
+                          <View style={ts.themeCheck}>
+                            <Ionicons name="checkmark" size={10} color="#fff" />
+                          </View>
+                        )}
+                      </View>
+                      <Text style={[ts.themeLabel, { color: active ? colors.textPrimary : colors.textMuted }]}>
+                        {opt.label}
+                      </Text>
                     </Pressable>
                   );
                 })}

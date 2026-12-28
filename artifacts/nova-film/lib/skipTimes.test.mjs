@@ -239,10 +239,21 @@ test("skip press is only confirmed once the real position reaches the end", () =
   assert.equal(decideSkipConfirmation({ rawPosition: Number.NaN, end: 113, attempt: 1 }), "retry");
 });
 
-test("remote OK skips only when chrome is hidden and the pill is in range", () => {
+test("remote OK skips when chrome is hidden or the pill itself is focused", () => {
   const { shouldRemoteOkSkip, isDuplicateSkipPress } = requireSkipHelpers();
   assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: true, isSelect: true }), true);
-  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true }), false);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true }), true);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, otherControlFocused: true }), false);
+  // Default progress-bar focus at episode start must not veto the intro skip.
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, otherControlFocused: true, progressFocused: true }), true);
+  // But arrows since entering the range are a deliberate choice: OK stays theirs.
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, otherControlFocused: true, progressFocused: true, userNavigated: true }), false);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, otherControlFocused: true, userNavigated: true }), false);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, skipFocused: true, otherControlFocused: true }), true);
+  assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: true, isSelect: true, menuOpen: true }), false);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, menuOpen: true }), false);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: true, isSelect: true, skipFocused: true }), true);
+  assert.equal(shouldRemoteOkSkip({ showControls: true, inSkipRange: false, isSelect: true, skipFocused: true }), false);
   assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: false, isSelect: true }), false);
   assert.equal(shouldRemoteOkSkip({ showControls: false, inSkipRange: true, isSelect: false }), false);
   const press = { key: "ep1", segment: "intro", end: 113, at: 1000 };
@@ -251,9 +262,90 @@ test("remote OK skips only when chrome is hidden and the pill is in range", () =
   assert.equal(isDuplicateSkipPress(press, { ...press, segment: "outro", at: 1100 }), false);
 });
 
+test("skip confirmation waits while seek is in flight and accepts keyframe landing", () => {
+  const { decideSkipConfirmation } = requireSkipHelpers();
+  assert.equal(
+    decideSkipConfirmation({
+      rawPosition: 14,
+      startPosition: 12,
+      end: 100,
+      duration: 1400,
+      attempt: 1,
+      maxAttempts: 6,
+      isSeeking: true,
+    }),
+    "wait",
+  );
+  // Keyframe landed 4s before end after jumping +84s from startPosition=12
+  assert.equal(
+    decideSkipConfirmation({
+      rawPosition: 96,
+      startPosition: 12,
+      end: 100,
+      duration: 1400,
+      attempt: 2,
+      maxAttempts: 6,
+      isSeeking: false,
+    }),
+    "confirmed",
+  );
+  // Pressing skip near the very end does not falsely confirm before reaching target-1.5
+  assert.equal(
+    decideSkipConfirmation({
+      rawPosition: 97,
+      startPosition: 96,
+      end: 100,
+      duration: 1400,
+      attempt: 1,
+      maxAttempts: 6,
+      isSeeking: false,
+    }),
+    "retry",
+  );
+  // Exhausted budget still restores even if loading flag stayed sticky
+  assert.equal(
+    decideSkipConfirmation({
+      rawPosition: 14,
+      startPosition: 12,
+      end: 100,
+      duration: 1400,
+      attempt: 6,
+      maxAttempts: 6,
+      isSeeking: true,
+    }),
+    "restore",
+  );
+});
+
 test("computeEffectiveSkipTarget clamps Outro end > duration to dur - 0.5 safely", () => {
   assert.equal(computeEffectiveSkipTarget({ start: 1320, end: 1425 }, 1419.5), 1419);
   assert.equal(computeEffectiveSkipTarget({ start: 85, end: 175 }, 1419.5), 175);
   assert.equal(computeEffectiveSkipTarget({ start: 85, end: 175 }, 0), 175);
   assert.equal(computeEffectiveSkipTarget(undefined, 1419.5), 0);
+});
+
+test("TV HLS keyframe landing confirms 8-11s early segment boundary without snapping back", () => {
+  const { decideSkipConfirmation, isSkipKeyframeLanded } = requireSkipHelpers();
+  // Intro 5s -> 95s (90s span); ExoPlayer lands on 86s HLS keyframe -> must confirm even if isSeeking
+  assert.equal(
+    isSkipKeyframeLanded({ rawPosition: 86, startPosition: 5, end: 95, duration: 1420 }),
+    true,
+  );
+  assert.equal(
+    decideSkipConfirmation({
+      rawPosition: 86,
+      startPosition: 5,
+      end: 95,
+      duration: 1420,
+      attempt: 1,
+      maxAttempts: 4,
+      isSeeking: true,
+    }),
+    "confirmed",
+  );
+  // Real non-movement (still at 6s after pressing at 5s) must NOT falsely confirm
+  assert.equal(
+    isSkipKeyframeLanded({ rawPosition: 6, startPosition: 5, end: 95, duration: 1420 }),
+    false,
+  );
 });
