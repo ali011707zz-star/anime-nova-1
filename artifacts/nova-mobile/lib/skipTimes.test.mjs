@@ -323,3 +323,29 @@ test("computeEffectiveSkipTarget clamps Outro end > duration to dur - 0.5 safely
   assert.equal(computeEffectiveSkipTarget({ start: 85, end: 175 }, 0), 175);
   assert.equal(computeEffectiveSkipTarget(undefined, 1419.5), 0);
 });
+
+test("TV HLS keyframe landing confirms 8-11s early segment boundary without snapping back", () => {
+  const { decideSkipConfirmation, isSkipKeyframeLanded } = requireSkipHelpers();
+  // Intro 5s -> 95s (90s span); ExoPlayer lands on 86s HLS keyframe -> must confirm even if isSeeking
+  assert.equal(
+    isSkipKeyframeLanded({ rawPosition: 86, startPosition: 5, end: 95, duration: 1420 }),
+    true,
+  );
+  assert.equal(
+    decideSkipConfirmation({
+      rawPosition: 86,
+      startPosition: 5,
+      end: 95,
+      duration: 1420,
+      attempt: 1,
+      maxAttempts: 4,
+      isSeeking: true,
+    }),
+    "confirmed",
+  );
+  // Real non-movement (still at 6s after pressing at 5s) must NOT falsely confirm
+  assert.equal(
+    isSkipKeyframeLanded({ rawPosition: 6, startPosition: 5, end: 95, duration: 1420 }),
+    false,
+  );
+});

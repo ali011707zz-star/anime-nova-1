@@ -63,6 +63,7 @@ import { secureFetch, getAuthToken, peekCachedAuthToken, refreshAuthToken } from
 import { withMediaToken, shouldRetryWithFreshToken } from "@/utils/mediaTokenLogic.mjs";
 import { getLastNativeTvFocusTag, hasNativeTvKeyBridge, isNativeTvRingActive, TvPressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
+import { usePlayerStyle } from "@/utils/playerThemeStore";
 import {
   clearSmartSleepEpisodes,
   consumeEpisodeSleepTimer,
@@ -80,6 +81,7 @@ import {
   decideSkipConfirmation,
   isDuplicateSkipPress,
   isSkipInRange,
+  isSkipKeyframeLanded,
   resolveSkipTimes,
   shouldRemoteOkSkip,
   validateSkipInterval,
@@ -594,6 +596,8 @@ function ExpoRiftPlayer({
 }: Props) {
   // Theme updates affect controls only; the video surface remains black.
   const colors = useColors();
+  const [playerStyle] = usePlayerStyle();
+  const isCrimsonPlayer = playerStyle === "crimson";
   // Keep the playback timeline physically left-to-right even when the app is RTL.
   // React Native swaps left/right style properties on native RTL layouts.
   const timelineNativeRTL = Platform.OS !== "web" && I18nManager.isRTL;
@@ -1982,7 +1986,19 @@ function ExpoRiftPlayer({
           const resumedPastTarget = !!player.playing &&
             pos > pendingSeek.target &&
             pos - pendingSeek.target <= Math.max(4, dur * 0.01);
-          if (reachedTarget || resumedPastTarget) {
+          const activeSkipNow = activeSkipRef.current;
+          const skipKeyframeSettled = Boolean(
+            activeSkipNow &&
+            activeSkipNow.key === skipScopeKeyRef.current &&
+            Math.abs(activeSkipNow.end - pendingSeek.target) <= 0.6 &&
+            isSkipKeyframeLanded({
+              rawPosition: pos,
+              startPosition: activeSkipNow.startPos,
+              end: activeSkipNow.end,
+              duration: dur,
+            }),
+          );
+          if (reachedTarget || resumedPastTarget || skipKeyframeSettled) {
             logPlaybackStage(
               playbackTraceStateRef.current.url,
               "seek_settled",
@@ -1994,16 +2010,13 @@ function ExpoRiftPlayer({
             const skipConfirmed = Boolean(
               activeSkip &&
               activeSkip.key === skipScopeKeyRef.current &&
-              Math.abs(activeSkip.end - pendingSeek.target) <= 0.01 &&
-              (
-                pos >= activeSkip.end - 1.5 ||
-                (dur > 0 && pos >= dur - 0.5) ||
-                (
-                  activeSkip.end - activeSkip.startPos > 10 &&
-                  pos >= activeSkip.end - 6 &&
-                  pos >= activeSkip.startPos + (activeSkip.end - activeSkip.startPos) * 0.6
-                )
-              )
+              Math.abs(activeSkip.end - pendingSeek.target) <= 0.6 &&
+              isSkipKeyframeLanded({
+                rawPosition: pos,
+                startPosition: activeSkip.startPos,
+                end: activeSkip.end,
+                duration: dur,
+              })
             );
             if (skipConfirmed && activeSkip) {
               activeSkipRef.current = null;
@@ -3064,6 +3077,13 @@ function ExpoRiftPlayer({
          player position directly and let the skip confirmation loop retry
          once duration lands. */
       cancelSeekRecovery();
+      pendingRestoreRef.current = null;
+      resumedRef.current = true;
+      switchPosRef.current = 0;
+      tvSeekPendingTargetRef.current = null;
+      activeTvProgressSlotRef.current = null;
+      if (tvHoldCommitTimerRef.current) { clearTimeout(tvHoldCommitTimerRef.current); tvHoldCommitTimerRef.current = null; }
+      if (btnSeekCommitTimerRef.current) { clearTimeout(btnSeekCommitTimerRef.current); btnSeekCommitTimerRef.current = null; }
       pendingSeekRef.current = { target: secs, expiresAt: Date.now() + 15_000 };
       setPosition(secs);
       positionRef.current = secs;
@@ -3087,6 +3107,13 @@ function ExpoRiftPlayer({
     const target = Math.min(Math.max(secs, 0), maxDuration);
     if (!Number.isFinite(target)) return;
     cancelSeekRecovery();
+    pendingRestoreRef.current = null;
+    resumedRef.current = true;
+    switchPosRef.current = 0;
+    tvSeekPendingTargetRef.current = null;
+    activeTvProgressSlotRef.current = null;
+    if (tvHoldCommitTimerRef.current) { clearTimeout(tvHoldCommitTimerRef.current); tvHoldCommitTimerRef.current = null; }
+    if (btnSeekCommitTimerRef.current) { clearTimeout(btnSeekCommitTimerRef.current); btnSeekCommitTimerRef.current = null; }
     if (manualSeekErrorTimeoutRef.current) {
       clearTimeout(manualSeekErrorTimeoutRef.current);
       manualSeekErrorTimeoutRef.current = null;
@@ -4326,9 +4353,14 @@ function ExpoRiftPlayer({
         intro: segment === "intro" ? true : (current.key === skipScopeKey ? current.intro : false),
         outro: segment === "outro" ? true : (current.key === skipScopeKey ? current.outro : false),
       }));
+      activeTvProgressSlotRef.current = null;
+      tvSeekPendingTargetRef.current = null;
       if (tvMode && controlsVisibleRef.current && !menuOpenRef.current) {
         schedHide();
-        setTimeout(() => { try { (tvProgressRef.current as any)?.focus?.(); } catch {} }, 60);
+        setTimeout(() => {
+          activeTvProgressSlotRef.current = null;
+          try { (tvProgressRef.current as any)?.focus?.(); } catch {}
+        }, 60);
       }
     };
     const confirm = (attempt: number) => {
@@ -4356,10 +4388,15 @@ function ExpoRiftPlayer({
         );
         const stuckNearStart =
           Number.isFinite(raw) && Math.abs(raw - startPos) < 1.5;
+        // On Android TV boxes, ExoPlayer often keeps reporting startPos with status="readyToPlay"
+        // for 1.5-4s while fetching the post-intro HLS segment. Waiting on attempt 1 (and after
+        // the single retry on attempt 3) prevents aborting & restarting our own seek in a loop
+        // which used to snap playback back to the beginning of the intro!
         const isSeekingInFlight =
           playerStatus === "loading" ||
           Boolean(seekRecoveryRef.current?.restorePending) ||
-          (attempt === 1 && hasPendingSeek && !stuckNearStart);
+          (attempt === 1 && hasPendingSeek) ||
+          (attempt === 3 && hasPendingSeek);
         const decision = decideSkipConfirmation({
           rawPosition: raw,
           end: effectiveEnd,
@@ -4399,7 +4436,7 @@ function ExpoRiftPlayer({
           const failedPill = segment === "outro" ? skipOutroBtnRef.current : skipBtnRef.current;
           try { (failedPill as any)?.focus?.(); } catch {}
         }
-      }, attempt === 1 ? 800 : attempt === 2 ? 1100 : 1400);
+      }, attempt === 1 ? 1400 : attempt === 2 ? 1800 : 2100);
     };
 
     // On TV boxes, direct currentTime assignment is far more reliable than strict 0.5s seekTo tolerances
@@ -4806,7 +4843,7 @@ function ExpoRiftPlayer({
 
       {downloadToast && (
         <View style={s.downloadToastWrap} pointerEvents="none">
-          <View style={[s.downloadToastBadge, downloadToast.tone === "done" && s.downloadToastBadgeDone]}>
+          <View style={[s.downloadToastBadge, isCrimsonPlayer && sC.downloadToastBadge, downloadToast.tone === "done" && s.downloadToastBadgeDone]}>
             <Ionicons
               name={downloadToast.tone === "done" ? "checkmark-circle" : "cloud-download-outline"}
               size={17}
@@ -5066,7 +5103,7 @@ function ExpoRiftPlayer({
           >
             <View
               onStartShouldSetResponder={() => true}
-              style={[s.unlockSliderTrack, { width: UNLOCK_TRACK_W, height: 56 }]}
+              style={[s.unlockSliderTrack, isCrimsonPlayer && sC.unlockSliderTrack, { width: UNLOCK_TRACK_W, height: 56 }]}
             >
               <Animated.View
                 pointerEvents="none"
@@ -5348,7 +5385,7 @@ function ExpoRiftPlayer({
                       onPress={handleBack}
                       nextFocusRight={tvMode ? tvNavHandles.cc : undefined}
                       nextFocusDown={tvMode ? (tvNavHandles.seekBack ?? tvNavHandles.play) : undefined}
-                      style={[s.topBackBtn, tvMode && s.tvTopCloseBtn]}
+                      style={[s.topBackBtn, isCrimsonPlayer && sC.topBackBtn, tvMode && s.tvTopCloseBtn]}
                       hitSlop={12}
                       accessibilityRole="button"
                       accessibilityLabel="رجوع"
@@ -5387,6 +5424,7 @@ function ExpoRiftPlayer({
                   <View
                     style={[
                       s.topRightRow,
+                      isCrimsonPlayer && !tvMode && sC.topRightDock,
                       tvMode && s.tvTopRightActions,
                       { flexDirection: physicalRowDir },
                     ]}
@@ -5395,7 +5433,7 @@ function ExpoRiftPlayer({
                     {!tvMode && (
                       <Pressable
                         onPress={togglePortrait}
-                        style={[s.topIconBtn, isPortrait && s.topIconBtnActive]}
+                        style={[s.topIconBtn, isCrimsonPlayer && sC.topDockIconBtn, isPortrait && (isCrimsonPlayer ? sC.topIconBtnActive : s.topIconBtnActive)]}
                         hitSlop={10}
                         accessibilityRole="button"
                         accessibilityLabel="تدوير الشاشة"
@@ -5437,7 +5475,7 @@ function ExpoRiftPlayer({
                       nextFocusUp={tvMode ? tvNavHandles.back : undefined}
                       nextFocusRight={tvMode ? tvNavHandles.play : undefined}
                       nextFocusDown={tvMode ? tvProgressHandles.center : undefined}
-                      style={[s.centerSeekBtn, tvMode && s.tvCenterSeekBtn]}
+                      style={[s.centerSeekBtn, isCrimsonPlayer && sC.centerSeekBtn, tvMode && s.tvCenterSeekBtn]}
                       hitSlop={14}
                       accessibilityRole="button"
                       accessibilityLabel="ترجيع 10 ثوانٍ"
@@ -5455,7 +5493,7 @@ function ExpoRiftPlayer({
                       nextFocusLeft={tvMode ? tvNavHandles.seekBack : undefined}
                       nextFocusRight={tvMode ? tvNavHandles.seekFwd : undefined}
                       nextFocusDown={tvMode ? tvProgressHandles.center : undefined}
-                      style={[s.centerPlayBtn, tvMode && s.tvCenterPlayBtn]}
+                      style={[s.centerPlayBtn, isCrimsonPlayer && sC.centerPlayBtn, tvMode && s.tvCenterPlayBtn, tvMode && isCrimsonPlayer && sC.tvCenterPlayBtn]}
                       hitSlop={16}
                       accessibilityRole="button"
                       accessibilityLabel={isPlaying ? "إيقاف مؤقت" : "تشغيل"}
@@ -5481,7 +5519,7 @@ function ExpoRiftPlayer({
                       nextFocusUp={tvMode ? (tvNavHandles.cc ?? tvNavHandles.back) : undefined}
                       nextFocusLeft={tvMode ? tvNavHandles.play : undefined}
                       nextFocusDown={tvMode ? tvProgressHandles.center : undefined}
-                      style={[s.centerSeekBtn, tvMode && s.tvCenterSeekBtn]}
+                      style={[s.centerSeekBtn, isCrimsonPlayer && sC.centerSeekBtn, tvMode && s.tvCenterSeekBtn]}
                       hitSlop={14}
                       accessibilityRole="button"
                       accessibilityLabel="تقديم 10 ثوانٍ"
@@ -5547,19 +5585,19 @@ function ExpoRiftPlayer({
                             colors={[colors.violetDark, colors.violet, colors.accent]}
                             start={{ x: 0, y: 0 }}
                             end={{ x: 1, y: 0 }}
-                            style={[s.progressFill, tvMode && s.tvProgressFill, { [timelineStartEdge]: 0, width: `${fillPct}%` as any }]}
+                            style={[s.progressFill, isCrimsonPlayer && sC.progressFill, tvMode && s.tvProgressFill, { [timelineStartEdge]: 0, width: `${fillPct}%` as any }]}
                             pointerEvents="none"
                           />
                           <View
                             style={[
-                              s.thumb, tvMode && s.tvThumb,
+                              s.thumb, isCrimsonPlayer && sC.thumb, tvMode && s.tvThumb,
                               (isDragging || (tvMode && isTvProgressFocused)) && s.thumbDragging,
                               { [timelineStartEdge]: `${thumbPct}%` as any, backgroundColor: colors.accent },
                             ]}
                             pointerEvents="none"
                           />
                           {(isDragging || (tvMode && isTvProgressFocused)) && (
-                            <View style={[s.dragTooltip, { [timelineStartEdge]: `${tooltipPct}%` as any, backgroundColor: colors.surfaceElevated, borderColor: colors.border }]} pointerEvents="none">
+                            <View style={[s.dragTooltip, isCrimsonPlayer && sC.dragTooltip, { [timelineStartEdge]: `${tooltipPct}%` as any, backgroundColor: colors.surfaceElevated, borderColor: colors.border }]} pointerEvents="none">
                               <Text style={[s.dragTooltipText, { color: colors.textPrimary }]}>
                                 {tvMode ? `◀  ${fmtTime(displayPosition)}  ▶` : fmtTime(displayPosition)}
                               </Text>
@@ -5699,7 +5737,7 @@ function ExpoRiftPlayer({
                         }}
                         nextFocusUp={tvMode ? tvProgressHandles.center : undefined}
                         nextFocusRight={tvMode ? tvNavHandles.mute : undefined}
-                        style={[s.bottomIconCircle, tvMode && s.tvBottomIconCircle]}
+                        style={[s.bottomIconCircle, isCrimsonPlayer && sC.bottomIconCircle, tvMode && s.tvBottomIconCircle]}
                         hitSlop={10}
                         accessibilityRole="button"
                         accessibilityLabel="قفل الشاشة"
@@ -5719,7 +5757,7 @@ function ExpoRiftPlayer({
                         nextFocusUp={tvMode ? tvProgressHandles.center : undefined}
                         nextFocusLeft={tvMode ? tvNavHandles.lock : undefined}
                         nextFocusRight={tvMode ? (tvNavHandles.episodes ?? tvNavHandles.fit) : undefined}
-                        style={[s.bottomIconCircle, tvMode && s.tvBottomIconCircle, isMuted && s.ctrlIconBtnMuted]}
+                        style={[s.bottomIconCircle, isCrimsonPlayer && sC.bottomIconCircle, tvMode && s.tvBottomIconCircle, isMuted && s.ctrlIconBtnMuted]}
                         hitSlop={10}
                         accessibilityRole="button"
                         accessibilityLabel={isMuted ? "إلغاء كتم الصوت" : "كتم الصوت"}
@@ -5822,8 +5860,9 @@ function ExpoRiftPlayer({
                           nextFocusRight={tvMode ? tvNavHandles.fit : undefined}
                           style={[
                             s.episodesBtn,
+                            isCrimsonPlayer && sC.episodesBtn,
                             tvMode && s.tvEpisodesBtn,
-                            showEpisodePanel && s.episodesBtnActive,
+                            showEpisodePanel && (isCrimsonPlayer ? sC.episodesBtnActive : s.episodesBtnActive),
                           ]}
                           hitSlop={10}
                           accessibilityRole="button"
@@ -5838,7 +5877,7 @@ function ExpoRiftPlayer({
                       <View style={s.bottomDropAnchor}>
                         {showFitMenu && !tvMode && (
                           <View
-                            style={[s.fitDropdown, { [timelineEndEdge]: 0 }]}
+                            style={[s.fitDropdown, isCrimsonPlayer && sC.dropdownCard, { [timelineEndEdge]: 0 }]}
                           >
                             {([
                               { fit: "contain", label: "مع الحواف", icon: "expand-outline" },
@@ -5866,7 +5905,7 @@ function ExpoRiftPlayer({
                           nextFocusUp={tvMode ? tvProgressHandles.center : undefined}
                           nextFocusLeft={tvMode ? (tvNavHandles.episodes ?? tvNavHandles.mute) : undefined}
                           nextFocusRight={tvMode ? tvNavHandles.speed : undefined}
-                          style={[s.bottomIconCircle, tvMode && s.tvBottomIconCircle, (showFitMenu || contentFit !== "contain") && s.bottomPillBtnActive]}
+                          style={[s.bottomIconCircle, isCrimsonPlayer && sC.bottomIconCircle, tvMode && s.tvBottomIconCircle, (showFitMenu || contentFit !== "contain") && (isCrimsonPlayer ? sC.bottomPillBtnActive : s.bottomPillBtnActive)]}
                           hitSlop={10}
                           accessibilityRole="button"
                           accessibilityLabel="تمدد الشاشة"
@@ -5882,7 +5921,7 @@ function ExpoRiftPlayer({
                       <View style={s.bottomDropAnchor}>
                         {showSpeedMenu && !tvMode && (
                           <View
-                            style={[s.speedDropdown, { [timelineEndEdge]: 0 }]}
+                            style={[s.speedDropdown, isCrimsonPlayer && sC.dropdownCard, { [timelineEndEdge]: 0 }]}
                           >
                             {SPEEDS.map(sp => (
                               <Pressable
@@ -5904,7 +5943,7 @@ function ExpoRiftPlayer({
                           onPress={() => { setShowSpeedMenu(v => !v); setShowFitMenu(false); fadeIn(); }}
                           nextFocusUp={tvMode ? tvProgressHandles.center : undefined}
                           nextFocusLeft={tvMode ? tvNavHandles.fit : undefined}
-                          style={[s.bottomIconCircle, tvMode && s.tvBottomIconCircle, (showSpeedMenu || speed !== 1) && s.bottomPillBtnActive]}
+                          style={[s.bottomIconCircle, isCrimsonPlayer && sC.bottomIconCircle, tvMode && s.tvBottomIconCircle, (showSpeedMenu || speed !== 1) && (isCrimsonPlayer ? sC.bottomSpeedBtnActive : s.bottomPillBtnActive)]}
                           hitSlop={10}
                           accessibilityRole="button"
                           accessibilityLabel="سرعة التشغيل"
@@ -5915,8 +5954,8 @@ function ExpoRiftPlayer({
                             color={showSpeedMenu || speed !== 1 ? PLAYER_ACTIVE_ICON : "rgba(255,255,255,0.92)"}
                           />
                           {speed !== 1 && (
-                            <View style={s.speedMicroBadge}>
-                              <Text style={s.speedMicroBadgeText}>{speed}x</Text>
+                            <View style={[s.speedMicroBadge, isCrimsonPlayer && sC.speedMicroBadge]}>
+                              <Text style={[s.speedMicroBadgeText, isCrimsonPlayer && sC.speedMicroBadgeText]}>{speed}x</Text>
                             </View>
                           )}
                         </Pressable>
@@ -5992,7 +6031,7 @@ function ExpoRiftPlayer({
           <View
             testID="nova-tv-modal-root"
             collapsable={false}
-            style={s.tvModalCard}
+            style={[s.tvModalCard, isCrimsonPlayer && sC.obsidianModalCard]}
           >
             <View style={s.tvModalHeader}>
               <Ionicons name="expand-outline" size={22} color="#fda4af" />
@@ -6045,7 +6084,7 @@ function ExpoRiftPlayer({
           <View
             testID="nova-tv-modal-root"
             collapsable={false}
-            style={s.tvModalCard}
+            style={[s.tvModalCard, isCrimsonPlayer && sC.obsidianModalCard]}
           >
             <View style={s.tvModalHeader}>
               <MaterialIcons name="speed" size={24} color="#fda4af" />
@@ -6105,6 +6144,7 @@ function ExpoRiftPlayer({
             testID={tvMode ? "nova-tv-modal-root" : undefined}
             style={[
               s.subPanel,
+              isCrimsonPlayer && sC.obsidianPanel,
               isPortrait ? s.subPanelPortrait : s.subPanelLandscape,
               { transform: [{ translateX: subPanelX }], zIndex: 75 },
             ]}
@@ -6505,6 +6545,7 @@ function ExpoRiftPlayer({
               onPress={doSkipIntro}
               style={({ focused }) => [
                 s.skipPillIntro,
+                isCrimsonPlayer && sC.skipPillIntro,
                 tvMode && s.tvSkipPill,
                 tvMode &&
                   focused && {
@@ -6555,6 +6596,7 @@ function ExpoRiftPlayer({
               onPress={doSkipOutro}
               style={({ focused }) => [
                 s.skipPillOutro,
+                isCrimsonPlayer && sC.skipPillOutro,
                 tvMode && s.tvSkipPill,
                 tvMode &&
                   focused && {
@@ -8026,4 +8068,121 @@ const s = StyleSheet.create({
     alignItems: "center",
   },
   sleepClearText: { color: "#fca5a5", fontSize: 11.5, fontFamily: "Cairo_700Bold" },
+});
+
+
+/* ── Crimson Cinema Player HUD (Option 1 — toggleable with Classic in Settings) ── */
+const sC = StyleSheet.create({
+  topBackBtn: {
+    backgroundColor: "rgba(11,13,18,0.68)",
+    borderColor: "rgba(255,255,255,0.16)",
+  },
+  topRightDock: {
+    backgroundColor: "rgba(11,13,18,0.66)",
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.13)",
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    gap: 4,
+  },
+  topDockIconBtn: {
+    backgroundColor: "transparent",
+    borderColor: "transparent",
+  },
+  topIconBtnActive: {
+    backgroundColor: "rgba(225,29,72,0.34)",
+    borderColor: "rgba(244,63,94,0.62)",
+  },
+  centerPlayBtn: {
+    width: 70,
+    height: 70,
+    borderRadius: 35,
+    backgroundColor: "#E11D48",
+    borderWidth: 1.5,
+    borderColor: "rgba(255,255,255,0.32)",
+    shadowColor: "#E11D48",
+    shadowOpacity: 0.72,
+    shadowRadius: 22,
+    elevation: 14,
+  },
+  tvCenterPlayBtn: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+  },
+  centerSeekBtn: {
+    backgroundColor: "rgba(11,13,18,0.58)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.15)",
+  },
+  bottomIconCircle: {
+    backgroundColor: "rgba(11,13,18,0.68)",
+    borderColor: "rgba(255,255,255,0.13)",
+  },
+  bottomPillBtnActive: {
+    backgroundColor: "rgba(225,29,72,0.30)",
+    borderColor: "#F43F5E",
+  },
+  bottomSpeedBtnActive: {
+    backgroundColor: "rgba(245,158,11,0.22)",
+    borderColor: "#F59E0B",
+  },
+  speedMicroBadge: {
+    backgroundColor: "#F59E0B",
+    borderColor: "rgba(11,13,18,0.75)",
+  },
+  speedMicroBadgeText: {
+    color: "#0B0D12",
+  },
+  episodesBtn: {
+    backgroundColor: "rgba(11,13,18,0.74)",
+    borderColor: "rgba(245,158,11,0.50)",
+  },
+  episodesBtnActive: {
+    backgroundColor: "rgba(245,158,11,0.22)",
+    borderColor: "#F59E0B",
+  },
+  dropdownCard: {
+    backgroundColor: "rgba(11,13,18,0.96)",
+    borderColor: "rgba(225,29,72,0.38)",
+  },
+  progressFill: {
+    backgroundColor: "#E11D48",
+  },
+  thumb: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 2,
+    borderColor: "#E11D48",
+    shadowColor: "#E11D48",
+    shadowOpacity: 0.78,
+  },
+  dragTooltip: {
+    backgroundColor: "rgba(11,13,18,0.95)",
+    borderColor: "rgba(225,29,72,0.50)",
+  },
+  obsidianPanel: {
+    backgroundColor: "rgba(11,13,18,0.97)",
+    borderLeftColor: "rgba(225,29,72,0.35)",
+  },
+  obsidianModalCard: {
+    backgroundColor: "rgba(11,13,18,0.97)",
+    borderColor: "rgba(225,29,72,0.45)",
+  },
+  unlockSliderTrack: {
+    backgroundColor: "rgba(11,13,18,0.92)",
+    borderColor: "rgba(225,29,72,0.52)",
+  },
+  downloadToastBadge: {
+    backgroundColor: "rgba(11,13,18,0.95)",
+    borderColor: "rgba(225,29,72,0.52)",
+  },
+  skipPillIntro: {
+    backgroundColor: "rgba(11,13,18,0.90)",
+    borderColor: "rgba(245,158,11,0.68)",
+  },
+  skipPillOutro: {
+    backgroundColor: "rgba(11,13,18,0.90)",
+    borderColor: "rgba(244,63,94,0.72)",
+  },
 });
