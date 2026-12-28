@@ -396,6 +396,7 @@ export default function StardimaServersScreen() {
             title,
             ep: numericEp,
             quality: qualityLabel,
+            alreadyProbed: true,
             onFallbackInternal: () => {
               void handleDownloadServer(server, "internal");
             },

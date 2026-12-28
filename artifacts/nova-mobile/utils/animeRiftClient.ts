@@ -107,6 +107,7 @@ export interface AnimeRiftResolveParams extends AnimeRiftProbeParams {
   site: AnimeRiftSiteKey;
   preferredQuality?: AnimeRiftQualityKey;
   isDownload?: boolean;
+  forceFresh?: boolean;
 }
 
 export interface AnimeRiftResolvedSource extends NormalizedAnimeRiftLink {
@@ -711,11 +712,18 @@ async function resolveSingleHost(
   requestedQuality: AnimeRiftQualityKey,
   isDownload: boolean,
   signal?: AbortSignal,
+  forceFresh = false,
 ): Promise<NormalizedAnimeRiftLink | null> {
-  const linkKey = `${hostId}|${requestedQuality}`;
-  const cached = directLinkCache.get(linkKey);
-  if (cached && Date.now() - cached.ts < DIRECT_LINK_CACHE_TTL_MS) {
-    return cached.link;
+  const linkKey = `${hostId}|${requestedQuality}|${isDownload ? "dl" : "play"}`;
+  if (forceFresh) {
+    directLinkCache.delete(linkKey);
+    directLinkCache.delete(`${hostId}|${requestedQuality}|dl`);
+    directLinkCache.delete(`${hostId}|${requestedQuality}|play`);
+  } else {
+    const cached = directLinkCache.get(linkKey);
+    if (cached && Date.now() - cached.ts < DIRECT_LINK_CACHE_TTL_MS) {
+      return cached.link;
+    }
   }
 
   const tryResolve = async (downloadFlag: boolean): Promise<NormalizedAnimeRiftLink | null> => {
@@ -781,6 +789,7 @@ export async function resolveAnimeRiftOnPhone(
       host.quality,
       Boolean(params.isDownload),
       params.signal,
+      Boolean(params.forceFresh),
     );
     if (!link) return null;
 
