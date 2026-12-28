@@ -1733,7 +1733,7 @@ const styles = StyleSheet.create({
   },
   tvBrandBadge: {
     minWidth: 112, paddingHorizontal: 16, paddingVertical: 11,
-    borderRadius: 14, backgroundColor: "rgba(139,92,246,0.88)",
+    borderRadius: 14, backgroundColor: "rgba(225,29,72,0.88)",
     alignItems: "center",
   },
   tvBrandText: { color: "#fff", fontSize: 17, fontWeight: "900", letterSpacing: 1 },
@@ -1756,7 +1756,7 @@ const styles = StyleSheet.create({
   tvProgressRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   tvCinemaTime: { color: "rgba(255,255,255,0.84)", fontSize: 16, minWidth: 60, textAlign: "center", fontVariant: ["tabular-nums"] },
   tvProgressTrack: { flex: 1, height: 14, justifyContent: "center", borderRadius: 7, backgroundColor: "rgba(255,255,255,0.18)" },
-  tvProgressFill: { height: 5, borderRadius: 3, backgroundColor: "#a78bfa" },
+  tvProgressFill: { height: 5, borderRadius: 3, backgroundColor: "#F43F5E" },
   tvProgressThumb: { position: "absolute", width: 14, height: 14, borderRadius: 7, backgroundColor: "#fff", marginLeft: -7 },
   tvTransportRow: {
     flexDirection: "row", alignItems: "center", justifyContent: "center",
@@ -1787,7 +1787,7 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.07)",
     borderWidth: 1, borderColor: "rgba(255,255,255,0.14)",
   },
-  tvUtilityActive: { backgroundColor: "rgba(139,92,246,0.45)", borderColor: "rgba(196,181,253,0.65)" },
+  tvUtilityActive: { backgroundColor: "rgba(225,29,72,0.45)", borderColor: "rgba(196,181,253,0.65)" },
   tvUtilityText: { color: "#fff", fontSize: 15, fontWeight: "800" },
   tvMenuAnchor: { position: "relative" },
   tvCinemaMenu: {
@@ -1826,7 +1826,7 @@ const styles = StyleSheet.create({
   time: { color: "#fff", fontSize: 11, minWidth: 35, textAlign: "center" },
   tvTime: { fontSize: 20, minWidth: 72 },
   seekTrack: { flex: 1, height: 22, justifyContent: "center" },
-  seekFill: { height: 4, borderRadius: 2, backgroundColor: "#a78bfa" },
+  seekFill: { height: 4, borderRadius: 2, backgroundColor: "#F43F5E" },
   seekThumb: { position: "absolute", width: 12, height: 12, borderRadius: 6, backgroundColor: "#fff", marginLeft: -6 },
   controlsRow: { flexDirection: "row", alignItems: "center", marginTop: 4 },
   controlSide: { flex: 1, alignItems: "center" },
@@ -1849,7 +1849,7 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: "rgba(255,255,255,0.20)",
   },
   tvSubtitleSettingsText: { color: "#fff", fontSize: 17, fontWeight: "800" },
-  pillActive: { backgroundColor: "rgba(139,92,246,0.65)" },
+  pillActive: { backgroundColor: "rgba(225,29,72,0.65)" },
   pillText: { color: "#fff", fontSize: 11, fontWeight: "700" },
   tvPillText: { fontSize: 20, fontWeight: "800" },
   tvSubtitleButtonText: { fontSize: 28, lineHeight: 40, fontWeight: "900" },
@@ -1867,7 +1867,7 @@ const styles = StyleSheet.create({
   tvSubtitleText: { fontSize: 30, lineHeight: 42, fontWeight: "900", textShadowRadius: 9, textShadowOffset: { width: 0, height: 2 } },
   ended: { position: "absolute", alignSelf: "center", bottom: 65, alignItems: "center", gap: 10 },
   endedText: { color: "#fff", fontSize: 15, fontWeight: "700" },
-  action: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10, backgroundColor: "#a78bfa" },
+  action: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10, backgroundColor: "#F43F5E" },
   actionText: { color: "#09090b", fontWeight: "700", fontSize: 12 },
   secondaryAction: { paddingHorizontal: 16, paddingVertical: 10 },
   secondaryText: { color: "rgba(255,255,255,0.7)", fontSize: 13 },
@@ -1915,7 +1915,7 @@ const styles = StyleSheet.create({
   tvSettingsButtonLabel: { color: "#fff", fontSize: 18, fontWeight: "800" },
   tvSettingsButtonDetail: { color: "rgba(255,255,255,0.42)", fontSize: 13, marginTop: 3 },
   tvSettingsActive: {
-    backgroundColor: "rgba(139,92,246,0.25)",
+    backgroundColor: "rgba(225,29,72,0.25)",
     borderColor: "rgba(196,181,253,0.72)",
   },
   tvSettingsBoldButton: {
@@ -1927,7 +1927,7 @@ const styles = StyleSheet.create({
   },
   tvSettingsBoldIcon: {
     width: 46, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center",
-    backgroundColor: "rgba(139,92,246,0.30)",
+    backgroundColor: "rgba(225,29,72,0.30)",
   },
   tvSettingsBoldIconText: { color: "#fff", fontSize: 25, fontWeight: "900" },
   tvSettingsBoldCopy: { flex: 1 },

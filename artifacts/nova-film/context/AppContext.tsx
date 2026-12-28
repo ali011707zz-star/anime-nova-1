@@ -7,7 +7,7 @@ import { getAuthToken, secureFetch, setUserAuthToken } from "@/utils/secureApi";
 import Constants from "expo-constants";
 import { setActiveThemeIsWhite } from "@/utils/tv";
 
-export type Theme = "white" | "black" | "amoled";
+export type Theme = "white" | "black" | "amoled" | "vivid";
 
 export type WatchContentKind = "anime" | "dubbed" | "aw-dubbed" | "stardima" | "film" | "animation";
 
@@ -292,7 +292,7 @@ function mapServerFavorite(row: any): FavoriteAnime | null {
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>("white");
+  const [theme, setThemeState] = useState<Theme>("black");
   const [themeHydrated, setThemeHydrated] = useState(false);
   const [remoteConfig, setRemoteConfig] = useState<RemoteConfig>(DEFAULT_CONFIG);
   const [watchHistory, setWatchHistory] = useState<WatchProgress[]>([]);
@@ -622,14 +622,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? "white"
           : themeVal === "amoled"
             ? "amoled"
-            : "black";
+            : themeVal === "vivid"
+              ? "vivid"
+              : "black";
       setThemeState(nextTheme);
       setActiveThemeIsWhite(nextTheme === "white");
       if (themeVal !== nextTheme) {
         AsyncStorage.setItem("nova-theme", nextTheme).catch(() => {});
       }
     } else {
-      setActiveThemeIsWhite(true);
+      setThemeState("black");
+      setActiveThemeIsWhite(false);
     }
     setThemeHydrated(true);
     setHistoryHydrated(true);
@@ -666,7 +669,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ? "white"
         : (t as string) === "amoled"
           ? "amoled"
-          : "black";
+          : (t as string) === "vivid"
+            ? "vivid"
+            : "black";
     setThemeState(nextTheme);
     setActiveThemeIsWhite(nextTheme === "white");
     await AsyncStorage.setItem("nova-theme", nextTheme);

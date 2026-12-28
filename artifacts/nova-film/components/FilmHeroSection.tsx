@@ -501,7 +501,7 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
                   styles.dot,
                   {
                     width: i === safeIdx ? 22 : 7,
-                    backgroundColor: i === safeIdx ? "#0EA5E9" : "rgba(255,255,255,0.36)",
+                    backgroundColor: i === safeIdx ? "#E11D48" : "rgba(255,255,255,0.36)",
                   },
                 ]}
               />
@@ -518,7 +518,7 @@ export function FilmHeroSection({ items, initialTVFocus = false, tvFocusable = t
               style={{
                 height: 4,
                 borderRadius: 2,
-                backgroundColor: i === (safeIdx % 5) ? "#0EA5E9" : "rgba(255,255,255,0.22)",
+                backgroundColor: i === (safeIdx % 5) ? "#E11D48" : "rgba(255,255,255,0.22)",
                 width: i === (safeIdx % 5) ? 20 : 10,
               }}
             />
@@ -561,7 +561,7 @@ const styles = StyleSheet.create({
     flexDirection: ROW_RTL,
     alignItems: "center",
     gap: 5,
-    backgroundColor: "#0EA5E9",
+    backgroundColor: "#E11D48",
     paddingHorizontal: 11,
     paddingVertical: 4,
     borderRadius: 10,
@@ -652,7 +652,7 @@ const styles = StyleSheet.create({
     gap: 6,
     flex: 38,
     minWidth: 0,
-    backgroundColor: "#0EA5E9",
+    backgroundColor: "#E11D48",
     borderRadius: 12,
   },
   watchBtnText: {

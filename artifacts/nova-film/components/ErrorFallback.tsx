@@ -111,7 +111,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 24,
     minWidth: 200,
-    backgroundColor: "#8b5cf6",
+    backgroundColor: "#E11D48",
     shadowColor: "#000",
     shadowOffset: {
       width: 0,

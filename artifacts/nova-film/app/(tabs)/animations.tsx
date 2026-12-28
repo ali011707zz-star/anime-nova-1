@@ -1,3 +1,4 @@
+import { reportChromeScroll, resetChromeVisibility } from "@/utils/chromeScrollVisibility";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -669,6 +670,8 @@ export default function AnimationsTabScreen() {
           numColumns={gridColumns}
           keyExtractor={(item, idx) => `${activeTab}-${item.uid}-${idx}`}
           removeClippedSubviews={false}
+          onScroll={(e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
+          scrollEventThrottle={32}
           initialNumToRender={tvMode ? 12 : 15}
           maxToRenderPerBatch={tvMode ? 6 : 15}
           updateCellsBatchingPeriod={40}

@@ -27,6 +27,7 @@ import { FilmPosterCard, getFilmRailCardWidth } from "@/components/FilmPosterCar
 import { SafePosterImage } from "@/components/SafePosterImage";
 import { FilmSectionHeader } from "@/components/FilmSectionHeader";
 import { useColors } from "@/hooks/useColors";
+import { reportChromeScroll, resetChromeVisibility } from "@/utils/chromeScrollVisibility";
 import { fetchFilmBrowse, fetchFilmHome, getMemoryFilmHome, loadCachedFilmHome, type FilmHomeFeed } from "@/utils/filmApi";
 import {
   getImageSource,
@@ -375,6 +376,7 @@ export default function NovaFilmHomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      resetChromeVisibility();
       void reloadProgress();
     }, [reloadProgress]),
   );
@@ -642,7 +644,7 @@ export default function NovaFilmHomeScreen() {
             </Pressable>
 
             <View style={s.logoRow}>
-              <View style={[s.logoAccent, { height: scaleSize(22, 28), backgroundColor: "#0EA5E9" }]} />
+              <View style={[s.logoAccent, { height: scaleSize(22, 28), backgroundColor: "#E11D48" }]} />
               <Text
                 style={[
                   s.logoText,
@@ -650,7 +652,7 @@ export default function NovaFilmHomeScreen() {
                 ]}
                 numberOfLines={1}
               >
-                NOVA <Text style={{ color: "#0EA5E9" }}>FILM</Text>
+                NOVA <Text style={{ color: "#F43F5E" }}>FILM</Text>
               </Text>
             </View>
           </View>
@@ -663,7 +665,7 @@ export default function NovaFilmHomeScreen() {
         {isLoading && !effectiveHome ? (
           <View style={s.skeletonWrap}>
             <View style={[s.skeletonHero, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <ActivityIndicator size="small" color="#0EA5E9" />
+              <ActivityIndicator size="small" color="#E11D48" />
               <Text style={[s.loadingText, { color: colors.textSecondary, fontSize: 12.5 }]}>
                 جارٍ تجهيز مكتبة الأفلام والمسلسلات...
               </Text>
@@ -701,9 +703,16 @@ export default function NovaFilmHomeScreen() {
             <Text style={[s.loadingText, { color: colors.textPrimary }]}>
               تعذّر الاتصال بالخادم، تحقق من الإنترنت وأعد المحاولة
             </Text>
-            <Pressable onPress={() => void refetch()} style={[s.retryBtn, { backgroundColor: "#0EA5E9" }]}>
+            <Pressable onPress={() => void refetch()} style={[s.retryBtn, { backgroundColor: colors.button }]}>
               <Ionicons name="refresh" size={16} color="#FFFFFF" />
               <Text style={s.retryBtnText}>إعادة المحاولة</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => router.push("/(tabs)/downloads" as any)}
+              style={[s.retryBtn, { backgroundColor: colors.accentSurface, borderWidth: 1, borderColor: colors.accentBorder, marginTop: 8 }]}
+            >
+              <Ionicons name="download-outline" size={16} color={colors.accent} />
+              <Text style={[s.retryBtnText, { color: colors.accent }]}>مشاهدة تنزيلاتي بدون إنترنت</Text>
             </Pressable>
           </View>
         ) : (
@@ -731,7 +740,7 @@ export default function NovaFilmHomeScreen() {
                 <FilmSectionHeader
                   title="متابعة المشاهدة"
                   subtitle="استأنف من حيث توقفت تلقائياً"
-                  accentColor="#0EA5E9"
+                  accentColor="#F43F5E"
                   seeAllLabel="السجل الكامل"
                   onSeeAll={() => router.push("/(tabs)/library" as any)}
                   focusable={isTv}
@@ -907,7 +916,9 @@ export default function NovaFilmHomeScreen() {
           />
         )}
         ListHeaderComponent={listHeaderElement}
-        ListFooterComponent={<View style={{ height: 90 }} />}
+        ListFooterComponent={<View style={{ height: 24 }} />}
+        onScroll={(e) => reportChromeScroll(e.nativeEvent.contentOffset.y, isTv)}
+        scrollEventThrottle={32}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -1123,7 +1134,7 @@ const s = StyleSheet.create({
     justifyContent: "space-between",
   },
   histPctText: {
-    color: "#38BDF8",
+    color: "#FB7185",
     fontSize: 10.5,
     fontFamily: "Cairo_800ExtraBold",
   },
@@ -1141,7 +1152,7 @@ const s = StyleSheet.create({
   },
   histFill: {
     height: "100%",
-    backgroundColor: "#0EA5E9",
+    backgroundColor: "#F43F5E",
     borderRadius: 2,
   },
 });

@@ -204,7 +204,7 @@ export default function LeaderboardScreen() {
   const topThree = entries.slice(0, 3);
   const restEntries = entries.length >= 3 ? entries.slice(3) : entries;
   const showPodium = entries.length >= 3;
-  const activeAccent = "#38BDF8";
+  const activeAccent = "#F43F5E";
 
   const renderPodiumCard = (item: LeaderboardEntry, place: 1 | 2 | 3) => {
     const isFirst = place === 1;
@@ -328,7 +328,7 @@ export default function LeaderboardScreen() {
 
         {/* Physical LEFT: Episode / Chapter count */}
         <View style={styles.rowScoreBox}>
-          <Text style={[styles.rowScoreVal, { color: isMe ? activeAccent : "#38BDF8" }]}>
+          <Text style={[styles.rowScoreVal, { color: isMe ? activeAccent : "#F43F5E" }]}>
             {formatNum(item.episodesCount)}
           </Text>
           <Text style={styles.rowScoreUnit}>{unitLabel}</Text>
@@ -815,7 +815,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(56, 189, 248, 0.5)",
   },
-  meTagText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", color: "#38BDF8" },
+  meTagText: { fontSize: 10, fontFamily: "Cairo_800ExtraBold", color: "#F43F5E" },
   rowRankPill: {
     paddingHorizontal: 8,
     paddingVertical: 2,
@@ -860,7 +860,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: 6,
   },
-  selfRankPosText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#38BDF8" },
+  selfRankPosText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#F43F5E" },
   selfRankSub: { fontSize: 11.5, fontFamily: "Cairo_700Bold" },
   progressSection: { marginTop: 8, gap: 4 },
   progressHint: { fontSize: 11, fontFamily: "Cairo_600SemiBold", color: "#CBD5E1", textAlign: "right" },
@@ -882,7 +882,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(56, 189, 248, 0.5)",
   },
-  retryBtnText: { fontSize: 13, fontFamily: "Cairo_700Bold", color: "#38BDF8" },
+  retryBtnText: { fontSize: 13, fontFamily: "Cairo_700Bold", color: "#F43F5E" },
   modalBackdrop: {
     flex: 1,
     backgroundColor: "rgba(2, 6, 23, 0.82)",

@@ -264,3 +264,34 @@ export function computeAdaptiveMp4ChunkBytes(totalBytes, failedAttempts = 0) {
   if (total > 0 && total < 300 * 1024 * 1024) return 1536 * 1024;
   return MP4_CHUNK_BYTES;
 }
+
+const MOVIEBOX_DIRECT_HOSTS = [
+  "aoneroom.com",
+  "movieboxhd.net",
+  "moviebox.ph",
+  "themoviebox.xyz",
+  "fmoviesunblocked.net",
+  "hakunaymatata.com",
+];
+
+export function isMovieBoxCdnHost(url) {
+  try {
+    const host = new URL(String(url || "").trim()).hostname.toLowerCase();
+    return MOVIEBOX_DIRECT_HOSTS.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+  } catch {
+    return false;
+  }
+}
+
+export function applyDirectDownloadHeaders(targetUrl, headers = {}) {
+  const out = { ...(headers || {}) };
+  const hasHeader = (name) => Object.keys(out).some((k) => k.toLowerCase() === name);
+  if (!hasHeader("accept-encoding")) {
+    out["Accept-Encoding"] = "identity";
+  }
+  if (isMovieBoxCdnHost(targetUrl)) {
+    if (!hasHeader("referer")) out["Referer"] = "https://movieboxhd.net/";
+    if (!hasHeader("origin")) out["Origin"] = "https://movieboxhd.net";
+  }
+  return out;
+}

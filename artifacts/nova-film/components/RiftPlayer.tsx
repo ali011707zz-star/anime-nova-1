@@ -4906,7 +4906,7 @@ function RiftPlayerInner({
       {isEnded && !error && (
         <View style={s.endCard}>
           <View style={s.endIconCircle}>
-            <Ionicons name="checkmark" size={32} color="#a78bfa" />
+            <Ionicons name="checkmark" size={32} color="#F43F5E" />
           </View>
           <Text style={s.endSubLabel}>انتهت الحلقة</Text>
           {title && <Text style={s.endTitle}>{title}</Text>}
@@ -5695,7 +5695,7 @@ function RiftPlayerInner({
                 >
                   <Ionicons name={icon} size={20} color={contentFit === fit ? "#ddd6fe" : "rgba(255,255,255,0.82)"} />
                   <Text style={[s.tvModalOptionText, contentFit === fit && s.tvModalOptionTextActive]}>{label}</Text>
-                  {contentFit === fit && <Ionicons name="checkmark-circle" size={20} color="#a78bfa" />}
+                  {contentFit === fit && <Ionicons name="checkmark-circle" size={20} color="#F43F5E" />}
                 </Pressable>
               );
             })}
@@ -5745,7 +5745,7 @@ function RiftPlayerInner({
                   <Text style={[s.tvModalOptionText, speed === sp && s.tvModalOptionTextActive]}>
                     {sp === 1 ? "1x (عادي)" : `${sp}x`}
                   </Text>
-                  {speed === sp && <Ionicons name="checkmark-circle" size={20} color="#a78bfa" />}
+                  {speed === sp && <Ionicons name="checkmark-circle" size={20} color="#F43F5E" />}
                 </Pressable>
               );
             })}
@@ -5805,7 +5805,7 @@ function RiftPlayerInner({
                 {/* ── المعاينة الحية الفورية ── */}
                 <View style={s.subPreviewCard}>
                   <View style={s.subPreviewHeader}>
-                    <Ionicons name="eye-outline" size={14} color="#a78bfa" />
+                    <Ionicons name="eye-outline" size={14} color="#F43F5E" />
                     <Text style={s.subPreviewHeaderTitle}>معاينة حية فورية للترجمة</Text>
                   </View>
                   <View style={s.subPreviewDisplay}>

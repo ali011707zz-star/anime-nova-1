@@ -19,6 +19,7 @@ import * as FileSystem from "expo-file-system";
 import { isPlaylistPath } from "@/utils/gallerySaveLogic.mjs";
 import { setTvFullScreenOverlayActive, tvFocusStyle, TvPressable as Pressable, useTvMetrics, requestTvFocusRecovery } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
+import { reportChromeScroll } from "@/utils/chromeScrollVisibility";
 import type { ThemePalette } from "@/constants/colors";
 
 const ROW_RTL = (I18nManager && I18nManager.isRTL) ? "row" : "row-reverse";

@@ -523,7 +523,7 @@ export default function FilmDetailScreen() {
             <View
               style={[
                 d.topBarStatusDot,
-                isSeries ? { backgroundColor: "#38BDF8" } : { backgroundColor: "#34D399" },
+                isSeries ? { backgroundColor: "#F43F5E" } : { backgroundColor: "#34D399" },
               ]}
             />
             <Text style={[d.topBarStatusText, tvMode && d.tvTopBarStatusText]} numberOfLines={1}>
@@ -684,7 +684,7 @@ export default function FilmDetailScreen() {
           </View>
         </View>
 
-        {/* ── Primary Watch CTA Button (matching Anime NOVA #0EA5E9 CTA) ── */}
+        {/* ── Primary Watch CTA Button (matching Anime NOVA #E11D48 CTA) ── */}
         <View style={{ paddingHorizontal: 16, marginTop: 18 }}>
           <Pressable
             onPress={handlePrimaryWatch}
@@ -855,7 +855,7 @@ export default function FilmDetailScreen() {
                 >
                   {scoreStr}
                 </Text>
-                <Ionicons name="star" size={14} color="#38BDF8" />
+                <Ionicons name="star" size={14} color="#F43F5E" />
               </View>
               <Text
                 style={[d.malStatSub, { fontSize: detailLayout.malSubSize }]}
@@ -1500,7 +1500,7 @@ function createDetailStyles(colors: ThemePalette) {
       gap: 8,
       paddingHorizontal: 14,
       paddingVertical: 10,
-      backgroundColor: "#0EA5E9",
+      backgroundColor: "#E11D48",
     },
     watchBtnRight: {
       flexDirection: ROW_RTL,

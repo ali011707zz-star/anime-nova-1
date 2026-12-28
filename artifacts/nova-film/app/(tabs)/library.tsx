@@ -1,3 +1,4 @@
+import { reportChromeScroll, resetChromeVisibility } from "@/utils/chromeScrollVisibility";
 import React, { useState, useCallback, useMemo } from "react";
 import {
   StyleSheet,
@@ -80,6 +81,7 @@ export default function LibraryScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      resetChromeVisibility();
       loadData();
     }, [loadData]),
   );
@@ -474,6 +476,8 @@ export default function LibraryScreen() {
           contentContainerStyle={s.list}
           showsVerticalScrollIndicator={false}
           overScrollMode="never"
+          onScroll={(e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
+          scrollEventThrottle={32}
           initialNumToRender={tvMode ? 12 : 9}
           maxToRenderPerBatch={6}
           windowSize={5}
@@ -509,6 +513,8 @@ export default function LibraryScreen() {
           contentContainerStyle={s.list}
           showsVerticalScrollIndicator={false}
           overScrollMode="never"
+          onScroll={(e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
+          scrollEventThrottle={32}
           initialNumToRender={tvMode ? 12 : 9}
           maxToRenderPerBatch={6}
           windowSize={5}
@@ -547,6 +553,8 @@ export default function LibraryScreen() {
           columnWrapperStyle={s.gridRow}
           showsVerticalScrollIndicator={false}
           overScrollMode="never"
+          onScroll={(e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
+          scrollEventThrottle={32}
           initialNumToRender={tvMode ? 12 : 9}
           maxToRenderPerBatch={6}
           windowSize={5}
@@ -653,6 +661,8 @@ export default function LibraryScreen() {
           columnWrapperStyle={s.gridRow}
           showsVerticalScrollIndicator={false}
           overScrollMode="never"
+          onScroll={(e) => reportChromeScroll(e.nativeEvent.contentOffset.y, tvMode)}
+          scrollEventThrottle={32}
           initialNumToRender={tvMode ? 12 : 9}
           maxToRenderPerBatch={6}
           windowSize={5}
