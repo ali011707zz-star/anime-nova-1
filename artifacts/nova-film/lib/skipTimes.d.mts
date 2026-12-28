@@ -46,7 +46,9 @@ export function decideSkipConfirmation(input?: {
   duration?: number;
   attempt?: number;
   maxAttempts?: number;
-}): "confirmed" | "retry" | "restore";
+  isSeeking?: boolean;
+  startPosition?: number;
+}): "confirmed" | "wait" | "retry" | "restore";
 
 export function isDuplicateSkipPress(
   last: { key: string; segment: string; end: number; at: number } | null | undefined,
@@ -58,6 +60,18 @@ export function shouldRemoteOkSkip(input?: {
   showControls?: boolean;
   inSkipRange?: boolean;
   isSelect?: boolean;
+  skipFocused?: boolean;
+  otherControlFocused?: boolean;
+  progressFocused?: boolean;
+  userNavigated?: boolean;
+  menuOpen?: boolean;
 }): boolean;
 
 export function computeEffectiveSkipTarget(interval: { start: number; end: number } | undefined, duration: number): number;
+
+export function isSkipKeyframeLanded(params?: {
+  rawPosition?: number;
+  startPosition?: number;
+  end?: number;
+  duration?: number;
+}): boolean;

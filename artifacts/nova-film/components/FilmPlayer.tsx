@@ -1033,7 +1033,7 @@ const s = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: "rgba(15,23,42,0.72)",
+    backgroundColor: "rgba(11,13,18,0.72)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.16)",
     alignItems: "center",
@@ -1083,7 +1083,7 @@ const s = StyleSheet.create({
     includeFontPadding: true,
   },
   smallPillBtn: {
-    backgroundColor: "rgba(15,23,42,0.72)",
+    backgroundColor: "rgba(11,13,18,0.72)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.18)",
     borderRadius: 10,
@@ -1217,7 +1217,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: "rgba(15,23,42,0.72)",
+    backgroundColor: "rgba(11,13,18,0.72)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.20)",
   },
@@ -1332,8 +1332,8 @@ const s = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.09)",
   },
   sheetServerRowActive: {
-    backgroundColor: "rgba(14,165,233,0.14)",
-    borderColor: "rgba(56,189,248,0.55)",
+    backgroundColor: "rgba(225,29,72,0.16)",
+    borderColor: "rgba(244,63,94,0.58)",
   },
   sheetSrvIcon: {
     width: 32,
@@ -1361,7 +1361,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 8,
-    backgroundColor: "rgba(56,189,248,0.16)",
+    backgroundColor: "rgba(225,29,72,0.18)",
   },
   sheetQText: {
     color: "#F43F5E",
