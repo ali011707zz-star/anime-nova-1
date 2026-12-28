@@ -10,6 +10,7 @@ import {
 } from "../lib/security.js";
 import { validateAnonToken, validateDownloadToken, fetchExternalSafely, isSafeExternalUrlResolved } from "../lib/security.js";
 import { getTelegramFilmSources } from "../lib/telegramStorage.js";
+import { resolveCastleFilmStreams } from "../lib/castleFilmProvider.js";
 import {
   MOVIEBOX_WEB_API,
   buildMovieBoxCdnHeaders,
@@ -2679,6 +2680,32 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
       );
     }
 
+    // 2c) Castle direct CDN server (CS) — original audio + external Arabic subs (fast parallel, never delays done)
+    const canUseCastle = !preferDubbed && origLangParam !== "ar" && origLangParam !== "tr";
+    let castleRan = false;
+    const runCastle = async (titleForCastle: string) => {
+      if (!canUseCastle || castleRan || res.writableEnded) return;
+      if (!titleForCastle || !/[A-Za-z0-9]{2,}/.test(titleForCastle)) return;
+      castleRan = true;
+      await Promise.race([
+        resolveCastleFilmStreams({
+          title: titleForCastle,
+          type,
+          season,
+          ep,
+          year: verifiedEw?.year,
+          origLang: origLangParam,
+          onSource: (cSrc) => {
+            if (!res.writableEnded) emitSourceOnce(cSrc);
+          },
+        }).catch(() => []),
+        new Promise((r) => setTimeout(r, 6500)),
+      ]);
+    };
+    if (canUseCastle && effectiveTitleEn && /[A-Za-z0-9]{2,}/.test(effectiveTitleEn)) {
+      parallelTasks.push(runCastle(effectiveTitleEn));
+    }
+
     // 3) Western/Foreign titles ONLY: run Vault + TMDB title resolution + Multi-CDN in parallel
     // (Skipped completely on Arabic/Turkish/Dubbed/Indian titles!)
     if (!isRegionalEwOnly) {
@@ -2799,7 +2826,10 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
               }
             }
             if (!hasLatinTitleNow && nextTitleEn && /[A-Za-z]{2,}/.test(nextTitleEn)) {
-              await runMultiCdn(nextTitleEn, effectiveRealTmdbId);
+              await Promise.allSettled([
+                runMultiCdn(nextTitleEn, effectiveRealTmdbId),
+                runCastle(nextTitleEn),
+              ]);
             }
           } catch {}
         })(),

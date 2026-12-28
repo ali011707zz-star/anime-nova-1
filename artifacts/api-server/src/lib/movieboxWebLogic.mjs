@@ -16,6 +16,8 @@ const MOVIEBOX_CDN_SUFFIXES = [
 // Known 23-second anti-piracy placeholder trap returned by legacy mobile endpoints.
 const MOVIEBOX_PLACEHOLDER_MARKERS = [
   "b164fbfb4347792950bdfbfb563d39d9",
+  "macdn.aoneroom.com",
+  "please_update",
 ];
 
 function stripArabicDiacritics(s) {
