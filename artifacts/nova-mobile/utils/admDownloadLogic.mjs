@@ -462,6 +462,111 @@ export function buildAdmFileName({ title, ep, quality }) {
 /**
  * Builds Android Intent URIs targeting ADM Standard (com.dv.adm) and ADM Pro (com.dv.adm.pay).
  */
+
+export const ADM_PROBE_CHROME_UA =
+  "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36";
+export const ADM_PROBE_ALT_UA = "Dart/3.10 (dart:io)";
+
+/**
+ * Builds ordered, honest header variants for the phone-side ADM Range probe.
+ * Prevents false "protection page" rejections caused by OkHttp's default UA
+ * or a mismatched Referer, while keeping validation strictly fail-closed.
+ */
+export function buildAdmProbeHeaderVariants(baseHeaders) {
+  const clean = {};
+  if (baseHeaders && typeof baseHeaders === "object") {
+    for (const [k, v] of Object.entries(baseHeaders)) {
+      if (typeof v === "string" && v.trim()) {
+        clean[k] = v.trim();
+      }
+    }
+  }
+  const uaKey = Object.keys(clean).find((k) => k.toLowerCase() === "user-agent");
+  const currentUa = uaKey ? clean[uaKey] : "";
+  const hasReferer = Object.keys(clean).some((k) => k.toLowerCase() === "referer" || k.toLowerCase() === "origin");
+  const acceptKey = Object.keys(clean).find((k) => k.toLowerCase() === "accept");
+
+  const withDefaults = { ...clean };
+  if (!uaKey) withDefaults["User-Agent"] = ADM_PROBE_CHROME_UA;
+  if (!acceptKey) withDefaults.Accept = "*/*";
+
+  const variants = [withDefaults];
+
+  // Variant 2: alternate User-Agent (Chrome <-> Dart/3.10)
+  const altUa = /dart\//i.test(currentUa || withDefaults["User-Agent"])
+    ? ADM_PROBE_CHROME_UA
+    : ADM_PROBE_ALT_UA;
+  const v2 = { ...withDefaults };
+  if (uaKey && uaKey !== "User-Agent") delete v2[uaKey];
+  v2["User-Agent"] = altUa;
+  variants.push(v2);
+
+  // Variant 3: strip Referer/Origin if present (some CDNs reject mismatched hotlink headers)
+  if (hasReferer) {
+    const v3 = {};
+    for (const [k, v] of Object.entries(withDefaults)) {
+      const low = k.toLowerCase();
+      if (low === "referer" || low === "origin") continue;
+      v3[k] = v;
+    }
+    if (uaKey && uaKey !== "User-Agent") delete v3[uaKey];
+    v3["User-Agent"] = ADM_PROBE_CHROME_UA;
+    variants.push(v3);
+  }
+
+  // Deduplicate identical header sets
+  const seen = new Set();
+  return variants.filter((hdrs) => {
+    const key = JSON.stringify(
+      Object.entries(hdrs)
+        .map(([k, v]) => [k.toLowerCase(), v])
+        .sort(([a], [b]) => a.localeCompare(b)),
+    );
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * True when an ADM Range probe failure might be caused by UA/Referer bot filtering
+ * rather than a genuinely dead or non-video link (so trying the next honest header
+ * variant is worthwhile before failing closed).
+ */
+export function isRetriableAdmProbeFailure({ status, reason } = {}) {
+  const st = Number(status) || 0;
+  if (st === 403) return true;
+  return reason === "protection_page" || reason === "text_payload";
+}
+
+/**
+ * Scores a source candidate so watch screens try known direct MP4 external hosts
+ * (Pixeldrain, MediaFire, Buzzheavier, Googleusercontent) before unverified/blocked hosts.
+ */
+export function scoreAdmCandidateHost(candidate = {}) {
+  const urls = [candidate.rawUrl, candidate.directUrl, candidate.url]
+    .map((v) => String(v || "").trim().toLowerCase())
+    .filter(Boolean);
+  if (!urls.length) return -1;
+  const joined = urls.join(" ");
+  if (joined.includes(".m3u8") || String(candidate.directType || "").toLowerCase() === "hls") {
+    return -10;
+  }
+  if (joined.includes("krakenfiles.com") || joined.includes("streamtape.") || joined.includes("dood") || joined.includes("filemoon.")) {
+    return 0;
+  }
+  if (joined.includes("pixeldrain.") || joined.includes("mediafire.com") || joined.includes("buzzheav") || joined.includes("googleusercontent.com")) {
+    return 30;
+  }
+  if (/\.mp4(?:[?#&]|$)/i.test(joined)) {
+    return 20;
+  }
+  if (String(candidate.directType || "").toLowerCase() === "mp4") {
+    return 10;
+  }
+  return 1;
+}
+
 export function buildAdmIntentUrls(directUrl, fileName) {
   let parsed;
   try {

@@ -80,7 +80,11 @@ export function evaluateMp4Probe({ status, contentType, contentRange, contentLen
     return { ...base, verdict: "fake", reason: "hls_not_mp4",
       messageAr: "هذا السيرفر يبث بصيغة HLS وليس ملف MP4 مباشراً." };
   }
-  if (/text\/html|application\/json|text\/plain|application\/xml|text\/xml/.test(ct)) {
+  if (/text\/html|application\/json|application\/xml|text\/xml/.test(ct)) {
+    return { ...base, verdict: "fake", reason: "protection_page",
+      messageAr: "أعاد السيرفر صفحة حماية بدلاً من ملف الفيديو. جرّب سيرفراً آخر." };
+  }
+  if (/text\/plain/.test(ct) && !(headBytes && headLooksLikeVideo(headBytes))) {
     return { ...base, verdict: "fake", reason: "protection_page",
       messageAr: "أعاد السيرفر صفحة حماية بدلاً من ملف الفيديو. جرّب سيرفراً آخر." };
   }

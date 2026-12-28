@@ -7,6 +7,11 @@ import {
   resolveAdmDirectMp4,
   buildAdmFileName,
   buildAdmIntentUrls,
+  buildAdmProbeHeaderVariants,
+  isRetriableAdmProbeFailure,
+  scoreAdmCandidateHost,
+  ADM_PROBE_CHROME_UA,
+  ADM_PROBE_ALT_UA,
 } from "./admDownloadLogic.mjs";
 
 test("isAdmAvailableOnDevice hides ADM on TV mode, iOS, and Web", () => {
@@ -221,4 +226,44 @@ test("resolveAdmDirectMp4 allows explicit directType=mp4 external CDN URLs witho
     rawUrl: "https://cdn-edge.seznamzoho.xyz/stream/998811/ar_dub/720p/signed?exp=1999999999&sig=abc123",
   });
   assert.equal(unknown.eligible, false);
+});
+
+test("buildAdmProbeHeaderVariants injects browser UA, alternates UA, and adds no-Referer fallback", () => {
+  const noHeaders = buildAdmProbeHeaderVariants(null);
+  assert.equal(noHeaders.length, 2);
+  assert.equal(noHeaders[0]["User-Agent"], ADM_PROBE_CHROME_UA);
+  assert.equal(noHeaders[0].Accept, "*/*");
+  assert.equal(noHeaders[1]["User-Agent"], ADM_PROBE_ALT_UA);
+
+  const withRefAndDart = buildAdmProbeHeaderVariants({
+    "User-Agent": ADM_PROBE_ALT_UA,
+    Referer: "https://example.com/",
+    Origin: "https://example.com",
+  });
+  assert.equal(withRefAndDart.length, 3);
+  assert.equal(withRefAndDart[0]["User-Agent"], ADM_PROBE_ALT_UA);
+  assert.equal(withRefAndDart[1]["User-Agent"], ADM_PROBE_CHROME_UA);
+  assert.equal(withRefAndDart[2]["User-Agent"], ADM_PROBE_CHROME_UA);
+  assert.equal(withRefAndDart[2].Referer, undefined);
+  assert.equal(withRefAndDart[2].Origin, undefined);
+});
+
+test("isRetriableAdmProbeFailure retries only bot/UA/Referer rejections", () => {
+  assert.equal(isRetriableAdmProbeFailure({ status: 403, reason: "http_403" }), true);
+  assert.equal(isRetriableAdmProbeFailure({ status: 200, reason: "protection_page" }), true);
+  assert.equal(isRetriableAdmProbeFailure({ status: 206, reason: "text_payload" }), true);
+  assert.equal(isRetriableAdmProbeFailure({ status: 404, reason: "http_404" }), false);
+  assert.equal(isRetriableAdmProbeFailure({ status: 200, reason: "hls_not_mp4" }), false);
+  assert.equal(isRetriableAdmProbeFailure({ status: 200, reason: "too_small" }), false);
+});
+
+test("scoreAdmCandidateHost prioritizes Pixeldrain/MediaFire over Krakenfiles/Streamtape/HLS", () => {
+  const pd = scoreAdmCandidateHost({ rawUrl: "https://pixeldrain.com/api/file/abc", directType: "mp4" });
+  const mf = scoreAdmCandidateHost({ rawUrl: "https://download123.mediafire.com/xyz/ep.mkv", directType: "mp4" });
+  const kf = scoreAdmCandidateHost({ rawUrl: "https://krakenfiles.com/view/abc/file.html", directType: "mp4" });
+  const st = scoreAdmCandidateHost({ rawUrl: "https://streamtape.com/v/abc/ep.mp4", directType: "mp4" });
+  const hls = scoreAdmCandidateHost({ rawUrl: "https://cdn.example/master.m3u8", directType: "hls" });
+  assert.ok(pd > kf && mf > kf);
+  assert.ok(pd > st && mf > st);
+  assert.ok(kf > hls);
 });

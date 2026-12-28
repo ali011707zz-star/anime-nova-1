@@ -48,3 +48,19 @@ export function buildAdmFileName(params: {
 }): string;
 
 export function buildAdmIntentUrls(directUrl: string, fileName?: string): string[];
+
+export const ADM_PROBE_CHROME_UA: string;
+export const ADM_PROBE_ALT_UA: string;
+export function buildAdmProbeHeaderVariants(
+  baseHeaders?: Record<string, string> | null,
+): Record<string, string>[];
+export function isRetriableAdmProbeFailure(params?: {
+  status?: number;
+  reason?: string;
+}): boolean;
+export function scoreAdmCandidateHost(candidate?: {
+  url?: string | null;
+  rawUrl?: string | null;
+  directUrl?: string | null;
+  directType?: string | null;
+}): number;
