@@ -49,14 +49,14 @@ const AUTH_KEY = "nova-mobile-user";
 const PROFILE_OVERRIDE_KEY = "nova-profile-override";
 
 const AVATAR_COLORS = [
-  ["#7c3aed", "#4c1d95"],
+  ["#E11D48", "#881337"],
   ["#2563eb", "#1e3a8a"],
   ["#db2777", "#831843"],
   ["#059669", "#064e3b"],
   ["#ea580c", "#78350f"],
   ["#dc2626", "#7f1d1d"],
   ["#0891b2", "#164e63"],
-  ["#6d28d9", "#2e1065"],
+  ["#BE123C", "#4C0519"],
 ];
 
 type NavItem = {
@@ -70,16 +70,21 @@ type NavItem = {
 };
 
 const NAV_MAIN: NavItem[] = [
-  { icon: "home",     label: "الرئيسية",                  route: "/(tabs)",                                                     color: "#F59E0B" },
-  { icon: "tv",       label: "الدراما (كوري • تركي • عربي)", route: "/(tabs)/drama",                                             color: "#EC4899" },
-  { icon: "sparkles", label: "الأنميشن",   route: "/(tabs)/animations",                                          color: "#06B6D4" },
-  { icon: "grid",     label: "التصفح والفلترة المتقدمة",    route: "/(tabs)/browse?category=all&sort=popularity&genre=&year=",     color: "#3B82F6" },
-  { icon: "download", label: "تنزيلاتي",                    route: "/(tabs)/downloads",                                         color: "#8B5CF6" },
+  { icon: "home",        label: "الرئيسية",                     route: "/(tabs)",                                                     color: "#F43F5E" },
+  { icon: "search",      label: "البحث",                        route: "/(tabs)/search",                                              color: "#38BDF8" },
+  { icon: "tv",          label: "الدراما (كوري • تركي • عربي)", route: "/(tabs)/drama",                                               color: "#EC4899" },
+  { icon: "sparkles",    label: "الأنميشن",                     route: "/(tabs)/animations",                                          color: "#06B6D4" },
+  { icon: "grid",        label: "التصفح والفلترة المتقدمة",     route: "/(tabs)/browse?category=all&sort=popularity&genre=&year=",     color: "#A855F7" },
+  { icon: "chatbubbles", label: "تعليقات المجتمع",              route: "/comments?mode=community",                                    color: "#FB7185", badge: "جديد" },
+  { icon: "trophy",      label: "أبرز المستخدمين",              route: "/leaderboard",                                                color: "#F59E0B", badge: "جديد" },
+  { icon: "download",    label: "تنزيلاتي",                     route: "/(tabs)/downloads",                                           color: "#22C55E" },
 ];
 
 const NAV_LIBRARY: NavItem[] = [
-  { icon: "bookmark", label: "قائمتي",       route: "/(tabs)/library", showChevron: false, color: "#8B5CF6" },
-  { icon: "time",  label: "سجل المشاهدة", route: "/(tabs)/library", showChevron: false, color: "#f59e0b" },
+  { icon: "bookmark", label: "قائمتي",            route: "/(tabs)/library",           showChevron: false, color: "#F43F5E" },
+  { icon: "time",     label: "سجل المشاهدة",      route: "/(tabs)/library",           showChevron: false, color: "#38BDF8" },
+  { icon: "trophy",   label: "الأوسمة والإنجازات", route: "/profile?tab=achievements",                     color: "#F59E0B", badge: "جديد" },
+  { icon: "images",   label: "ألبوم اللقطات",     route: "/profile?tab=clips",                            color: "#A855F7", badge: "جديد" },
 ];
 
 const NAV_OTHER: NavItem[] = [
@@ -606,7 +611,7 @@ export function DrawerMenu({ visible, onClose }: Props) {
               route: "",
               badge: `v${CURRENT_APP_VERSION}`,
               showChevron: false,
-              color: "#0EA5E9",
+              color: "#F43F5E",
             }}
             tvMode={tvMode && visible}
             colors={colors}
@@ -689,15 +694,32 @@ const DrawerItem = React.memo(function DrawerItem({
         tvMode && tvFocusStyle(focused),
       ]}
     >
-      <View style={[s.navIcon, tvMode && s.tvNavIcon, { backgroundColor: (item.color || "#8B5CF6") + "18" }]}>
-        <Ionicons name={item.icon} size={tvMode ? 20 : 18} color={item.color || "#8B5CF6"} />
+      <View
+        style={[
+          s.navIcon,
+          tvMode && s.tvNavIcon,
+          {
+            backgroundColor: item.color ? `${item.color}20` : colors.surfaceElevated,
+            borderWidth: 1,
+            borderColor: item.color ? `${item.color}48` : colors.border,
+          },
+        ]}
+      >
+        <Ionicons name={item.icon} size={tvMode ? 20 : 18} color={item.color || colors.textSecondary} />
       </View>
       <Text style={[s.navLabel, tvMode && s.tvNavLabel, { color: colors.textPrimary }]} numberOfLines={1}>
         {item.label}
       </Text>
       {badgeLabel && (
-        <View style={[s.badge, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
-          <Text style={[s.badgeText, { color: colors.textSecondary }]}>{badgeLabel}</Text>
+        <View
+          style={[
+            s.badge,
+            badgeLabel === "جديد"
+              ? { backgroundColor: colors.accentSurface, borderColor: colors.accentBorder }
+              : { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[s.badgeText, { color: badgeLabel === "جديد" ? colors.accent : colors.textSecondary }]}>{badgeLabel}</Text>
         </View>
       )}
       {item.showChevron !== false && (

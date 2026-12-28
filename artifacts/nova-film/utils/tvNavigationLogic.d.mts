@@ -47,21 +47,74 @@ export function selectBestTvFocusTarget<T extends {
   headerAction?: boolean;
 }>(candidates: T[]): T | null;
 
-export type TvFocusCandidate = {
-  id: string;
-  top: number;
-  bottom: number;
-  centerX?: number;
-  focusable?: boolean;
+export function computeTvGridScrollPlan(params: {
+  index: number;
+  prevIndex: number;
+  columns: number;
+  viewableIndices: Set<number> | number[];
+}): { shouldScroll: boolean; row: number; viewPosition: number };
+
+export function computeTvGridFocusTargets(params: {
+  index: number;
+  count: number;
+  columns: number;
+  rtl?: boolean;
+}): { right: number | null; left: number | null; up: number | null; down: number | null };
+
+export function resolveGridColumnDirection(isSystemRtl: boolean): "row" | "row-reverse";
+
+export function computeTvHorizontalRailFocusTargets(params: {
+  index: number;
+  count: number;
+  rtl?: boolean;
+}): { right: number | null; left: number | null };
+
+export function computeTvGridNativeNextFocus(params: {
+  index: number;
+  count: number;
+  columns: number;
+  handles: Record<number, number>;
+  rtl?: boolean;
+}): {
+  nextFocusRight: number;
+  nextFocusLeft: number;
+  nextFocusUp: number;
+  nextFocusDown: number;
 };
-export function computeTvVerticalFocusStep(
-  candidates: TvFocusCandidate[],
-  currentId: string,
-  direction: "down" | "up",
-): string | null;
-export function simulateTvVerticalFocusPath(
-  candidates: TvFocusCandidate[],
-  startId: string,
-  direction: "down" | "up",
-  maxSteps?: number,
-): string[];
+
+export function computeTvRailNativeNextFocus(params: {
+  index: number;
+  count: number;
+  handles: Record<number, number>;
+  rtl?: boolean;
+}): {
+  nextFocusRight: number;
+  nextFocusLeft: number;
+};
+
+export function shouldSkipJsTvListScroll(params?: {
+  platformOs?: string;
+  nativeKeyBridge?: boolean;
+  nativeRingActive?: boolean;
+}): boolean;
+
+export function resolveTvNativeFocusSync(params?: {
+  nextTag?: number | null;
+  activeTag?: number | null;
+  lastJsFocusAt?: number;
+  now?: number;
+  graceMs?: number;
+}): { shouldClearActive: boolean; activateTag: number | null };
+
+export function chunkItemsIntoRows<T>(items: T[], columns: number): T[][];
+
+export function shouldAcceptJsTvFocusEvent(params?: {
+  viewTag?: number | null;
+  lastNativeFocusTag?: number | null;
+  nativeRingActive?: boolean;
+}): boolean;
+
+export function shouldAutoReloadOta(params?: {
+  isUpdateFetched?: boolean;
+  pathname?: string;
+}): boolean;

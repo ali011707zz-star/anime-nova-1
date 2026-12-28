@@ -38,3 +38,5 @@ export function isDownloadStalled(input: { lastProgressAt?: number; now?: number
 export function computeIdleTimeoutMs(kind?: "mp4" | "hls", attempt?: number): number;
 export function shouldTriggerInPlaceLinkRefresh(status?: number, message?: string): boolean;
 export function computeAdaptiveMp4ChunkBytes(totalBytes: number, failedAttempts?: number): number;
+export function isMovieBoxCdnHost(url: string): boolean;
+export function applyDirectDownloadHeaders(targetUrl: string, headers?: Record<string, string>): Record<string, string>;

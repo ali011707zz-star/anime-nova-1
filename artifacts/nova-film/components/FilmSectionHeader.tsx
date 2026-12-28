@@ -31,7 +31,7 @@ export function FilmSectionHeader({
 }: Props) {
   const colors = useColors();
   const { tv: tvMode, size: scaleSize } = useTvMetrics();
-  const dotColor = accentColor || colors.homeAccent || "#0EA5E9";
+  const dotColor = accentColor || colors.homeAccent || "#E11D48";
 
   return (
     <View style={[styles.header, { paddingHorizontal: scaleSize(14, 32) }]}>
@@ -89,7 +89,7 @@ export function FilmSectionHeader({
           <Text style={[styles.seeAllText, { fontSize: scaleSize(11.5, 16) }]}>
             {seeAllLabel}
           </Text>
-          <Ionicons name="chevron-back" size={scaleSize(13, 18)} color="#38BDF8" />
+          <Ionicons name="chevron-back" size={scaleSize(13, 18)} color="#F43F5E" />
         </Pressable>
       ) : null}
     </View>

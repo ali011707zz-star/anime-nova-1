@@ -422,7 +422,7 @@ export default function FilmEpisodesScreen() {
           </Pressable>
         </View>
         <View style={ep_s.center}>
-          <ActivityIndicator color="#0EA5E9" size="large" />
+          <ActivityIndicator color="#E11D48" size="large" />
         </View>
       </View>
     );
@@ -771,7 +771,7 @@ export default function FilmEpisodesScreen() {
 
                 {seasonLoading ? (
                   <View style={{ paddingVertical: 8, alignItems: "center" }}>
-                    <ActivityIndicator size="small" color="#0EA5E9" />
+                    <ActivityIndicator size="small" color="#E11D48" />
                   </View>
                 ) : null}
               </View>
@@ -902,7 +902,7 @@ function createEpStyles(colors: ReturnType<typeof useColors>) {
       flexDirection: ROW_RTL,
     },
     progressTrack: { flex: 1, height: 6, backgroundColor: colors.surfaceElevated, borderRadius: 4, overflow: "hidden" },
-    progressFill: { height: "100%", backgroundColor: "#0EA5E9", borderRadius: 3 },
+    progressFill: { height: "100%", backgroundColor: "#E11D48", borderRadius: 3 },
     controls: {
       backgroundColor: colors.background,
       borderBottomWidth: 1,
@@ -925,7 +925,7 @@ function createEpStyles(colors: ReturnType<typeof useColors>) {
       borderWidth: 1,
       borderColor: colors.border,
     },
-    seasonTabActive: { backgroundColor: "#0EA5E9", borderColor: "#38BDF8" },
+    seasonTabActive: { backgroundColor: "#E11D48", borderColor: "#F43F5E" },
     seasonTabTitle: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
     seasonTabTitleActive: { color: "#fff" },
     seasonTabCount: { fontSize: 11, fontFamily: "Cairo_600SemiBold", color: colors.textSecondary },
@@ -939,9 +939,9 @@ function createEpStyles(colors: ReturnType<typeof useColors>) {
       gap: 7,
       paddingHorizontal: 16,
       borderRadius: 14,
-      backgroundColor: "#0EA5E9",
+      backgroundColor: "#E11D48",
       borderWidth: 1,
-      borderColor: "#38BDF8",
+      borderColor: "#F43F5E",
     },
     quickWatchBtnText: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#fff" },
     searchBar: {
@@ -976,7 +976,7 @@ function createEpStyles(colors: ReturnType<typeof useColors>) {
       borderColor: colors.border,
       backgroundColor: colors.card,
     },
-    rangeChipActive: { backgroundColor: "#0EA5E9", borderColor: "#38BDF8" },
+    rangeChipActive: { backgroundColor: "#E11D48", borderColor: "#F43F5E" },
     rangeChipText: { fontSize: 12, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary },
     rangeChipTextActive: { color: "#fff" },
     row: {

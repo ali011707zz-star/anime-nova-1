@@ -258,8 +258,8 @@ function AnimPosterImg({ uri, type }: { uri: string; type: string }) {
   if (err) {
     return (
       <View style={[w2.loadPosterImg, { backgroundColor: "rgba(18,10,40,0.95)", alignItems: "center", justifyContent: "center" }]}>
-        <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: "rgba(139,92,246,0.18)", alignItems: "center", justifyContent: "center" }}>
-          <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: "rgba(139,92,246,0.40)" }} />
+        <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: "rgba(225,29,72,0.18)", alignItems: "center", justifyContent: "center" }}>
+          <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: "rgba(225,29,72,0.40)" }} />
         </View>
       </View>
     );
@@ -286,8 +286,8 @@ function SpinRing() {
   const rotate = rot.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
   return (
     <View style={{ width: 36, height: 36 }}>
-      <View style={[StyleSheet.absoluteFill, { borderRadius: 18, borderWidth: 2, borderColor: "rgba(139,92,246,0.15)" }]} />
-      <Animated.View style={[StyleSheet.absoluteFill, { borderRadius: 18, borderWidth: 2, borderColor: "transparent", borderTopColor: "#8B5CF6", borderRightColor: "rgba(139,92,246,0.4)", transform: [{ rotate }] }]} />
+      <View style={[StyleSheet.absoluteFill, { borderRadius: 18, borderWidth: 2, borderColor: "rgba(225,29,72,0.15)" }]} />
+      <Animated.View style={[StyleSheet.absoluteFill, { borderRadius: 18, borderWidth: 2, borderColor: "transparent", borderTopColor: "#E11D48", borderRightColor: "rgba(225,29,72,0.4)", transform: [{ rotate }] }]} />
     </View>
   );
 }
@@ -1163,14 +1163,14 @@ export default function AnimationWatchScreen() {
               <AnimPosterImg uri={posterUrl} type={type} />
             ) : (
               <View style={[w.loadPosterImg, w.loadPosterPlaceholder]}>
-                <Ionicons name="film" size={36} color="rgba(139,92,246,0.4)" />
+                <Ionicons name="film" size={36} color="rgba(225,29,72,0.4)" />
               </View>
             )}
           </View>
 
           {/* Episode/movie badge only — no title text (poster already shows it) */}
           <View style={w.loadEpBadge}>
-            <Ionicons name={type === "movie" ? "film" : "tv"} size={10} color="#a78bfa" />
+            <Ionicons name={type === "movie" ? "film" : "tv"} size={10} color="#F43F5E" />
             <Text style={w.loadEpBadgeText}>
               {type === "movie" ? "فيلم" : `الموسم ${season} • الحلقة ${ep}`}
             </Text>
@@ -1317,8 +1317,8 @@ export default function AnimationWatchScreen() {
         <Pressable onPress={() => setScreen("picker")} style={[w.videoBackBtn, { position: "absolute", top: topPad + 4, right: 12 }]}>
           <Ionicons name="arrow-back" size={18} color="#fff" style={{ transform: [{ scaleX: -1 }] }} />
         </Pressable>
-        <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(139,92,246,0.15)", alignItems: "center", justifyContent: "center" }}>
-          <Ionicons name="play-circle-outline" size={42} color="rgba(139,92,246,0.8)" />
+        <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(225,29,72,0.15)", alignItems: "center", justifyContent: "center" }}>
+          <Ionicons name="play-circle-outline" size={42} color="rgba(225,29,72,0.8)" />
         </View>
         <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: 16, textAlign: "center" }}>
           تم فتح NOVA Player
@@ -1365,8 +1365,8 @@ export default function AnimationWatchScreen() {
           <Pressable onPress={() => setScreen("picker")} style={[w.videoBackBtn, { position: "absolute", top: topPad + 4, right: 12 }]}>
             <Ionicons name="arrow-back" size={18} color="#fff" style={{ transform: [{ scaleX: -1 }] }} />
           </Pressable>
-          <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(139,92,246,0.15)", alignItems: "center", justifyContent: "center" }}>
-            <Ionicons name="tv-outline" size={36} color="rgba(139,92,246,0.7)" />
+          <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(225,29,72,0.15)", alignItems: "center", justifyContent: "center" }}>
+            <Ionicons name="tv-outline" size={36} color="rgba(225,29,72,0.7)" />
           </View>
           <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: 16, textAlign: "center" }}>
             {playingSrc?.directType === "hls" ? "بث HLS يحتاج التطبيق الأصلي" : "هذا المصدر يحتاج التطبيق الأصلي"}
@@ -1388,8 +1388,8 @@ export default function AnimationWatchScreen() {
         <Pressable onPress={() => setScreen("picker")} style={[w.videoBackBtn, { position: "absolute", top: topPad + 4, right: 12 }]}>
           <Ionicons name="arrow-back" size={18} color="#fff" style={{ transform: [{ scaleX: -1 }] }} />
         </Pressable>
-        <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(139,92,246,0.15)", alignItems: "center", justifyContent: "center" }}>
-          <Ionicons name="tv-outline" size={36} color="rgba(139,92,246,0.7)" />
+        <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(225,29,72,0.15)", alignItems: "center", justifyContent: "center" }}>
+          <Ionicons name="tv-outline" size={36} color="rgba(225,29,72,0.7)" />
         </View>
         <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold", fontSize: 16, textAlign: "center" }}>
           هذا المصدر يحتاج التطبيق الأصلي
@@ -1456,9 +1456,9 @@ export default function AnimationWatchScreen() {
             </>
           )}
           {loading
-            ? <ActivityIndicator color="#8B5CF6" size="small" />
+            ? <ActivityIndicator color="#E11D48" size="small" />
             : <Pressable onPress={fetchSources} style={w.retryBtn}>
-                <Ionicons name="refresh" size={13} color="#8B5CF6" />
+                <Ionicons name="refresh" size={13} color="#E11D48" />
               </Pressable>
           }
         </View>
@@ -1479,14 +1479,14 @@ export default function AnimationWatchScreen() {
             </View>
           ) : (
             <View style={[w.infoPoster, w.infoPosterPlaceholder]}>
-              <Ionicons name="film" size={26} color="rgba(139,92,246,0.4)" />
+              <Ionicons name="film" size={26} color="rgba(225,29,72,0.4)" />
             </View>
           )}
           <View style={w.infoMeta}>
             <Text style={w.infoTitle} numberOfLines={2}>{titleStr || "—"}</Text>
             <View style={w.infoEpRow}>
               <View style={w.infoEpBadge}>
-                <Ionicons name={type === "movie" ? "film" : "tv"} size={10} color="#a78bfa" />
+                <Ionicons name={type === "movie" ? "film" : "tv"} size={10} color="#F43F5E" />
                 <Text style={w.infoEpText}>{type === "movie" ? "فيلم" : `م${season} • ح${ep}`}</Text>
               </View>
               {totalDirect > 0 && (
@@ -1498,7 +1498,7 @@ export default function AnimationWatchScreen() {
             </View>
             {loading && (
               <View style={w.loadingBar}>
-                <ActivityIndicator color="#8B5CF6" size="small" style={{ transform: [{ scale: 0.75 }] }} />
+                <ActivityIndicator color="#E11D48" size="small" style={{ transform: [{ scale: 0.75 }] }} />
                 <Text style={w.loadingBarText}>جاري جلب المصادر…</Text>
               </View>
             )}
@@ -1507,9 +1507,9 @@ export default function AnimationWatchScreen() {
 
         {/* Comments button */}
         <Pressable onPress={() => router.push(`/comments?tmdbId=${tmdbId}&ep=${type !== "movie" ? ep : undefined}&title=${encodeURIComponent(titleStr || "")}` as any)} style={w.commentsBtn}>
-          <Ionicons name="chatbubble-ellipses" size={15} color="rgba(139,92,246,0.9)" />
+          <Ionicons name="chatbubble-ellipses" size={15} color="rgba(225,29,72,0.9)" />
           <Text style={w.commentsBtnText}>التعليقات</Text>
-          <Ionicons name="chevron-forward" size={13} color="rgba(139,92,246,0.5)" />
+          <Ionicons name="chevron-forward" size={13} color="rgba(225,29,72,0.5)" />
         </Pressable>
 
 
@@ -1559,7 +1559,7 @@ export default function AnimationWatchScreen() {
         {/* Empty state */}
         {!loading && totalDirect === 0 && totalEmbed === 0 && (
           <View style={w.empty}>
-            <Ionicons name="search" size={48} color="rgba(139,92,246,0.3)" />
+            <Ionicons name="search" size={48} color="rgba(225,29,72,0.3)" />
             <Text style={w.emptyTitle}>لا توجد مصادر متاحة</Text>
             <Text style={w.emptySub}>
               {type === "tv"
@@ -1576,7 +1576,7 @@ export default function AnimationWatchScreen() {
         {/* "Still searching..." message while loading */}
         {loading && totalDirect === 0 && (
           <View style={w.searchingWrap}>
-            <Ionicons name="hourglass" size={32} color="rgba(139,92,246,0.4)" />
+            <Ionicons name="hourglass" size={32} color="rgba(225,29,72,0.4)" />
             <Text style={w.searchingText}>لا تزال المصادر تُجمَع، انتظر قليلاً…</Text>
           </View>
         )}
@@ -1616,7 +1616,7 @@ const w = StyleSheet.create({
   loadPosterImg: { width: 176, height: 264, borderRadius: 20, borderWidth: 1, borderColor: "rgba(255,255,255,0.09)", shadowColor: "#000", shadowOpacity: 0.90, shadowRadius: 36, shadowOffset: { width: 0, height: 16 }, elevation: 20 },
   loadPosterPlaceholder: { backgroundColor: "rgba(18,10,40,0.95)", alignItems: "center", justifyContent: "center" },
   loadCardTitle: { fontSize: 17, fontFamily: "Cairo_800ExtraBold", color: "#fff", textAlign: "center", lineHeight: 24 },
-  loadEpBadge: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(139,92,246,0.15)", borderRadius: 10, borderWidth: 1, borderColor: "rgba(139,92,246,0.28)", paddingHorizontal: 14, paddingVertical: 6 },
+  loadEpBadge: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(225,29,72,0.15)", borderRadius: 10, borderWidth: 1, borderColor: "rgba(225,29,72,0.28)", paddingHorizontal: 14, paddingVertical: 6 },
   loadEpBadgeText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "#c4b5fd" },
   loadHintNew: { fontSize: 13, color: "rgba(255,255,255,0.75)", fontFamily: "Cairo_700Bold", textAlign: "center", lineHeight: 22, paddingHorizontal: 16 },
   loadPrayerText: { fontSize: 13, color: "rgba(255,255,255,0.85)", fontFamily: "Cairo_800ExtraBold", textAlign: "center" },
@@ -1637,25 +1637,25 @@ const w = StyleSheet.create({
   headerTitle: { fontSize: 13, fontFamily: "Cairo_800ExtraBold", color: "#fff", textAlign: "center" },
   headerSub: { fontSize: 10, color: "rgba(255,255,255,0.35)", fontFamily: "Cairo_400Regular", textAlign: "center" },
   epNavBtn: { flexDirection: I18nManager.isRTL ? "row" : "row-reverse", alignItems: "center", gap: 2, height: 32, borderRadius: 10, backgroundColor: "rgba(255,255,255,0.06)", borderWidth: 1, borderColor: "rgba(255,255,255,0.10)", paddingHorizontal: 8, justifyContent: "center" },
-  epNavBtnNext: { backgroundColor: "rgba(139,92,246,0.14)", borderColor: "rgba(139,92,246,0.32)" },
+  epNavBtnNext: { backgroundColor: "rgba(225,29,72,0.14)", borderColor: "rgba(225,29,72,0.32)" },
   epNavText: { fontSize: 10, fontFamily: "Cairo_700Bold", color: "rgba(255,255,255,0.75)" },
-  retryBtn: { width: 32, height: 32, borderRadius: 10, backgroundColor: "rgba(139,92,246,0.12)", borderWidth: 1, borderColor: "rgba(139,92,246,0.25)", alignItems: "center", justifyContent: "center" },
-  commentsBtn: { alignSelf: "flex-end", flexDirection: I18nManager.isRTL ? "row" : "row-reverse", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: "rgba(139,92,246,0.10)", borderWidth: 1, borderColor: "rgba(139,92,246,0.22)" },
+  retryBtn: { width: 32, height: 32, borderRadius: 10, backgroundColor: "rgba(225,29,72,0.12)", borderWidth: 1, borderColor: "rgba(225,29,72,0.25)", alignItems: "center", justifyContent: "center" },
+  commentsBtn: { alignSelf: "flex-end", flexDirection: I18nManager.isRTL ? "row" : "row-reverse", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: "rgba(225,29,72,0.10)", borderWidth: 1, borderColor: "rgba(225,29,72,0.22)" },
   commentsBtnText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "rgba(196,181,253,0.92)" },
 
   pickerContent: { padding: 14, paddingBottom: 100, gap: 12 },
   tvPickerContent: { paddingHorizontal: 56, paddingTop: 24, gap: 20 },
 
   /* ── Info card ── */
-  infoCard: { flexDirection: I18nManager.isRTL ? "row" : "row-reverse", alignItems: "flex-start", gap: 14, backgroundColor: "rgba(15,12,28,0.80)", borderRadius: 18, borderWidth: 1, borderColor: "rgba(139,92,246,0.14)", padding: 14 },
+  infoCard: { flexDirection: I18nManager.isRTL ? "row" : "row-reverse", alignItems: "flex-start", gap: 14, backgroundColor: "rgba(15,12,28,0.80)", borderRadius: 18, borderWidth: 1, borderColor: "rgba(225,29,72,0.14)", padding: 14 },
   infoPosterWrap: { width: 72, height: 102, position: "relative", alignItems: "center", justifyContent: "center" },
   infoPosterGlow: { position: "absolute", width: 80, height: 110, borderRadius: 20, backgroundColor: "rgba(109,40,217,0.28)" },
-  infoPoster: { width: 72, height: 102, borderRadius: 12, borderWidth: 1, borderColor: "rgba(139,92,246,0.30)" },
-  infoPosterPlaceholder: { backgroundColor: "rgba(139,92,246,0.08)", alignItems: "center", justifyContent: "center" },
+  infoPoster: { width: 72, height: 102, borderRadius: 12, borderWidth: 1, borderColor: "rgba(225,29,72,0.30)" },
+  infoPosterPlaceholder: { backgroundColor: "rgba(225,29,72,0.08)", alignItems: "center", justifyContent: "center" },
   infoMeta: { flex: 1, gap: 8, paddingTop: 2 },
   infoTitle: { fontSize: 15, fontFamily: "Cairo_800ExtraBold", color: "#fff", textAlign: "right", lineHeight: 22 },
   infoEpRow: { flexDirection: I18nManager.isRTL ? "row" : "row-reverse", gap: 8, flexWrap: "wrap" },
-  infoEpBadge: { flexDirection: I18nManager.isRTL ? "row" : "row-reverse", alignItems: "center", gap: 5, backgroundColor: "rgba(124,58,237,0.18)", borderRadius: 8, borderWidth: 1, borderColor: "rgba(139,92,246,0.28)", paddingHorizontal: 10, paddingVertical: 5 },
+  infoEpBadge: { flexDirection: I18nManager.isRTL ? "row" : "row-reverse", alignItems: "center", gap: 5, backgroundColor: "rgba(124,58,237,0.18)", borderRadius: 8, borderWidth: 1, borderColor: "rgba(225,29,72,0.28)", paddingHorizontal: 10, paddingVertical: 5 },
   infoEpText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "#c4b5fd" },
   infoSrcBadge: { flexDirection: I18nManager.isRTL ? "row" : "row-reverse", alignItems: "center", gap: 5, backgroundColor: "rgba(34,197,94,0.10)", borderRadius: 8, borderWidth: 1, borderColor: "rgba(34,197,94,0.22)", paddingHorizontal: 10, paddingVertical: 5 },
   infoSrcText: { fontSize: 11, fontFamily: "Cairo_700Bold", color: "rgba(134,239,172,0.85)" },
@@ -1705,7 +1705,7 @@ const w = StyleSheet.create({
   empty: { alignItems: "center", justifyContent: "center", gap: 14, paddingVertical: 60 },
   emptyTitle: { fontSize: 15, fontFamily: "Cairo_700Bold", color: "rgba(255,255,255,0.45)" },
   emptySub: { fontSize: 12, color: "rgba(255,255,255,0.22)", fontFamily: "Cairo_400Regular", textAlign: "center", lineHeight: 20, paddingHorizontal: 24 },
-  retryBigBtn: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "rgba(139,92,246,0.15)", borderRadius: 14, borderWidth: 1, borderColor: "rgba(139,92,246,0.28)", paddingHorizontal: 20, paddingVertical: 11 },
+  retryBigBtn: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "rgba(225,29,72,0.15)", borderRadius: 14, borderWidth: 1, borderColor: "rgba(225,29,72,0.28)", paddingHorizontal: 20, paddingVertical: 11 },
   retryBigText: { fontSize: 13, fontFamily: "Cairo_700Bold", color: "#c4b5fd" },
 
   searchingWrap: { alignItems: "center", gap: 14, paddingVertical: 40 },
@@ -1715,13 +1715,13 @@ const w = StyleSheet.create({
   subLangRow: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "rgba(14,12,28,0.80)", borderRadius: 14, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", paddingHorizontal: 14, paddingVertical: 10 },
   subLangLabel: { color: "rgba(255,255,255,0.50)", fontFamily: "Cairo_700Bold", fontSize: 12, marginEnd: 4, flex: 1 },
   subLangBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 20, backgroundColor: "rgba(255,255,255,0.06)", borderWidth: 1, borderColor: "rgba(255,255,255,0.10)" },
-  subLangBtnActive: { backgroundColor: "rgba(139,92,246,0.25)", borderColor: "rgba(139,92,246,0.60)" },
+  subLangBtnActive: { backgroundColor: "rgba(225,29,72,0.25)", borderColor: "rgba(225,29,72,0.60)" },
   subLangText: { color: "rgba(255,255,255,0.45)", fontFamily: "Cairo_700Bold", fontSize: 12 },
   subLangTextActive: { color: "#c4b5fd" },
 
   /* EZV Player */
-  ezvBtn:       { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginHorizontal: 16, marginTop: 4, marginBottom: 4, paddingVertical: 14, borderRadius: 14, backgroundColor: "rgba(124,58,237,0.15)", borderWidth: 1, borderColor: "rgba(139,92,246,0.32)" },
+  ezvBtn:       { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginHorizontal: 16, marginTop: 4, marginBottom: 4, paddingVertical: 14, borderRadius: 14, backgroundColor: "rgba(124,58,237,0.15)", borderWidth: 1, borderColor: "rgba(225,29,72,0.32)" },
   ezvBtnText:   { fontSize: 14, fontFamily: "Cairo_700Bold", color: "#c4b5fd" },
-  ezvBadge:     { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, backgroundColor: "rgba(139,92,246,0.22)", borderWidth: 1, borderColor: "rgba(139,92,246,0.38)" },
+  ezvBadge:     { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, backgroundColor: "rgba(225,29,72,0.22)", borderWidth: 1, borderColor: "rgba(225,29,72,0.38)" },
   ezvBadgeText: { fontSize: 9, fontFamily: "Cairo_700Bold", color: "rgba(196,181,253,0.85)" },
 });

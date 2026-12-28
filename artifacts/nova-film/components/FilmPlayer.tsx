@@ -133,7 +133,7 @@ function SpinRing({ size = 50 }: { size?: number }) {
             borderRadius: r,
             borderWidth: 2.5,
             borderColor: "transparent",
-            borderTopColor: "#0EA5E9",
+            borderTopColor: "#E11D48",
             borderRightColor: "rgba(56,189,248,0.45)",
             transform: [{ rotate }],
           },
@@ -376,13 +376,13 @@ export function FilmPlayer({
                     <View
                       style={[
                         s.sheetSrvIcon,
-                        { backgroundColor: active ? "#0EA5E9" : "rgba(56,189,248,0.14)" },
+                        { backgroundColor: active ? "#E11D48" : "rgba(56,189,248,0.14)" },
                       ]}
                     >
                       <Ionicons
                         name={srv.kind === "embed" ? "globe-outline" : "play"}
                         size={14}
-                        color={active ? "#FFFFFF" : "#38BDF8"}
+                        color={active ? "#FFFFFF" : "#F43F5E"}
                       />
                     </View>
                     <View style={{ flex: 1, alignItems: ALIGN_RIGHT }}>
@@ -661,7 +661,7 @@ function DirectPlayer({
         hudVisible ? (
           <View style={s.lockOnlyRow}>
             <Pressable onPress={onToggleLock} style={s.glassBtn}>
-              <Ionicons name="lock-closed" size={18} color="#38BDF8" />
+              <Ionicons name="lock-closed" size={18} color="#F43F5E" />
               <Text style={s.glassBtnText}>فك القفل</Text>
             </Pressable>
           </View>
@@ -686,7 +686,7 @@ function DirectPlayer({
               </View>
               <View style={s.hudActionsGroup}>
                 <Pressable onPress={onOpenServers} style={s.serverPillBtn}>
-                  <Ionicons name="layers-outline" size={14} color="#38BDF8" />
+                  <Ionicons name="layers-outline" size={14} color="#F43F5E" />
                   <Text style={s.serverPillText}>السيرفرات</Text>
                 </Pressable>
                 <Pressable onPress={onCycleSubMode} style={s.smallPillBtn}>
@@ -889,7 +889,7 @@ function EmbedWebPlayer({
         locked ? (
           <View style={s.lockOnlyRow}>
             <Pressable onPress={onToggleLock} style={s.glassBtn}>
-              <Ionicons name="lock-closed" size={18} color="#38BDF8" />
+              <Ionicons name="lock-closed" size={18} color="#F43F5E" />
               <Text style={s.glassBtnText}>فك القفل</Text>
             </Pressable>
           </View>
@@ -914,7 +914,7 @@ function EmbedWebPlayer({
                 </View>
                 <View style={s.hudActionsGroup}>
                   <Pressable onPress={onOpenServers} style={s.serverPillBtn}>
-                    <Ionicons name="layers-outline" size={14} color="#38BDF8" />
+                    <Ionicons name="layers-outline" size={14} color="#F43F5E" />
                     <Text style={s.serverPillText}>السيرفرات</Text>
                   </Pressable>
                   <Pressable onPress={onReload} style={s.circleHudBtn}>
@@ -1165,7 +1165,7 @@ const s = StyleSheet.create({
   },
   seekFill: {
     height: "100%",
-    backgroundColor: "#0EA5E9",
+    backgroundColor: "#E11D48",
     borderRadius: 3,
   },
   bottomNavRow: {
@@ -1260,7 +1260,7 @@ const s = StyleSheet.create({
     flexDirection: ROW_RTL,
     alignItems: "center",
     gap: 6,
-    backgroundColor: "#0EA5E9",
+    backgroundColor: "#E11D48",
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 12,
@@ -1364,7 +1364,7 @@ const s = StyleSheet.create({
     backgroundColor: "rgba(56,189,248,0.16)",
   },
   sheetQText: {
-    color: "#38BDF8",
+    color: "#F43F5E",
     fontSize: 10,
     fontFamily: "Cairo_800ExtraBold",
   },

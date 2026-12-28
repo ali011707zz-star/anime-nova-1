@@ -667,7 +667,7 @@ export default function StardimaServersScreen() {
             <View style={styles.dlSection}>
               <View style={styles.dlSectionHeader}>
                 <View style={styles.dlHeaderBadge}>
-                  <Ionicons name="cloud-download" size={14} color="#38BDF8" />
+                  <Ionicons name="cloud-download" size={14} color="#F43F5E" />
                   <Text style={styles.dlHeaderBadgeText}>تنزيل مباشر بالخلفية</Text>
                 </View>
                 <View style={styles.dlHeaderTitleRow}>
@@ -707,7 +707,7 @@ export default function StardimaServersScreen() {
                       >
                         {isBusy ? (
                           <>
-                            <ActivityIndicator size={12} color="#38BDF8" />
+                            <ActivityIndicator size={12} color="#F43F5E" />
                             <Text style={styles.dlActionBtnText}>
                               {dlState === "downloading" && prog > 0 ? `${prog}%` : "جاري..."}
                             </Text>
@@ -724,7 +724,7 @@ export default function StardimaServersScreen() {
                           </>
                         ) : (
                           <>
-                            <Ionicons name="download-outline" size={14} color="#38BDF8" />
+                            <Ionicons name="download-outline" size={14} color="#F43F5E" />
                             <Text style={styles.dlActionBtnText}>تنزيل الحلقة</Text>
                           </>
                         )}
@@ -990,7 +990,7 @@ const styles = StyleSheet.create({
     width: 4,
     height: 18,
     borderRadius: 2,
-    backgroundColor: "#38BDF8",
+    backgroundColor: "#F43F5E",
   },
   dlSectionTitle: {
     color: "#F8FAFC",
@@ -1009,7 +1009,7 @@ const styles = StyleSheet.create({
     borderColor: "rgba(56, 189, 248, 0.28)",
   },
   dlHeaderBadgeText: {
-    color: "#38BDF8",
+    color: "#F43F5E",
     fontSize: 10,
     fontFamily: "Cairo_700Bold",
   },
@@ -1050,7 +1050,7 @@ const styles = StyleSheet.create({
     borderColor: "rgba(239, 68, 68, 0.35)",
   },
   dlActionBtnText: {
-    color: "#38BDF8",
+    color: "#F43F5E",
     fontSize: 11,
     fontFamily: "Cairo_700Bold",
   },

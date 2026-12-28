@@ -19,6 +19,8 @@ import * as Sentry from "@sentry/react-native";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AppUpdateModal } from "@/components/AppUpdateModal";
 import { TelegramAnnouncementModal } from "@/components/TelegramAnnouncementModal";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import FirstLaunchWelcome, { WELCOME_SEEN_KEY } from "@/components/FirstLaunchWelcome";
 import { AppProvider, useApp } from "@/context/AppContext";
 import { useColors } from "@/hooks/useColors";
 import { loadRuntimeApiUrl } from "@/utils/baseUrl";
@@ -346,8 +348,38 @@ function RootContent({
   onCloseAnnouncement: () => void;
 }) {
   const colors = useColors();
-  const { themeHydrated } = useApp();
+  const { themeHydrated, authReady, currentUser } = useApp();
   const { tv: tvMode } = useTvMetrics();
+  const [welcomeChecked, setWelcomeChecked] = useState(Platform.OS === "web");
+  const [welcomeVisible, setWelcomeVisible] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS === "web" || !themeHydrated || !authReady) return;
+    let cancelled = false;
+    void AsyncStorage.getItem(WELCOME_SEEN_KEY)
+      .then((val) => {
+        if (cancelled) return;
+        if (currentUser) {
+          if (val !== "1") void AsyncStorage.setItem(WELCOME_SEEN_KEY, "1").catch(() => {});
+          setWelcomeVisible(false);
+          setWelcomeChecked(true);
+          return;
+        }
+        setWelcomeVisible(val !== "1");
+        setWelcomeChecked(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setWelcomeVisible(false);
+          setWelcomeChecked(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [themeHydrated, authReady, currentUser]);
+
+  const holdOverlays = brandSplashVisible || !welcomeChecked || welcomeVisible;
 
   if (!themeHydrated) {
     return <BrandSplash />;
@@ -374,13 +406,16 @@ function RootContent({
         </View>
       )}
       
-      {!tvMode && (
+      {!brandSplashVisible && welcomeVisible && (
+        <FirstLaunchWelcome onDone={() => setWelcomeVisible(false)} />
+      )}
+      {!holdOverlays && !tvMode && (
         <TelegramAnnouncementModal
           visible={telegramAnnouncementVisible}
           onClose={onCloseAnnouncement}
         />
       )}
-      {!brandSplashVisible && <AppUpdateModal />}
+      {!holdOverlays && <AppUpdateModal />}
       <NotificationRoutingBridge />
     </GestureHandlerRootView>
   );
@@ -588,7 +623,7 @@ function BrandSplash() {
 
   return (
     <LinearGradient
-      colors={["#050408", "#140D06", "#0D0914", "#050408"]}
+      colors={["#070709", "#17070D", "#0B0D12", "#070709"]}
       locations={[0, 0.38, 0.74, 1]}
       start={{ x: 0.12, y: 0 }}
       end={{ x: 0.88, y: 1 }}
@@ -608,9 +643,9 @@ function BrandSplash() {
 
       {/* Subtle cinema starlight accents */}
       <View pointerEvents="none" style={[styles.brandStar, { top: "18%", left: "16%", width: 3, height: 3, opacity: 0.5 }]} />
-      <View pointerEvents="none" style={[styles.brandStar, { top: "24%", right: "18%", width: 4, height: 4, backgroundColor: "#FDE68A", opacity: 0.6 }]} />
-      <View pointerEvents="none" style={[styles.brandStar, { top: "34%", left: "11%", width: 2.5, height: 2.5, backgroundColor: "#F59E0B", opacity: 0.45 }]} />
-      <View pointerEvents="none" style={[styles.brandStar, { bottom: "26%", right: "14%", width: 3, height: 3, backgroundColor: "#FBBF24", opacity: 0.42 }]} />
+      <View pointerEvents="none" style={[styles.brandStar, { top: "24%", right: "18%", width: 4, height: 4, backgroundColor: "#FDA4AF", opacity: 0.6 }]} />
+      <View pointerEvents="none" style={[styles.brandStar, { top: "34%", left: "11%", width: 2.5, height: 2.5, backgroundColor: "#F43F5E", opacity: 0.45 }]} />
+      <View pointerEvents="none" style={[styles.brandStar, { bottom: "26%", right: "14%", width: 3, height: 3, backgroundColor: "#FB7185", opacity: 0.42 }]} />
       <View pointerEvents="none" style={[styles.brandStar, { bottom: "22%", left: "20%", width: 2.5, height: 2.5, opacity: 0.35 }]} />
 
       <Animated.View
@@ -624,7 +659,7 @@ function BrandSplash() {
       >
         <View style={styles.brandLogoHalo}>
           <LinearGradient
-            colors={["rgba(253, 230, 138, 0.92)", "rgba(245, 158, 11, 0.85)", "rgba(217, 119, 6, 0.58)"]}
+            colors={["rgba(251, 113, 133, 0.94)", "rgba(225, 29, 72, 0.88)", "rgba(136, 19, 55, 0.62)"]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.brandLogoRim}
@@ -645,7 +680,7 @@ function BrandSplash() {
         </Text>
 
         <LinearGradient
-          colors={["rgba(245, 158, 11, 0)", "#FDE68A", "#F59E0B", "rgba(245, 158, 11, 0)"]}
+          colors={["rgba(225, 29, 72, 0)", "#FDA4AF", "#F43F5E", "rgba(225, 29, 72, 0)"]}
           start={{ x: 0, y: 0.5 }}
           end={{ x: 1, y: 0.5 }}
           style={styles.brandAccentLine}
@@ -670,7 +705,7 @@ function BrandSplash() {
             ]}
           >
             <LinearGradient
-              colors={["rgba(245, 158, 11, 0)", "#FDE68A", "#F59E0B", "rgba(245, 158, 11, 0)"]}
+              colors={["rgba(225, 29, 72, 0)", "#FDA4AF", "#F43F5E", "rgba(225, 29, 72, 0)"]}
               start={{ x: 0, y: 0.5 }}
               end={{ x: 1, y: 0.5 }}
               style={styles.brandLoaderBeam}
@@ -699,7 +734,7 @@ const styles = StyleSheet.create({
     width: 440,
     height: 440,
     borderRadius: 220,
-    backgroundColor: "rgba(245, 158, 11, 0.045)",
+    backgroundColor: "rgba(225, 29, 72, 0.055)",
   },
   brandAuraGold: {
     position: "absolute",
@@ -708,7 +743,7 @@ const styles = StyleSheet.create({
     borderRadius: 150,
     top: "18%",
     right: -70,
-    backgroundColor: "rgba(251, 191, 36, 0.055)",
+    backgroundColor: "rgba(244, 63, 94, 0.065)",
   },
   brandAuraAmber: {
     position: "absolute",
@@ -717,14 +752,14 @@ const styles = StyleSheet.create({
     borderRadius: 140,
     bottom: "16%",
     left: -75,
-    backgroundColor: "rgba(217, 119, 6, 0.045)",
+    backgroundColor: "rgba(190, 18, 60, 0.055)",
   },
   brandAuraCore: {
     position: "absolute",
     width: 240,
     height: 240,
     borderRadius: 120,
-    backgroundColor: "rgba(245, 158, 11, 0.095)",
+    backgroundColor: "rgba(225, 29, 72, 0.11)",
   },
   brandStar: {
     position: "absolute",
@@ -742,9 +777,9 @@ const styles = StyleSheet.create({
     borderRadius: 48,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(24, 17, 10, 0.58)",
+    backgroundColor: "rgba(24, 11, 16, 0.64)",
     borderWidth: 1,
-    borderColor: "rgba(245, 158, 11, 0.26)",
+    borderColor: "rgba(244, 63, 94, 0.32)",
     marginBottom: 24,
   },
   brandLogoRim: {
@@ -776,7 +811,7 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   brandNameAccent: {
-    color: "#F59E0B",
+    color: "#F43F5E",
   },
   brandAccentLine: {
     width: 112,
@@ -786,7 +821,7 @@ const styles = StyleSheet.create({
     marginBottom: 11,
   },
   brandTagline: {
-    color: "rgba(254, 243, 199, 0.92)",
+    color: "rgba(255, 228, 230, 0.92)",
     fontSize: 13.5,
     fontFamily: "Cairo_700Bold",
     textAlign: "center",

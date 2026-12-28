@@ -59,9 +59,10 @@ import {
 } from "@/utils/admDownloader";
 
 const THEMES: { label: string; value: string; dot: string; desc: string }[] = [
-  { label: "أبيض", value: "white", dot: paletteColors.white.background, desc: "خلفيات عاجية مريحة ونصوص واضحة" },
-  { label: "أسود", value: "black", dot: paletteColors.black.background, desc: "خلفيات داكنة وأزرار بنفسجية هادئة" },
+  { label: "أبيض", value: "white", dot: paletteColors.white.background, desc: "خلفيات فاتحة نقية ونصوص عالية الوضوح" },
+  { label: "أسود (سينمائي)", value: "black", dot: paletteColors.black.accent, desc: "هوية Crimson Cinema — أوبسيديان داكن ولمسات قرمزية" },
   { label: "AMOLED", value: "amoled", dot: paletteColors.amoled.background, desc: "أسود حقيقي يوفّر البطارية على شاشات OLED" },
+  { label: "حيوي (أزرق)", value: "vivid", dot: paletteColors.vivid.accent, desc: "خلفيات ليلية عميقة وأزرار زرقاء ساطعة" },
 ];
 
 type SettingsPressableProps = React.ComponentProps<typeof TvPressable>;
@@ -114,7 +115,7 @@ function Modal({
 const REPORT_TYPES = [
   { id: "bug",        label: "خلل تقني",     icon: "bug" as const,        color: "#f87171",   bg: "rgba(239,68,68,0.12)",    border: "rgba(239,68,68,0.25)" },
   { id: "suggestion", label: "اقتراح",        icon: "bulb" as const,        color: "#fbbf24",   bg: "rgba(251,191,36,0.10)",   border: "rgba(251,191,36,0.22)" },
-  { id: "content",    label: "محتوى مفقود",   icon: "film" as const,        color: "#a78bfa",   bg: "rgba(139,92,246,0.12)",   border: "rgba(139,92,246,0.25)" },
+  { id: "content",    label: "محتوى مفقود",   icon: "film" as const,        color: "#F43F5E",   bg: "rgba(225,29,72,0.14)",   border: "rgba(244,63,94,0.30)" },
   { id: "other",      label: "أخرى",          icon: "chatbubble" as const,  color: "#38bdf8",   bg: "rgba(56,189,248,0.10)",   border: "rgba(56,189,248,0.22)" },
 ];
 const OFFICIAL_SITE = "https://animenovaa.duckdns.org/";
@@ -436,7 +437,7 @@ class AuthErrorBoundary extends React.Component<
             <View style={{ backgroundColor: "#1e1e2d", padding: 24, borderRadius: 16, maxWidth: 360, width: "100%", alignItems: "center", gap: 12 }}>
               <Text style={{ color: "#fff", fontSize: 16, fontFamily: "Cairo_700Bold", textAlign: "center" }}>تعذر فتح تسجيل الدخول</Text>
               <Text style={{ color: "#a1a1aa", fontSize: 12, fontFamily: "Cairo_400Regular", textAlign: "center" }}>{this.state.errorMsg}</Text>
-              <Pressable onPress={this.props.onClose} style={{ marginTop: 8, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: "#7c3aed", borderRadius: 10 }}>
+              <Pressable onPress={this.props.onClose} style={{ marginTop: 8, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: "#E11D48", borderRadius: 10 }}>
                 <Text style={{ color: "#fff", fontFamily: "Cairo_700Bold" }}>إغلاق</Text>
               </Pressable>
             </View>
@@ -1309,7 +1310,7 @@ function PremiumSheet({ open, onClose, user }: {
           {/* How it works */}
           <View style={{ borderRadius: 20, padding: 16, backgroundColor: "rgba(255,255,255,0.03)", borderWidth: 1, borderColor: "rgba(255,255,255,0.06)", marginBottom: 20 }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 14 }}>
-              <Ionicons name="flash" size={14} color="#a78bfa" />
+              <Ionicons name="flash" size={14} color="#F43F5E" />
               <Text style={{ fontSize: 11, fontFamily: "Cairo_800ExtraBold", color: "rgba(255,255,255,0.45)", letterSpacing: 1.2 }}>كيف يعمل الاشتراك</Text>
             </View>
             {[
@@ -2308,7 +2309,7 @@ export default function SettingsScreen() {
 
         <View style={ts.statsGrid}>
           {[
-            { label: "مشاهَدة", val: histCount,      color: theme === "white" ? "#5B469A" : "#a78bfa", bg: "rgba(139,92,246,0.10)" },
+            { label: "مشاهَدة", val: histCount,      color: theme === "white" ? "#BE123C" : "#FB7185", bg: "rgba(225,29,72,0.12)" },
             { label: "محفوظة",  val: savedCount,     color: theme === "white" ? "#A12D5B" : "#f472b6", bg: "rgba(236,72,153,0.10)" },
             { label: "الكاش",   val: `${cacheKb}KB`, color: theme === "white" ? "#08758A" : "#22d3ee", bg: "rgba(6,182,212,0.10)" },
             { label: "مجاني",   val: "∞",            color: theme === "white" ? "#14764F" : "#34d399", bg: "rgba(16,185,129,0.10)" },
@@ -2769,7 +2770,7 @@ export default function SettingsScreen() {
               )}
             />
             <NavRow
-              icon="information-circle" iconColor="#a78bfa" iconBg="rgba(139,92,246,0.10)"
+              icon="information-circle" iconColor="#F43F5E" iconBg="rgba(225,29,72,0.12)"
               label="عن التطبيق" sub="NOVA FILM"
               onPress={() => Alert.alert(
                 "عن NOVA FILM",
@@ -3059,7 +3060,7 @@ const ts = StyleSheet.create({
     textAlign: "center",
     marginTop: 7,
   },
-  linkCodeExpiry: { fontSize: 10, fontFamily: "Cairo_400Regular", color: "#a78bfa", textAlign: "center", marginTop: 1 },
+  linkCodeExpiry: { fontSize: 10, fontFamily: "Cairo_400Regular", color: "#FB7185", textAlign: "center", marginTop: 1 },
   linkCreateButton: {
     minHeight: 68,
     borderRadius: 17,
@@ -3148,7 +3149,7 @@ const ts = StyleSheet.create({
   navLabel: { fontSize: 13.5, fontFamily: "Cairo_700Bold", color: "rgba(255,255,255,0.85)", textAlign: "right" },
   navSub: { fontSize: 10, fontFamily: "Cairo_400Regular", color: "rgba(255,255,255,0.30)", marginTop: 2, textAlign: "right" },
   navBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(139,92,246,0.18)", borderWidth: 1, borderColor: "rgba(139,92,246,0.25)" },
-  navBadgeText: { fontSize: 8, fontFamily: "Cairo_800ExtraBold", color: "#a78bfa" },
+  navBadgeText: { fontSize: 8, fontFamily: "Cairo_800ExtraBold", color: "#FB7185" },
 
   /* Danger Row */
   dangerRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "rgba(255,255,255,0.045)" },
@@ -3196,7 +3197,7 @@ const ts = StyleSheet.create({
   reportTypeGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   reportTypeBtn: { flexDirection: "row", alignItems: "center", gap: 8, width: "48%", paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14, borderWidth: 1 },
   reportTypeBtnText: { fontSize: 12, fontFamily: "Cairo_700Bold" },
-  reportTypeDot: { marginRight: "auto", width: 6, height: 6, borderRadius: 3, backgroundColor: "#a78bfa" },
+  reportTypeDot: { marginRight: "auto", width: 6, height: 6, borderRadius: 3, backgroundColor: "#F43F5E" },
   reportTextarea: { backgroundColor: "rgba(255,255,255,0.04)", borderWidth: 1.5, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 14, fontSize: 13, fontFamily: "Cairo_400Regular", color: "rgba(255,255,255,0.85)", minHeight: 120, textAlign: "right", lineHeight: 24 },
   reportCharCount: { fontSize: 10, fontFamily: "Cairo_400Regular", textAlign: "left", marginTop: 6 },
   reportError: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 14, backgroundColor: "rgba(239,68,68,0.10)", borderWidth: 1, borderColor: "rgba(239,68,68,0.25)", marginTop: 12 },

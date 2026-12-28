@@ -134,7 +134,7 @@ export const FilmPosterCard = React.memo(function FilmPosterCard({
                 styles.progressFill,
                 {
                   width: `${Math.min(100, Math.round(progress * 100))}%`,
-                  backgroundColor: "#0EA5E9",
+                  backgroundColor: "#E11D48",
                 },
               ]}
             />

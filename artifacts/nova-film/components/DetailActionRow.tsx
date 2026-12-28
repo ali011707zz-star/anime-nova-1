@@ -48,7 +48,7 @@ export function DetailActionRow({
       activeIcon: "chatbubble",
       label: "التعليقات",
       active: false,
-      activeColor: "#38BDF8",
+      activeColor: "#F43F5E",
       onPress: onComments,
     },
     {

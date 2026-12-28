@@ -343,7 +343,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 7,
     borderRadius: 13,
-    backgroundColor: "#7c3aed",
+    backgroundColor: "#E11D48",
     borderWidth: 1,
     borderColor: "rgba(221,214,254,0.30)",
   },

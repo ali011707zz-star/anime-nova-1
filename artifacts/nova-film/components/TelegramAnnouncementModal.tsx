@@ -27,7 +27,7 @@ const CHANNEL_PERKS = [
   },
   {
     icon: "film-outline" as const,
-    color: "#38BDF8",
+    color: "#F43F5E",
     text: "طلبات الأفلام والمسلسلات والأنميشن",
   },
   {
@@ -342,7 +342,7 @@ export function TelegramAnnouncementModal({
                 ]}
               >
                 <LinearGradient
-                  colors={["#2AABEE", "#229ED9", "#0284C7"]}
+                  colors={["#2AABEE", "#229ED9", "#BE123C"]}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.primaryButton}
@@ -471,7 +471,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#38BDF8",
+    backgroundColor: "#F43F5E",
   },
   handleText: {
     color: "#7DD3FC",

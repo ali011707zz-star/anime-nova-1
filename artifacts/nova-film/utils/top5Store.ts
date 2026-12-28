@@ -38,6 +38,9 @@ export interface PublicProfilePrefs {
   country: string;
   birthDate: string;
   showBirthDate: boolean;
+  showFavorites: boolean;
+  showWatched: boolean;
+  showComments: boolean;
   bannerPreset: BannerPresetId;
   bannerUrl: string;
   top5Works: Top5WorkItem[];
@@ -50,6 +53,9 @@ export const DEFAULT_PUBLIC_PROFILE_PREFS: PublicProfilePrefs = {
   country: "",
   birthDate: "",
   showBirthDate: true,
+  showFavorites: true,
+  showWatched: true,
+  showComments: true,
   bannerPreset: DEFAULT_BANNER_PRESET,
   bannerUrl: "",
   top5Works: [],
@@ -78,6 +84,9 @@ function normalizePrefs(raw: any): PublicProfilePrefs {
     country: cleanStr(raw.country, 48),
     birthDate: cleanStr(raw.birthDate, 24),
     showBirthDate: raw.showBirthDate === undefined ? true : Boolean(raw.showBirthDate),
+    showFavorites: raw.showFavorites === undefined ? true : Boolean(raw.showFavorites),
+    showWatched: raw.showWatched === undefined ? true : Boolean(raw.showWatched),
+    showComments: raw.showComments === undefined ? true : Boolean(raw.showComments),
     bannerPreset,
     bannerUrl,
     top5Works: Array.isArray(raw.top5Works) ? raw.top5Works.slice(0, MAX_TOP5) : [],

@@ -35,6 +35,7 @@ interface Props {
   bio?: string;
   country?: string;
   birthDate?: string;
+  joinedAt?: string | null;
   isOwnProfile?: boolean;
   showPrivateStats?: boolean;
   watchTime: WatchTimeBreakdown;
@@ -52,13 +53,14 @@ export function ProfileShowcaseHeader({
   onEditPress,
   bannerSource,
   avatarUrl,
-  fallbackGradient = ["#7c3aed", "#4c1d95"],
+  fallbackGradient = ["#E11D48", "#881337"],
   displayName,
   username,
   rankTitle,
   bio,
   country,
   birthDate,
+  joinedAt,
   isOwnProfile = false,
   showPrivateStats = true,
   watchTime,
@@ -74,6 +76,13 @@ export function ProfileShowcaseHeader({
   const trimmedBio = (bio || "").trim();
   const trimmedCountry = (country || "").trim();
   const trimmedBirth = (birthDate || "").trim();
+  const formattedJoined = (() => {
+    const raw = (joinedAt || "").trim();
+    if (!raw) return "";
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return raw.slice(0, 10).replace(/-/g, "/");
+    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+  })();
 
   return (
     <View>
@@ -270,6 +279,15 @@ export function ProfileShowcaseHeader({
                   </View>
                 </View>
               </View>
+            
+              {formattedJoined ? (
+                <View style={{ flexDirection: ROW_RTL, alignItems: "center", justifyContent: "center", gap: 6, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
+                  <Ionicons name="sparkles-outline" size={13} color="#fda4af" />
+                  <Text numberOfLines={1} style={{ fontSize: 11.5, fontFamily: "Cairo_600SemiBold", color: "#fda4af" }}>
+                    انضم في {formattedJoined}
+                  </Text>
+                </View>
+              ) : null}
             </Pressable>
           </View>
 
