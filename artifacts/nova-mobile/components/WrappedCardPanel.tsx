@@ -203,7 +203,7 @@ export function WrappedCardPanel({ displayName, username, avatarUrl }: Props) {
               <Text style={st.statLabel}>حلقة مشاهدة</Text>
             </View>
             <View style={st.statTile}>
-              <Ionicons name="tv" size={18} color="#a855f7" />
+              <Ionicons name="tv" size={18} color="#f43f5e" />
               <Text style={st.statNum}>{summary.uniqueAnimeCount}</Text>
               <Text style={st.statLabel}>أنمي تابعته</Text>
             </View>
@@ -241,7 +241,7 @@ export function WrappedCardPanel({ displayName, username, avatarUrl }: Props) {
               <Text style={st.sectionTitle}>أكثر التصنيفات التي تفضلها</Text>
               <View style={{ gap: 8 }}>
                 {summary.topGenres.map((g, idx) => {
-                  const barColors = ["#38bdf8", "#a855f7", "#34d399", "#fb923c"];
+                  const barColors = ["#38bdf8", "#f43f5e", "#34d399", "#fb923c"];
                   const barColor = barColors[idx % barColors.length];
                   return (
                     <View key={g.key} style={{ gap: 4 }}>
@@ -375,7 +375,7 @@ const st = StyleSheet.create({
     width: 160,
     height: 160,
     borderRadius: 80,
-    backgroundColor: "rgba(168,85,247,0.16)",
+    backgroundColor: "rgba(244,63,94,0.16)",
   },
   cardHeader: {
     flexDirection: ROW_RTL,

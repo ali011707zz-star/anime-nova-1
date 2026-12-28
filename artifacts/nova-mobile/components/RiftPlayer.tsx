@@ -87,7 +87,7 @@ import {
 
 const { width: W, height: H } = Dimensions.get("window");
 const PLAYER_CONTROL_ICON = "rgba(255,255,255,0.90)";
-const PLAYER_ACTIVE_ICON = "#c4b5fd";
+const PLAYER_ACTIVE_ICON = "#fda4af";
 const PLAYER_MUTED_ICON = "#fca5a5";
 const PLAYER_CONTROL_LABEL = "rgba(255,255,255,0.80)";
 // Keep the existing player controls in one place while making every control
@@ -537,10 +537,10 @@ function SpinRing({ size = 52 }: { size?: number }) {
   const r = size / 2;
   return (
     <View style={{ width: size, height: size }}>
-      <View style={[StyleSheet.absoluteFill, { borderRadius: r, borderWidth: 2.5, borderColor: "rgba(139,92,246,0.18)" }]} />
+      <View style={[StyleSheet.absoluteFill, { borderRadius: r, borderWidth: 2.5, borderColor: "rgba(244,63,94,0.18)" }]} />
       <Animated.View style={[StyleSheet.absoluteFill, {
         borderRadius: r, borderWidth: 2.5, borderColor: "transparent",
-        borderTopColor: "#8B5CF6", borderRightColor: "rgba(139,92,246,0.45)",
+        borderTopColor: "#f43f5e", borderRightColor: "rgba(244,63,94,0.45)",
         transform: [{ rotate }],
       }]} />
     </View>
@@ -4863,7 +4863,7 @@ function ExpoRiftPlayer({
       {/* ── Subtitle loading indicator — hide once cues are available or subs embedded ── */}
       {subLoading && !effectiveCues.length && (
         <View style={s.subLoadingPill} pointerEvents="none">
-          <Ionicons name="logo-closed-captioning" size={12} color="rgba(167,139,250,0.70)" />
+          <Ionicons name="logo-closed-captioning" size={12} color="rgba(253,164,175,0.70)" />
           <Text style={s.subLoadingText}>جاري تحميل الترجمة…</Text>
         </View>
       )}
@@ -4882,7 +4882,7 @@ function ExpoRiftPlayer({
             <Ionicons name="close" size={20} color="rgba(255,255,255,0.82)" />
           </Pressable>
           {!tvMode && <SpinRing size={44} />}
-          <Text style={[s.errorTitle, { color: "rgba(167,139,250,0.9)", marginTop: 12 }]}>
+          <Text style={[s.errorTitle, { color: "rgba(253,164,175,0.9)", marginTop: 12 }]}>
             {isWaitingForSources
               ? "جاري البحث عن مصادر بديلة…"
               : `جاري تجربة مصدر آخر… (${consecutiveErrorsRef.current}/${sources.length})`
@@ -5027,7 +5027,7 @@ function ExpoRiftPlayer({
           style={s.tvUnlockTarget}
         >
           <View style={s.unlockIconCircle}>
-            <Ionicons name="lock-open-outline" size={26} color="#c4b5fd" />
+            <Ionicons name="lock-open-outline" size={26} color="#fda4af" />
           </View>
           <Text style={s.tvUnlockText}>الشاشة مقفلة • اضغط OK لفتح القفل</Text>
         </Pressable>
@@ -5072,7 +5072,7 @@ function ExpoRiftPlayer({
                 pointerEvents="none"
                 style={[
                   StyleSheet.absoluteFill,
-                  { backgroundColor: "#8B5CF6", opacity: fillOpacity, borderRadius: 28 },
+                  { backgroundColor: "#f43f5e", opacity: fillOpacity, borderRadius: 28 },
                 ]}
               />
               <Animated.View
@@ -5573,7 +5573,7 @@ function ExpoRiftPlayer({
                                 s.tvProgressFocus,
                                 {
                                   borderColor: colors.accent,
-                                  backgroundColor: "rgba(139,92,246,0.16)",
+                                  backgroundColor: "rgba(244,63,94,0.16)",
                                   shadowColor: "transparent",
                                   shadowOpacity: 0,
                                   shadowRadius: 0,
@@ -5850,9 +5850,9 @@ function ExpoRiftPlayer({
                                 onPress={() => { setContentFit(fit); setShowFitMenu(false); schedHide(); }}
                                 style={[s.dropItem, contentFit === fit && s.dropItemActive]}
                               >
-                                <Ionicons name={icon} size={14} color={contentFit === fit ? "#c4b5fd" : "rgba(255,255,255,0.72)"} />
+                                <Ionicons name={icon} size={14} color={contentFit === fit ? "#fda4af" : "rgba(255,255,255,0.72)"} />
                                 <Text style={[s.dropItemText, contentFit === fit && s.dropItemTextActive]}>{label}</Text>
-                                {contentFit === fit && <Ionicons name="checkmark" size={13} color="#c4b5fd" />}
+                                {contentFit === fit && <Ionicons name="checkmark" size={13} color="#fda4af" />}
                               </Pressable>
                             ))}
                           </View>
@@ -5891,7 +5891,7 @@ function ExpoRiftPlayer({
                                 style={[s.dropItem, speed === sp && s.dropItemActive]}
                               >
                                 <Text style={[s.dropSpeedNum, speed === sp && s.dropItemTextActive]}>{sp}x</Text>
-                                {speed === sp && <Ionicons name="checkmark" size={13} color="#c4b5fd" style={{ marginLeft: "auto" as any }} />}
+                                {speed === sp && <Ionicons name="checkmark" size={13} color="#fda4af" style={{ marginLeft: "auto" as any }} />}
                               </Pressable>
                             ))}
                           </View>
@@ -5995,7 +5995,7 @@ function ExpoRiftPlayer({
             style={s.tvModalCard}
           >
             <View style={s.tvModalHeader}>
-              <Ionicons name="expand-outline" size={22} color="#c4b5fd" />
+              <Ionicons name="expand-outline" size={22} color="#fda4af" />
               <Text style={s.tvModalTitle}>أبعاد الشاشة</Text>
             </View>
             {([
@@ -6048,7 +6048,7 @@ function ExpoRiftPlayer({
             style={s.tvModalCard}
           >
             <View style={s.tvModalHeader}>
-              <MaterialIcons name="speed" size={24} color="#c4b5fd" />
+              <MaterialIcons name="speed" size={24} color="#fda4af" />
               <Text style={s.tvModalTitle}>سرعة التشغيل</Text>
             </View>
             {SPEEDS.map((sp, idx) => {
@@ -6114,7 +6114,7 @@ function ExpoRiftPlayer({
               <View style={s.subPanelHeader}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                   <View style={s.subHeaderIconBadge}>
-                    <Ionicons name="color-wand-outline" size={17} color="#c4b5fd" />
+                    <Ionicons name="color-wand-outline" size={17} color="#fda4af" />
                   </View>
                   <Text style={s.subPanelTitle}>إعدادات الترجمة</Text>
                 </View>
@@ -6174,7 +6174,7 @@ function ExpoRiftPlayer({
                 {/* ── تشغيل / إيقاف الترجمة ── */}
                 <View style={s.subRow}>
                   <View style={s.subRowLeft}>
-                    <Ionicons name="logo-closed-captioning" size={18} color="#c4b5fd" />
+                    <Ionicons name="logo-closed-captioning" size={18} color="#fda4af" />
                     <Text style={s.subRowLabel}>تفعيل الترجمة</Text>
                   </View>
                   <Pressable
@@ -6205,7 +6205,7 @@ function ExpoRiftPlayer({
                       <Ionicons
                         name={lng === "ar" ? "language" : "globe-outline"}
                         size={14}
-                        color={subLang === lng && subOn ? "#c4b5fd" : "rgba(255,255,255,0.5)"}
+                        color={subLang === lng && subOn ? "#fda4af" : "rgba(255,255,255,0.5)"}
                       />
                       <Text style={[s.subChipText, subLang === lng && subOn && s.subChipTextActive]}>
                         {lng === "ar" ? "عربي (مترجم)" : "الإنجليزية (Original)"}
@@ -6224,7 +6224,7 @@ function ExpoRiftPlayer({
                       hitSlop={6}
                       accessibilityLabel="تصغير الخط"
                     >
-                      <Ionicons name="remove" size={16} color="#c4b5fd" />
+                      <Ionicons name="remove" size={16} color="#fda4af" />
                     </Pressable>
                     <View style={s.subSizeNumBadge}>
                       <Text style={s.subSizeNumText}>{subSettings.fontSize}px</Text>
@@ -6235,7 +6235,7 @@ function ExpoRiftPlayer({
                       hitSlop={6}
                       accessibilityLabel="تكبير الخط"
                     >
-                      <Ionicons name="add" size={16} color="#c4b5fd" />
+                      <Ionicons name="add" size={16} color="#fda4af" />
                     </Pressable>
                   </View>
                 </View>
@@ -6558,7 +6558,7 @@ function ExpoRiftPlayer({
                 tvMode && s.tvSkipPill,
                 tvMode &&
                   focused && {
-                    ...(isNativeTvRingActive() ? null : { borderColor: "#c4b5fd", borderWidth: 2.5 }),
+                    ...(isNativeTvRingActive() ? null : { borderColor: "#fda4af", borderWidth: 2.5 }),
                     backgroundColor: "rgba(36, 20, 68, 0.94)",
                     transform: [{ scale: 1.05 }],
                   },
@@ -6584,7 +6584,7 @@ function ExpoRiftPlayer({
           onPress={() => setShowSleepSheet(true)}
           style={s.smartSleepFloatingPill}
         >
-          <Ionicons name="moon" size={12} color="#c4b5fd" />
+          <Ionicons name="moon" size={12} color="#fda4af" />
           <Text style={s.sleepBadgeText}>
             {sleepEpisodesLeft > 0
               ? (sleepNextCountdown > 0
@@ -6600,7 +6600,7 @@ function ExpoRiftPlayer({
         <View style={s.sleepGoodnightOverlay}>
           <View style={s.sleepGoodnightCard}>
             <View style={s.sleepMoonCircle}>
-              <Ionicons name="moon" size={32} color="#c4b5fd" />
+              <Ionicons name="moon" size={32} color="#fda4af" />
             </View>
             <Text style={s.sleepGoodnightTitle}>انتهى مؤقت النوم الذكي</Text>
             <Text style={s.sleepGoodnightSub}>تم إيقاف التشغيل تلقائياً لراحتك — تصبح على خير!</Text>
@@ -6639,7 +6639,7 @@ function ExpoRiftPlayer({
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 2 }}>
               <View style={{ flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
                 <View style={{ flexDirection: "row-reverse", alignItems: "center", gap: 6 }}>
-                  <Ionicons name="moon" size={16} color="#c4b5fd" />
+                  <Ionicons name="moon" size={16} color="#fda4af" />
                   <Text style={s.sleepSheetTitle}>مؤقت النوم الذكي</Text>
                 </View>
                 <Pressable onPress={() => setShowSleepSheet(false)} style={{ padding: 4 }}>
@@ -6724,7 +6724,7 @@ function ExpoRiftPlayer({
             maxWidth: "68%",
             backgroundColor: "rgba(15, 23, 42, 0.86)",
             borderWidth: 1,
-            borderColor: "rgba(168, 85, 247, 0.45)",
+            borderColor: "rgba(244,63,94, 0.45)",
             borderRadius: 14,
             paddingHorizontal: 12,
             paddingVertical: 6,
@@ -6878,7 +6878,7 @@ const s = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: "rgba(22, 16, 46, 0.94)",
     borderWidth: 1,
-    borderColor: "rgba(167, 139, 250, 0.55)",
+    borderColor: "rgba(253,164,175, 0.55)",
     shadowColor: "#000",
     shadowOpacity: 0.45,
     shadowRadius: 10,
@@ -6910,8 +6910,8 @@ const s = StyleSheet.create({
   /* Subtitle */
   subtitleWrap: { position: "absolute", left: 16, right: 16, alignItems: "stretch", zIndex: 14, elevation: 14 },
   subMoveRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
-  subMoveButton: { minWidth: 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, backgroundColor: "rgba(139,92,246,0.14)", borderWidth: 1, borderColor: "rgba(139,92,246,0.28)", alignItems: "center", justifyContent: "center" },
-  subMoveLabel: { fontSize: 11, color: "#c4b5fd", fontFamily: "Cairo_700Bold" },
+  subMoveButton: { minWidth: 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, backgroundColor: "rgba(244,63,94,0.14)", borderWidth: 1, borderColor: "rgba(244,63,94,0.28)", alignItems: "center", justifyContent: "center" },
+  subMoveLabel: { fontSize: 11, color: "#fda4af", fontFamily: "Cairo_700Bold" },
   subMoveValue: { flex: 1, alignItems: "center" },
   subMoveValueText: { fontSize: 12, color: "#fff", fontFamily: "Cairo_700Bold" },
   subMoveHint: { fontSize: 9, color: "rgba(255,255,255,0.42)", fontFamily: "Cairo_400Regular", marginTop: 2, textAlign: "center" },
@@ -6932,7 +6932,7 @@ const s = StyleSheet.create({
   rippleLeft:   { position: "absolute", left: 0, top: "10%", width: "45%", height: "80%", alignItems: "center", justifyContent: "center", zIndex: 25 },
   rippleRight:  { position: "absolute", right: 0, top: "10%", width: "45%", height: "80%", alignItems: "center", justifyContent: "center", zIndex: 25 },
   rippleCircleL: { position: "absolute", width: 140, height: 140, borderRadius: 70, backgroundColor: "rgba(251,146,60,0.28)" },
-  rippleCircleR: { position: "absolute", width: 140, height: 140, borderRadius: 70, backgroundColor: "rgba(139,92,246,0.28)" },
+  rippleCircleR: { position: "absolute", width: 140, height: 140, borderRadius: 70, backgroundColor: "rgba(244,63,94,0.28)" },
   rippleLabel:  { alignItems: "center", gap: 4, zIndex: 2 },
   rippleSecs:   { fontSize: 14, fontWeight: "900", fontFamily: "Cairo_700Bold" },
 
@@ -6968,7 +6968,7 @@ const s = StyleSheet.create({
   unlockSliderTrack: {
     borderRadius: 28,
     backgroundColor: "rgba(10, 9, 24, 0.88)",
-    borderWidth: 1.5, borderColor: "rgba(167,139,250,0.45)",
+    borderWidth: 1.5, borderColor: "rgba(253,164,175,0.45)",
     position: "relative",
     overflow: "hidden",
     shadowColor: "#000", shadowOpacity: 0.68, shadowRadius: 18, elevation: 16,
@@ -6981,10 +6981,10 @@ const s = StyleSheet.create({
     color: "rgba(237,233,254,0.88)", fontSize: 13, fontFamily: "Cairo_700Bold",
   },
   unlockSliderThumb: {
-    backgroundColor: "#8B5CF6",
+    backgroundColor: "#f43f5e",
     borderWidth: 1.5, borderColor: "rgba(233,213,255,0.65)",
     alignItems: "center", justifyContent: "center",
-    shadowColor: "#8B5CF6", shadowOpacity: 0.75, shadowRadius: 12, elevation: 10,
+    shadowColor: "#f43f5e", shadowOpacity: 0.75, shadowRadius: 12, elevation: 10,
   },
   /* Android TV top-level modal for Fit & Speed menus */
   tvModalBackdrop: {
@@ -6997,7 +6997,7 @@ const s = StyleSheet.create({
     width: 340,
     backgroundColor: "rgba(14, 10, 32, 0.97)",
     borderRadius: 22,
-    borderWidth: 1.5, borderColor: "rgba(167,139,250,0.42)",
+    borderWidth: 1.5, borderColor: "rgba(253,164,175,0.42)",
     paddingVertical: 16, paddingHorizontal: 16, gap: 8,
     shadowColor: "#000", shadowOpacity: 0.8, shadowRadius: 24, elevation: 28,
   },
@@ -7014,12 +7014,12 @@ const s = StyleSheet.create({
     borderWidth: 2, borderColor: "transparent",
   },
   tvModalOptionActive: {
-    backgroundColor: "rgba(139,92,246,0.22)",
-    borderColor: "rgba(167,139,250,0.45)",
+    backgroundColor: "rgba(244,63,94,0.22)",
+    borderColor: "rgba(253,164,175,0.45)",
   },
   tvModalOptionFocused: {
-    backgroundColor: "rgba(139,92,246,0.36)",
-    borderColor: "#c4b5fd",
+    backgroundColor: "rgba(244,63,94,0.36)",
+    borderColor: "#fda4af",
     transform: [{ scale: 1.02 }],
   },
   tvModalOptionText: { color: "rgba(255,255,255,0.86)", fontSize: 17, fontFamily: "Cairo_700Bold", flex: 1 },
@@ -7029,30 +7029,30 @@ const s = StyleSheet.create({
     paddingVertical: 20, paddingHorizontal: 24,
     alignItems: "center", justifyContent: "center", gap: 10,
     backgroundColor: "rgba(10, 9, 24, 0.90)", borderRadius: 22,
-    borderWidth: 2, borderColor: "rgba(167,139,250,0.58)", zIndex: 42,
-    shadowColor: "#8B5CF6", shadowOpacity: 0.45, shadowRadius: 20, elevation: 16,
+    borderWidth: 2, borderColor: "rgba(253,164,175,0.58)", zIndex: 42,
+    shadowColor: "#f43f5e", shadowOpacity: 0.45, shadowRadius: 20, elevation: 16,
   },
   unlockIconCircle: {
     width: 52, height: 52, borderRadius: 26,
-    backgroundColor: "rgba(139,92,246,0.24)", borderWidth: 1.5, borderColor: "rgba(196,181,253,0.45)",
+    backgroundColor: "rgba(244,63,94,0.24)", borderWidth: 1.5, borderColor: "rgba(196,181,253,0.45)",
     alignItems: "center", justifyContent: "center",
   },
   tvUnlockText: { color: "#f5f3ff", fontSize: 17, fontFamily: "Cairo_700Bold", textAlign: "center" },
 
   /* End card */
   endCard: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.88)", alignItems: "center", justifyContent: "center", gap: 14, zIndex: 35 },
-  endIconCircle: { width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(139,92,246,0.16)", borderWidth: 1, borderColor: "rgba(167,139,250,0.35)", alignItems: "center", justifyContent: "center" },
+  endIconCircle: { width: 72, height: 72, borderRadius: 36, backgroundColor: "rgba(244,63,94,0.16)", borderWidth: 1, borderColor: "rgba(253,164,175,0.35)", alignItems: "center", justifyContent: "center" },
   endSubLabel: { color: "rgba(255,255,255,0.45)", fontSize: 12, fontFamily: "Cairo_400Regular" },
   endTitle: { color: "#fff", fontSize: 18, fontFamily: "Cairo_700Bold", textAlign: "center", paddingHorizontal: 24 },
   endEpText: { color: "rgba(255,255,255,0.55)", fontSize: 13, fontFamily: "Cairo_400Regular" },
   endBtnRow: { flexDirection: "row", gap: 12, marginTop: 6, flexWrap: "wrap", justifyContent: "center" },
   endBackBtn:   { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 18, backgroundColor: "rgba(255,255,255,0.07)", borderWidth: 1, borderColor: "rgba(255,255,255,0.14)" },
   endReplayBtn: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 18, backgroundColor: "rgba(255,255,255,0.12)", borderWidth: 1, borderColor: "rgba(255,255,255,0.22)" },
-  endNextBtn:   { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 18, backgroundColor: "rgba(139,92,246,0.90)", borderWidth: 1, borderColor: "rgba(167,139,250,0.55)" },
+  endNextBtn:   { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 18, backgroundColor: "rgba(244,63,94,0.90)", borderWidth: 1, borderColor: "rgba(253,164,175,0.55)" },
   endBtnLabel: { color: "#fff", fontSize: 13, fontFamily: "Cairo_700Bold" },
-  autoPlayBar: { width: 220, height: 28, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.10)", overflow: "hidden", justifyContent: "center", borderWidth: 1, borderColor: "rgba(167,139,250,0.30)" },
-  autoPlayBarFill: { position: "absolute", left: 0, top: 0, bottom: 0, backgroundColor: "rgba(139,92,246,0.60)", borderRadius: 14 },
-  autoPlayBarText: { color: "#c4b5fd", fontSize: 11, fontFamily: "Cairo_700Bold", textAlign: "center", zIndex: 1 },
+  autoPlayBar: { width: 220, height: 28, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.10)", overflow: "hidden", justifyContent: "center", borderWidth: 1, borderColor: "rgba(253,164,175,0.30)" },
+  autoPlayBarFill: { position: "absolute", left: 0, top: 0, bottom: 0, backgroundColor: "rgba(244,63,94,0.60)", borderRadius: 14 },
+  autoPlayBarText: { color: "#fda4af", fontSize: 11, fontFamily: "Cairo_700Bold", textAlign: "center", zIndex: 1 },
   autoPlayCancelBtn: { paddingHorizontal: 16, paddingVertical: 6, borderRadius: 12, backgroundColor: "rgba(255,255,255,0.08)" },
   autoPlayCancelText: { color: "rgba(255,255,255,0.50)", fontSize: 12, fontFamily: "Cairo_400Regular" },
 
@@ -7082,9 +7082,9 @@ const s = StyleSheet.create({
     flexDirection: "row", alignItems: "center", gap: 7,
     backgroundColor: "rgba(14, 11, 28, 0.88)",
     borderRadius: 999,
-    borderWidth: 1.5, borderColor: "rgba(167,139,250,0.65)",
+    borderWidth: 1.5, borderColor: "rgba(253,164,175,0.65)",
     paddingHorizontal: 12, paddingVertical: 6,
-    shadowColor: "#8B5CF6", shadowOpacity: 0.45, shadowRadius: 12, elevation: 10,
+    shadowColor: "#f43f5e", shadowOpacity: 0.45, shadowRadius: 12, elevation: 10,
   },
   skipPillOutroText: { color: "#f5f3ff", fontSize: 12.5, fontFamily: "Cairo_700Bold" },
   skipPillIconBadge: {
@@ -7092,7 +7092,7 @@ const s = StyleSheet.create({
     alignItems: "center", justifyContent: "center",
   },
   skipPillIntroBadge: { backgroundColor: "rgba(251,191,36,0.20)" },
-  skipPillOutroBadge: { backgroundColor: "rgba(139,92,246,0.28)" },
+  skipPillOutroBadge: { backgroundColor: "rgba(244,63,94,0.28)" },
   tvSkipPill: {
     minHeight: 58,
     paddingHorizontal: 22,
@@ -7111,9 +7111,9 @@ const s = StyleSheet.create({
     width: 64, height: 64, minWidth: 64, minHeight: 64,
     paddingHorizontal: 0, paddingVertical: 0, borderRadius: 20, gap: 0,
   },
-  topCCBtnActive: { backgroundColor: "rgba(139,92,246,0.28)", borderColor: "rgba(167,139,250,0.55)" },
+  topCCBtnActive: { backgroundColor: "rgba(244,63,94,0.28)", borderColor: "rgba(253,164,175,0.55)" },
   topCCText: { color: "rgba(255,255,255,0.80)", fontSize: 11, fontFamily: "Cairo_700Bold", letterSpacing: 0.5 },
-  topCCTextActive: { color: "#c4b5fd" },
+  topCCTextActive: { color: "#fda4af" },
 
   /* ── Subtitle side panel (slides in from right like main options menu) ── */
   subPanelBackdrop: {
@@ -7125,21 +7125,21 @@ const s = StyleSheet.create({
   subPanel: {
     position: "absolute", top: 0, bottom: 0, right: 0,
     backgroundColor: "rgba(8,6,22,0.98)",
-    borderLeftWidth: 1, borderLeftColor: "rgba(139,92,246,0.30)",
+    borderLeftWidth: 1, borderLeftColor: "rgba(244,63,94,0.30)",
     shadowColor: "#000", shadowOpacity: 0.85, shadowRadius: 28, elevation: 35,
     zIndex: 75,
   },
   subHeaderIconBadge: {
     width: 32, height: 32, borderRadius: 10,
-    backgroundColor: "rgba(139,92,246,0.20)",
-    borderWidth: 1, borderColor: "rgba(139,92,246,0.40)",
+    backgroundColor: "rgba(244,63,94,0.20)",
+    borderWidth: 1, borderColor: "rgba(244,63,94,0.40)",
     alignItems: "center", justifyContent: "center",
   },
   subPreviewCard: {
     backgroundColor: "rgba(255,255,255,0.035)",
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "rgba(139,92,246,0.28)",
+    borderColor: "rgba(244,63,94,0.28)",
     padding: 10,
     marginBottom: 10,
   },
@@ -7150,7 +7150,7 @@ const s = StyleSheet.create({
     marginBottom: 6,
   },
   subPreviewHeaderTitle: {
-    color: "#c4b5fd",
+    color: "#fda4af",
     fontSize: 11,
     fontFamily: "Cairo_700Bold",
   },
@@ -7172,8 +7172,8 @@ const s = StyleSheet.create({
   },
   subSizeNumBadge: {
     paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8,
-    backgroundColor: "rgba(139,92,246,0.18)",
-    borderWidth: 1, borderColor: "rgba(139,92,246,0.35)",
+    backgroundColor: "rgba(244,63,94,0.18)",
+    borderWidth: 1, borderColor: "rgba(244,63,94,0.35)",
     minWidth: 46, alignItems: "center",
   },
   subSizeNumText: {
@@ -7181,11 +7181,11 @@ const s = StyleSheet.create({
   },
   subOffsetValuePill: {
     paddingHorizontal: 10, paddingVertical: 3, borderRadius: 8,
-    backgroundColor: "rgba(139,92,246,0.16)",
-    borderWidth: 1, borderColor: "rgba(139,92,246,0.30)",
+    backgroundColor: "rgba(244,63,94,0.16)",
+    borderWidth: 1, borderColor: "rgba(244,63,94,0.30)",
   },
   subOffsetValueText: {
-    color: "#c4b5fd", fontSize: 11, fontFamily: "Cairo_700Bold",
+    color: "#fda4af", fontSize: 11, fontFamily: "Cairo_700Bold",
   },
   subStepPillBtn: {
     paddingHorizontal: 10, paddingVertical: 7, borderRadius: 9,
@@ -7241,12 +7241,12 @@ const s = StyleSheet.create({
 
   whisperBtn: {
     flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7,
-    backgroundColor: "rgba(139,92,246,0.18)", borderRadius: 12,
-    borderWidth: 1, borderColor: "rgba(139,92,246,0.35)",
+    backgroundColor: "rgba(244,63,94,0.18)", borderRadius: 12,
+    borderWidth: 1, borderColor: "rgba(244,63,94,0.35)",
     paddingHorizontal: 16, paddingVertical: 9, marginTop: 10,
   },
-  whisperBtnLoading: { borderColor: "rgba(139,92,246,0.20)", backgroundColor: "rgba(139,92,246,0.10)" },
-  whisperBtnText: { color: "#c4b5fd", fontSize: 13, fontFamily: "Cairo_700Bold" },
+  whisperBtnLoading: { borderColor: "rgba(244,63,94,0.20)", backgroundColor: "rgba(244,63,94,0.10)" },
+  whisperBtnText: { color: "#fda4af", fontSize: 13, fontFamily: "Cairo_700Bold" },
 
   subPanelBody: { paddingHorizontal: 16, paddingTop: 6, gap: 4 },
 
@@ -7262,7 +7262,7 @@ const s = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.12)", borderWidth: 1, borderColor: "rgba(255,255,255,0.15)",
     justifyContent: "center", paddingHorizontal: 2,
   },
-  subToggleOn: { backgroundColor: "rgba(139,92,246,0.80)", borderColor: "rgba(167,139,250,0.60)" },
+  subToggleOn: { backgroundColor: "rgba(244,63,94,0.80)", borderColor: "rgba(253,164,175,0.60)" },
   subToggleThumb: { width: 20, height: 20, borderRadius: 10, backgroundColor: "rgba(255,255,255,0.50)" },
   subToggleThumbOn: { backgroundColor: "#fff", alignSelf: "flex-end" },
 
@@ -7273,11 +7273,11 @@ const s = StyleSheet.create({
     paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20,
     backgroundColor: "rgba(255,255,255,0.06)", borderWidth: 1, borderColor: "rgba(255,255,255,0.12)",
   },
-  subChipActive: { backgroundColor: "rgba(139,92,246,0.22)", borderColor: "rgba(167,139,250,0.50)" },
+  subChipActive: { backgroundColor: "rgba(244,63,94,0.22)", borderColor: "rgba(253,164,175,0.50)" },
   subChipText: { color: "rgba(255,255,255,0.65)", fontSize: 12, fontFamily: "Cairo_600SemiBold" },
   tvSubChip: { minWidth: 150, minHeight: 64, paddingHorizontal: 24, paddingVertical: 16, borderRadius: 14 },
   tvSubChipText: { fontSize: 22, fontFamily: "Cairo_800ExtraBold" },
-  subChipTextActive: { color: "#c4b5fd" },
+  subChipTextActive: { color: "#fda4af" },
   subChipEmoji: { fontSize: 14 },
   subPosIcon: { fontSize: 12, color: "rgba(255,255,255,0.70)" },
 
@@ -7366,7 +7366,7 @@ const s = StyleSheet.create({
   },
   topEpBadge: {
     paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6,
-    backgroundColor: "rgba(139,92,246,0.35)", borderWidth: 1, borderColor: "rgba(167,139,250,0.55)",
+    backgroundColor: "rgba(244,63,94,0.35)", borderWidth: 1, borderColor: "rgba(253,164,175,0.55)",
   },
   topEpText: {
     color: "rgba(221,214,254,0.95)", fontSize: 12, fontFamily: "Cairo_700Bold", letterSpacing: 0.1,
@@ -7391,7 +7391,7 @@ const s = StyleSheet.create({
   autoSubBadge: {
     marginTop: 3, alignSelf: "flex-start",
     paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6,
-    backgroundColor: "rgba(139,92,246,0.18)", borderWidth: 1, borderColor: "rgba(167,139,250,0.30)",
+    backgroundColor: "rgba(244,63,94,0.18)", borderWidth: 1, borderColor: "rgba(253,164,175,0.30)",
   },
   autoSubBadgeText: {
     color: "rgba(196,181,253,0.85)", fontSize: 9, fontFamily: "Cairo_600SemiBold",
@@ -7411,7 +7411,7 @@ const s = StyleSheet.create({
     backgroundColor: "rgba(10,10,22,0.52)", borderWidth: 1, borderColor: "rgba(255,255,255,0.20)",
     alignItems: "center", justifyContent: "center",
   },
-  topIconBtnActive: { backgroundColor: "rgba(139,92,246,0.30)", borderColor: "rgba(167,139,250,0.55)" },
+  topIconBtnActive: { backgroundColor: "rgba(244,63,94,0.30)", borderColor: "rgba(253,164,175,0.55)" },
   /* زر تدوير الشاشة — pill يجمع أيقونة */
   topRotateBtn: {
     flexDirection: "row", alignItems: "center", gap: 4,
@@ -7419,12 +7419,12 @@ const s = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.10)", borderWidth: 1, borderColor: "rgba(255,255,255,0.18)",
   },
   topRotateBtnActive: {
-    backgroundColor: "rgba(139,92,246,0.28)", borderColor: "rgba(167,139,250,0.55)",
+    backgroundColor: "rgba(244,63,94,0.28)", borderColor: "rgba(253,164,175,0.55)",
   },
   topRotateLabel: {
     color: "rgba(255,255,255,0.80)", fontSize: 9, fontFamily: "Cairo_700Bold",
   },
-  topRotateLabelActive: { color: "#c4b5fd" },
+  topRotateLabelActive: { color: "#fda4af" },
   topCloseBtn: {
     width: 40, height: 40, borderRadius: 20,
     backgroundColor: "rgba(239,68,68,0.14)", borderWidth: 1.5, borderColor: "rgba(239,68,68,0.40)",
@@ -7462,7 +7462,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
-    backgroundColor: "rgba(139,92,246,0.28)",
+    backgroundColor: "rgba(244,63,94,0.28)",
     borderWidth: 1,
     borderColor: "rgba(196,181,253,0.48)",
   },
@@ -7502,7 +7502,7 @@ const s = StyleSheet.create({
     backgroundColor: "rgba(12,10,28,0.68)",
     borderWidth: 2, borderColor: "rgba(196,181,253,0.72)",
     alignItems: "center", justifyContent: "center",
-    shadowColor: "#8B5CF6", shadowOpacity: 0.65, shadowRadius: 20, elevation: 14,
+    shadowColor: "#f43f5e", shadowOpacity: 0.65, shadowRadius: 20, elevation: 14,
   },
   tvCenterPlayBtn: { width: 96, height: 96, borderRadius: 48 },
 
@@ -7530,7 +7530,7 @@ const s = StyleSheet.create({
     position: "relative",
   },
   bottomDownloadActive: {
-    backgroundColor: "rgba(139,92,246,0.30)",
+    backgroundColor: "rgba(244,63,94,0.30)",
     borderColor: "rgba(196,181,253,0.65)",
   },
   bottomDownloadDone: {
@@ -7563,7 +7563,7 @@ const s = StyleSheet.create({
   tvEpisodesBtnText: { fontSize: 16 },
   speedMicroBadge: {
     position: "absolute", top: -4, right: -4,
-    backgroundColor: "#8B5CF6", borderRadius: 8,
+    backgroundColor: "#f43f5e", borderRadius: 8,
     paddingHorizontal: 4, paddingVertical: 1,
     borderWidth: 1, borderColor: "rgba(255,255,255,0.35)",
   },
@@ -7577,7 +7577,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 18, paddingVertical: 11, borderRadius: 16, gap: 8,
   },
   bottomPillBtnActive: {
-    backgroundColor: "rgba(139,92,246,0.28)", borderColor: "rgba(167,139,250,0.58)",
+    backgroundColor: "rgba(244,63,94,0.28)", borderColor: "rgba(253,164,175,0.58)",
   },
   bottomPillText: {
     color: "rgba(255,255,255,0.92)", fontSize: 12, fontFamily: "Cairo_700Bold",
@@ -7604,10 +7604,10 @@ const s = StyleSheet.create({
   /* ── Bottom play button ── */
   bottomPlayBtn: {
     width: 46, height: 46, borderRadius: 23,
-    backgroundColor: "rgba(139,92,246,0.88)",
+    backgroundColor: "rgba(244,63,94,0.88)",
     borderWidth: 2, borderColor: "rgba(196,181,253,0.75)",
     alignItems: "center", justifyContent: "center",
-    shadowColor: "#8B5CF6", shadowOpacity: 0.65, shadowRadius: 18, elevation: 12,
+    shadowColor: "#f43f5e", shadowOpacity: 0.65, shadowRadius: 18, elevation: 12,
   },
   tvBottomPlayBtn: { width: 64, height: 64, borderRadius: 32 },
 
@@ -7618,25 +7618,25 @@ const s = StyleSheet.create({
     alignItems: "center", justifyContent: "center",
   },
   tvCtrlIconBtn: { width: 52, height: 52, borderRadius: 16 },
-  ctrlIconBtnActive: { backgroundColor: "rgba(139,92,246,0.28)", borderColor: "rgba(167,139,250,0.50)" },
+  ctrlIconBtnActive: { backgroundColor: "rgba(244,63,94,0.28)", borderColor: "rgba(253,164,175,0.50)" },
   ctrlIconBtnMuted:  { backgroundColor: "rgba(239,68,68,0.14)", borderColor: "rgba(239,68,68,0.30)" },
   ctrlSpeedBtn: { paddingHorizontal: 4, minWidth: 42 },
   speedLabel: { color: "rgba(255,255,255,0.75)", fontSize: 12, fontFamily: "Cairo_700Bold" },
   tvSpeedLabel: { fontSize: 17 },
-  speedLabelActive: { color: "#c4b5fd" },
+  speedLabelActive: { color: "#fda4af" },
 
   /* ── Dropdown menus ── */
   fitDropdown: {
     position: "absolute", bottom: 50,
     backgroundColor: "rgba(12,8,28,0.97)",
-    borderRadius: 14, borderWidth: 1, borderColor: "rgba(139,92,246,0.32)",
+    borderRadius: 14, borderWidth: 1, borderColor: "rgba(244,63,94,0.32)",
     paddingVertical: 6, paddingHorizontal: 4, minWidth: 144, zIndex: 60,
     shadowColor: "#000", shadowOpacity: 0.65, shadowRadius: 14, elevation: 24,
   },
   speedDropdown: {
     position: "absolute", bottom: 50,
     backgroundColor: "rgba(12,8,28,0.97)",
-    borderRadius: 14, borderWidth: 1, borderColor: "rgba(139,92,246,0.32)",
+    borderRadius: 14, borderWidth: 1, borderColor: "rgba(244,63,94,0.32)",
     paddingVertical: 6, paddingHorizontal: 4, minWidth: 106, zIndex: 60,
     shadowColor: "#000", shadowOpacity: 0.65, shadowRadius: 14, elevation: 24,
   },
@@ -7644,20 +7644,20 @@ const s = StyleSheet.create({
     flexDirection: "row", alignItems: "center", gap: 8,
     paddingVertical: 9, paddingHorizontal: 12, borderRadius: 10,
   },
-  dropItemActive: { backgroundColor: "rgba(139,92,246,0.20)" },
+  dropItemActive: { backgroundColor: "rgba(244,63,94,0.20)" },
   dropItemText: { color: "rgba(255,255,255,0.65)", fontSize: 12, fontFamily: "Cairo_600SemiBold", flex: 1 },
-  dropItemTextActive: { color: "#c4b5fd" },
+  dropItemTextActive: { color: "#fda4af" },
   dropSpeedNum: { color: "rgba(255,255,255,0.75)", fontSize: 15, fontFamily: "Cairo_700Bold", flex: 1 },
   titleWrap: { flex: 1, gap: 4 },
   titleText: { color: "#fff", fontSize: 15, fontFamily: "Cairo_700Bold" },
-  epBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: "rgba(139,92,246,0.22)", borderWidth: 1, borderColor: "rgba(167,139,250,0.30)" },
+  epBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: "rgba(244,63,94,0.22)", borderWidth: 1, borderColor: "rgba(253,164,175,0.30)" },
   epBadgeText: { color: "rgba(221,214,254,0.95)", fontSize: 11, fontFamily: "Cairo_700Bold" },
   qualityPill: { borderRadius: 8, borderWidth: 1, paddingHorizontal: 7, paddingVertical: 2 },
   qualityText: { fontSize: 11, fontFamily: "Cairo_700Bold" },
   serverCountText: { color: "rgba(255,255,255,0.50)", fontSize: 11, fontFamily: "Cairo_400Regular" },
   topRight: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 },
   topBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: "rgba(255,255,255,0.11)", borderWidth: 1, borderColor: "rgba(255,255,255,0.17)", alignItems: "center", justifyContent: "center" },
-  topBtnActive: { backgroundColor: "rgba(139,92,246,0.30)", borderColor: "rgba(139,92,246,0.55)" },
+  topBtnActive: { backgroundColor: "rgba(244,63,94,0.30)", borderColor: "rgba(244,63,94,0.55)" },
   topBtnClose: { width: 36, height: 36, borderRadius: 18, backgroundColor: "rgba(239,68,68,0.14)", borderWidth: 1, borderColor: "rgba(239,68,68,0.28)", alignItems: "center", justifyContent: "center" },
 
   /* Center */
@@ -7665,7 +7665,7 @@ const s = StyleSheet.create({
   epNavBtn: { width: 50, height: 50, borderRadius: 25, backgroundColor: "rgba(255,255,255,0.09)", borderWidth: 1, borderColor: "rgba(255,255,255,0.20)", alignItems: "center", justifyContent: "center" },
   seekStepBtn: { width: 58, height: 58, alignItems: "center", justifyContent: "center", borderRadius: 29, backgroundColor: "rgba(255,255,255,0.11)", borderWidth: 1, borderColor: "rgba(255,255,255,0.20)", gap: 2 },
   seekStepLabel: { color: "#fff", fontSize: 13, fontFamily: "Cairo_800ExtraBold", lineHeight: 15 },
-  playBtn: { width: 90, height: 90, borderRadius: 45, backgroundColor: "rgba(139,92,246,0.22)", borderWidth: 2, borderColor: "rgba(167,139,250,0.70)", alignItems: "center", justifyContent: "center", shadowColor: "#8B5CF6", shadowOpacity: 0.65, shadowRadius: 20, elevation: 12 },
+  playBtn: { width: 90, height: 90, borderRadius: 45, backgroundColor: "rgba(244,63,94,0.22)", borderWidth: 2, borderColor: "rgba(253,164,175,0.70)", alignItems: "center", justifyContent: "center", shadowColor: "#f43f5e", shadowOpacity: 0.65, shadowRadius: 20, elevation: 12 },
 
   /* Bottom bar */
   bottomBar: { paddingHorizontal: 16, paddingTop: 28, gap: 8 },
@@ -7684,7 +7684,7 @@ const s = StyleSheet.create({
     borderWidth: 3,
     borderColor: "#FFFFFF",
     borderRadius: 10,
-    backgroundColor: "rgba(139,92,246,0.10)",
+    backgroundColor: "rgba(244,63,94,0.10)",
     shadowColor: "#A78BFA",
     shadowOpacity: 1,
     shadowRadius: 12,
@@ -7695,19 +7695,19 @@ const s = StyleSheet.create({
   progressBg: { position: "absolute", left: 0, right: 0, height: 5, top: "50%", marginTop: -2.5, backgroundColor: "rgba(255,255,255,0.18)", borderRadius: 2.5 },
   tvProgressBg: { height: 8, marginTop: -4, borderRadius: 4 },
   skipMarker: { position: "absolute", height: 5, backgroundColor: "rgba(250,204,21,0.82)", borderRadius: 2.5, top: "50%", marginTop: -2.5, zIndex: 2 },
-  progressFill: { position: "absolute", height: 5, backgroundColor: "#8B5CF6", borderRadius: 2.5, top: "50%", marginTop: -2.5, zIndex: 3 },
+  progressFill: { position: "absolute", height: 5, backgroundColor: "#f43f5e", borderRadius: 2.5, top: "50%", marginTop: -2.5, zIndex: 3 },
   tvProgressFill: { height: 8, marginTop: -4, borderRadius: 4 },
   thumb: {
     position: "absolute", top: "50%", width: 15, height: 15, borderRadius: 7.5,
     backgroundColor: "#fff", marginTop: -7.5, transform: [{ translateX: -7.5 }],
-    shadowColor: "#8B5CF6", shadowOpacity: 0.55, shadowRadius: 6, elevation: 5, zIndex: 4,
+    shadowColor: "#f43f5e", shadowOpacity: 0.55, shadowRadius: 6, elevation: 5, zIndex: 4,
   },
   tvThumb: { width: 22, height: 22, borderRadius: 11, marginTop: -11, transform: [{ translateX: -11 }] },
   thumbDragging: {
     width: 22, height: 22, borderRadius: 11, marginTop: -11, transform: [{ translateX: -11 }],
-    backgroundColor: "#c4b5fd", shadowColor: "#8B5CF6", shadowOpacity: 1, shadowRadius: 14, elevation: 8,
+    backgroundColor: "#fda4af", shadowColor: "#f43f5e", shadowOpacity: 1, shadowRadius: 14, elevation: 8,
   },
-  dragTooltip: { position: "absolute", bottom: "100%", marginBottom: 6, backgroundColor: "rgba(10,6,30,0.95)", borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1, borderColor: "rgba(139,92,246,0.40)", zIndex: 10 },
+  dragTooltip: { position: "absolute", bottom: "100%", marginBottom: 6, backgroundColor: "rgba(10,6,30,0.95)", borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1, borderColor: "rgba(244,63,94,0.40)", zIndex: 10 },
   dragTooltipText: { color: "#fff", fontSize: 13, fontFamily: "Cairo_700Bold" },
 
   /* Controls row */
@@ -7725,7 +7725,7 @@ const s = StyleSheet.create({
   lockBtnStyle: { backgroundColor: "rgba(251,191,36,0.11)", borderColor: "rgba(251,191,36,0.26)" },
 
   /* Subtitle loading pill */
-  subLoadingPill: { position: "absolute", bottom: 96, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(10,6,30,0.88)", borderRadius: 20, paddingHorizontal: 14, paddingVertical: 7, borderWidth: 1, borderColor: "rgba(139,92,246,0.30)", zIndex: 25 },
+  subLoadingPill: { position: "absolute", bottom: 96, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(10,6,30,0.88)", borderRadius: 20, paddingHorizontal: 14, paddingVertical: 7, borderWidth: 1, borderColor: "rgba(244,63,94,0.30)", zIndex: 25 },
   subLoadingText: { color: "rgba(196,181,253,0.80)", fontSize: 12, fontFamily: "Cairo_600SemiBold" },
 
   /* Sheets */
@@ -7735,7 +7735,7 @@ const s = StyleSheet.create({
   sheetHeader: { paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.07)", marginBottom: 4 },
   sheetTitle: { color: "#fff", fontSize: 16, fontFamily: "Cairo_700Bold" },
   sheetItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: "transparent" },
-  sheetItemActive: { backgroundColor: "rgba(139,92,246,0.12)", borderColor: "rgba(139,92,246,0.30)" },
+  sheetItemActive: { backgroundColor: "rgba(244,63,94,0.12)", borderColor: "rgba(244,63,94,0.30)" },
   sheetDot: { width: 8, height: 8, borderRadius: 4 },
   sheetItemText: { flex: 1, color: "rgba(255,255,255,0.65)", fontSize: 14, fontFamily: "Cairo_600SemiBold" },
   sheetItemTextActive: { color: "#fff" },
@@ -7743,20 +7743,20 @@ const s = StyleSheet.create({
   sheetQBadge: { borderRadius: 6, borderWidth: 1, paddingHorizontal: 7, paddingVertical: 2 },
   sheetQText: { fontSize: 10, fontFamily: "Cairo_700Bold" },
   sheetIconWrap: { width: 34, height: 34, borderRadius: 12, backgroundColor: "rgba(255,255,255,0.06)", borderWidth: 1, borderColor: "rgba(255,255,255,0.10)", alignItems: "center", justifyContent: "center" },
-  sheetIconWrapActive: { backgroundColor: "rgba(139,92,246,0.24)", borderColor: "rgba(139,92,246,0.50)" },
+  sheetIconWrapActive: { backgroundColor: "rgba(244,63,94,0.24)", borderColor: "rgba(244,63,94,0.50)" },
   speedItemText: { flex: 1, color: "rgba(255,255,255,0.65)", fontSize: 20, fontFamily: "Cairo_700Bold" },
   speedItemTextActive: { color: "#fff" },
   speedItemDesc: { color: "rgba(255,255,255,0.35)", fontSize: 12, fontFamily: "Cairo_400Regular" },
 
   /* Source count badge */
-  srcCountBadge: { backgroundColor: "rgba(139,92,246,0.18)", borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2, borderWidth: 1, borderColor: "rgba(139,92,246,0.35)" },
+  srcCountBadge: { backgroundColor: "rgba(244,63,94,0.18)", borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2, borderWidth: 1, borderColor: "rgba(244,63,94,0.35)" },
   srcCountText: { color: "rgba(196,181,253,0.80)", fontSize: 11, fontFamily: "Cairo_700Bold" },
 
   /* Subtitle sheet */
   subSheet: { backgroundColor: "#0d0d14", borderTopLeftRadius: 22, borderTopRightRadius: 22 },
   subSheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.07)" },
   subSheetHeaderLeft: { flexDirection: "row", alignItems: "center", gap: 10 },
-  subSheetIcon: { width: 30, height: 30, borderRadius: 10, backgroundColor: "rgba(139,92,246,0.28)", borderWidth: 1, borderColor: "rgba(139,92,246,0.40)", alignItems: "center", justifyContent: "center" },
+  subSheetIcon: { width: 30, height: 30, borderRadius: 10, backgroundColor: "rgba(244,63,94,0.28)", borderWidth: 1, borderColor: "rgba(244,63,94,0.40)", alignItems: "center", justifyContent: "center" },
   subSheetClose: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
 
   /* Live preview */
@@ -7780,8 +7780,8 @@ const s = StyleSheet.create({
   sectionRowLeft: { flexDirection: "row", alignItems: "center", gap: 10 },
   sectionRowTitle: { fontSize: 13, fontFamily: "Cairo_700Bold" },
   sectionRowDesc: { fontSize: 9, fontFamily: "Cairo_400Regular" },
-  subToggleBtn: { backgroundColor: "rgba(139,92,246,0.28)", borderRadius: 12, paddingHorizontal: 16, paddingVertical: 6, borderWidth: 1, borderColor: "rgba(139,92,246,0.45)" },
-  subToggleBtnText: { color: "#c4b5fd", fontSize: 12, fontFamily: "Cairo_700Bold" },
+  subToggleBtn: { backgroundColor: "rgba(244,63,94,0.28)", borderRadius: 12, paddingHorizontal: 16, paddingVertical: 6, borderWidth: 1, borderColor: "rgba(244,63,94,0.45)" },
+  subToggleBtnText: { color: "#fda4af", fontSize: 12, fontFamily: "Cairo_700Bold" },
   subOffBtn: { backgroundColor: "rgba(239,68,68,0.18)", borderRadius: 12, paddingHorizontal: 16, paddingVertical: 6, borderWidth: 1, borderColor: "rgba(239,68,68,0.32)" },
   subOffBtnText: { color: "#fca5a5", fontSize: 12, fontFamily: "Cairo_700Bold" },
   subNoAvailText: { color: "rgba(255,255,255,0.22)", fontSize: 11, fontFamily: "Cairo_400Regular", textAlign: "center", paddingVertical: 8 },
@@ -7789,7 +7789,7 @@ const s = StyleSheet.create({
   /* Options grid */
   optionRow: { flexDirection: "row", gap: 8 },
   optionBtn: { flex: 1, paddingVertical: 10, borderRadius: 16, alignItems: "center", gap: 5, backgroundColor: "rgba(255,255,255,0.04)", borderWidth: 1, borderColor: "rgba(255,255,255,0.07)" },
-  optionBtnActive: { backgroundColor: "rgba(124,58,237,0.28)", borderColor: "rgba(139,92,246,0.55)" },
+  optionBtnActive: { backgroundColor: "rgba(225,29,72,0.28)", borderColor: "rgba(244,63,94,0.55)" },
   optionBtnMain: { fontFamily: "Cairo_700Bold" },
   optionBtnSub: { fontSize: 8.5, fontFamily: "Cairo_400Regular" },
   colorSwatch: { width: 18, height: 18, borderRadius: 9 },
@@ -7802,7 +7802,7 @@ const s = StyleSheet.create({
   positionBadgeText: { color: "rgba(110,231,183,0.65)", fontSize: 8.5, fontFamily: "Cairo_700Bold" },
 
   /* Offset badge (shown in accordion header when offset != 0) */
-  offsetBadge: { backgroundColor: "rgba(139,92,246,0.18)", borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2, borderWidth: 1, borderColor: "rgba(139,92,246,0.35)" },
+  offsetBadge: { backgroundColor: "rgba(244,63,94,0.18)", borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2, borderWidth: 1, borderColor: "rgba(244,63,94,0.35)" },
   offsetBadgeText: { color: "rgba(196,181,253,0.85)", fontSize: 8.5, fontFamily: "Cairo_700Bold" },
 
   /* Offset display row */
@@ -7816,7 +7816,7 @@ const s = StyleSheet.create({
   /* Offset ± buttons row */
   offsetBtnsRow: { flexDirection: "row", gap: 8, marginBottom: 4 },
   offsetBtn: { flex: 1, paddingVertical: 11, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.05)", borderWidth: 1, borderColor: "rgba(239,68,68,0.25)" },
-  offsetBtnPos: { backgroundColor: "rgba(139,92,246,0.08)", borderColor: "rgba(139,92,246,0.30)" },
+  offsetBtnPos: { backgroundColor: "rgba(244,63,94,0.08)", borderColor: "rgba(244,63,94,0.30)" },
   offsetBtnText: { fontSize: 13, fontFamily: "Cairo_700Bold", color: "rgba(252,165,165,0.90)" },
 
   /* Reset all button */
@@ -7850,7 +7850,7 @@ const s = StyleSheet.create({
     top: 0, bottom: 0, left: 0,
     width: "72%",
     backgroundColor: "rgba(5,5,18,0.97)",
-    borderRightWidth: 1.5, borderRightColor: "rgba(139,92,246,0.22)",
+    borderRightWidth: 1.5, borderRightColor: "rgba(244,63,94,0.22)",
     flexDirection: "column",
     zIndex: 56,
   },
@@ -7866,11 +7866,11 @@ const s = StyleSheet.create({
   epListTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   epListTitle: { color: "#fff", fontSize: 15, fontFamily: "Cairo_700Bold" },
   epListBadge: {
-    backgroundColor: "rgba(139,92,246,0.20)",
-    borderRadius: 8, borderWidth: 1, borderColor: "rgba(139,92,246,0.30)",
+    backgroundColor: "rgba(244,63,94,0.20)",
+    borderRadius: 8, borderWidth: 1, borderColor: "rgba(244,63,94,0.30)",
     paddingHorizontal: 7, paddingVertical: 2,
   },
-  epListBadgeText: { color: "#c4b5fd", fontSize: 11, fontFamily: "Cairo_700Bold" },
+  epListBadgeText: { color: "#fda4af", fontSize: 11, fontFamily: "Cairo_700Bold" },
   epListPageNav: {
     flexDirection: "row",
     alignItems: "center",
@@ -7881,8 +7881,8 @@ const s = StyleSheet.create({
     borderBottomColor: "rgba(255,255,255,0.05)",
   },
   epListPageBtn: {
-    backgroundColor: "rgba(139,92,246,0.18)",
-    borderRadius: 10, borderWidth: 1, borderColor: "rgba(139,92,246,0.35)",
+    backgroundColor: "rgba(244,63,94,0.18)",
+    borderRadius: 10, borderWidth: 1, borderColor: "rgba(244,63,94,0.35)",
     paddingHorizontal: 10, paddingVertical: 5,
   },
   epListPageBtnDisabled: {
@@ -7890,7 +7890,7 @@ const s = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.07)",
     opacity: 0.35,
   },
-  epListPageBtnText: { color: "#c4b5fd", fontSize: 12, fontFamily: "Cairo_700Bold" },
+  epListPageBtnText: { color: "#fda4af", fontSize: 12, fontFamily: "Cairo_700Bold" },
   epListPageBtnTextDisabled: { color: "rgba(255,255,255,0.25)" },
   epListPageRange: { color: "rgba(255,255,255,0.40)", fontSize: 11, fontFamily: "Cairo_400Regular" },
   epListGrid: {
@@ -7907,20 +7907,20 @@ const s = StyleSheet.create({
     alignItems: "center", justifyContent: "center",
   },
   epListItemActive: {
-    backgroundColor: "rgba(139,92,246,0.88)",
-    borderColor: "rgba(167,139,250,0.70)",
+    backgroundColor: "rgba(244,63,94,0.88)",
+    borderColor: "rgba(253,164,175,0.70)",
   },
   epListItemText: { color: "rgba(255,255,255,0.72)", fontSize: 13, fontFamily: "Cairo_700Bold" },
   epListItemTextActive: { color: "#fff" },
 
   /* ══════ Sleep timer sheet (web player port) ══════ */
   sleepBadge: {
-    backgroundColor: "rgba(139,92,246,0.18)",
+    backgroundColor: "rgba(244,63,94,0.18)",
     borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3,
-    borderWidth: 1, borderColor: "rgba(139,92,246,0.38)",
+    borderWidth: 1, borderColor: "rgba(244,63,94,0.38)",
   },
   sleepBadgeText: {
-    color: "#c4b5fd", fontSize: 10, fontFamily: "Cairo_700Bold",
+    color: "#fda4af", fontSize: 10, fontFamily: "Cairo_700Bold",
   },
   partyCountDot: {
     position: "absolute",
@@ -7929,7 +7929,7 @@ const s = StyleSheet.create({
     minWidth: 15,
     height: 15,
     borderRadius: 8,
-    backgroundColor: "#8b5cf6",
+    backgroundColor: "#f43f5e",
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 3,
@@ -7945,7 +7945,7 @@ const s = StyleSheet.create({
     gap: 5,
     backgroundColor: "rgba(18,14,34,0.88)",
     borderWidth: 1,
-    borderColor: "rgba(139,92,246,0.48)",
+    borderColor: "rgba(244,63,94,0.48)",
     borderRadius: 999,
     paddingHorizontal: 11,
     paddingVertical: 4,
@@ -7964,7 +7964,7 @@ const s = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: "#0e0c18",
     borderWidth: 1,
-    borderColor: "rgba(139,92,246,0.45)",
+    borderColor: "rgba(244,63,94,0.45)",
     padding: 22,
     alignItems: "center",
   },
@@ -7972,9 +7972,9 @@ const s = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: "rgba(139,92,246,0.18)",
+    backgroundColor: "rgba(244,63,94,0.18)",
     borderWidth: 1,
-    borderColor: "rgba(167,139,250,0.45)",
+    borderColor: "rgba(253,164,175,0.45)",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 12,
@@ -7996,7 +7996,7 @@ const s = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: "#11101c",
     borderWidth: 1,
-    borderColor: "rgba(139,92,246,0.38)",
+    borderColor: "rgba(244,63,94,0.38)",
     padding: 12,
   },
   sleepSheetTitle: { color: "#fff", fontSize: 13.5, fontFamily: "Cairo_800ExtraBold" },
@@ -8011,7 +8011,7 @@ const s = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.12)",
   },
   sleepChipActive: {
-    backgroundColor: "rgba(139,92,246,0.28)",
+    backgroundColor: "rgba(244,63,94,0.28)",
     borderColor: "#a78bfa",
   },
   sleepChipText: { color: "rgba(255,255,255,0.85)", fontSize: 11, fontFamily: "Cairo_700Bold" },

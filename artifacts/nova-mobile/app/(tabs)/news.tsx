@@ -1077,7 +1077,7 @@ const s = StyleSheet.create({
   errorTitle:  { fontSize: 15, fontFamily: "Cairo_700Bold", color: "rgba(255,255,255,0.55)", textAlign: "center" },
   retryBtn:    { flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "rgba(139,92,246,0.15)", borderRadius: 12, borderWidth: 1, borderColor: "rgba(139,92,246,0.28)", paddingHorizontal: 18, paddingVertical: 10, marginTop: 4 },
   retryText:   { fontSize: 13, fontFamily: "Cairo_700Bold", color: "#F4F4F6" },
-  list:        { paddingHorizontal: 14, paddingBottom: 110, gap: 10 },
+  list:        { paddingHorizontal: 14, paddingBottom: 20, gap: 10 },
 
   /* ── News card ── */
   newsCard: {

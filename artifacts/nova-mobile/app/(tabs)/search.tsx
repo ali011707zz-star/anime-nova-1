@@ -908,6 +908,37 @@ export default function SearchScreen() {
               </Pressable>
             );
           })}
+          <Pressable
+            focusable={tvMode}
+            nativeFocusOnly
+            accessibilityRole="button"
+            accessibilityLabel="البحث في الشخصيات"
+            onPress={() =>
+              router.push({
+                pathname: "/characters" as any,
+                params: query.trim() ? { q: query.trim() } : {},
+              })
+            }
+            style={({ focused }) => [
+              s.unifiedTab,
+              tvMode && s.unifiedTabTv,
+              { backgroundColor: "#e11d48", borderColor: "rgba(253,164,175,0.45)", opacity: 0.96 },
+              tvMode && tvFocusStyle(focused),
+            ]}
+          >
+            <Text style={[s.unifiedTabText, tvMode && s.unifiedTabTextTv, { color: "#ffffff" }]}>
+              الشخصيات
+            </Text>
+            <View
+              style={[
+                s.unifiedTabPosterWrap,
+                tvMode && s.unifiedTabPosterWrapTv,
+                { backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
+              ]}
+            >
+              <Ionicons name="people" size={tvMode ? 15 : 13} color="#ffffff" />
+            </View>
+          </Pressable>
         </View>
 
 

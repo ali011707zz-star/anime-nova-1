@@ -200,7 +200,7 @@ function TvSubtitleSettingsPanel({
               tvFocusStyle(focused),
             ]}
           >
-            <Ionicons name="remove" size={22} color="#c4b5fd" />
+            <Ionicons name="remove" size={22} color="#fda4af" />
             <Text style={styles.tvSettingsFineTuneText}>أصغر</Text>
           </Pressable>
           <Text style={styles.tvSettingsFineTuneValue}>
@@ -219,7 +219,7 @@ function TvSubtitleSettingsPanel({
               tvFocusStyle(focused),
             ]}
           >
-            <Ionicons name="add" size={22} color="#c4b5fd" />
+            <Ionicons name="add" size={22} color="#fda4af" />
             <Text style={styles.tvSettingsFineTuneText}>أكبر</Text>
           </Pressable>
         </View>
@@ -252,7 +252,7 @@ function TvSubtitleSettingsPanel({
             <Ionicons
               name={subtitleSettings.bold ? "checkmark-circle" : "ellipse-outline"}
               size={28}
-              color={subtitleSettings.bold ? "#c4b5fd" : "rgba(255,255,255,0.35)"}
+              color={subtitleSettings.bold ? "#fda4af" : "rgba(255,255,255,0.35)"}
             />
           </Pressable>
           <Pressable
@@ -281,7 +281,7 @@ function TvSubtitleSettingsPanel({
             <Ionicons
               name={subtitleSettings.extraBold ? "checkmark-circle" : "ellipse-outline"}
               size={28}
-              color={subtitleSettings.extraBold ? "#c4b5fd" : "rgba(255,255,255,0.35)"}
+              color={subtitleSettings.extraBold ? "#fda4af" : "rgba(255,255,255,0.35)"}
             />
           </Pressable>
         </View>
@@ -301,7 +301,7 @@ function TvSubtitleSettingsPanel({
               tvFocusStyle(focused),
             ]}
           >
-            <Ionicons name="arrow-up" size={27} color="#c4b5fd" />
+            <Ionicons name="arrow-up" size={27} color="#fda4af" />
             <Text style={styles.tvSettingsButtonLabel}>رفع</Text>
           </Pressable>
           <View style={styles.tvSettingsPositionValue}>
@@ -331,7 +331,7 @@ function TvSubtitleSettingsPanel({
               tvFocusStyle(focused),
             ]}
           >
-            <Ionicons name="arrow-down" size={27} color="#c4b5fd" />
+            <Ionicons name="arrow-down" size={27} color="#fda4af" />
             <Text style={styles.tvSettingsButtonLabel}>خفض</Text>
           </Pressable>
         </View>
@@ -412,7 +412,7 @@ function TvPlayerSurface({
       />
       {buffering && (
         <View pointerEvents="none" style={styles.buffering}>
-          <ActivityIndicator color="#c4b5fd" size="large" />
+          <ActivityIndicator color="#fda4af" size="large" />
         </View>
       )}
       {subOn && activeCue && (
@@ -621,7 +621,7 @@ function TvPlayerSurface({
                         ]}
                       >
                         <Text style={styles.tvCinemaMenuText}>{item.quality || item.label}</Text>
-                        {index === sourceIndex && <Ionicons name="checkmark" size={22} color="#c4b5fd" />}
+                        {index === sourceIndex && <Ionicons name="checkmark" size={22} color="#fda4af" />}
                       </Pressable>
                     ))}
                   </View>
@@ -658,7 +658,7 @@ function TvPlayerSurface({
                         ]}
                       >
                         <Text style={styles.tvCinemaMenuText}>{item}x</Text>
-                        {item === speed && <Ionicons name="checkmark" size={22} color="#c4b5fd" />}
+                        {item === speed && <Ionicons name="checkmark" size={22} color="#fda4af" />}
                       </Pressable>
                     ))}
                   </View>
@@ -720,7 +720,7 @@ function TvPlayerSurface({
           style={styles.tvRevealTarget}
         >
           <View style={styles.tvRevealHint}>
-            <Ionicons name="game-controller-outline" size={30} color="#c4b5fd" />
+            <Ionicons name="game-controller-outline" size={30} color="#fda4af" />
             <Text style={styles.tvRevealText}>اضغط OK لإظهار أدوات التلفاز</Text>
           </View>
         </Pressable>
@@ -1390,7 +1390,7 @@ export function RiftPlayer({
       />
       {buffering && (
         <View pointerEvents="none" style={styles.buffering}>
-          <ActivityIndicator color="#c4b5fd" size="large" />
+          <ActivityIndicator color="#fda4af" size="large" />
         </View>
       )}
       {subOn && activeCue && (
@@ -1455,7 +1455,7 @@ export function RiftPlayer({
                 style={styles.iconButton}
               >
                 {isolatedTestBusy ? (
-                  <ActivityIndicator size="small" color="#c4b5fd" />
+                  <ActivityIndicator size="small" color="#fda4af" />
                 ) : (
                   <Ionicons name="flask-outline" size={19} color="#fff" />
                 )}
@@ -1583,7 +1583,7 @@ export function RiftPlayer({
                         style={({ focused }) => [styles.menuItem, tvMode && styles.tvMenuItem, tvMode && tvFocusStyle(focused)]}
                       >
                         <Text style={[styles.menuText, tvMode && styles.tvMenuText]}>{item.quality || item.label}</Text>
-                        {index === sourceIndex && <Ionicons name="checkmark" size={15} color="#c4b5fd" />}
+                        {index === sourceIndex && <Ionicons name="checkmark" size={15} color="#fda4af" />}
                       </Pressable>
                     ))}
                   </View>
@@ -1608,7 +1608,7 @@ export function RiftPlayer({
                         style={({ focused }) => [styles.menuItem, tvMode && styles.tvMenuItem, tvMode && tvFocusStyle(focused)]}
                       >
                         <Text style={[styles.menuText, tvMode && styles.tvMenuText]}>{item}x</Text>
-                        {item === speed && <Ionicons name="checkmark" size={15} color="#c4b5fd" />}
+                        {item === speed && <Ionicons name="checkmark" size={15} color="#fda4af" />}
                       </Pressable>
                     ))}
                   </View>
@@ -1731,7 +1731,7 @@ export function RiftPlayer({
                 <Ionicons
                   name={subtitleSettings.bold ? "checkmark-circle" : "ellipse-outline"}
                   size={28}
-                  color={subtitleSettings.bold ? "#c4b5fd" : "rgba(255,255,255,0.35)"}
+                  color={subtitleSettings.bold ? "#fda4af" : "rgba(255,255,255,0.35)"}
                 />
               </Pressable>
               <Pressable
@@ -1760,7 +1760,7 @@ export function RiftPlayer({
                 <Ionicons
                   name={subtitleSettings.extraBold ? "checkmark-circle" : "ellipse-outline"}
                   size={28}
-                  color={subtitleSettings.extraBold ? "#c4b5fd" : "rgba(255,255,255,0.35)"}
+                  color={subtitleSettings.extraBold ? "#fda4af" : "rgba(255,255,255,0.35)"}
                 />
               </Pressable>
             </View>
@@ -1780,7 +1780,7 @@ export function RiftPlayer({
                   tvFocusStyle(focused),
                 ]}
               >
-                <Ionicons name="arrow-up" size={27} color="#c4b5fd" />
+                <Ionicons name="arrow-up" size={27} color="#fda4af" />
                 <Text style={styles.tvSettingsButtonLabel}>رفع</Text>
               </Pressable>
               <View style={styles.tvSettingsPositionValue}>
@@ -1810,7 +1810,7 @@ export function RiftPlayer({
                   tvFocusStyle(focused),
                 ]}
               >
-                <Ionicons name="arrow-down" size={27} color="#c4b5fd" />
+                <Ionicons name="arrow-down" size={27} color="#fda4af" />
                 <Text style={styles.tvSettingsButtonLabel}>خفض</Text>
               </Pressable>
             </View>
@@ -1844,7 +1844,7 @@ export function RiftPlayer({
           style={styles.tvRevealTarget}
         >
           <View style={styles.tvRevealHint}>
-            <Ionicons name="game-controller-outline" size={26} color="#c4b5fd" />
+            <Ionicons name="game-controller-outline" size={26} color="#fda4af" />
             <Text style={styles.tvRevealText}>اضغط OK لإظهار أدوات المشغل</Text>
           </View>
         </Pressable>
@@ -1873,7 +1873,7 @@ const styles = StyleSheet.create({
   },
   tvBrandBadge: {
     minWidth: 112, paddingHorizontal: 16, paddingVertical: 11,
-    borderRadius: 14, backgroundColor: "rgba(139,92,246,0.88)",
+    borderRadius: 14, backgroundColor: "rgba(244,63,94,0.88)",
     alignItems: "center",
   },
   tvBrandText: { color: "#fff", fontSize: 17, fontWeight: "900", letterSpacing: 1 },
@@ -1927,13 +1927,13 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.07)",
     borderWidth: 1, borderColor: "rgba(255,255,255,0.14)",
   },
-  tvUtilityActive: { backgroundColor: "rgba(139,92,246,0.45)", borderColor: "rgba(196,181,253,0.65)" },
+  tvUtilityActive: { backgroundColor: "rgba(244,63,94,0.45)", borderColor: "rgba(196,181,253,0.65)" },
   tvUtilityText: { color: "#fff", fontSize: 15, fontWeight: "800" },
   tvMenuAnchor: { position: "relative" },
   tvCinemaMenu: {
     position: "absolute", bottom: 78, right: 0, minWidth: 238,
     padding: 8, borderRadius: 18, backgroundColor: "rgba(10,9,22,0.98)",
-    borderWidth: 1, borderColor: "rgba(167,139,250,0.40)",
+    borderWidth: 1, borderColor: "rgba(253,164,175,0.40)",
   },
   tvCinemaMenuItem: {
     minHeight: 62, paddingHorizontal: 18, paddingVertical: 14, borderRadius: 12,
@@ -1989,7 +1989,7 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: "rgba(255,255,255,0.20)",
   },
   tvSubtitleSettingsText: { color: "#fff", fontSize: 17, fontWeight: "800" },
-  pillActive: { backgroundColor: "rgba(139,92,246,0.65)" },
+  pillActive: { backgroundColor: "rgba(244,63,94,0.65)" },
   pillText: { color: "#fff", fontSize: 11, fontWeight: "700" },
   tvPillText: { fontSize: 20, fontWeight: "800" },
   tvSubtitleButtonText: { fontSize: 28, lineHeight: 40, fontWeight: "900" },
@@ -1998,7 +1998,7 @@ const styles = StyleSheet.create({
   menu: { position: "absolute", bottom: 42, right: 0, minWidth: 130, backgroundColor: "rgba(20,20,25,0.97)", borderRadius: 12, padding: 5 },
   menuItem: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, paddingVertical: 9, gap: 15 },
   menuText: { color: "#fff", fontSize: 12 },
-  tvMenu: { bottom: 86, minWidth: 240, borderRadius: 18, padding: 8, borderWidth: 1, borderColor: "rgba(167,139,250,0.35)" },
+  tvMenu: { bottom: 86, minWidth: 240, borderRadius: 18, padding: 8, borderWidth: 1, borderColor: "rgba(253,164,175,0.35)" },
   tvMenuItem: { minHeight: 62, paddingHorizontal: 18, paddingVertical: 14, borderRadius: 12 },
   tvMenuText: { fontSize: 20, fontWeight: "800" },
   subtitle: { position: "absolute", left: 20, right: 20, bottom: 95, alignItems: "center" },
@@ -2017,7 +2017,7 @@ const styles = StyleSheet.create({
     position: "absolute", right: 40, bottom: 104, width: 500,
     paddingHorizontal: 24, paddingVertical: 20, borderRadius: 22,
     backgroundColor: "rgba(10,9,22,0.98)",
-    borderWidth: 1.5, borderColor: "rgba(167,139,250,0.38)",
+    borderWidth: 1.5, borderColor: "rgba(253,164,175,0.38)",
     shadowColor: "#000", shadowOpacity: 0.8, shadowRadius: 24, elevation: 30,
   },
   tvSettingsHeader: {
@@ -2055,7 +2055,7 @@ const styles = StyleSheet.create({
   tvSettingsButtonLabel: { color: "#fff", fontSize: 18, fontWeight: "800" },
   tvSettingsButtonDetail: { color: "rgba(255,255,255,0.42)", fontSize: 13, marginTop: 3 },
   tvSettingsActive: {
-    backgroundColor: "rgba(139,92,246,0.25)",
+    backgroundColor: "rgba(244,63,94,0.25)",
     borderColor: "rgba(196,181,253,0.72)",
   },
   tvSettingsBoldButton: {
@@ -2067,7 +2067,7 @@ const styles = StyleSheet.create({
   },
   tvSettingsBoldIcon: {
     width: 46, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center",
-    backgroundColor: "rgba(139,92,246,0.30)",
+    backgroundColor: "rgba(244,63,94,0.30)",
   },
   tvSettingsBoldIconText: { color: "#fff", fontSize: 25, fontWeight: "900" },
   tvSettingsBoldCopy: { flex: 1 },
@@ -2093,7 +2093,7 @@ const styles = StyleSheet.create({
     flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 22,
     paddingVertical: 14, borderRadius: 18,
     backgroundColor: "rgba(8,7,18,0.72)",
-    borderWidth: 1, borderColor: "rgba(167,139,250,0.34)",
+    borderWidth: 1, borderColor: "rgba(253,164,175,0.34)",
   },
   tvRevealText: { color: "rgba(255,255,255,0.78)", fontSize: 17, fontWeight: "700" },
 });
