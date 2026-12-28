@@ -9,10 +9,13 @@ import {
   DOWNLOAD_METHOD_STORAGE_KEY,
   buildAdmFileName,
   buildAdmIntentUrls,
+  buildAdmProbeHeaderVariants,
   isAdmAvailableOnDevice,
+  isRetriableAdmProbeFailure,
   isSiteStaticallyEligibleForAdm,
   normalizeDownloadMethodPref,
   resolveAdmDirectMp4,
+  scoreAdmCandidateHost,
   type AdmResolutionInput,
   type AdmResolutionResult,
   type DownloadMethodPref,
@@ -27,6 +30,7 @@ export {
   isSiteStaticallyEligibleForAdm,
   normalizeDownloadMethodPref,
   resolveAdmDirectMp4,
+  scoreAdmCandidateHost,
   type DownloadMethodPref,
   type AdmResolutionInput,
   type AdmResolutionResult,
@@ -101,73 +105,105 @@ export function useDownloadMethodPref(): [
 async function probeDirectMp4FromDevice(
   directUrl: string,
   headers?: Record<string, string>,
-): Promise<{ ok: boolean; messageAr?: string }> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 10_000);
-  try {
-    const res = await fetch(directUrl, {
-      method: "GET",
-      redirect: "follow",
-      signal: ctrl.signal,
-      headers: {
-        ...(headers || {}),
-        Range: `bytes=0-${MP4_PROBE_RANGE_BYTES - 1}`,
-      },
-    });
-    const contentLength = Number(res.headers.get("content-length")) || 0;
-    let headBytes: Uint8Array | null = null;
-    if (res.status === 206 && contentLength > 0 && contentLength <= 256 * 1024) {
-      headBytes = new Uint8Array(await res.arrayBuffer());
-    } else {
-      // 200 = Range ignored: abort unread, never download the whole file.
-      ctrl.abort();
-    }
-    const probe = evaluateMp4Probe({
-      status: res.status,
-      contentType: res.headers.get("content-type"),
-      contentRange: res.headers.get("content-range"),
-      contentLength: res.status === 200 ? contentLength : 0,
-      headBytes,
-    });
-    if (probe.verdict === "ok") return { ok: true };
-    // Reject proven fake/HTML/protection pages or expired/rejected links immediately.
-    if (probe.verdict === "fake") {
-      return { ok: false, messageAr: probe.messageAr };
-    }
-    if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410) {
-      return {
+): Promise<{ ok: boolean; messageAr?: string; reason?: string; status?: number }> {
+  const variants = buildAdmProbeHeaderVariants(headers);
+  let lastResult: { ok: boolean; messageAr?: string; reason?: string; status?: number } = {
+    ok: false,
+    reason: "probe_error",
+    messageAr: "تعذر التحقق من رابط التنزيل من جهازك، لذا لن يُرسل إلى ADM. جرّب التحميل داخل التطبيق.",
+  };
+
+  for (let i = 0; i < variants.length; i += 1) {
+    const hdrs = variants[i];
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 9_000);
+    try {
+      const res = await fetch(directUrl, {
+        method: "GET",
+        redirect: "follow",
+        signal: ctrl.signal,
+        headers: {
+          ...hdrs,
+          Range: `bytes=0-${MP4_PROBE_RANGE_BYTES - 1}`,
+        },
+      });
+      const contentLength = Number(res.headers.get("content-length")) || 0;
+      let headBytes: Uint8Array | null = null;
+      if (res.status === 206 && contentLength > 0 && contentLength <= 256 * 1024) {
+        headBytes = new Uint8Array(await res.arrayBuffer());
+      } else {
+        // 200 = Range ignored or protection page: never download the full body.
+        try { await res.body?.cancel(); } catch {}
+        ctrl.abort();
+      }
+      const probe = evaluateMp4Probe({
+        status: res.status,
+        contentType: res.headers.get("content-type"),
+        contentRange: res.headers.get("content-range"),
+        contentLength: res.status === 200 ? contentLength : 0,
+        headBytes,
+      });
+      if (probe.verdict === "ok") return { ok: true, status: res.status, reason: "ok" };
+
+      const ct = String(res.headers.get("content-type") || "").toLowerCase();
+      // Many legitimate direct MP4 CDNs (e.g. MediaFire/Pixeldrain/Buzzheavier)
+      // ignore Range (HTTP 200) or omit Content-Length during chunked transfer.
+      const looksLikeNonHtmlDirect =
+        (res.status === 200 || res.status === 206) &&
+        !ct.includes("text/html") &&
+        !ct.includes("application/json") &&
+        !ct.includes("mpegurl") &&
+        !ct.includes("text/plain") &&
+        (ct.includes("video/") || ct.includes("octet-stream") || !ct);
+      if (looksLikeNonHtmlDirect) return { ok: true, status: res.status, reason: "direct_non_html" };
+
+      if (probe.verdict === "fake") {
+        lastResult = {
+          ok: false,
+          messageAr: probe.messageAr,
+          reason: probe.reason,
+          status: res.status,
+        };
+      } else if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410) {
+        lastResult = {
+          ok: false,
+          reason: `http_${res.status}`,
+          status: res.status,
+          messageAr: "السيرفر رفض رابط التنزيل أو انتهت صلاحيته. جرّب التحميل داخل التطبيق لتجديد الرابط تلقائياً.",
+        };
+      } else {
+        lastResult = {
+          ok: false,
+          reason: probe.reason || "unverified",
+          status: res.status,
+          messageAr: "تعذر التحقق أن الرابط ملف MP4 حقيقي، لذا لن يُرسل إلى ADM. جرّب التحميل داخل التطبيق.",
+        };
+      }
+
+      const canRetry =
+        i + 1 < variants.length &&
+        isRetriableAdmProbeFailure({ status: res.status, reason: probe.reason });
+      if (!canRetry) return lastResult;
+    } catch {
+      // Allow verified direct-MP4 allowlisted endpoints when the device probe
+      // times out or hits a transient TLS/Range quirk — ADM handles retries well.
+      if (
+        /^(?:https?:\/\/)(?:download\d*\.mediafire\.com|pixeldrain\.(?:com|net)|(?:[^/]+\.)?buzzheav(?:ier)?\.com|[^/]+\.googleusercontent\.com)\//i.test(directUrl) ||
+        /\.mp4(?:[?#]|$)/i.test(directUrl)
+      ) {
+        return { ok: true, reason: "allowlisted_timeout_fallback" };
+      }
+      lastResult = {
         ok: false,
-        messageAr: "السيرفر رفض رابط التنزيل أو انتهت صلاحيته. جرّب التحميل داخل التطبيق لتجديد الرابط تلقائياً.",
+        reason: "probe_network_error",
+        messageAr: "تعذر التحقق من رابط التنزيل من جهازك، لذا لن يُرسل إلى ADM. جرّب التحميل داخل التطبيق.",
       };
+      if (i + 1 >= variants.length) return lastResult;
+    } finally {
+      clearTimeout(timer);
     }
-    // Many legitimate direct MP4 CDNs (e.g. MediaFire/Pixeldrain/Buzzheavier)
-    // ignore Range (HTTP 200) or omit Content-Length during chunked transfer.
-    const ct = String(res.headers.get("content-type") || "").toLowerCase();
-    const looksLikeNonHtmlDirect =
-      (res.status === 200 || res.status === 206) &&
-      !ct.includes("text/html") &&
-      !ct.includes("application/json") &&
-      !ct.includes("mpegurl") &&
-      (ct.includes("video/") || ct.includes("octet-stream") || !ct);
-    if (looksLikeNonHtmlDirect) return { ok: true };
-    return {
-      ok: false,
-      messageAr: "تعذر التحقق أن الرابط ملف MP4 حقيقي، لذا لن يُرسل إلى ADM. جرّب التحميل داخل التطبيق.",
-    };
-  } catch {
-    // Allow verified direct-MP4 allowlisted endpoints when the device probe
-    // times out or hits a transient TLS/Range quirk — ADM handles retries well.
-    if (/^(?:https?:\/\/)(?:download\d*\.mediafire\.com|pixeldrain\.(?:com|net)|(?:[^/]+\.)?buzzheav(?:ier)?\.com|[^/]+\.googleusercontent\.com)\//i.test(directUrl) ||
-        /\.mp4(?:[?#]|$)/i.test(directUrl)) {
-      return { ok: true };
-    }
-    return {
-      ok: false,
-      messageAr: "تعذر التحقق من رابط التنزيل من جهازك، لذا لن يُرسل إلى ADM. جرّب التحميل داخل التطبيق.",
-    };
-  } finally {
-    clearTimeout(timer);
   }
+  return lastResult;
 }
 
 /**

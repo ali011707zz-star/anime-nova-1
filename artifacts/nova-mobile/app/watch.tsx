@@ -84,6 +84,7 @@ import {
   isSiteStaticallyEligibleForAdm,
   launchAdmDownload,
   resolveStrictAdmUrlForClient,
+  scoreAdmCandidateHost,
   useDownloadMethodPref,
   type DownloadMethodPref,
   showAdmIneligibleAlert,
@@ -3692,6 +3693,123 @@ export default function WatchScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anime, epNum]);
 
+  const tryAdmAcrossCandidates = useCallback(async (params: {
+    site: string;
+    candidates: Src[];
+    preferredQuality?: QualityKey;
+    wantedQuality?: string;
+    base: string;
+    isAwDubbedFlag: boolean;
+    alreadyFreshRift?: boolean;
+  }): Promise<{ ok: true; directUrl: string; src: Src; headers?: Record<string, string> } | { ok: false; messageAr: string }> => {
+    const { site, candidates, preferredQuality, wantedQuality, base, isAwDubbedFlag, alreadyFreshRift } = params;
+    const isDirectMp4 = (s: Src) =>
+      isDirectPlayable(s) && s.directType !== "hls" && !isHlsMediaUrl(getPlayUrl(s));
+
+    const seenKeys = new Set<string>();
+    const ordered = [...candidates]
+      .filter((s) => {
+        if (!s || !isDirectPlayable(s)) return false;
+        const k = getPlayUrl(s);
+        if (!k || seenKeys.has(k)) return false;
+        seenKeys.add(k);
+        return true;
+      })
+      .sort((a, b) => {
+        const aExact = wantedQuality && getSrcQuality(a) === wantedQuality ? 100 : 0;
+        const bExact = wantedQuality && getSrcQuality(b) === wantedQuality ? 100 : 0;
+        const aMp4 = isDirectMp4(a) ? 50 : 0;
+        const bMp4 = isDirectMp4(b) ? 50 : 0;
+        const aHost = scoreAdmCandidateHost({
+          url: getPlayUrl(a),
+          rawUrl: a.rawUrl,
+          directUrl: a.directUrl,
+          directType: a.directType,
+        });
+        const bHost = scoreAdmCandidateHost({
+          url: getPlayUrl(b),
+          rawUrl: b.rawUrl,
+          directUrl: b.directUrl,
+          directType: b.directType,
+        });
+        return (bExact + bMp4 + bHost) - (aExact + aMp4 + aHost);
+      });
+
+    let lastMsg = "هذا السيرفر لا يوفر رابط MP4 خارجي مباشر صالح لـ ADM.";
+    let sawProbeFailure = false;
+
+    const testOne = async (cand: Src) => {
+      const candRawUrl = getPlayUrl(cand);
+      const candHeaders = cand.headers || extractProxyHeaders(candRawUrl);
+      const check = await resolveStrictAdmUrlForClient({
+        url: candRawUrl,
+        rawUrl: cand.rawUrl,
+        directUrl: cand.directUrl,
+        directType: cand.directType,
+        site: isAwDubbedFlag ? "animewitcher" : site,
+        isEmbed: cand.isEmbed,
+        headers: candHeaders,
+        apiBase: base,
+      });
+      if (check.eligible && check.directUrl) {
+        return { ok: true as const, directUrl: check.directUrl, src: cand, headers: candHeaders };
+      }
+      if (check.reason === "device_probe_rejected") {
+        sawProbeFailure = true;
+        lastMsg = check.messageAr || lastMsg;
+      } else if (!sawProbeFailure && check.messageAr) {
+        lastMsg = check.messageAr;
+      }
+      return null;
+    };
+
+    for (const cand of ordered) {
+      const hit = await testOne(cand);
+      if (hit) return hit;
+    }
+
+    // For AnimeRift (AX / AX dub), retry with a fresh signed link and then playback link
+    // if the initial cached/download URL expired or hit a CDN protection page.
+    if (Platform.OS !== "web" && isAnimeRiftSite(site)) {
+      const attempts = alreadyFreshRift ? [false] : [true, false];
+      for (const isDlFlag of attempts) {
+        const freshRift = await resolveAnimeRiftOnPhone({
+          site,
+          title: titleStr,
+          english: englishStr,
+          titles: titleVariants,
+          format: format || "",
+          year: year || "",
+          epNum,
+          preferredQuality,
+          isDownload: isDlFlag,
+          forceFresh: true,
+        });
+        if (!freshRift?.url) continue;
+        const freshUrl = freshRift.url;
+        if (seenKeys.has(freshUrl)) continue;
+        seenKeys.add(freshUrl);
+        const freshSrc: Src = {
+          site,
+          name: freshRift.name,
+          label: freshRift.label,
+          quality: freshRift.quality,
+          url: freshUrl,
+          directUrl: freshUrl,
+          rawUrl: freshUrl,
+          directType: freshRift.directType,
+          isEmbed: false,
+          deliveryMode: "direct",
+          headers: freshRift.headers,
+        };
+        const hit = await testOne(freshSrc);
+        if (hit) return hit;
+      }
+    }
+
+    return { ok: false, messageAr: lastMsg };
+  }, [titleStr, englishStr, titleVariants, format, year, epNum]);
+
   /* ── تنزيل حلقة من موقع معين (Global — يستمر عند التنقل) ── */
   const handleDownloadSite = useCallback(async (site: string, preferredQuality?: QualityKey, downloadMode: "internal" | "adm" = "internal", forceFresh = false): Promise<boolean> => {
     if (!isAwDubbed && !DOWNLOAD_SOURCE_SITES.has(site)) return false;
@@ -3733,23 +3851,22 @@ export default function WatchScreen() {
       const subtitleUrl = normalizeProviderSubtitleUrl(site, subtitleCandidate, base);
 
       if (downloadMode === "adm") {
-        const admCheck = await resolveStrictAdmUrlForClient({
-          url: rawUrl,
-          rawUrl: best.rawUrl,
-          directUrl: best.directUrl,
-          directType: best.directType,
-          site: isAwDubbed ? "animewitcher" : site,
-          isEmbed: best.isEmbed,
-          headers,
-          apiBase: base,
+        const admCheck = await tryAdmAcrossCandidates({
+          site,
+          candidates: siteSrcs,
+          preferredQuality,
+          wantedQuality,
+          base,
+          isAwDubbedFlag: isAwDubbed,
+          alreadyFreshRift: false,
         });
-        if (admCheck.eligible && admCheck.directUrl) {
+        if (admCheck.ok) {
           await launchAdmDownload({
             directUrl: admCheck.directUrl,
             title: displayTitle,
             ep: epNum,
-            quality: getSrcQuality(best),
-            headers,
+            quality: getSrcQuality(admCheck.src),
+            headers: admCheck.headers,
             alreadyProbed: true,
             onFallbackInternal: () => {
               void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
@@ -4274,23 +4391,22 @@ export default function WatchScreen() {
       const subtitleCandidate = subRaw;
       const subtitleUrl = normalizeProviderSubtitleUrl(site, subtitleCandidate, base);
       if (downloadMode === "adm") {
-        const admCheck = await resolveStrictAdmUrlForClient({
-          url: rawUrl,
-          rawUrl: best.rawUrl,
-          directUrl: best.directUrl,
-          directType: best.directType,
+        const admCheck = await tryAdmAcrossCandidates({
           site,
-          isEmbed: best.isEmbed,
-          headers: hdrs,
-          apiBase: base,
+          candidates: newSrcs,
+          preferredQuality,
+          wantedQuality,
+          base,
+          isAwDubbedFlag: false,
+          alreadyFreshRift: isAnimeRiftSite(site),
         });
-        if (admCheck.eligible && admCheck.directUrl) {
+        if (admCheck.ok) {
           await launchAdmDownload({
             directUrl: admCheck.directUrl,
             title: displayTitle,
             ep: epNum,
-            quality: getSrcQuality(best),
-            headers: hdrs,
+            quality: getSrcQuality(admCheck.src),
+            headers: admCheck.headers,
             alreadyProbed: true,
             onFallbackInternal: () => {
               void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
