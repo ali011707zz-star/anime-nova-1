@@ -5337,7 +5337,7 @@ function ExpoRiftPlayer({
                 }}
                 nextFocusLeft={tvMode ? tvNavHandles.back : undefined}
                 nextFocusDown={tvMode ? (tvNavHandles.seekFwd ?? tvNavHandles.play) : undefined}
-                style={[s.topIconBtn, tvMode && s.tvCCBtn, subOn && s.topCCBtnActive]}
+                style={[s.topIconBtn, isCrimsonPlayer && !tvMode && sC.topDockIconBtn, tvMode && s.tvCCBtn, subOn && (isCrimsonPlayer ? sC.topIconBtnActive : s.topCCBtnActive)]}
                 hitSlop={10}
                 accessibilityRole="button"
                 accessibilityLabel="إعدادات الترجمة"
@@ -5429,6 +5429,17 @@ function ExpoRiftPlayer({
                       { flexDirection: physicalRowDir },
                     ]}
                   >
+                    {!tvMode && (
+                      <Pressable
+                        onPress={takeScreenshot}
+                        style={[s.topIconBtn, isCrimsonPlayer && sC.topDockIconBtn]}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel="لقطة شاشة"
+                      >
+                        <Ionicons name="camera-outline" size={22} color="rgba(255,255,255,0.95)" />
+                      </Pressable>
+                    )}
                     {ccBtn}
                     {!tvMode && (
                       <Pressable
@@ -5441,7 +5452,7 @@ function ExpoRiftPlayer({
                         <Ionicons
                           name={isPortrait ? "phone-landscape-outline" : "phone-portrait-outline"}
                           size={22}
-                          color={isPortrait ? PLAYER_ACTIVE_ICON : "rgba(255,255,255,0.94)"}
+                          color={isPortrait ? (isCrimsonPlayer ? "#FFFFFF" : PLAYER_ACTIVE_ICON) : "rgba(255,255,255,0.94)"}
                         />
                       </Pressable>
                     )}
@@ -5565,9 +5576,9 @@ function ExpoRiftPlayer({
                           }}
                           {...(tvMode ? {} : (seekBarPan.current?.panHandlers ?? {}))}
                         >
-                          <View style={[s.progressBg, tvMode && s.tvProgressBg, { backgroundColor: colors.playerTrack }]} pointerEvents="none" />
+                          <View style={[s.progressBg, tvMode && s.tvProgressBg, { backgroundColor: isCrimsonPlayer ? "rgba(255,255,255,0.22)" : colors.playerTrack }]} pointerEvents="none" />
                           {bufferedPct > 0 && (
-                            <View style={[s.bufferBar, { [timelineStartEdge]: 0, width: `${bufferedPct * 100}%` as any, backgroundColor: colors.playerBuffer }]} pointerEvents="none" />
+                            <View style={[s.bufferBar, { [timelineStartEdge]: 0, width: `${bufferedPct * 100}%` as any, backgroundColor: isCrimsonPlayer ? "rgba(255,255,255,0.46)" : colors.playerBuffer }]} pointerEvents="none" />
                           )}
                           {markerPctIntro && (
                             <View style={[s.skipMarker, {
@@ -5582,7 +5593,7 @@ function ExpoRiftPlayer({
                             }]} pointerEvents="none" />
                           )}
                           <LinearGradient
-                            colors={[colors.violetDark, colors.violet, colors.accent]}
+                            colors={isCrimsonPlayer ? ["#E11D48", "#F43F5E", "#FB7185"] : [colors.violetDark, colors.violet, colors.accent]}
                             start={{ x: 0, y: 0 }}
                             end={{ x: 1, y: 0 }}
                             style={[s.progressFill, isCrimsonPlayer && sC.progressFill, tvMode && s.tvProgressFill, { [timelineStartEdge]: 0, width: `${fillPct}%` as any }]}
@@ -5592,7 +5603,7 @@ function ExpoRiftPlayer({
                             style={[
                               s.thumb, isCrimsonPlayer && sC.thumb, tvMode && s.tvThumb,
                               (isDragging || (tvMode && isTvProgressFocused)) && s.thumbDragging,
-                              { [timelineStartEdge]: `${thumbPct}%` as any, backgroundColor: colors.accent },
+                              { [timelineStartEdge]: `${thumbPct}%` as any, backgroundColor: isCrimsonPlayer ? "#FFFFFF" : colors.accent },
                             ]}
                             pointerEvents="none"
                           />
@@ -8071,17 +8082,17 @@ const s = StyleSheet.create({
 });
 
 
-/* ── Crimson Cinema Player HUD (Option 1 — toggleable with Classic in Settings) ── */
+/* ── Crimson Cinema / Frosted Glass Player HUD (active by default; Classic preserved in Settings) ── */
 const sC = StyleSheet.create({
   topBackBtn: {
-    backgroundColor: "rgba(11,13,18,0.68)",
-    borderColor: "rgba(255,255,255,0.16)",
+    backgroundColor: "rgba(15,18,26,0.42)",
+    borderColor: "rgba(255,255,255,0.22)",
   },
   topRightDock: {
-    backgroundColor: "rgba(11,13,18,0.66)",
+    backgroundColor: "rgba(15,18,26,0.44)",
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.13)",
+    borderColor: "rgba(255,255,255,0.20)",
     paddingHorizontal: 6,
     paddingVertical: 4,
     gap: 4,
@@ -8091,20 +8102,20 @@ const sC = StyleSheet.create({
     borderColor: "transparent",
   },
   topIconBtnActive: {
-    backgroundColor: "rgba(225,29,72,0.34)",
-    borderColor: "rgba(244,63,94,0.62)",
+    backgroundColor: "rgba(255,255,255,0.18)",
+    borderColor: "rgba(255,255,255,0.42)",
   },
   centerPlayBtn: {
-    width: 70,
-    height: 70,
-    borderRadius: 35,
-    backgroundColor: "#E11D48",
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: "rgba(15,18,26,0.46)",
     borderWidth: 1.5,
-    borderColor: "rgba(255,255,255,0.32)",
-    shadowColor: "#E11D48",
-    shadowOpacity: 0.72,
-    shadowRadius: 22,
-    elevation: 14,
+    borderColor: "rgba(255,255,255,0.34)",
+    shadowColor: "#000000",
+    shadowOpacity: 0.45,
+    shadowRadius: 16,
+    elevation: 10,
   },
   tvCenterPlayBtn: {
     width: 90,
@@ -8112,77 +8123,84 @@ const sC = StyleSheet.create({
     borderRadius: 45,
   },
   centerSeekBtn: {
-    backgroundColor: "rgba(11,13,18,0.58)",
+    backgroundColor: "rgba(15,18,26,0.38)",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.15)",
+    borderColor: "rgba(255,255,255,0.22)",
   },
   bottomIconCircle: {
-    backgroundColor: "rgba(11,13,18,0.68)",
-    borderColor: "rgba(255,255,255,0.13)",
+    backgroundColor: "rgba(15,18,26,0.44)",
+    borderColor: "rgba(255,255,255,0.18)",
   },
   bottomPillBtnActive: {
-    backgroundColor: "rgba(225,29,72,0.30)",
-    borderColor: "#F43F5E",
+    backgroundColor: "rgba(255,255,255,0.18)",
+    borderColor: "rgba(255,255,255,0.48)",
   },
   bottomSpeedBtnActive: {
-    backgroundColor: "rgba(245,158,11,0.22)",
-    borderColor: "#F59E0B",
+    backgroundColor: "rgba(255,255,255,0.18)",
+    borderColor: "rgba(245,158,11,0.72)",
   },
   speedMicroBadge: {
     backgroundColor: "#F59E0B",
-    borderColor: "rgba(11,13,18,0.75)",
+    borderColor: "rgba(11,13,18,0.80)",
   },
   speedMicroBadgeText: {
     color: "#0B0D12",
   },
   episodesBtn: {
-    backgroundColor: "rgba(11,13,18,0.74)",
-    borderColor: "rgba(245,158,11,0.50)",
+    backgroundColor: "rgba(15,18,26,0.46)",
+    borderColor: "rgba(255,255,255,0.24)",
   },
   episodesBtnActive: {
-    backgroundColor: "rgba(245,158,11,0.22)",
-    borderColor: "#F59E0B",
+    backgroundColor: "rgba(255,255,255,0.18)",
+    borderColor: "rgba(255,255,255,0.52)",
   },
   dropdownCard: {
-    backgroundColor: "rgba(11,13,18,0.96)",
-    borderColor: "rgba(225,29,72,0.38)",
+    backgroundColor: "rgba(11,13,18,0.92)",
+    borderColor: "rgba(255,255,255,0.18)",
   },
   progressFill: {
-    backgroundColor: "#E11D48",
+    backgroundColor: "#F43F5E",
   },
   thumb: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    marginTop: -8,
+    transform: [{ translateX: -8 }],
     backgroundColor: "#FFFFFF",
-    borderWidth: 2,
-    borderColor: "#E11D48",
-    shadowColor: "#E11D48",
-    shadowOpacity: 0.78,
+    borderWidth: 2.5,
+    borderColor: "#F43F5E",
+    shadowColor: "#000000",
+    shadowOpacity: 0.65,
+    shadowRadius: 6,
+    elevation: 6,
   },
   dragTooltip: {
-    backgroundColor: "rgba(11,13,18,0.95)",
-    borderColor: "rgba(225,29,72,0.50)",
+    backgroundColor: "rgba(11,13,18,0.94)",
+    borderColor: "rgba(255,255,255,0.26)",
   },
   obsidianPanel: {
-    backgroundColor: "rgba(11,13,18,0.97)",
-    borderLeftColor: "rgba(225,29,72,0.35)",
+    backgroundColor: "rgba(11,13,18,0.95)",
+    borderLeftColor: "rgba(255,255,255,0.16)",
   },
   obsidianModalCard: {
-    backgroundColor: "rgba(11,13,18,0.97)",
-    borderColor: "rgba(225,29,72,0.45)",
+    backgroundColor: "rgba(11,13,18,0.95)",
+    borderColor: "rgba(255,255,255,0.20)",
   },
   unlockSliderTrack: {
-    backgroundColor: "rgba(11,13,18,0.92)",
-    borderColor: "rgba(225,29,72,0.52)",
+    backgroundColor: "rgba(15,18,26,0.78)",
+    borderColor: "rgba(255,255,255,0.26)",
   },
   downloadToastBadge: {
-    backgroundColor: "rgba(11,13,18,0.95)",
-    borderColor: "rgba(225,29,72,0.52)",
+    backgroundColor: "rgba(15,18,26,0.88)",
+    borderColor: "rgba(255,255,255,0.26)",
   },
   skipPillIntro: {
-    backgroundColor: "rgba(11,13,18,0.90)",
-    borderColor: "rgba(245,158,11,0.68)",
+    backgroundColor: "rgba(15,18,26,0.76)",
+    borderColor: "rgba(255,255,255,0.34)",
   },
   skipPillOutro: {
-    backgroundColor: "rgba(11,13,18,0.90)",
-    borderColor: "rgba(244,63,94,0.72)",
+    backgroundColor: "rgba(15,18,26,0.76)",
+    borderColor: "rgba(244,63,94,0.68)",
   },
 });

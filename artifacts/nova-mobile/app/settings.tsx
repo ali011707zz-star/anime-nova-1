@@ -2481,14 +2481,14 @@ export default function SettingsScreen() {
                   <Text style={[ts.navLabel, { color: colors.textPrimary }]}>تصميم المشغل الداخلي</Text>
                   <Text style={[ts.navSub, { color: colors.textMuted }]}>
                     {playerStyle === "crimson"
-                      ? "القرمزي السينمائي · أزرار زجاجية فحمية ولمسة قرمزية"
+                      ? "زجاجي شفاف · أزرار زجاجية شفافة وشريط تقدم واضح"
                       : "كلاسيكي · الشكل السابق للمشغل كما كان"}
                   </Text>
                 </View>
               </View>
               <View style={{ flexDirection: "row", gap: 10 }}>
                 {([
-                  { value: "crimson" as const, label: "قرمزي سينمائي", dot: "#E11D48" },
+                  { value: "crimson" as const, label: "زجاجي شفاف (جديد)", dot: "rgba(255,255,255,0.38)" },
                   { value: "classic" as const, label: "كلاسيكي (القديم)", dot: "#3B3158" },
                 ]).map((opt) => {
                   const active = playerStyle === opt.value;
