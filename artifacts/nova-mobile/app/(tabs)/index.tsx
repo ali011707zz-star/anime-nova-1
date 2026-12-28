@@ -139,13 +139,13 @@ export default function HomeScreen() {
   const { season, year } = getCurrentSeason();
   const topPad = Platform.OS === "web" ? 0 : insets.top;
 
-  const { data: trending, isLoading: loadingT, refetch: refetchT } = useQuery({
+  const { data: trending, isLoading: loadingT, isError: errorT, refetch: refetchT } = useQuery({
     queryKey: ["trending"],
     queryFn: () => anilistQuery<{ Page: { media: AnilistMedia[] } }>(TRENDING_QUERY, { page: 1 }),
     staleTime: 5 * 60 * 1000,
   });
 
-  const { data: popular, isLoading: loadingP, refetch: refetchP } = useQuery({
+  const { data: popular, isLoading: loadingP, isError: errorP, refetch: refetchP } = useQuery({
     queryKey: ["popular"],
     queryFn: () => anilistQuery<{ Page: { media: AnilistMedia[] } }>(POPULAR_QUERY, { page: 1 }),
     staleTime: 5 * 60 * 1000,
@@ -1305,7 +1305,7 @@ export default function HomeScreen() {
               onFocus={handleSectionFocus}
             >
               <View style={styles.sectionRightRow}>
-                <Text style={[styles.sectionTitle, isTvLayout && styles.tvSectionTitle, { color: colors.text }]}>الشخصيات الأكثر شعبية</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={[styles.sectionTitle, isTvLayout && styles.tvSectionTitle, { color: colors.text, flexShrink: 1 }]}>الشخصيات الأكثر شعبية</Text>
                 <View style={[styles.continueAccent, { backgroundColor: colors.accent }]} />
               </View>
             </SectionHeader>
@@ -1385,7 +1385,7 @@ export default function HomeScreen() {
 
         {/* ── آخر الأخبار (أسفل أفلام الأنمي مباشرة) ── */}
         {section.kind === "latestNews" && (
-          <View style={{ marginTop: 16 }}>
+          <View style={{ marginTop: 14, marginBottom: 4 }}>
             <SectionHeader
               onSeeAll={() => router.push("/(tabs)/news" as any)}
               seeAllLabel="عرض المزيد"
@@ -2445,6 +2445,77 @@ export default function HomeScreen() {
           </View>
         </View>
         <AnnouncementBanner />
+        {!isLoading && (errorT || errorP || homeNewsError) && !(trending?.Page?.media?.length) && !(popular?.Page?.media?.length) && (
+          <View
+            style={{
+              marginHorizontal: 14,
+              marginTop: 10,
+              marginBottom: 4,
+              padding: 14,
+              borderRadius: 16,
+              backgroundColor: "rgba(244, 63, 94, 0.12)",
+              borderWidth: 1,
+              borderColor: "rgba(244, 63, 94, 0.36)",
+              gap: 10,
+            }}
+          >
+            <View style={{ flexDirection: I18nManager.isRTL ? "row" : "row-reverse", alignItems: "center", gap: 10 }}>
+              <Ionicons name="cloud-offline-outline" size={22} color="#fda4af" />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: "#FFFFFF", fontFamily: "Cairo_700Bold", fontSize: 13.5, textAlign: "right" }}>
+                  يبدو أنك غير متصل بالإنترنت
+                </Text>
+                <Text style={{ color: "#D4D4D8", fontFamily: "Cairo_400Regular", fontSize: 11.5, textAlign: "right" }}>
+                  يمكنك مشاهدة حلقاتك المحمّلة فوراً أو إعادة المحاولة
+                </Text>
+              </View>
+            </View>
+            <View style={{ flexDirection: I18nManager.isRTL ? "row" : "row-reverse", gap: 8 }}>
+              <Pressable
+                focusable={isTvLayout}
+                onPress={() => router.push("/(tabs)/downloads" as any)}
+                style={({ focused }) => [
+                  {
+                    flex: 1,
+                    height: 38,
+                    borderRadius: 11,
+                    backgroundColor: "#e11d48",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 6,
+                  },
+                  isTvLayout && tvFocusStyle(focused),
+                ]}
+              >
+                <Ionicons name="download-outline" size={16} color="#FFFFFF" />
+                <Text style={{ color: "#FFFFFF", fontFamily: "Cairo_700Bold", fontSize: 12.5 }}>تنزيلاتي</Text>
+              </Pressable>
+              <Pressable
+                focusable={isTvLayout}
+                onPress={() => void refresh()}
+                style={({ focused }) => [
+                  {
+                    paddingHorizontal: 14,
+                    height: 38,
+                    borderRadius: 11,
+                    backgroundColor: "rgba(255,255,255,0.08)",
+                    borderWidth: 1,
+                    borderColor: "rgba(255,255,255,0.14)",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 5,
+                  },
+                  isTvLayout && tvFocusStyle(focused),
+                ]}
+              >
+                <Ionicons name="refresh" size={15} color="#F4F4F5" />
+                <Text style={{ color: "#F4F4F5", fontFamily: "Cairo_600SemiBold", fontSize: 12 }}>إعادة</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
 
         {isLoading ? (
           <View style={{ height: 420, backgroundColor: colors.card }} />
@@ -2465,7 +2536,7 @@ export default function HomeScreen() {
         )}
       </View>
     ),
-    [colors.accent, colors.accentBorder, colors.accentSurface, colors.card, colors.border, colors.input, colors.surface, colors.text, colors.textMuted, activeParty, headerTvFocusable, heroItems, heroTvFocusable, isLoading, isNarrowPhone, isTvLayout, ready, router, scaleSize, topPad],
+    [colors.accent, colors.accentBorder, colors.accentSurface, colors.card, colors.border, colors.input, colors.surface, colors.text, colors.textMuted, activeParty, errorP, errorT, headerTvFocusable, heroItems, heroTvFocusable, homeNewsError, isLoading, isNarrowPhone, isTvLayout, popular, ready, router, scaleSize, topPad, trending],
   );
 
   return (
@@ -2477,7 +2548,7 @@ export default function HomeScreen() {
         keyExtractor={(item) => item.key}
         renderItem={renderHomeSection}
         ListHeaderComponent={listHeaderElement}
-        ListFooterComponent={<View style={{ height: 90 }} />}
+        ListFooterComponent={<View style={{ height: Platform.OS === "ios" ? 84 : isTvLayout ? 28 : 14 }} />}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         scrollEventThrottle={32}
@@ -2611,7 +2682,7 @@ const styles = StyleSheet.create({
     fontSize: 13, fontFamily: "Cairo_400Regular", textAlign: "right",
   },
   sectionLeft: { flexDirection: "row", direction: "ltr", alignItems: "center", gap: 8 },
-  sectionRightRow: { flexDirection: "row", direction: "ltr", alignItems: "center", justifyContent: "flex-end", gap: 9 },
+  sectionRightRow: { flexDirection: "row", direction: "ltr", alignItems: "center", justifyContent: "flex-end", gap: 9, flexShrink: 1 },
   sectionDot: { width: 8, height: 8, borderRadius: 4 },
   sectionTitle: { fontSize: 17, fontFamily: "Cairo_700Bold", textAlign: "right", includeFontPadding: false, paddingHorizontal: 2, flexShrink: 0 },
   tvCardFocusHidden: { display: "none" },

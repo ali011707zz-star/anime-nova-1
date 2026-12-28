@@ -44,7 +44,7 @@ export default function PopularCharactersScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { tv: tvMode } = useTvMetrics();
-  const params = useLocalSearchParams<{ selected?: string }>();
+  const params = useLocalSearchParams<{ selected?: string; q?: string }>();
   const topPad = Platform.OS === "web" ? 16 : insets.top;
 
   const numCols = tvMode ? 6 : width >= 700 ? 4 : 3;
@@ -59,8 +59,9 @@ export default function PopularCharactersScreen() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const initialQ = typeof params.q === "string" ? params.q.trim() : "";
+  const [search, setSearch] = useState(initialQ);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialQ);
   const [favIds, setFavIds] = useState<Set<number>>(new Set());
   const [selected, setSelected] = useState<PopularCharacter | null>(null);
   const [commentCount, setCommentCount] = useState<number | null>(null);
