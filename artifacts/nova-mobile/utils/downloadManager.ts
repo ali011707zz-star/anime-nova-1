@@ -20,6 +20,13 @@ import { getNativeIntegrityHeaders } from "./runtimeIntegrity";
 import { appendDirectStreamParams, isDirectStreamVersion } from "./directStreamModeLogic.mjs";
 import { getBaseUrl } from "./baseUrl";
 import {
+  isAnimeRiftSite,
+  resolveAnimeRiftOnPhone,
+  type AnimeRiftQualityKey,
+} from "./animeRiftClient";
+import { resolveDonghuaSiteOnPhone, type DonghuaSiteKey } from "./donghuaClient";
+import { resolveAd1OnPhone } from "./directClientExtractor";
+import {
   ensureSizedFile,
   openRandomAccessWriter,
   openSequentialPartWriter,
@@ -134,6 +141,12 @@ const MOBILE_PACKAGE_NAME =
 const MOBILE_VERSION = Constants.expoConfig?.version || "1.0.0";
 const DIRECT_CDN_UA =
   "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36";
+const ALT_RIFT_UA = "Dart/3.10 (dart:io)";
+const DONGHUA_SITE_SET = new Set<string>(["donghua_ax", "donghua_ak", "donghua_ds"]);
+function isPhoneManagedSite(site: string | undefined): boolean {
+  const s = String(site || "").trim().toLowerCase();
+  return isAnimeRiftSite(s) || DONGHUA_SITE_SET.has(s) || s === "anime4up2_hard";
+}
 
 export interface DownloadItem {
   id: string;
@@ -1169,7 +1182,9 @@ export function resumeActiveDownload(id: string): void {
   const entry = active.get(id);
   if (!entry || entry.nativeJobId != null) return;
   if (entry.status !== "paused" && entry.status !== "error") return;
-  if (entry.status === "error") {
+  const wasError = entry.status === "error";
+  const prevErrorMessage = entry.errorMessage;
+  if (wasError) {
     entry.freshResolveAttempts = 0;
     entry.freshSiteQueue = undefined;
     entry.nativeHlsTried = false;
@@ -1178,6 +1193,22 @@ export function resumeActiveDownload(id: string): void {
   entry.status = "downloading";
   entry.errorMessage = undefined;
   entry.statusText = undefined;
+  if (wasError && isPhoneManagedSite(entry.site) && isExpiredOrRejectedReason(prevErrorMessage)) {
+    entry.queued = true;
+    entry.nativeHls = false;
+    entry.nativeMp4 = false;
+    entry.resumeState = undefined;
+    entry.statusText = "جارٍ تجديد رابط التحميل من السيرفر…";
+    notifyListeners();
+    void recoverWithFreshLinks(entry, true).then((recovered) => {
+      if (!recovered && active.has(entry.id) && entry.status === "downloading" && !isPaused(entry)) {
+        entry.queued = true;
+        notifyListeners();
+        dispatchQueuedDownloads();
+      }
+    });
+    return;
+  }
   if (entry.nativeMp4) {
     entry.queued = false;
     entry.lastProgressAt = Date.now();
@@ -2806,29 +2837,53 @@ async function probeMp4FromPhone(
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 12_000);
   try {
-    const res = await fetch(url, {
-      headers: {
-        ...requestHeaders(entry.params, url),
-        Range: `bytes=0-${MP4_PROBE_RANGE_BYTES - 1}`,
-      },
-      signal: ctrl.signal,
-    });
-    const contentType = res.headers?.get("content-type");
-    const contentRange = res.headers?.get("content-range");
-    const contentLength = Number(res.headers?.get("content-length")) || 0;
-    let headBytes: Uint8Array | null = null;
-    if (res.status === 206 && contentLength > 0 && contentLength <= 1024 * 1024) {
-      headBytes = new Uint8Array(await res.arrayBuffer());
-    } else {
-      ctrl.abort();
+    const baseHeaders = requestHeaders(entry.params, url);
+    const runProbeFetch = async (hdrs: Record<string, string>) => {
+      const res = await fetch(url, {
+        headers: {
+          ...hdrs,
+          Range: `bytes=0-${MP4_PROBE_RANGE_BYTES - 1}`,
+        },
+        signal: ctrl.signal,
+      });
+      const contentType = res.headers?.get("content-type");
+      const contentRange = res.headers?.get("content-range");
+      const contentLength = Number(res.headers?.get("content-length")) || 0;
+      let headBytes: Uint8Array | null = null;
+      if (res.status === 206 && contentLength > 0 && contentLength <= 1024 * 1024) {
+        headBytes = new Uint8Array(await res.arrayBuffer());
+      } else {
+        try { await res.body?.cancel(); } catch {}
+      }
+      return {
+        status: res.status,
+        probe: evaluateMp4Probe({
+          status: res.status,
+          contentType,
+          contentRange,
+          contentLength: res.status === 200 ? contentLength : 0,
+          headBytes,
+        }),
+      };
+    };
+    const first = await runProbeFetch(baseHeaders);
+    if (
+      first.status === 403 &&
+      !isFirstPartyVpsUrl(url, getBaseUrl())
+    ) {
+      const currentUa = Object.entries(baseHeaders).find(([k]) => k.toLowerCase() === "user-agent")?.[1] || "";
+      const altUa = /dart\//i.test(currentUa) ? DIRECT_CDN_UA : ALT_RIFT_UA;
+      const altHeaders = { ...baseHeaders, "User-Agent": altUa };
+      const retry = await runProbeFetch(altHeaders).catch(() => null);
+      if (retry && retry.probe.verdict === "ok") {
+        entry.params = {
+          ...entry.params,
+          headers: { ...(entry.params.headers || {}), "User-Agent": altUa },
+        };
+        return retry.probe;
+      }
     }
-    return evaluateMp4Probe({
-      status: res.status,
-      contentType,
-      contentRange,
-      contentLength: res.status === 200 ? contentLength : 0,
-      headBytes,
-    });
+    return first.probe;
   } catch {
     return evaluateMp4Probe({ status: 0 });
   } finally {
@@ -3274,6 +3329,95 @@ async function freshResolveDownloadSource(
     }
     return null;
   }
+  // Phone-only providers (AnimeRift AX/AX-dub/NV, Donghua, AD 1) do NOT live on VPS fetch-source.
+  // Renew directly on the phone so auto-recovery and Retry work with 0% VPS load.
+  const useRiftPlayMode = site.endsWith("#play");
+  const cleanSite = useRiftPlayMode ? site.slice(0, -5) : site;
+  if (Platform.OS !== "web" && isAnimeRiftSite(cleanSite)) {
+    const h = qualityHeight(entry.quality);
+    const prefQ: AnimeRiftQualityKey = h >= 1080 ? "1080p" : h >= 720 ? "720p" : h >= 480 ? "480p" : h > 0 ? "360p" : "720p";
+    const freshRift = await resolveAnimeRiftOnPhone({
+      site: cleanSite,
+      title: ctx.title || entry.title || "",
+      english: ctx.english || "",
+      titles: ctx.titles || [],
+      format: ctx.format || "",
+      year: ctx.year || "",
+      epNum: entry.ep,
+      preferredQuality: prefQ,
+      isDownload: !useRiftPlayMode,
+      forceFresh: true,
+    });
+    if (!freshRift?.url) return null;
+    const baseRiftHdrs = freshRift.headers ? { ...freshRift.headers } : {};
+    if (useRiftPlayMode && !Object.keys(baseRiftHdrs).some((k) => k.toLowerCase() === "user-agent")) {
+      baseRiftHdrs["User-Agent"] = ALT_RIFT_UA;
+    }
+    const isHlsRift = freshRift.isHls || freshRift.directType === "hls" || isHlsDownloadCandidate({ url: freshRift.url });
+    if (isHlsRift) {
+      const proxyUrl = `${base}/api/anime/hls-proxy?url=${encodeURIComponent(freshRift.url)}${baseRiftHdrs.Referer ? `&ref=${encodeURIComponent(baseRiftHdrs.Referer)}` : ""}`;
+      return {
+        url: `${base}/api/anime/download-mp4?site=${encodeURIComponent(cleanSite)}&url=${encodeURIComponent(proxyUrl)}`,
+        hlsManifestUrl: freshRift.url,
+        headers: Object.keys(baseRiftHdrs).length ? baseRiftHdrs : undefined,
+        site: cleanSite,
+      };
+    }
+    return {
+      url: freshRift.url,
+      headers: Object.keys(baseRiftHdrs).length ? baseRiftHdrs : undefined,
+      site: cleanSite,
+    };
+  }
+  if (Platform.OS !== "web" && DONGHUA_SITE_SET.has(cleanSite)) {
+    const h = qualityHeight(entry.quality);
+    const prefQ = h ? `${h}p` : undefined;
+    const donghuaList = await resolveDonghuaSiteOnPhone({
+      site: cleanSite as DonghuaSiteKey,
+      title: ctx.title || entry.title || "",
+      englishTitle: ctx.english || "",
+      synonyms: ctx.titles || [],
+      episode: entry.ep,
+      preferredQuality: prefQ,
+    }).catch(() => []);
+    const picked = donghuaList.find((d) => !h || qualityHeight(d.quality) === h) || donghuaList[0];
+    if (!picked?.url) return null;
+    const isHlsDh = picked.isHls || isHlsDownloadCandidate({ url: picked.url });
+    if (isHlsDh) {
+      const proxyUrl = `${base}/api/anime/hls-proxy?url=${encodeURIComponent(picked.url)}${picked.headers?.Referer ? `&ref=${encodeURIComponent(picked.headers.Referer)}` : ""}`;
+      return {
+        url: `${base}/api/anime/download-mp4?site=${encodeURIComponent(cleanSite)}&url=${encodeURIComponent(proxyUrl)}`,
+        hlsManifestUrl: picked.url,
+        headers: picked.headers,
+        site: cleanSite,
+      };
+    }
+    return { url: picked.url, headers: picked.headers, site: cleanSite };
+  }
+  if (Platform.OS !== "web" && cleanSite === "anime4up2_hard") {
+    const h = qualityHeight(entry.quality);
+    const ad1 = await resolveAd1OnPhone({
+      title: ctx.title || entry.title || "",
+      english: ctx.english || "",
+      epNum: entry.ep,
+      preferredQuality: h ? `${h}p` : undefined,
+      forDownload: true,
+    }).catch(() => null);
+    const picked = ad1?.primary;
+    if (!picked?.url) return null;
+    const isHlsAd1 = picked.directType === "hls" || isHlsDownloadCandidate({ url: picked.url });
+    if (isHlsAd1) {
+      const proxyUrl = `${base}/api/anime/hls-proxy?url=${encodeURIComponent(picked.url)}${picked.headers?.Referer ? `&ref=${encodeURIComponent(picked.headers.Referer)}` : ""}`;
+      return {
+        url: `${base}/api/anime/download-mp4?site=anime4up2_hard&url=${encodeURIComponent(proxyUrl)}`,
+        hlsManifestUrl: picked.url,
+        headers: picked.headers,
+        site: "anime4up2_hard",
+      };
+    }
+    return { url: picked.url, headers: picked.headers, site: "anime4up2_hard" };
+  }
+
   const qs = new URLSearchParams({
     site,
     anime: ctx.sourceAnimeId || String(entry.animeId || 0),
@@ -3399,9 +3543,16 @@ async function recoverWithFreshLinks(entry: RuntimeDownload, dispatch = true): P
   if (!active.has(entry.id) || isPaused(entry)) return false;
   if ((entry.freshResolveAttempts || 0) >= 6) return false;
   if (!entry.freshSiteQueue) {
-    const sites = [entry.site, ...(entry.params.fallbackSources || []).map((f) => f.site || "")]
+    const rawSites = [entry.site, ...(entry.params.fallbackSources || []).map((f) => f.site || "")]
       .map((site) => String(site || "").trim()).filter(Boolean);
-    entry.freshSiteQueue = [...new Set(sites)];
+    const expanded: string[] = [];
+    for (const s of rawSites) {
+      expanded.push(s);
+      if (isAnimeRiftSite(s) && s !== "animerift_bbz") {
+        expanded.push(`${s}#play`);
+      }
+    }
+    entry.freshSiteQueue = [...new Set(expanded)];
   }
   while (entry.freshSiteQueue.length && (entry.freshResolveAttempts || 0) < 6) {
     const site = entry.freshSiteQueue.shift()!;

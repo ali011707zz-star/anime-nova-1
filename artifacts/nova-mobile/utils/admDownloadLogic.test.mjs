@@ -202,3 +202,23 @@ test("resolveAdmDirectMp4 strictly rejects Streamtape/host HTML landing pages ev
   });
   assert.equal(vPage.eligible, false);
 });
+
+test("resolveAdmDirectMp4 allows explicit directType=mp4 external CDN URLs without .mp4 suffix for device probing", () => {
+  const rift = resolveAdmDirectMp4({
+    site: "animerift_cr2_dub",
+    rawUrl: "https://cdn-edge.seznamzoho.xyz/stream/998811/ar_dub/720p/signed?exp=1999999999&sig=abc123",
+    directType: "mp4",
+  });
+  assert.equal(rift.eligible, true);
+  assert.equal(
+    rift.directUrl,
+    "https://cdn-edge.seznamzoho.xyz/stream/998811/ar_dub/720p/signed?exp=1999999999&sig=abc123",
+  );
+
+  // Unknown directType without .mp4 suffix is still rejected
+  const unknown = resolveAdmDirectMp4({
+    site: "animerift_cr2_dub",
+    rawUrl: "https://cdn-edge.seznamzoho.xyz/stream/998811/ar_dub/720p/signed?exp=1999999999&sig=abc123",
+  });
+  assert.equal(unknown.eligible, false);
+});

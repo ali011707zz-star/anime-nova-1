@@ -3693,7 +3693,7 @@ export default function WatchScreen() {
   }, [anime, epNum]);
 
   /* ── تنزيل حلقة من موقع معين (Global — يستمر عند التنقل) ── */
-  const handleDownloadSite = useCallback(async (site: string, preferredQuality?: QualityKey, downloadMode: "internal" | "adm" = "internal"): Promise<boolean> => {
+  const handleDownloadSite = useCallback(async (site: string, preferredQuality?: QualityKey, downloadMode: "internal" | "adm" = "internal", forceFresh = false): Promise<boolean> => {
     if (!isAwDubbed && !DOWNLOAD_SOURCE_SITES.has(site)) return false;
     const stateKey = preferredQuality ? `${site}:${preferredQuality}` : site;
     const wantedQuality = preferredQuality ? PICKER_QUALITY[preferredQuality] : undefined;
@@ -3749,14 +3749,16 @@ export default function WatchScreen() {
             title: displayTitle,
             ep: epNum,
             quality: getSrcQuality(best),
+            headers,
+            alreadyProbed: true,
             onFallbackInternal: () => {
-              void handleDownloadSite(site, preferredQuality, "internal");
+              void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
             },
           });
           return true;
         }
         showAdmIneligibleAlert(admCheck.messageAr, () => {
-          void handleDownloadSite(site, preferredQuality, "internal");
+          void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
         });
         return true;
       }
@@ -3767,6 +3769,29 @@ export default function WatchScreen() {
       let resolvedType = best.directType;
       let resolvedHeaders = headers;
       let resolvedDelivery = best.deliveryMode;
+
+      if (forceFresh && Platform.OS !== "web" && isAnimeRiftSite(site)) {
+        const freshRift = await resolveAnimeRiftOnPhone({
+          site,
+          title: titleStr,
+          english: englishStr,
+          titles: titleVariants,
+          format: format || "",
+          year: year || "",
+          epNum,
+          preferredQuality,
+          isDownload: true,
+          forceFresh: true,
+        });
+        if (freshRift?.url) {
+          resolvedUrl = freshRift.url;
+          resolvedDirectUrl = freshRift.url;
+          resolvedRawUrl = freshRift.url;
+          resolvedType = freshRift.directType;
+          resolvedHeaders = freshRift.headers;
+          resolvedDelivery = "direct";
+        }
+      }
 
       if (best.clientExtract?.embedUrl) {
         const extracted = await extractDirectStreamOnPhone({
@@ -4265,14 +4290,16 @@ export default function WatchScreen() {
             title: displayTitle,
             ep: epNum,
             quality: getSrcQuality(best),
+            headers: hdrs,
+            alreadyProbed: true,
             onFallbackInternal: () => {
-              void handleDownloadSite(site, preferredQuality, "internal");
+              void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
             },
           });
           return;
         }
         showAdmIneligibleAlert(admCheck.messageAr, () => {
-          void handleDownloadSite(site, preferredQuality, "internal");
+          void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
         });
         return;
       }

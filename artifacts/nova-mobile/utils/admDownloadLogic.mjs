@@ -414,8 +414,11 @@ export function resolveAdmDirectMp4(input = {}) {
       continue;
     }
 
-    // Ultra-strict positive verification: must be a verified direct MP4 file/endpoint
-    if (!isKnownDirectMp4Endpoint(parsed)) {
+    // Allow known direct MP4 endpoints OR explicit provider-declared direct MP4
+    // URLs (e.g. AnimeRift CR2 / CR2 DUB signed CDNs without a literal .mp4 suffix);
+    // the device-side Range probe strictly verifies real MP4 bytes before ADM handoff.
+    const isExplicitDirectMp4 = dt === "mp4" || dt === "progressive" || mt === "mp4" || mt === "progressive";
+    if (!isKnownDirectMp4Endpoint(parsed) && !isExplicitDirectMp4) {
       lastReason = "not_verified_direct_mp4";
       lastMessage = "لم يتم التحقق أن الرابط ملف MP4 مباشر صالح لـ ADM.";
       continue;

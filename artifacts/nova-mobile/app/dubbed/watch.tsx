@@ -1949,6 +1949,7 @@ export default function DubbedWatchScreen() {
             title: title || "مدبلج",
             ep: episodeNumber,
             quality: slot.quality,
+            alreadyProbed: true,
             onFallbackInternal: () => {
               void handleDownloadSlot(slot, "internal");
             },

@@ -202,8 +202,10 @@ function ActiveDownloadCard({
                 : item.totalBytes > 0
                   ? `${formatFileSize(item.bytesWritten)} من ${formatFileSize(item.totalBytes)}`
                   : item.bytesWritten > 0
-                    ? `تم تنزيل ${formatFileSize(item.bytesWritten)} · جارٍ التنزيل...`
-                    : "بانتظار بدء التحميل..."}
+                    ? `تم تنزيل ${formatFileSize(item.bytesWritten)}${isError ? "" : " · جارٍ التنزيل..."}`
+                    : isError
+                      ? "فشل قبل بدء التحميل"
+                      : "بانتظار بدء التحميل..."}
           </Text>
           <Text style={s.activeStatus}>
             {isError
@@ -945,7 +947,7 @@ export default function DownloadsScreen() {
             <Text style={[s.headerSub, tvMode && s.tvHeaderSub]} numberOfLines={1}>
               {selectedGroup
                 ? `${selectedGroup.items.length} حلقات محملة · ${formatFileSize(selectedGroup.totalSize)}`
-                : `${downloadGroups.length} أعمال محملة · ${downloads.length} حلقات محملة${activeDownloads.length ? ` · ${activeDownloads.length} قيد التنزيل` : ""} · ${formatFileSize(totalDownloadedBytes)}`}
+                : `${downloadGroups.length} أعمال · ${downloads.length} حلقات${activeDownloads.length ? ` · ${activeDownloads.length} نشط` : ""} · ${formatFileSize(totalDownloadedBytes)}`}
             </Text>
           </View>
         </View>

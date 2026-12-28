@@ -130,9 +130,15 @@ async function probeDirectMp4FromDevice(
       headBytes,
     });
     if (probe.verdict === "ok") return { ok: true };
-    // Reject proven fake/HTML/protection pages immediately.
+    // Reject proven fake/HTML/protection pages or expired/rejected links immediately.
     if (probe.verdict === "fake") {
       return { ok: false, messageAr: probe.messageAr };
+    }
+    if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 410) {
+      return {
+        ok: false,
+        messageAr: "السيرفر رفض رابط التنزيل أو انتهت صلاحيته. جرّب التحميل داخل التطبيق لتجديد الرابط تلقائياً.",
+      };
     }
     // Many legitimate direct MP4 CDNs (e.g. MediaFire/Pixeldrain/Buzzheavier)
     // ignore Range (HTTP 200) or omit Content-Length during chunked transfer.
@@ -281,6 +287,7 @@ export async function launchAdmDownload(params: {
   ep?: number | string;
   quality?: string;
   headers?: Record<string, string>;
+  alreadyProbed?: boolean;
   onFallbackInternal?: () => void;
 }): Promise<boolean> {
   if (Platform.OS !== "android" || !params.directUrl) return false;
@@ -291,15 +298,17 @@ export async function launchAdmDownload(params: {
   if (Date.now() - lastLaunch < 60_000) return true;
   admLaunchGuard.set(guardKey, Date.now());
 
-  // Final gate at the handoff itself, whatever the caller checked before.
-  const probe = await probeDirectMp4FromDevice(params.directUrl, params.headers);
-  if (!probe.ok) {
-    admLaunchGuard.delete(guardKey);
-    showAdmIneligibleAlert(
-      probe.messageAr || "هذا الرابط لا يقبل التحميل المباشر عبر ADM.",
-      params.onFallbackInternal,
-    );
-    return false;
+  // Avoid consuming short-lived signed URLs twice when resolveStrictAdmUrlForClient already probed.
+  if (!params.alreadyProbed) {
+    const probe = await probeDirectMp4FromDevice(params.directUrl, params.headers);
+    if (!probe.ok) {
+      admLaunchGuard.delete(guardKey);
+      showAdmIneligibleAlert(
+        probe.messageAr || "هذا الرابط لا يقبل التحميل المباشر عبر ADM.",
+        params.onFallbackInternal,
+      );
+      return false;
+    }
   }
 
   const fileName = buildAdmFileName({
