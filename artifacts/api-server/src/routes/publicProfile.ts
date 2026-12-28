@@ -6,6 +6,7 @@ import { persistAvatarToDiskIfDataUrl } from "../lib/avatarStorage.js";
 import {
   buildPublicProfilePayload,
   computeServerProfileStats,
+  computeSharedFavorites,
   mergePublicPrefs,
   sanitizePublicPrefs,
 } from "../lib/publicProfileLogic.mjs";
@@ -56,7 +57,7 @@ function prefsStorageKey(userId: string, scope: AppScope = "anime"): string {
   return scope === "film" ? `film_public_prefs:${userId}` : `user_public_prefs:${userId}`;
 }
 
-async function loadUserPublicPrefs(userId: string, scope: AppScope = "anime"): Promise<any> {
+export async function loadUserPublicPrefs(userId: string, scope: AppScope = "anime"): Promise<any> {
   try {
     const rows = await sbSelect("app_config", { key: `eq.${prefsStorageKey(userId, scope)}` }, { limit: 1 });
     const raw = rows?.[0]?.value;
@@ -183,10 +184,24 @@ router.get("/users/:userId/public-profile", async (req: Request, res: Response) 
 
   const scope = getScope(req);
   const cacheKey = `${scope}:${userId}`;
+  const viewerId = getAuthUserId(req);
+  const attachShared = async (baseProfile: any) => {
+    if (!viewerId || viewerId === userId || !baseProfile?.isPublic || baseProfile.showFavorites === false || !baseProfile.favorites?.length) {
+      return baseProfile;
+    }
+    try {
+      const viewerFavs = await sbSelect(scopedTable(scope, "favorites"), { user_id: `eq.${viewerId}` }, { select: "anime_id", limit: 2000 });
+      const { sharedCount, sharedFavorites } = computeSharedFavorites(baseProfile.favorites, viewerFavs);
+      return { ...baseProfile, sharedCount, sharedFavorites };
+    } catch {
+      return baseProfile;
+    }
+  };
+
   const cached = cacheGet(publicProfileCache, cacheKey);
   if (cached) {
-    res.setHeader("Cache-Control", "public, max-age=60");
-    res.json({ profile: cached });
+    res.setHeader("Cache-Control", viewerId ? "private, max-age=30" : "public, max-age=60");
+    res.json({ profile: await attachShared(cached) });
     return;
   }
 
@@ -207,16 +222,20 @@ router.get("/users/:userId/public-profile", async (req: Request, res: Response) 
       return;
     }
 
-    const [favoritesRows, historyRows, mangaRows] = await Promise.all([
+    const [favoritesRows, historyRows, mangaRows, commentRows] = await Promise.all([
       sbSelectAll(scopedTable(scope, "favorites"), { user_id: `eq.${userId}`, order: "added_at.desc" }, { maxRows: 2000, pageSize: 1000 }).catch(() => []),
       sbSelectAll(scopedTable(scope, "watch_history"), { user_id: `eq.${userId}`, order: "watched_at.desc" }, { maxRows: 10000, pageSize: 1000 }).catch(() => []),
       scope === "film" ? Promise.resolve([] as any[]) : sbSelect("app_config", { key: `eq.user_manga_reads:${userId}` }, { select: "value", limit: 1 }).catch(() => []),
+      prefs.showComments === false
+        ? Promise.resolve([] as any[])
+        : sbSelect(scopedTable(scope, "comments"), { user_id: `eq.${userId}` }, { select: "id", limit: 1000 }).catch(() => []),
     ]);
     const mangaReadsValue = mangaRows?.[0]?.value ?? null;
-    const profile = buildPublicProfilePayload({ user, prefs, favoritesRows, historyRows, mangaReadsValue, scope });
+    const commentsCount = Array.isArray(commentRows) ? commentRows.length : 0;
+    const profile = buildPublicProfilePayload({ user, prefs, favoritesRows, historyRows, mangaReadsValue, commentsCount, scope });
     cacheSet(publicProfileCache, cacheKey, profile, PUBLIC_PROFILE_TTL_MS, 500);
-    res.setHeader("Cache-Control", "public, max-age=60");
-    res.json({ profile });
+    res.setHeader("Cache-Control", viewerId ? "private, max-age=30" : "public, max-age=60");
+    res.json({ profile: await attachShared(profile) });
   } catch (err) {
     console.error("[publicProfile] GET profile error:", err);
     res.status(500).json({ error: "تعذّر تحميل الملف الشخصي" });

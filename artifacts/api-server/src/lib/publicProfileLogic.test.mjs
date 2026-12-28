@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   NOVA_META_DELIMITER,
   buildPublicProfilePayload,
+  computeSharedFavorites,
   computeServerProfileStats,
   decomposeWatchMinutes,
   mergePublicPrefs,
@@ -188,4 +189,34 @@ test("film scope stats count works/series/animation and film Top5 route", () => 
   assert.equal(stats.seriesCount, 2);
   assert.equal(stats.animationCount, 1);
   assert.equal(watched.find((w) => w.id === "13").mediaType, "animation");
+});
+
+test("per-section privacy toggles hide favorites/watched/comments independently & expose joinedAt", () => {
+  const user = { id: "u9", display_name: "Ali", username: "ali", created_at: "2026-05-29T10:00:00Z" };
+  const payload = buildPublicProfilePayload({
+    user,
+    prefs: { isPublic: true, showFavorites: false, showWatched: true, showComments: false },
+    favoritesRows: [{ anime_id: 21, anime_title: "One Piece", anime_cover: "https://x.com/a.jpg", anime_type: "anime" }],
+    historyRows: [{ anime_id: 21, anime_title: "One Piece", ep: 1, watched_at: "2026-06-01T00:00:00Z" }],
+    commentsCount: 12,
+  });
+  assert.equal(payload.joinedAt, "2026-05-29T10:00:00Z");
+  assert.equal(payload.showFavorites, false);
+  assert.equal(payload.favorites.length, 0);
+  assert.equal(payload.showWatched, true);
+  assert.equal(payload.watched.length, 1);
+  assert.equal(payload.showComments, false);
+  assert.equal(payload.commentsCount, 0);
+});
+
+test("computeSharedFavorites finds overlapping works between two users", () => {
+  const target = [
+    { id: "21", numericId: "21", title: "One Piece" },
+    { id: "16498", numericId: "16498", title: "Attack on Titan" },
+    { id: "11061", numericId: "11061", title: "Hunter x Hunter" },
+  ];
+  const viewerRows = [{ anime_id: 21 }, { anime_id: 11061 }, { anime_id: 999 }];
+  const res = computeSharedFavorites(target, viewerRows);
+  assert.equal(res.sharedCount, 2);
+  assert.deepEqual(res.sharedFavorites.map((x) => x.id), ["21", "11061"]);
 });

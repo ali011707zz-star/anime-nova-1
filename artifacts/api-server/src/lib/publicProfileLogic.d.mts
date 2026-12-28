@@ -13,6 +13,9 @@ export declare function sanitizePublicPrefs(raw: any): {
   country: string;
   birthDate: string;
   showBirthDate: boolean;
+  showFavorites: boolean;
+  showWatched: boolean;
+  showComments: boolean;
   bannerPreset: string;
   bannerUrl: string;
   top5Works: any[];
@@ -66,5 +69,10 @@ export declare function buildPublicProfilePayload(input: {
   favoritesRows?: any[];
   historyRows?: any[];
   mangaReadsValue?: any;
+  commentsCount?: number;
   scope?: string;
 }): any;
+export declare function computeSharedFavorites(
+  targetFavorites?: any[],
+  viewerFavoritesRows?: any[],
+): { sharedCount: number; sharedFavorites: any[] };

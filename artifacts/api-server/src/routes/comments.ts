@@ -1,7 +1,8 @@
 import { persistAvatarToDiskIfDataUrl } from "../lib/avatarStorage.js";
 import { Router, type Request, type Response } from "express";
 import { sbSelect, sbInsert, sbDelete, sbPatch } from "../lib/supabaseClient.js";
-import { getMobileUserId, getMobileUserAuth, getRequestAppScope } from "../lib/security.js";
+import { checkRateLimit, getClientIp, getMobileUserId, getMobileUserAuth, getRequestAppScope } from "../lib/security.js";
+import { loadUserPublicPrefs } from "./publicProfile.js";
 import { scopedTable, usersTable, type AppScope } from "../lib/accountScope.js";
 import { sendMobilePush } from "./push.js";
 
@@ -30,7 +31,12 @@ async function getUserId(req: Request): Promise<string | null> {
   return null;
 }
 
-function mapRow(r: any, liked: boolean, profile?: any) {
+function mapRow(
+  r: any,
+  liked: boolean,
+  profile?: any,
+  extra?: { animeTitle?: string | null; replyCount?: number },
+) {
   return {
     id:              r.id,
     userId:          r.user_id,
@@ -41,14 +47,60 @@ function mapRow(r: any, liked: boolean, profile?: any) {
     animeId:         r.anime_id     ?? null,
     tmdbId:          r.tmdb_id      ?? null,
     animeType:       r.anime_type   || "anime",
+    animeTitle:      extra?.animeTitle ?? null,
     episodeNumber:   r.episode_number ?? null,
     text:            r.text,
     likes:           r.likes || 0,
+    replyCount:      extra?.replyCount ?? 0,
     createdAt:       r.created_at,
     parentId:        r.parent_id    || null,
     replyToUsername: r.reply_to_username || null,
     liked,
   };
+}
+
+async function enrichCommentRows(rows: any[], scope: AppScope, viewerUserId: string | null) {
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.id).filter(Boolean);
+  let likedIds = new Set<string>();
+  let replyCountMap = new Map<string, number>();
+  let profiles = new Map<string, any>();
+
+  const userIds = Array.from(new Set(rows.map((r) => r.user_id).filter(Boolean)));
+  const [likeRows, replyRows, userRows, titleMap] = await Promise.all([
+    viewerUserId && ids.length
+      ? sbSelect(scopedTable(scope, "comment_likes"), {
+          user_id: `eq.${viewerUserId}`,
+          comment_id: `in.(${ids.join(",")})`,
+        }).catch(() => [])
+      : Promise.resolve([]),
+    ids.length
+      ? sbSelect(scopedTable(scope, "comments"), {
+          parent_id: `in.(${ids.join(",")})`,
+        }, { select: "id,parent_id", limit: 2000 }).catch(() => [])
+      : Promise.resolve([]),
+    userIds.length
+      ? sbSelect(usersTable(scope), { id: `in.(${userIds.join(",")})` }, { limit: userIds.length }).catch(() => [])
+      : Promise.resolve([]),
+    getCachedCommentAnimeTitles().catch(() => new Map<string, string>()),
+  ]);
+
+  likedIds = new Set((likeRows as any[]).map((l: any) => String(l.comment_id)));
+  for (const rep of replyRows as any[]) {
+    const pid = String(rep?.parent_id || "");
+    if (!pid) continue;
+    replyCountMap.set(pid, (replyCountMap.get(pid) || 0) + 1);
+  }
+  profiles = new Map((userRows as any[]).map((u: any) => [String(u.id), u]));
+
+  return rows.map((r) => {
+    const tKey = String(r.anime_id || r.tmdb_id || "").trim();
+    const animeTitle = tKey ? (titleMap.get(tKey) || null) : null;
+    return mapRow(r, likedIds.has(String(r.id)), profiles.get(String(r.user_id)), {
+      animeTitle,
+      replyCount: replyCountMap.get(String(r.id)) || 0,
+    });
+  });
 }
 
 export async function notifyCommentTargets(input: {
@@ -168,11 +220,80 @@ router.get("/comments/mine", async (req: Request, res: Response) => {
       user_id: `eq.${userId}`,
       order: "created_at.desc",
     }, { limit: Math.min(limit + offset, 500) });
-    const comments = rows.slice(offset, offset + limit).map((row) => mapRow(row, false));
+    const comments = await enrichCommentRows(rows.slice(offset, offset + limit), scope, userId);
     return res.json({ comments, total: rows.length });
   } catch (err) {
     console.error("[comments] mine:", err);
     return res.status(500).json({ error: "تعذّر تحميل تعليقات الحساب" });
+  }
+});
+
+/* ─────────────────────────────────────────
+   GET /api/comments/community?filter=all|general|episodes&sort=newest|popular&limit=&offset=
+───────────────────────────────────────── */
+router.get("/comments/community", async (req: Request, res: Response) => {
+  try {
+    const scope = getScope(req);
+    const viewerId = await getUserId(req);
+    const filterMode = String(req.query.filter || "all").toLowerCase();
+    const sortMode = String(req.query.sort || "newest").toLowerCase();
+    const limit = Math.min(Math.max(Number(req.query.limit) || 40, 1), 100);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
+
+    const dbFilter: Record<string, string> = {
+      parent_id: "is.null",
+      order: sortMode === "popular" ? "likes.desc,created_at.desc" : "created_at.desc",
+    };
+    if (filterMode === "general") {
+      dbFilter["anime_type"] = "eq.community";
+    } else if (filterMode === "episodes") {
+      dbFilter["episode_number"] = "not.is.null";
+    }
+
+    const rows = await sbSelect(scopedTable(scope, "comments"), dbFilter, { limit: Math.min(limit + offset, 250) });
+    const page = rows.slice(offset, offset + limit);
+    const comments = await enrichCommentRows(page, scope, viewerId);
+    return res.json({ comments, total: rows.length });
+  } catch (err) {
+    console.error("[comments] community:", err);
+    return res.status(500).json({ error: "تعذّر تحميل تعليقات المجتمع" });
+  }
+});
+
+/* ─────────────────────────────────────────
+   GET /api/users/:userId/comments?sort=newest|popular&limit=&offset=
+───────────────────────────────────────── */
+router.get("/users/:userId/comments", async (req: Request, res: Response) => {
+  try {
+    const scope = getScope(req);
+    const targetUserId = String(req.params.userId || "").trim().slice(0, 80);
+    if (!targetUserId || !/^[a-zA-Z0-9_.:-]+$/.test(targetUserId)) {
+      return res.status(400).json({ error: "معرّف مستخدم غير صالح" });
+    }
+    const viewerId = await getUserId(req);
+    const isOwner = Boolean(viewerId && viewerId === targetUserId);
+    if (!isOwner) {
+      const prefs = await loadUserPublicPrefs(targetUserId, scope);
+      if (!prefs.isPublic || prefs.showComments === false) {
+        return res.json({ comments: [], total: 0, isPrivate: true });
+      }
+    }
+
+    const sortMode = String(req.query.sort || "newest").toLowerCase();
+    const limit = Math.min(Math.max(Number(req.query.limit) || 40, 1), 100);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
+
+    const rows = await sbSelect(scopedTable(scope, "comments"), {
+      user_id: `eq.${targetUserId}`,
+      order: sortMode === "popular" ? "likes.desc,created_at.desc" : "created_at.desc",
+    }, { limit: Math.min(limit + offset, 300) });
+
+    const page = rows.slice(offset, offset + limit);
+    const comments = await enrichCommentRows(page, scope, viewerId);
+    return res.json({ comments, total: rows.length, isPrivate: false });
+  } catch (err) {
+    console.error("[comments] user comments:", err);
+    return res.status(500).json({ error: "تعذّر تحميل تعليقات العضو" });
   }
 });
 
@@ -194,7 +315,10 @@ router.get("/comments", async (req: Request, res: Response) => {
 
     if (!animeId && !tmdbId) return res.status(400).json({ error: "animeId أو tmdbId مطلوب" });
 
-    const filter: Record<string, string> = { order: "created_at.asc" };
+    const sortMode = String(req.query.sort || "oldest").toLowerCase();
+    const filter: Record<string, string> = {
+      order: sortMode === "newest" ? "created_at.desc" : sortMode === "popular" ? "likes.desc,created_at.desc" : "created_at.asc",
+    };
     if (animeId !== null)     filter["anime_id"]       = `eq.${animeId}`;
     if (tmdbId  !== null)     filter["tmdb_id"]        = `eq.${tmdbId}`;
     if (ep !== null)          filter["episode_number"] = `eq.${ep}`;
@@ -202,24 +326,7 @@ router.get("/comments", async (req: Request, res: Response) => {
 
     const rows = await sbSelect(scopedTable(scope, "comments"), filter, { limit: limit + offset });
     const page = rows.slice(offset, offset + limit);
-
-    let likedIds = new Set<string>();
-    if (userId && page.length > 0) {
-      const ids = page.map((r) => r.id).join(",");
-      const likeRows = await sbSelect(scopedTable(scope, "comment_likes"), {
-        user_id:    `eq.${userId}`,
-        comment_id: `in.(${ids})`,
-      });
-      likedIds = new Set(likeRows.map((l: any) => l.comment_id));
-    }
-
-    const userIds = Array.from(new Set(page.map((r) => r.user_id).filter(Boolean)));
-    let profiles = new Map<string, any>();
-    if (userIds.length > 0) {
-      const users = await sbSelect(usersTable(scope), { id: `in.(${userIds.join(",")})` }, { limit: userIds.length });
-      profiles = new Map(users.map((u: any) => [String(u.id), u]));
-    }
-    const result = page.map((r) => mapRow(r, likedIds.has(r.id), profiles.get(String(r.user_id))));
+    const result = await enrichCommentRows(page, scope, userId);
     return res.json({ comments: result, total: result.length });
   } catch (err) {
     console.error("[comments] GET:", err);
@@ -277,8 +384,9 @@ router.post("/comments", async (req: Request, res: Response) => {
       parentId, replyToUsername, animeTitle,
     } = req.body;
 
-    if ((!animeId && !tmdbId) || !txt?.trim())
-      return res.status(400).json({ error: "animeId أو tmdbId + النص مطلوبان" });
+    const isCommunityPost = animeType === "community";
+    if (!txt?.trim() || (!isCommunityPost && !animeId && !tmdbId))
+      return res.status(400).json({ error: isCommunityPost ? "نص التعليق مطلوب" : "animeId أو tmdbId + النص مطلوبان" });
     if (txt.trim().length > 1000)
       return res.status(400).json({ error: "التعليق طويل جداً (الحد 1000 حرف)" });
 
@@ -410,6 +518,54 @@ router.get("/comments/count", async (req: Request, res: Response) => {
   } catch (err) {
     console.error("[comments] count:", err);
     return res.status(500).json({ error: "خطأ في الخادم" });
+  }
+});
+
+/* ─────────────────────────────────────────
+   POST /api/comments/:id/report
+───────────────────────────────────────── */
+router.post("/comments/:id/report", async (req: Request, res: Response) => {
+  const scope = getScope(req);
+  const userId = await getUserId(req);
+  if (!userId) return res.status(401).json({ error: "يجب تسجيل الدخول للإبلاغ" });
+
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`comment_report:${ip}:${userId}`, 15, 60_000)) {
+    return res.status(429).json({ error: "بلاغات كثيرة في وقت قصير، حاول لاحقاً" });
+  }
+
+  try {
+    const commentId = String(req.params.id || "").trim().slice(0, 80);
+    if (!commentId) return res.status(400).json({ error: "معرّف التعليق مطلوب" });
+    const reason = String(req.body?.reason || "محتوى مخالف").trim().slice(0, 120);
+    const details = String(req.body?.details || "").trim().slice(0, 300);
+
+    const rows = await sbSelect(scopedTable(scope, "comments"), { id: `eq.${commentId}` }, { limit: 1 });
+    const target = rows?.[0];
+    if (!target) return res.status(404).json({ error: "التعليق غير موجود" });
+
+    const reporterRows = await sbSelect(usersTable(scope), { id: `eq.${userId}` }, { limit: 1 }).catch(() => []);
+    const reporterName = String(reporterRows?.[0]?.display_name || reporterRows?.[0]?.username || userId).slice(0, 80);
+    const preview = String(target.text || "").replace(/\s+/g, " ").slice(0, 180);
+    const msg = [
+      `بلاغ عن تعليق #${commentId}`,
+      `السبب: ${reason}`,
+      `صاحب التعليق: ${target.username || target.user_id}`,
+      details ? `ملاحظة: ${details}` : "",
+      `النص: "${preview}"`,
+    ].filter(Boolean).join(" | ").slice(0, 950);
+
+    await sbInsert("reports", {
+      type: "comment_report",
+      message: msg,
+      page: "/comments",
+      user_display_name: reporterName,
+    });
+
+    return res.status(201).json({ ok: true });
+  } catch (err) {
+    console.error("[comments] report:", err);
+    return res.status(500).json({ error: "تعذّر إرسال البلاغ" });
   }
 });
 

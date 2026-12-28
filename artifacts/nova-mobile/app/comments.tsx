@@ -3,7 +3,7 @@ import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator, FlatList, KeyboardAvoidingView, Platform,
-  Image, StyleSheet, Text, TextInput, View, I18nManager,
+  Image, Modal, StyleSheet, Text, TextInput, View, I18nManager,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -36,6 +36,11 @@ interface Comment {
   parentId: string | null;
   replyToUsername: string | null;
   episodeNumber?: number | null;
+  animeId?: number | null;
+  tmdbId?: string | null;
+  animeType?: string;
+  animeTitle?: string | null;
+  replyCount?: number;
 }
 
 function timeAgo(value: string | number) {
@@ -76,7 +81,7 @@ export default function CommentsPage() {
   const colors = useColors();
   const s = useMemo(() => createCommentStyles(colors), [colors]);
   const { tv: tvMode } = useTvMetrics();
-  const params = useLocalSearchParams<{ animeId?: string; src?: string; tmdbId?: string; ep?: string; title?: string; type?: string; highlightId?: string; commentId?: string }>();
+  const params = useLocalSearchParams<{ animeId?: string; src?: string; tmdbId?: string; ep?: string; title?: string; type?: string; highlightId?: string; commentId?: string; mode?: string }>();
 
   const animeId = params.animeId ? parseInt(params.animeId) : undefined;
   /* Unlinked MAL/Kitsu id: forward src so the server guard never treats
@@ -84,9 +89,12 @@ export default function CommentsPage() {
   const animeIdSource = params.src === "mal" || params.src === "kitsu" ? params.src : "";
   const tmdbId  = params.tmdbId || undefined;
   const epNum   = params.ep ? parseInt(params.ep) : undefined;
-  const pageTitle = params.title
-    ? (params.ep ? `الحلقة ${params.ep} — ${params.title}` : params.title)
-    : "التعليقات";
+  const isCommunityMode = params.mode === "community" || (!animeId && !tmdbId);
+  const pageTitle = isCommunityMode
+    ? "ساحة المجتمع"
+    : params.title
+      ? (params.ep ? `الحلقة ${params.ep} — ${params.title}` : params.title)
+      : "التعليقات";
 
   const [comments, setComments]   = useState<Comment[]>([]);
   const [highlightId, setHighlightId] = useState<string | null>(params.highlightId || params.commentId || null);
@@ -110,6 +118,15 @@ export default function CommentsPage() {
   const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set());
   const [activeBadge, setActiveBadge] = useState<string | null>(null);
   const [customCap, setCustomCap] = useState<number | null>(null);
+  const [sortMode, setSortMode] = useState<"newest" | "oldest" | "popular" | "with_replies">(
+    isCommunityMode ? "newest" : "oldest",
+  );
+  const [communityFilter, setCommunityFilter] = useState<"all" | "general" | "episodes">("all");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [reportTarget, setReportTarget] = useState<Comment | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportDoneMsg, setReportDoneMsg] = useState<string | null>(null);
+  const [reportedIds, setReportedIds] = useState<Set<string>>(new Set());
 
   const inferredMaxEp = useMemo(() => {
     let maxEp = epNum != null && Number.isFinite(epNum) ? Math.max(0, epNum) : 0;
@@ -147,6 +164,9 @@ export default function CommentsPage() {
 
   useEffect(() => {
     loadComments();
+  }, [sortMode, communityFilter]);
+
+  useEffect(() => {
     secureFetch(`${getBaseUrl()}/api/auth/me`).then(r => {
       if (r.ok) r.json().then((d: any) => {
         setMyUserId(d.id || null);
@@ -165,12 +185,23 @@ export default function CommentsPage() {
     setLoading(true);
     try {
       const base = getBaseUrl();
-      const ps = new URLSearchParams();
-      if (animeId) ps.set("animeId", String(animeId));
-      if (animeId && animeIdSource) ps.set("src", animeIdSource);
-      if (tmdbId)  ps.set("tmdbId", tmdbId);
-      if (epNum != null) ps.set("ep", String(epNum));
-      const r = await secureFetch(`${base}/api/comments?${ps}`);
+      let url = "";
+      if (isCommunityMode) {
+        const ps = new URLSearchParams({
+          limit: "80",
+          filter: communityFilter,
+          sort: sortMode === "popular" ? "popular" : "newest",
+        });
+        url = `${base}/api/comments/community?${ps}`;
+      } else {
+        const ps = new URLSearchParams({ sort: sortMode });
+        if (animeId) ps.set("animeId", String(animeId));
+        if (animeId && animeIdSource) ps.set("src", animeIdSource);
+        if (tmdbId)  ps.set("tmdbId", tmdbId);
+        if (epNum != null) ps.set("ep", String(epNum));
+        url = `${base}/api/comments?${ps}`;
+      }
+      const r = await secureFetch(url);
       if (r.ok) {
         const d = await r.json();
         const loaded: Comment[] = d.comments || [];
@@ -202,8 +233,8 @@ export default function CommentsPage() {
         username: myDisplayName || myUsername || "مستخدم",
         userHandle: myUsername || null,
         avatarUrl: null,
-        animeType: params.type || (tmdbId ? "animation" : "anime"),
-        animeTitle: params.title || undefined,
+        animeType: isCommunityMode && !replyTo ? "community" : (params.type || (tmdbId ? "animation" : "anime")),
+        animeTitle: isCommunityMode ? undefined : (params.title || undefined),
       };
       if (animeId) body.animeId = animeId;
       if (animeId && animeIdSource) body.src = animeIdSource;
@@ -212,6 +243,12 @@ export default function CommentsPage() {
       if (replyTo) {
         body.parentId = replyTo.parentId || replyTo.id;
         body.replyToUsername = replyTo.displayName || replyTo.username;
+        if (isCommunityMode) {
+          body.animeType = replyTo.animeType || "community";
+          if (replyTo.animeId) body.animeId = replyTo.animeId;
+          if (replyTo.tmdbId) body.tmdbId = replyTo.tmdbId;
+          if (replyTo.episodeNumber != null) body.episodeNumber = replyTo.episodeNumber;
+        }
       }
 
       const r = await secureFetch(`${getBaseUrl()}/api/comments`, {
@@ -276,8 +313,44 @@ export default function CommentsPage() {
     } catch {}
   }, []);
 
-  const topLevel = comments.filter(c => !c.parentId);
   const replies  = (parentId: string) => comments.filter(c => c.parentId === parentId);
+  const topLevel = comments.filter(c => {
+    if (c.parentId) return false;
+    if (sortMode === "with_replies") {
+      return (c.replyCount || 0) > 0 || replies(c.id).length > 0;
+    }
+    return true;
+  });
+
+  const submitReport = async (reason: string) => {
+    if (!reportTarget || reportBusy) return;
+    setReportBusy(true);
+    try {
+      const r = await secureFetch(`${getBaseUrl()}/api/comments/${encodeURIComponent(reportTarget.id)}/report`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason }),
+      });
+      if (r.ok) {
+        setReportedIds((prev) => {
+          const ns = new Set(prev);
+          ns.add(reportTarget.id);
+          return ns;
+        });
+        setReportDoneMsg("تم إرسال البلاغ للإدارة، شكراً لمساهمتك.");
+        setTimeout(() => setReportDoneMsg(null), 2600);
+      } else {
+        setReportDoneMsg("سجّل دخولك أولاً لإرسال بلاغ.");
+        setTimeout(() => setReportDoneMsg(null), 2600);
+      }
+    } catch {
+      setReportDoneMsg("تعذّر إرسال البلاغ حالياً.");
+      setTimeout(() => setReportDoneMsg(null), 2600);
+    } finally {
+      setReportBusy(false);
+      setReportTarget(null);
+    }
+  };
 
   const renderComment = (c: Comment, isReply = false) => {
     const isHighlighted = String(c.id) === String(highlightId);
@@ -382,6 +455,59 @@ export default function CommentsPage() {
               );
             })()}
 
+            {isCommunityMode && !isReply && (c.animeTitle || c.animeId || c.episodeNumber != null || c.animeType === "community") ? (
+              <View style={{ flexDirection: ROW_RTL, flexWrap: "wrap", gap: 6, marginTop: 8, marginBottom: 4 }}>
+                <Pressable
+                  onPress={() => {
+                    if (c.animeId && c.episodeNumber != null) {
+                      router.push({
+                        pathname: "/comments",
+                        params: { animeId: String(c.animeId), ep: String(c.episodeNumber), title: c.animeTitle || "التعليقات", highlightId: c.id },
+                      } as any);
+                    } else if (c.animeId) {
+                      router.push(`/anime/${c.animeId}` as any);
+                    }
+                  }}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    borderRadius: 999,
+                    backgroundColor: "rgba(244,63,94,0.10)",
+                    borderWidth: 1,
+                    borderColor: "rgba(244,63,94,0.28)",
+                  }}
+                >
+                  <Text style={{ color: "#fda4af", fontSize: 11.5, fontFamily: "Cairo_600SemiBold" }} numberOfLines={1}>
+                    {c.animeType === "community" && !c.animeId ? "منشور عام #" : `${c.animeTitle || `عمل #${c.animeId || ""}`} #`}
+                  </Text>
+                </Pressable>
+                {c.episodeNumber != null && c.episodeNumber > 0 ? (
+                  <Pressable
+                    onPress={() => {
+                      if (c.animeId) {
+                        router.push({
+                          pathname: "/comments",
+                          params: { animeId: String(c.animeId), ep: String(c.episodeNumber), title: c.animeTitle || "التعليقات", highlightId: c.id },
+                        } as any);
+                      }
+                    }}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 4,
+                      borderRadius: 999,
+                      backgroundColor: "rgba(244,63,94,0.10)",
+                      borderWidth: 1,
+                      borderColor: "rgba(244,63,94,0.28)",
+                    }}
+                  >
+                    <Text style={{ color: "#fda4af", fontSize: 11.5, fontFamily: "Cairo_600SemiBold" }}>
+                      # الحلقة {c.episodeNumber}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+
             {/* Actions Row */}
             <View style={s.commentActions}>
               <Pressable
@@ -413,8 +539,23 @@ export default function CommentsPage() {
                 style={({ focused }) => [s.actionPill, s.actionPillReply, tvMode && tvFocusStyle(focused)]}
               >
                 <Ionicons name="chatbubble-outline" size={12} color={colors.accent} />
-                <Text style={[s.actionBtnText, { color: colors.accent }]}>رد</Text>
+                <Text style={[s.actionBtnText, { color: colors.accent }]}>{(c.replyCount || childReplies.length) > 0 ? `${c.replyCount || childReplies.length} رد` : "رد"}</Text>
               </Pressable>
+
+              {c.userId !== myUserId && (
+                <Pressable
+                  onPress={() => setReportTarget(c)}
+                  focusable={tvMode}
+                  accessibilityLabel="إبلاغ عن التعليق"
+                  style={({ focused }) => [s.actionPill, tvMode && tvFocusStyle(focused)]}
+                >
+                  <Ionicons
+                    name={reportedIds.has(c.id) ? "flag" : "flag-outline"}
+                    size={13}
+                    color={reportedIds.has(c.id) ? "#f43f5e" : colors.textMuted}
+                  />
+                </Pressable>
+              )}
 
               {c.userId === myUserId && (
                 <Pressable
@@ -469,9 +610,24 @@ export default function CommentsPage() {
           )}
         </View>
 
-        <Pressable onPress={loadComments} style={s.refreshBtn}>
-          <Ionicons name="refresh" size={18} color={colors.textMuted} />
-        </Pressable>
+        <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 6 }}>
+          {isCommunityMode ? (
+            <Pressable
+              onPress={() => setTimeout(() => inputRef.current?.focus(), 60)}
+              style={[s.refreshBtn, { backgroundColor: "rgba(244,63,94,0.16)", borderWidth: 1, borderColor: "rgba(244,63,94,0.34)" }]}
+              accessibilityLabel="إضافة تعليق عام"
+            >
+              <Ionicons name="add" size={20} color="#fda4af" />
+            </Pressable>
+          ) : null}
+          <Pressable
+            onPress={() => setFilterOpen(true)}
+            style={s.refreshBtn}
+            accessibilityLabel="ترتيب وفلترة التعليقات"
+          >
+            <Ionicons name="filter" size={18} color="#fda4af" />
+          </Pressable>
+        </View>
       </View>
 
       {/* Spoiler Protection + My Achievements Bar */}
@@ -516,6 +672,44 @@ export default function CommentsPage() {
           </Text>
         </Pressable>
       </View>
+
+      {/* Community Filter Bar & Report Confirmation Toast */}
+      {isCommunityMode ? (
+        <View style={{ flexDirection: ROW_RTL, gap: 8, paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+          {([
+            { k: "all", l: "الكل" },
+            { k: "general", l: "عام" },
+            { k: "episodes", l: "حلقات" },
+          ] as const).map((it) => {
+            const active = communityFilter === it.k;
+            return (
+              <Pressable
+                key={it.k}
+                onPress={() => setCommunityFilter(it.k)}
+                style={{
+                  paddingHorizontal: 14,
+                  paddingVertical: 6,
+                  borderRadius: 999,
+                  backgroundColor: active ? "#e11d48" : colors.surfaceElevated,
+                  borderWidth: 1,
+                  borderColor: active ? "#f43f5e" : colors.border,
+                }}
+              >
+                <Text style={{ color: active ? "#fff" : colors.textSecondary, fontSize: 12, fontFamily: "Cairo_700Bold" }}>
+                  {it.l}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+      {reportDoneMsg ? (
+        <View style={{ marginHorizontal: 14, marginTop: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: "rgba(244,63,94,0.16)", borderWidth: 1, borderColor: "rgba(244,63,94,0.38)" }}>
+          <Text style={{ color: "#fecdd3", fontSize: 12.5, fontFamily: "Cairo_700Bold", textAlign: "center" }}>
+            {reportDoneMsg}
+          </Text>
+        </View>
+      ) : null}
 
       {/* Comments list */}
       {loading ? (
@@ -602,7 +796,7 @@ export default function CommentsPage() {
           <TextInput
             ref={inputRef}
             style={[s.input, replyTo && { borderColor: colors.accentBorder }]}
-            placeholder={replyTo ? `اكتب ردك على ${replyTo.displayName || replyTo.username}...` : "أضف تعليقاً..."}
+            placeholder={replyTo ? `اكتب ردك على ${replyTo.displayName || replyTo.username}...` : (isCommunityMode ? "شارك رأيك مع المجتمع..." : "أضف تعليقاً...")}
             placeholderTextColor={colors.textMuted}
             value={text}
             onChangeText={t => { setText(t); setPostError(null); }}
@@ -642,6 +836,95 @@ export default function CommentsPage() {
         fallbackAvatar={inspectUser?.avatar}
         onClose={() => setInspectUser(null)}
       />
+
+      {/* Sort & Filter Sheet */}
+      <Modal visible={filterOpen} transparent animationType="fade" onRequestClose={() => setFilterOpen(false)}>
+        <Pressable
+          onPress={() => setFilterOpen(false)}
+          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.68)", justifyContent: "flex-end" }}
+        >
+          <View style={{ backgroundColor: "#14161D", borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, paddingBottom: Math.max(insets.bottom + 18, 28), gap: 10, borderTopWidth: 1, borderColor: "rgba(244,63,94,0.28)" }}>
+            <Text style={{ color: "#fff", fontSize: 16, fontFamily: "Cairo_800ExtraBold", textAlign: "right", marginBottom: 4 }}>
+              ترتيب التعليقات
+            </Text>
+            {([
+              { key: "newest", label: "الأحدث أولاً", icon: "time-outline" as const },
+              { key: "popular", label: "الأكثر إعجاباً", icon: "heart-outline" as const },
+              ...(isCommunityMode ? [] : [
+                { key: "oldest", label: "الأقدم أولاً", icon: "arrow-up-outline" as const },
+                { key: "with_replies", label: "التعليقات التي بها ردود", icon: "chatbubbles-outline" as const },
+              ]),
+            ]).map((opt) => {
+              const active = sortMode === opt.key;
+              return (
+                <Pressable
+                  key={opt.key}
+                  onPress={() => {
+                    setSortMode(opt.key as any);
+                    setFilterOpen(false);
+                  }}
+                  style={{
+                    flexDirection: ROW_RTL,
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                    borderRadius: 14,
+                    backgroundColor: active ? "rgba(244,63,94,0.16)" : "#1C2029",
+                    borderWidth: 1,
+                    borderColor: active ? "#f43f5e" : "rgba(255,255,255,0.08)",
+                  }}
+                >
+                  <Ionicons name={active ? "checkmark-circle" : opt.icon} size={18} color={active ? "#f43f5e" : "#94a3b8"} />
+                  <Text style={{ color: active ? "#fecdd3" : "#e2e8f0", fontSize: 14, fontFamily: "Cairo_700Bold" }}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </Pressable>
+      </Modal>
+
+      {/* Report Comment Sheet */}
+      <Modal visible={reportTarget !== null} transparent animationType="fade" onRequestClose={() => setReportTarget(null)}>
+        <Pressable
+          onPress={() => setReportTarget(null)}
+          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.68)", justifyContent: "flex-end" }}
+        >
+          <View style={{ backgroundColor: "#14161D", borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, paddingBottom: Math.max(insets.bottom + 18, 28), gap: 10, borderTopWidth: 1, borderColor: "rgba(244,63,94,0.28)" }}>
+            <Text style={{ color: "#fff", fontSize: 16, fontFamily: "Cairo_800ExtraBold", textAlign: "right" }}>
+              إبلاغ عن تعليق
+            </Text>
+            <Text style={{ color: "#94a3b8", fontSize: 12.5, fontFamily: "Cairo_500Medium", textAlign: "right", marginBottom: 4 }}>
+              اختر سبب البلاغ وسيراجعه فريق الإدارة
+            </Text>
+            {["إساءة أو شتم", "حرق غير مخفي", "محتوى مزعج أو إعلان", "سبب آخر"].map((reason) => (
+              <Pressable
+                key={reason}
+                disabled={reportBusy}
+                onPress={() => void submitReport(reason)}
+                style={{
+                  flexDirection: ROW_RTL,
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  paddingHorizontal: 14,
+                  paddingVertical: 12,
+                  borderRadius: 14,
+                  backgroundColor: "#1C2029",
+                  borderWidth: 1,
+                  borderColor: "rgba(255,255,255,0.08)",
+                }}
+              >
+                <Ionicons name="flag-outline" size={16} color="#f43f5e" />
+                <Text style={{ color: "#e2e8f0", fontSize: 14, fontFamily: "Cairo_700Bold" }}>
+                  {reason}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
