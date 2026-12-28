@@ -341,3 +341,40 @@ export function formatDownloadErrorAr(
   if (/[؀-ۿ]/.test(raw)) return raw;
   return fallbackAr;
 }
+
+const MOVIEBOX_DIRECT_HOSTS = [
+  "aoneroom.com",
+  "movieboxhd.net",
+  "moviebox.ph",
+  "themoviebox.xyz",
+  "fmoviesunblocked.net",
+  "hakunaymatata.com",
+];
+
+export function isMovieBoxCdnHost(url) {
+  try {
+    const host = new URL(String(url || "").trim()).hostname.toLowerCase();
+    return MOVIEBOX_DIRECT_HOSTS.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Normalizes direct download headers for speed & CDN compatibility:
+ * - Always sends `Accept-Encoding: identity` so video transfers skip compression
+ *   and keep byte-exact Content-Length resume accounting.
+ * - For MovieBox CDNs, guarantees `Referer`/`Origin` for movieboxhd.net to avoid HTTP 429.
+ */
+export function applyDirectDownloadHeaders(targetUrl, headers = {}) {
+  const out = { ...(headers || {}) };
+  const hasHeader = (name) => Object.keys(out).some((k) => k.toLowerCase() === name);
+  if (!hasHeader("accept-encoding")) {
+    out["Accept-Encoding"] = "identity";
+  }
+  if (isMovieBoxCdnHost(targetUrl)) {
+    if (!hasHeader("referer")) out["Referer"] = "https://movieboxhd.net/";
+    if (!hasHeader("origin")) out["Origin"] = "https://movieboxhd.net";
+  }
+  return out;
+}

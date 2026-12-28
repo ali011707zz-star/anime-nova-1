@@ -42,3 +42,5 @@ export function shouldTriggerInPlaceLinkRefresh(status?: number, message?: strin
 export function computeAdaptiveMp4ChunkBytes(totalBytes: number, failedAttempts?: number): number;
 export function isTransientStreamResetError(errOrMsg: unknown): boolean;
 export function formatDownloadErrorAr(errOrMsg: unknown, fallbackAr?: string): string;
+export function isMovieBoxCdnHost(url: string): boolean;
+export function applyDirectDownloadHeaders(targetUrl: string, headers?: Record<string, string>): Record<string, string>;

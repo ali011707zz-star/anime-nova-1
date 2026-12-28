@@ -50,6 +50,8 @@ function pickHostWorkers(url: string, explicitWorkers?: number): number {
     if (host.includes("mediafire.com")) return 16;
     if (host.includes("mxcontent.net")) return 14;
     if (host.includes("krakencloud.net")) return 12;
+    // MovieBox CDNs answer HTTP 429 on aggressive parallel bursts.
+    if (host.includes("aoneroom.com") || host.includes("movieboxhd.net") || host.includes("hakunaymatata.com") || host.includes("moviebox.ph") || host.includes("themoviebox.xyz")) return 8;
   } catch {}
   return 14;
 }
@@ -225,6 +227,27 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
     const baseHeaders: Record<string, string> = { ...upstreamHeaders };
     delete baseHeaders.Range;
     delete baseHeaders.range;
+    // Prevent wasted gzip/brotli negotiation and keep Content-Length byte-exact.
+    if (!Object.keys(baseHeaders).some((k) => k.toLowerCase() === "accept-encoding")) {
+      baseHeaders["Accept-Encoding"] = "identity";
+    }
+    try {
+      const mbHost = new URL(targetUrl).hostname.toLowerCase();
+      if (
+        mbHost.includes("aoneroom.com") ||
+        mbHost.includes("movieboxhd.net") ||
+        mbHost.includes("hakunaymatata.com") ||
+        mbHost.includes("moviebox.ph") ||
+        mbHost.includes("themoviebox.xyz")
+      ) {
+        if (!Object.keys(baseHeaders).some((k) => k.toLowerCase() === "referer")) {
+          baseHeaders["Referer"] = "https://movieboxhd.net/";
+        }
+        if (!Object.keys(baseHeaders).some((k) => k.toLowerCase() === "origin")) {
+          baseHeaders["Origin"] = "https://movieboxhd.net";
+        }
+      }
+    } catch {}
 
     const reqStart = rangeMatch ? Number(rangeMatch[1]) : 0;
     const reqEnd = rangeMatch?.[2] ? Number(rangeMatch[2]) : null;

@@ -66,6 +66,7 @@ import {
   shouldTriggerInPlaceLinkRefresh,
   computeAdaptiveMp4ChunkBytes,
   formatDownloadErrorAr,
+  applyDirectDownloadHeaders,
 } from "./downloadProbeLogic.mjs";
 import {
   canReconcileNativeRecordWithoutCancel,
@@ -1309,7 +1310,7 @@ function requestHeaders(
     if (!Object.keys(cleanHeaders).some((k) => k.toLowerCase() === "accept")) {
       cleanHeaders["Accept"] = "video/mp4,video/*;q=0.9,*/*;q=0.1";
     }
-    return cleanHeaders;
+    return applyDirectDownloadHeaders(targetUrl, cleanHeaders);
   }
 
   // Cartoon Dubbed 1 (/api/dubbed/stream -> stream.foupix.com) aborts with HTTP/2 INTERNAL_ERROR
@@ -1348,7 +1349,7 @@ function requestHeaders(
   const downloadToken = freshDownloadToken || params.downloadToken;
   if (authToken) headers["X-App-Token"] = authToken;
   if (downloadToken) headers["X-Download-Token"] = downloadToken;
-  return headers;
+  return applyDirectDownloadHeaders(targetUrl, headers);
 }
 
 function nativeFailureReason(record: NativeDownloadRecord): string {
@@ -2352,7 +2353,7 @@ async function fetchBinaryWithRetry(
       timer = setTimeout(() => localCtrl.abort(), idleTimeoutMs);
     };
     try {
-      const reqHeaders = { ...headers };
+      const reqHeaders = applyDirectDownloadHeaders(url, headers);
       if (opts?.byteRange) {
         reqHeaders.Range = `bytes=${opts.byteRange.offset}-${opts.byteRange.offset + opts.byteRange.length - 1}`;
       }

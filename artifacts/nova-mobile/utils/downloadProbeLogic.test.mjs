@@ -9,6 +9,8 @@ import {
   computeAdaptiveMp4ChunkBytes,
   isTransientStreamResetError,
   formatDownloadErrorAr,
+  isMovieBoxCdnHost,
+  applyDirectDownloadHeaders,
 } from "./downloadProbeLogic.mjs";
 
 const ftyp = new Uint8Array([0,0,0,24,102,116,121,112,105,115,111,109,0,0,2,0]);
@@ -149,4 +151,19 @@ test("formatDownloadErrorAr maps raw English errors and preserves Arabic", () =>
   assert.match(formatDownloadErrorAr("animerift download unavailable"), /لم يتم العثور/);
   assert.match(formatDownloadErrorAr("request timed out"), /انتهت مهلة/);
   assert.equal(formatDownloadErrorAr("المساحة غير كافية"), "المساحة غير كافية");
+});
+
+test("applyDirectDownloadHeaders adds identity encoding and MovieBox anti-429 headers", () => {
+  assert.equal(isMovieBoxCdnHost("https://cdn.aoneroom.com/film.mp4"), true);
+  assert.equal(isMovieBoxCdnHost("https://cdn.hakunaymatata.com/film.mp4"), true);
+  assert.equal(isMovieBoxCdnHost("https://pixeldrain.com/api/file/abc"), false);
+
+  const mbHeaders = applyDirectDownloadHeaders("https://cdn.aoneroom.com/film.mp4", { "User-Agent": "UA" });
+  assert.equal(mbHeaders["Accept-Encoding"], "identity");
+  assert.equal(mbHeaders.Referer, "https://movieboxhd.net/");
+  assert.equal(mbHeaders.Origin, "https://movieboxhd.net");
+
+  const customHeaders = applyDirectDownloadHeaders("https://pixeldrain.com/api/file/abc", { "accept-encoding": "gzip" });
+  assert.equal(customHeaders["accept-encoding"], "gzip");
+  assert.equal(customHeaders.Referer, undefined);
 });
