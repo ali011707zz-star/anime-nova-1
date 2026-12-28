@@ -758,6 +758,26 @@ export default function NewsScreen() {
           <Text style={[s.headerTitle, { color: colors.textPrimary }]}>أخبار الأنمي</Text>
           <Text style={[s.headerSub, { color: colors.textSecondary }]}>آخر الأخبار والإضافات والإصدارات</Text>
         </View>
+        <Pressable
+          onPress={() => router.push("/comments?mode=community" as any)}
+          accessibilityRole="button"
+          accessibilityLabel="تعليقات المجتمع"
+          style={({ pressed }) => [
+            {
+              width: 38,
+              height: 38,
+              borderRadius: 12,
+              backgroundColor: "rgba(244,63,94,0.14)",
+              borderWidth: 1,
+              borderColor: "rgba(244,63,94,0.34)",
+              alignItems: "center",
+              justifyContent: "center",
+            },
+            pressed && { opacity: 0.78 },
+          ]}
+        >
+          <Ionicons name="chatbubbles" size={18} color="#f43f5e" />
+        </Pressable>
       </View>
 
       {/* ── Tab selector ── */}

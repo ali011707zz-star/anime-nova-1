@@ -151,6 +151,9 @@ export default function ProfileScreen() {
     country: "",
     birthDate: "",
     showBirthDate: true,
+    showFavorites: true,
+    showWatched: true,
+    showComments: true,
     bannerPreset: DEFAULT_BANNER_PRESET,
     bannerUrl: "",
     top5Works: [],
@@ -173,6 +176,9 @@ export default function ProfileScreen() {
   const [birthDateInput, setBirthDateInput] = useState("");
   const [showBirthDateInput, setShowBirthDateInput] = useState(true);
   const [isPublicInput, setIsPublicInput] = useState(true);
+  const [showFavoritesInput, setShowFavoritesInput] = useState(true);
+  const [showWatchedInput, setShowWatchedInput] = useState(true);
+  const [showCommentsInput, setShowCommentsInput] = useState(true);
   const [bannerPresetInput, setBannerPresetInput] = useState<BannerPresetId>(DEFAULT_BANNER_PRESET);
   const [bannerUrlInput, setBannerUrlInput] = useState("");
 
@@ -350,6 +356,9 @@ export default function ProfileScreen() {
     setBirthDateInput(p.birthDate || "");
     setShowBirthDateInput(p.showBirthDate);
     setIsPublicInput(p.isPublic);
+    setShowFavoritesInput(p.showFavorites);
+    setShowWatchedInput(p.showWatched);
+    setShowCommentsInput(p.showComments);
     setBannerPresetInput(p.bannerPreset);
     setBannerUrlInput(p.bannerUrl || "");
   }, []);
@@ -402,6 +411,9 @@ export default function ProfileScreen() {
     setBirthDateInput(prefs.birthDate || "");
     setShowBirthDateInput(prefs.showBirthDate);
     setIsPublicInput(prefs.isPublic);
+    setShowFavoritesInput(prefs.showFavorites);
+    setShowWatchedInput(prefs.showWatched);
+    setShowCommentsInput(prefs.showComments);
     setBannerPresetInput(prefs.bannerPreset);
     setBannerUrlInput(prefs.bannerUrl || "");
     setEditOpen(true);
@@ -443,6 +455,9 @@ export default function ProfileScreen() {
           birthDate: birthDateInput.trim().slice(0, 24),
           showBirthDate: showBirthDateInput,
           isPublic: isPublicInput,
+          showFavorites: showFavoritesInput,
+          showWatched: showWatchedInput,
+          showComments: showCommentsInput,
           bannerPreset: bannerPresetInput,
           bannerUrl: bannerUrlInput.trim(),
         }),
@@ -719,6 +734,7 @@ export default function ProfileScreen() {
           bio={prefs.bio}
           country={prefs.country}
           birthDate={prefs.birthDate}
+          joinedAt={(user as any)?.createdAt || (user as any)?.created_at || null}
           isOwnProfile={Boolean(user)}
           showPrivateStats={true}
           watchTime={mergedStats.watchTime}
@@ -1436,10 +1452,65 @@ export default function ProfileScreen() {
                 <Switch
                   value={isPublicInput}
                   onValueChange={setIsPublicInput}
-                  trackColor={{ false: "#334155", true: colors.button }}
+                  trackColor={{ false: "#334155", true: "#e11d48" }}
                   thumbColor="#ffffff"
                 />
               </View>
+
+              {isPublicInput ? (
+                <>
+                  <View style={[s.switchRow, { borderTopColor: colors.border }]}>
+                    <View style={{ flex: 1, alignItems: "flex-end" }}>
+                      <Text maxFontSizeMultiplier={1.15} style={[s.switchTitle, { color: colors.textPrimary }]}>
+                        إظهار المفضلة للآخرين
+                      </Text>
+                      <Text maxFontSizeMultiplier={1.15} style={[s.switchSub, { color: colors.textMuted }]}>
+                        عند الإخفاء تظهر بطاقة «خاصة» بدلاً من قائمتك
+                      </Text>
+                    </View>
+                    <Switch
+                      value={showFavoritesInput}
+                      onValueChange={setShowFavoritesInput}
+                      trackColor={{ false: "#334155", true: "#e11d48" }}
+                      thumbColor="#ffffff"
+                    />
+                  </View>
+
+                  <View style={[s.switchRow, { borderTopColor: colors.border }]}>
+                    <View style={{ flex: 1, alignItems: "flex-end" }}>
+                      <Text maxFontSizeMultiplier={1.15} style={[s.switchTitle, { color: colors.textPrimary }]}>
+                        إظهار سجل المشاهدة للآخرين
+                      </Text>
+                      <Text maxFontSizeMultiplier={1.15} style={[s.switchSub, { color: colors.textMuted }]}>
+                        عند الإخفاء لا تظهر آخر الأعمال التي شاهدتها
+                      </Text>
+                    </View>
+                    <Switch
+                      value={showWatchedInput}
+                      onValueChange={setShowWatchedInput}
+                      trackColor={{ false: "#334155", true: "#e11d48" }}
+                      thumbColor="#ffffff"
+                    />
+                  </View>
+
+                  <View style={[s.switchRow, { borderTopColor: colors.border }]}>
+                    <View style={{ flex: 1, alignItems: "flex-end" }}>
+                      <Text maxFontSizeMultiplier={1.15} style={[s.switchTitle, { color: colors.textPrimary }]}>
+                        إظهار تعليقاتي في الملف العام
+                      </Text>
+                      <Text maxFontSizeMultiplier={1.15} style={[s.switchSub, { color: colors.textMuted }]}>
+                        يسمح للآخرين برؤية تعليقاتك عند زيارة حسابك
+                      </Text>
+                    </View>
+                    <Switch
+                      value={showCommentsInput}
+                      onValueChange={setShowCommentsInput}
+                      trackColor={{ false: "#334155", true: "#e11d48" }}
+                      thumbColor="#ffffff"
+                    />
+                  </View>
+                </>
+              ) : null}
             </View>
 
             {/* ── 4. Link TV & Account Actions ── */}

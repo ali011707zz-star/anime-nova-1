@@ -34,6 +34,7 @@ interface Props {
   bio?: string;
   country?: string;
   birthDate?: string;
+  joinedAt?: string | null;
   isOwnProfile?: boolean;
   showPrivateStats?: boolean;
   watchTime: WatchTimeBreakdown;
@@ -59,6 +60,7 @@ export function ProfileShowcaseHeader({
   bio,
   country,
   birthDate,
+  joinedAt,
   isOwnProfile = false,
   showPrivateStats = true,
   watchTime,
@@ -75,8 +77,15 @@ export function ProfileShowcaseHeader({
   const trimmedBio = (bio || "").trim();
   const trimmedCountry = (country || "").trim();
   const trimmedBirth = (birthDate || "").trim();
+  const formattedJoined = (() => {
+    const raw = (joinedAt || "").trim();
+    if (!raw) return "";
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return raw.slice(0, 10).replace(/-/g, "/");
+    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`;
+  })();
 
-  const hasFriendAbout = Boolean(trimmedBio || trimmedCountry || trimmedBirth);
+  const hasFriendAbout = Boolean(trimmedBio || trimmedCountry || trimmedBirth || formattedJoined);
   const showBioCard = isOwnProfile || hasFriendAbout;
   const thirdStatValue = typeof favoritesCount === "number" ? favoritesCount : mangaCount;
   const thirdStatLabel = typeof favoritesCount === "number" ? "المفضلة" : "أعمال المانجا";
@@ -100,8 +109,8 @@ export function ProfileShowcaseHeader({
           resizeMode="cover"
         />
         <LinearGradient
-          colors={["rgba(11,12,16,0.22)", "rgba(11,12,16,0.56)", colors.background]}
-          locations={[0, 0.62, 1]}
+          colors={["rgba(11,12,16,0.24)", "rgba(225,29,72,0.14)", "rgba(11,12,16,0.72)", colors.background]}
+          locations={[0, 0.45, 0.78, 1]}
           style={StyleSheet.absoluteFill}
         />
 
@@ -301,7 +310,7 @@ export function ProfileShowcaseHeader({
                 </Text>
               ) : null}
 
-              {(trimmedCountry || trimmedBirth) ? (
+              {(trimmedCountry || trimmedBirth || formattedJoined) ? (
                 <View style={st.metaChipsRow}>
                   {trimmedCountry ? (
                     <View style={[st.metaPill, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
@@ -316,6 +325,14 @@ export function ProfileShowcaseHeader({
                       <Ionicons name="calendar-outline" size={13} color="#D4AF37" />
                       <Text numberOfLines={1} style={[st.metaPillText, { color: colors.textPrimary }]}>
                         {trimmedBirth}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {formattedJoined ? (
+                    <View style={[st.metaPill, { backgroundColor: "rgba(244,63,94,0.10)", borderColor: "rgba(244,63,94,0.28)" }]}>
+                      <Ionicons name="sparkles-outline" size={12} color="#fda4af" />
+                      <Text numberOfLines={1} style={[st.metaPillText, { color: "#fda4af" }]}>
+                        انضم {formattedJoined}
                       </Text>
                     </View>
                   ) : null}

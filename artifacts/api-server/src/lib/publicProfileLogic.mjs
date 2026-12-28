@@ -130,6 +130,9 @@ export function sanitizePublicPrefs(raw) {
   const obj = raw && typeof raw === "object" ? raw : {};
   const isPublic = obj.isPublic === undefined ? true : Boolean(obj.isPublic);
   const showBirthDate = obj.showBirthDate === undefined ? true : Boolean(obj.showBirthDate);
+  const showFavorites = obj.showFavorites === undefined ? true : Boolean(obj.showFavorites);
+  const showWatched = obj.showWatched === undefined ? true : Boolean(obj.showWatched);
+  const showComments = obj.showComments === undefined ? true : Boolean(obj.showComments);
   const bannerUrl = cleanUrl(obj.bannerUrl || "");
   const rawPreset = cleanStr(String(obj.bannerPreset || ""), 32).toLowerCase();
   let bannerPreset = ALLOWED_BANNER_PRESETS.includes(rawPreset) ? rawPreset : DEFAULT_BANNER_PRESET;
@@ -145,6 +148,9 @@ export function sanitizePublicPrefs(raw) {
     country: cleanStr(obj.country || "", 48),
     birthDate: cleanStr(obj.birthDate || "", 24),
     showBirthDate,
+    showFavorites,
+    showWatched,
+    showComments,
     bannerPreset,
     bannerUrl,
     top5Works: sanitizeTop5Works(obj.top5Works),
@@ -162,6 +168,9 @@ export function mergePublicPrefs(existing, incoming) {
   if (incoming.country !== undefined) merged.country = incoming.country;
   if (incoming.birthDate !== undefined) merged.birthDate = incoming.birthDate;
   if (incoming.showBirthDate !== undefined) merged.showBirthDate = Boolean(incoming.showBirthDate);
+  if (incoming.showFavorites !== undefined) merged.showFavorites = Boolean(incoming.showFavorites);
+  if (incoming.showWatched !== undefined) merged.showWatched = Boolean(incoming.showWatched);
+  if (incoming.showComments !== undefined) merged.showComments = Boolean(incoming.showComments);
   if (incoming.bannerUrl !== undefined) merged.bannerUrl = incoming.bannerUrl;
   if (incoming.bannerPreset !== undefined) merged.bannerPreset = incoming.bannerPreset;
   if (incoming.top5Works !== undefined) merged.top5Works = incoming.top5Works;
@@ -337,6 +346,9 @@ export function computeServerProfileStats({
               : rawType.includes("dub") ? "dubbed" : "anime",
         score: Number.isFinite(Number(meta.score ?? row.score)) ? Number(meta.score ?? row.score) : null,
         watchStatus: watchStatus || undefined,
+        year: Number.isFinite(Number(meta.year ?? meta.seasonYear ?? row.year)) && Number(meta.year ?? meta.seasonYear ?? row.year) > 1950
+          ? Number(meta.year ?? meta.seasonYear ?? row.year)
+          : null,
       });
     }
   }
@@ -366,7 +378,7 @@ export function computeServerProfileStats({
   };
 }
 
-export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], historyRows = [], mangaReadsValue = null, scope = "anime" }) {
+export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], historyRows = [], mangaReadsValue = null, commentsCount = 0, scope = "anime" }) {
   const safePrefs = sanitizePublicPrefs(prefs);
   const displayName =
     cleanStr(user?.display_name || user?.displayName || user?.username || "مستخدم نوفا", 80) || "مستخدم نوفا";
@@ -382,7 +394,12 @@ export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], his
       avatarUrl,
       bannerPreset: safePrefs.bannerPreset,
       bannerUrl: safePrefs.bannerUrl || null,
+      joinedAt: user?.created_at || null,
       isPublic: false,
+      showFavorites: false,
+      showWatched: false,
+      showComments: false,
+      commentsCount: 0,
     };
   }
 
@@ -408,13 +425,41 @@ export function buildPublicProfilePayload({ user, prefs, favoritesRows = [], his
     country: safePrefs.country,
     birthDate: safePrefs.showBirthDate ? safePrefs.birthDate : "",
     showBirthDate: safePrefs.showBirthDate,
+    showFavorites: safePrefs.showFavorites,
+    showWatched: safePrefs.showWatched,
+    showComments: safePrefs.showComments,
+    joinedAt: user?.created_at || null,
+    commentsCount: safePrefs.showComments ? Math.max(0, Number(commentsCount) || 0) : 0,
     bannerPreset: safePrefs.bannerPreset,
     bannerUrl: safePrefs.bannerUrl || null,
     rankBadge,
     stats: computed.stats,
     top5Works: safePrefs.top5Works,
     top5Characters: safePrefs.top5Characters,
-    favorites: computed.favorites,
-    watched: computed.watched,
+    favorites: safePrefs.showFavorites ? computed.favorites : [],
+    watched: safePrefs.showWatched ? computed.watched : [],
   };
+}
+
+export function computeSharedFavorites(targetFavorites = [], viewerFavoritesRows = []) {
+  if (!Array.isArray(targetFavorites) || !targetFavorites.length) return { sharedCount: 0, sharedFavorites: [] };
+  if (!Array.isArray(viewerFavoritesRows) || !viewerFavoritesRows.length) return { sharedCount: 0, sharedFavorites: [] };
+  const viewerIds = new Set();
+  for (const row of viewerFavoritesRows) {
+    const rawId = String(row?.anime_id ?? row?.id ?? "").trim();
+    if (rawId) viewerIds.add(rawId);
+  }
+  const shared = [];
+  const seen = new Set();
+  for (const item of targetFavorites) {
+    const k1 = String(item?.numericId ?? "").trim();
+    const k2 = String(item?.id ?? "").trim();
+    const matched = (k1 && viewerIds.has(k1)) || (k2 && viewerIds.has(k2));
+    if (!matched) continue;
+    const dedupe = k2 || k1;
+    if (seen.has(dedupe)) continue;
+    seen.add(dedupe);
+    shared.push(item);
+  }
+  return { sharedCount: shared.length, sharedFavorites: shared.slice(0, 12) };
 }
