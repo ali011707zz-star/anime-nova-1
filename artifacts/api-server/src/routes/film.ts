@@ -10,6 +10,13 @@ import {
 } from "../lib/security.js";
 import { issueAnonToken, validateAnonToken, validateDownloadToken, fetchExternalSafely, isSafeExternalUrlResolved } from "../lib/security.js";
 import { getTelegramFilmSources } from "../lib/telegramStorage.js";
+import {
+  MOVIEBOX_WEB_API,
+  buildMovieBoxCdnHeaders,
+  buildMovieBoxWebHeaders,
+  normalizeMovieBoxCaptions,
+  normalizeMovieBoxStreams,
+} from "../lib/movieboxWebLogic.mjs";
 import { pool } from "../lib/db.js";
 import {
   deduplicateFilmSummaries,
@@ -712,6 +719,7 @@ function extractFirePlayerConfig(html: string): any | null {
 
 
 const MOVIEBOX_DEFAULT_DOMAINS = [
+  MOVIEBOX_WEB_API,
   "https://fmoviesunblocked.net",
   "https://h5.aoneroom.com",
   "https://moviebox.ph",
@@ -762,78 +770,79 @@ async function resolveMovieBoxServer(
 
   for (const domain of domains) {
     try {
+      const isPublicWebApi = domain === MOVIEBOX_WEB_API;
       const refPage = `${domain}/spa/videoPlayPage/movies/${encodeURIComponent(detailPath)}?id=${encodeURIComponent(subjectId)}&type=/movie/detail`;
-      const reqHeaders = {
-        "User-Agent": BROWSER_UA,
-        Accept: "application/json, text/plain, */*",
-        Referer: refPage,
-        Origin: domain,
-      };
+      const reqHeaders = isPublicWebApi
+        ? buildMovieBoxWebHeaders(BROWSER_UA)
+        : {
+            "User-Agent": BROWSER_UA,
+            Accept: "application/json, text/plain, */*",
+            "Accept-Encoding": "identity",
+            Referer: refPage,
+            Origin: domain,
+          };
 
-      let streams: Array<{ id?: string; url: string; resolution: number }> = [];
+      let streams: Array<{ id: string; url: string; resolution: number }> = [];
       let captions: Array<{ lan?: string; lanName?: string; url?: string }> = [];
 
-      const dlUrl = `${domain}/wefeed-h5-bff/web/subject/download?subjectId=${encodeURIComponent(subjectId)}&se=${se}&ep=${ep}&detail_path=${encodeURIComponent(detailPath)}`;
-      const dlResp = await fetch(dlUrl, { headers: reqHeaders, signal: AbortSignal.timeout(10_000) });
-      if (dlResp.ok) {
-        const dlJson: any = await dlResp.json().catch(() => null);
-        if (Array.isArray(dlJson?.data?.downloads) && dlJson.data.downloads.length > 0) {
-          streams = dlJson.data.downloads
-            .filter((d: any) => typeof d?.url === "string" && d.url.startsWith("http"))
-            .map((d: any) => ({
-              id: String(d.id || ""),
-              url: String(d.url),
-              resolution: Number(d.resolution || 0),
-            }));
-        }
-        if (Array.isArray(dlJson?.data?.captions)) {
-          captions = dlJson.data.captions;
-        }
-      }
-
-      if (streams.length === 0) {
-        const playUrl = `${domain}/wefeed-h5-bff/web/subject/play?subjectId=${encodeURIComponent(subjectId)}&se=${se}&ep=${ep}&detail_path=${encodeURIComponent(detailPath)}`;
-        const pResp = await fetch(playUrl, { headers: reqHeaders, signal: AbortSignal.timeout(10_000) });
-        if (pResp.ok) {
-          const pJson: any = await pResp.json().catch(() => null);
-          if (Array.isArray(pJson?.data?.streams) && pJson.data.streams.length > 0) {
-            streams = pJson.data.streams
-              .filter((s: any) => typeof s?.url === "string" && s.url.startsWith("http"))
-              .map((s: any) => ({
-                id: String(s.id || ""),
-                url: String(s.url),
-                resolution: Number.parseInt(String(s.resolutions || "0"), 10) || 0,
-              }));
-          }
+      if (isPublicWebApi) {
+        // AnyFilm-verified public web contract (full-length MP4s + captions, avoids 23s trap URL).
+        const webPlayUrl = `${domain}/wefeed-h5api-bff/subject/play?subjectId=${encodeURIComponent(subjectId)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}`;
+        const wpResp = await fetch(webPlayUrl, { headers: reqHeaders, signal: AbortSignal.timeout(10_000) });
+        if (wpResp.ok) {
+          const wpJson: any = await wpResp.json().catch(() => null);
+          streams = normalizeMovieBoxStreams(wpJson?.data?.streams);
+          if (Array.isArray(wpJson?.data?.captions)) captions = wpJson.data.captions;
         }
         if (streams.length > 0 && captions.length === 0 && streams[0].id) {
-          const capUrl = `${domain}/wefeed-h5-bff/web/subject/caption?format=MP4&id=${encodeURIComponent(streams[0].id)}&subjectId=${encodeURIComponent(subjectId)}`;
+          const capUrl = `${domain}/wefeed-h5api-bff/subject/caption?subjectId=${encodeURIComponent(subjectId)}&id=${encodeURIComponent(streams[0].id)}`;
           const cResp = await fetch(capUrl, { headers: reqHeaders, signal: AbortSignal.timeout(8_000) });
           if (cResp.ok) {
             const cJson: any = await cResp.json().catch(() => null);
             if (Array.isArray(cJson?.data?.captions)) captions = cJson.data.captions;
           }
         }
+      } else {
+        const dlUrl = `${domain}/wefeed-h5-bff/web/subject/download?subjectId=${encodeURIComponent(subjectId)}&se=${se}&ep=${ep}&detail_path=${encodeURIComponent(detailPath)}`;
+        const dlResp = await fetch(dlUrl, { headers: reqHeaders, signal: AbortSignal.timeout(10_000) });
+        if (dlResp.ok) {
+          const dlJson: any = await dlResp.json().catch(() => null);
+          streams = normalizeMovieBoxStreams(dlJson?.data?.downloads);
+          if (Array.isArray(dlJson?.data?.captions)) captions = dlJson.data.captions;
+        }
+
+        if (streams.length === 0) {
+          const playUrl = `${domain}/wefeed-h5-bff/web/subject/play?subjectId=${encodeURIComponent(subjectId)}&se=${se}&ep=${ep}&detail_path=${encodeURIComponent(detailPath)}`;
+          const pResp = await fetch(playUrl, { headers: reqHeaders, signal: AbortSignal.timeout(10_000) });
+          if (pResp.ok) {
+            const pJson: any = await pResp.json().catch(() => null);
+            streams = normalizeMovieBoxStreams(pJson?.data?.streams);
+          }
+          if (streams.length > 0 && captions.length === 0 && streams[0].id) {
+            const capUrl = `${domain}/wefeed-h5-bff/web/subject/caption?format=MP4&id=${encodeURIComponent(streams[0].id)}&subjectId=${encodeURIComponent(subjectId)}`;
+            const cResp = await fetch(capUrl, { headers: reqHeaders, signal: AbortSignal.timeout(8_000) });
+            if (cResp.ok) {
+              const cJson: any = await cResp.json().catch(() => null);
+              if (Array.isArray(cJson?.data?.captions)) captions = cJson.data.captions;
+            }
+          }
+        }
       }
 
       if (streams.length === 0) continue;
 
-      const sortedCaps = [...captions].filter((c) => typeof c?.url === "string" && c.url.startsWith("http"));
-      sortedCaps.sort((a, b) => Number(isArabicCaption(b.lan, b.lanName)) - Number(isArabicCaption(a.lan, a.lanName)));
+      const sortedCaps = normalizeMovieBoxCaptions(captions);
       for (let ci = 0; ci < sortedCaps.length; ci++) {
         const cap = sortedCaps[ci];
-        const isAr = isArabicCaption(cap.lan, cap.lanName);
-        if (!isAr && String(cap.lan || "").toLowerCase() !== "en") continue;
         outTracks.push({
           id: `mb-sub-${idx}-${ci}`,
-          lang: isAr ? "ar" : "en",
-          label: isAr ? "العربية" : "English",
-          url: String(cap.url),
+          lang: cap.lan,
+          label: cap.lanName,
+          url: cap.url,
         });
       }
 
       const arSubUrl = outTracks.find((t) => t.lang === "ar")?.url || outTracks[0]?.url;
-      streams.sort((a, b) => b.resolution - a.resolution);
       const pickedStreams: typeof streams = [];
       const seenTiers = new Set<string>();
       for (const st of streams) {
@@ -844,10 +853,7 @@ async function resolveMovieBoxServer(
         if (pickedStreams.length >= 2) break;
       }
 
-      const cdnHeaders = {
-        Referer: "https://themoviebox.xyz/",
-        "User-Agent": BROWSER_UA,
-      };
+      const cdnHeaders = buildMovieBoxCdnHeaders(BROWSER_UA);
 
       for (let si = 0; si < pickedStreams.length; si++) {
         const st = pickedStreams[si];
