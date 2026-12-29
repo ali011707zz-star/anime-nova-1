@@ -20,7 +20,7 @@ export function evaluateMp4Probe(input: {
   contentLength?: number;
   headBytes?: Uint8Array | null;
 }): Mp4ProbeResult;
-export function planMp4Multipart(totalBytes: number, opts?: { chunkBytes?: number }): {
+export function planMp4Multipart(totalBytes: number, opts?: { chunkBytes?: number; maxWorkers?: number }): {
   workers: number; chunkBytes: number; chunkCount: number;
   chunks: Array<{ index: number; start: number; end: number }>;
 };

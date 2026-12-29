@@ -319,13 +319,13 @@ internal object NovaHlsEngine {
 
   private val client: OkHttpClient by lazy {
     OkHttpClient.Builder()
-      .connectionPool(ConnectionPool(16, 60L, TimeUnit.SECONDS))
+      .connectionPool(ConnectionPool(32, 90L, TimeUnit.SECONDS))
       .dispatcher(Dispatcher().apply {
-        maxRequests = 40
-        maxRequestsPerHost = 12
+        maxRequests = 96
+        maxRequestsPerHost = 24
       })
-      .connectTimeout(8L, TimeUnit.SECONDS)
-      .readTimeout(12L, TimeUnit.SECONDS)
+      .connectTimeout(7L, TimeUnit.SECONDS)
+      .readTimeout(15L, TimeUnit.SECONDS)
       .writeTimeout(12L, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
@@ -623,7 +623,7 @@ internal object NovaHlsEngine {
     // segment URLs are replaced, while cached segments are always kept.
     for (round in 0 until 4) {
       if (round > 0) {
-        runCatching { Thread.sleep(minOf(12000L, 1500L shl round)) }
+        runCatching { Thread.sleep(minOf(5000L, 700L shl round)) }
       }
       for (candIdx in candidates.indices) {
         if (ctrl.cancelled.get() || ctrl.paused.get()) return
@@ -849,7 +849,7 @@ internal object NovaHlsEngine {
     NovaHlsForegroundService.onJobsChanged()
 
     val isDirectMode = cand.mode == "direct" || cand.mode == "direct-unwrapped" || (cand.mode == "vps-direct-segs" && directSegsConfirmed)
-    val concurrency = min(if (isDirectMode) 4 else 3, max(1, pendingIndices.size))
+    val concurrency = min(if (isDirectMode) 10 else 6, max(1, pendingIndices.size))
 
     if (pendingIndices.isNotEmpty()) {
       val pool = Executors.newFixedThreadPool(concurrency)
@@ -913,14 +913,16 @@ internal object NovaHlsEngine {
                   max(bytesNow, (bytesNow * total) / doneNow)
                 } else bytesNow
                 ctrl.totalBytes.set(estTotal)
-                if (true) {
+                val nowRec = System.currentTimeMillis()
+                if (doneNow >= total || nowRec - ctrl.lastRecordAt >= 350L) {
+                  ctrl.lastRecordAt = nowRec
                   updateRecord(ctx, appId) {
                     it.put("segmentsDone", doneNow)
                     it.put("bytesWritten", bytesNow)
                     it.put("totalBytes", estTotal)
                   }
+                  NovaHlsForegroundService.onJobsChanged()
                 }
-                NovaHlsForegroundService.onJobsChanged()
               }
             } finally {
               latch.countDown()
@@ -1124,7 +1126,7 @@ internal object NovaHlsEngine {
           if (attempt < 4 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
             val retryAfter = resp.header("Retry-After")?.toLongOrNull() ?: 0L
             runCatching {
-              Thread.sleep(maxOf(minOf(8000L, 500L shl attempt), minOf(retryAfter * 1000L, 30000L)))
+              Thread.sleep(maxOf(minOf(3000L, 250L shl min(attempt, 3)), minOf(retryAfter * 1000L, 30000L)))
             }
             return fetchManifest(ctrl, url, extraHeaders, vpsBaseUrl, vpsHeaders, attempt + 1)
           }
@@ -1142,7 +1144,7 @@ internal object NovaHlsEngine {
       }
     } catch (_: Exception) {
       if (attempt < 4 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
-        runCatching { Thread.sleep(minOf(8000L, 500L shl attempt)) }
+        runCatching { Thread.sleep(minOf(3000L, 250L shl min(attempt, 3))) }
         return fetchManifest(ctrl, url, extraHeaders, vpsBaseUrl, vpsHeaders, attempt + 1)
       }
       null
@@ -1240,7 +1242,7 @@ internal object NovaHlsEngine {
             }
             var bytes: ByteArray? = resp.body?.byteStream()?.use { input ->
               val out = java.io.ByteArrayOutputStream()
-              val buf = ByteArray(64 * 1024)
+              val buf = ByteArray(128 * 1024)
               var received = 0L
               try {
                 while (true) {
@@ -1329,7 +1331,7 @@ internal object NovaHlsEngine {
       if (attempt < 7 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
         runCatching {
           Thread.sleep(
-            maxOf(minOf(12000L, 600L shl attempt), minOf(retryAfterSec * 1000L, 30000L))
+            maxOf(minOf(6000L, 300L shl min(attempt, 4)), minOf(retryAfterSec * 1000L, 30000L))
           )
         }
       }

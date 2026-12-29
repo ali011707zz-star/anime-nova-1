@@ -46,17 +46,18 @@ internal object NovaMp4Engine {
   private const val MIN_VALID_BYTES = 128L * 1024L
   private const val MIN_PLAUSIBLE_BYTES = 1024L * 1024L
   private const val CHUNK_BYTES = 2L * 1024 * 1024
-  private const val WORKERS = 4
+  private const val DIRECT_WORKERS = 10
+  private const val VPS_WORKERS = 6
 
   private val client: OkHttpClient by lazy {
     OkHttpClient.Builder()
-      .connectionPool(ConnectionPool(16, 60L, TimeUnit.SECONDS))
+      .connectionPool(ConnectionPool(32, 90L, TimeUnit.SECONDS))
       .dispatcher(Dispatcher().apply {
-        maxRequests = 40
-        maxRequestsPerHost = 12
+        maxRequests = 96
+        maxRequestsPerHost = 24
       })
-      .connectTimeout(10L, TimeUnit.SECONDS)
-      .readTimeout(30L, TimeUnit.SECONDS)
+      .connectTimeout(8L, TimeUnit.SECONDS)
+      .readTimeout(18L, TimeUnit.SECONDS)
       .writeTimeout(15L, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
@@ -405,7 +406,7 @@ internal object NovaMp4Engine {
     }
     updateRecord(ctx, appId) { it.put("totalBytes", ctrl.totalBytes.get()) }
 
-    val done = if (probe.rangeSupported && probe.totalBytes >= 8L * 1024 * 1024) {
+    val done = if (probe.rangeSupported && probe.totalBytes >= 4L * 1024 * 1024) {
       downloadMultipart(ctx, appId, ctrl, url, destFile, probe.totalBytes, sourceHeaders, vpsBaseUrl, vpsHeaders, wsDir)
     } else {
       downloadSingleStream(ctx, appId, ctrl, url, destFile, probe.totalBytes, sourceHeaders, vpsBaseUrl, vpsHeaders)
@@ -535,8 +536,12 @@ internal object NovaMp4Engine {
       }
       return bytes
     }
-    fun persistState() {
+    var lastPersistMs = 0L
+    fun persistState(force: Boolean = false) {
       synchronized(stateFile) {
+        val nowMs = System.currentTimeMillis()
+        if (!force && nowMs - lastPersistMs < 800L) return
+        lastPersistMs = nowMs
         val arr = JSONArray()
         for (d in done) arr.put(d)
         runCatching {
@@ -550,7 +555,7 @@ internal object NovaMp4Engine {
         }
       }
     }
-    persistState()
+    persistState(true)
     ctrl.chunksTotal.set(chunkCount)
     ctrl.chunksDone.set(done.count { it })
     ctrl.bytesWritten.set(doneBytes())
@@ -567,7 +572,14 @@ internal object NovaMp4Engine {
     if (pending.isEmpty()) {
       return finishPartFile(partFile, destFile)
     }
-    val workers = min(WORKERS, pending.size)
+    val isVpsTarget = isFirstPartyUrl(url, vpsBaseUrl)
+    val targetWorkers = when {
+      isVpsTarget -> VPS_WORKERS
+      totalBytes >= 24L * 1024 * 1024 -> DIRECT_WORKERS
+      totalBytes >= 8L * 1024 * 1024 -> 8
+      else -> 4
+    }
+    val workers = min(targetWorkers, pending.size)
     val pool = Executors.newFixedThreadPool(workers)
     val latch = CountDownLatch(workers)
     val nextPos = AtomicInteger(0)
@@ -611,18 +623,21 @@ internal object NovaMp4Engine {
                 continue
               }
               synchronized(done) { done[idx] = true }
-              persistState()
               val doneNow = ctrl.chunksDone.incrementAndGet()
+              val isFinalChunk = doneNow >= chunkCount
+              persistState(isFinalChunk)
               val bytesNow = doneBytes()
               ctrl.bytesWritten.set(bytesNow)
-              if (true) {
+              val nowRec = System.currentTimeMillis()
+              if (isFinalChunk || nowRec - ctrl.lastRecordAt >= 350L) {
+                ctrl.lastRecordAt = nowRec
                 updateRecord(ctx, appId) {
                   it.put("bytesWritten", bytesNow)
                   it.put("segmentsDone", doneNow)
                   it.put("segmentsTotal", chunkCount)
                 }
+                NovaHlsForegroundService.onJobsChanged()
               }
-              NovaHlsForegroundService.onJobsChanged()
             }
           } finally {
             latch.countDown()
@@ -632,6 +647,7 @@ internal object NovaMp4Engine {
       runCatching { latch.await() }
     } finally {
       pool.shutdownNow()
+      persistState(true)
     }
     if (ctrl.cancelled.get() || ctrl.paused.get()) return false
     if (rangeIgnored.get()) {
@@ -703,7 +719,7 @@ internal object NovaMp4Engine {
               RandomAccessFile(partFile, "rw").use { raf ->
                 raf.seek(start)
                 body.byteStream().use { input ->
-                  val buf = ByteArray(128 * 1024)
+                  val buf = ByteArray(256 * 1024)
                   while (written < expected) {
                     val n = input.read(buf, 0, min(buf.size.toLong(), expected - written).toInt())
                     if (n <= 0) break
@@ -739,7 +755,7 @@ internal object NovaMp4Engine {
       }
       if (attempt < 11 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
         runCatching {
-          Thread.sleep(maxOf(minOf(15000L, 700L shl min(attempt, 4)), minOf(retryAfterSec * 1000L, 30000L)))
+          Thread.sleep(maxOf(minOf(6000L, 300L shl min(attempt, 4)), minOf(retryAfterSec * 1000L, 30000L)))
         }
       }
     }

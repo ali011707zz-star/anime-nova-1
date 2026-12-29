@@ -22,11 +22,12 @@ import {
   buildOneDmUrl,
 } from "./admDownloadLogic.mjs";
 
-test("isAdmAvailableOnDevice hides ADM on TV mode, iOS, and Web", () => {
-  assert.equal(isAdmAvailableOnDevice({ platformOs: "android", tvMode: false }), true);
-  assert.equal(isAdmAvailableOnDevice({ platformOs: "android", tvMode: true }), false);
-  assert.equal(isAdmAvailableOnDevice({ platformOs: "ios", tvMode: false }), false);
-  assert.equal(isAdmAvailableOnDevice({ platformOs: "web", tvMode: false }), false);
+test("isAdmAvailableOnDevice disables external downloaders by default and respects device checks", () => {
+  assert.equal(isAdmAvailableOnDevice({ platformOs: "android", tvMode: false }), false);
+  assert.equal(isAdmAvailableOnDevice({ platformOs: "android", tvMode: false, allowDisabled: true }), true);
+  assert.equal(isAdmAvailableOnDevice({ platformOs: "android", tvMode: true, allowDisabled: true }), false);
+  assert.equal(isAdmAvailableOnDevice({ platformOs: "ios", tvMode: false, allowDisabled: true }), false);
+  assert.equal(isAdmAvailableOnDevice({ platformOs: "web", tvMode: false, allowDisabled: true }), false);
 });
 
 test("normalizeDownloadMethodPref defaults safely to ask", () => {

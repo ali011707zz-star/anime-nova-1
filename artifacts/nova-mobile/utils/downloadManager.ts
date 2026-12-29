@@ -3084,7 +3084,7 @@ async function downloadHlsDirectToPhone(
     }
   }
   if (!active.has(entry.id) || isPaused(entry)) return "interrupted";
-  await wait(1500 * (round + 1));
+  await wait(600 * (round + 1));
   }
 
   entry.hlsDirect = false;
@@ -3190,6 +3190,7 @@ type MultipartState = {
 async function downloadMp4Multipart(
   entry: RuntimeDownload,
   probe: Mp4ProbeResult,
+  maxWorkers = 8,
 ): Promise<"completed" | "interrupted" | "range_unsupported"> {
   const finalUri = localFileUri(entry.localPath);
   const partUri = `${finalUri}.mpart`;
@@ -3210,7 +3211,7 @@ async function downloadMp4Multipart(
       preferredChunkBytes = saved.chunkBytes;
     }
   } catch {}
-  const plan = planMp4Multipart(probe.totalBytes, { chunkBytes: preferredChunkBytes });
+  const plan = planMp4Multipart(probe.totalBytes, { chunkBytes: preferredChunkBytes, maxWorkers });
   if (!plan.workers || !probe.rangeSupported) return "range_unsupported";
   await assertFreeSpace(probe.totalBytes);
   await ensureDirectoryFor(finalUri);
@@ -3236,8 +3237,12 @@ async function downloadMp4Multipart(
   updateDownloadNotification(entry, true);
 
   let persistChain = Promise.resolve();
-  const persistState = () => {
-    state.updatedAt = Date.now();
+  let lastPersistAt = 0;
+  const persistState = (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastPersistAt < 1_000) return;
+    lastPersistAt = now;
+    state.updatedAt = now;
     const snapshot = JSON.stringify(state);
     persistChain = persistChain
       .catch(() => {})
@@ -3413,6 +3418,7 @@ async function downloadMp4Multipart(
   };
 
   await Promise.all(Array.from({ length: plan.workers }, () => worker()));
+  persistState(true);
   await persistChain;
   entry.mp4AbortController = undefined;
 
@@ -3446,7 +3452,9 @@ async function downloadMp4Multipart(
  */
 async function runMp4Download(entry: RuntimeDownload): Promise<void> {
   const url = entry.params.url;
-  if (isFirstPartyVpsUrl(url, getBaseUrl())) {
+  const isVps = isFirstPartyVpsUrl(url, getBaseUrl());
+  // Live FFmpeg /api/anime/download-mp4 streams have no final Content-Length until cached: keep single-stream.
+  if (isVps && url.includes("/api/anime/download-mp4")) {
     await assertFreeSpace(entry.totalBytes || 0);
     await runDownload(entry);
     return;
@@ -3459,7 +3467,7 @@ async function runMp4Download(entry: RuntimeDownload): Promise<void> {
     throw err;
   }
   if (probe.verdict === "ok" && probe.rangeSupported) {
-    const outcome = await downloadMp4Multipart(entry, probe);
+    const outcome = await downloadMp4Multipart(entry, probe, isVps ? 6 : 8);
     if (outcome === "completed" || outcome === "interrupted") return;
     // Range support vanished mid-flight: fall through to verifying single stream.
   } else if (probe.totalBytes > 0) {
