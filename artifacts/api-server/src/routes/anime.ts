@@ -20069,7 +20069,19 @@ router.get("/anime/hls-proxy", async (req, res) => {
 });
 
 // ── video-proxy: VPS يبث الفيديو مع Referer الصحيح ─────────────────────────
-router.get("/anime/video-proxy", async (req, res) => {
+function formatSafeAttachmentDisposition(rawFilename: unknown, fallback = "nova-episode.mp4"): string {
+  const cleaned = String(rawFilename || "")
+    .trim()
+    .replace(/[\\/:*?"<>|\r\n]+/g, "_")
+    .replace(/\s+/g, " ")
+    .slice(0, 120);
+  const base = cleaned || fallback;
+  const withExt = /\.mp4$/i.test(base) ? base : `${base}.mp4`;
+  const asciiFallback = withExt.replace(/[^\x20-\x7E]/g, "_").replace(/"/g, "") || fallback;
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(withExt)}`;
+}
+
+async function handleVideoProxy(req: Request, res: ExpressResponse): Promise<void> {
   const rawUrl = (req.query.url as string || "").trim();
   let ref      = (req.query.ref as string || "").trim();
   if (!rawUrl) { res.status(400).send("url required"); return; }
@@ -20085,7 +20097,11 @@ router.get("/anime/video-proxy", async (req, res) => {
 
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type");
-  res.setHeader("Access-Control-Expose-Headers", "Accept-Ranges, Content-Length, Content-Range, Content-Type");
+  res.setHeader("Access-Control-Expose-Headers", "Accept-Ranges, Content-Length, Content-Range, Content-Type, Content-Disposition");
+  const isDl = String(req.query.dl || "") === "1";
+  if (isDl) {
+    res.setHeader("Content-Disposition", formatSafeAttachmentDisposition(req.query.filename));
+  }
 
   if (
     req.headers["x-nova-kawaii-direct"] === "1" &&
@@ -20098,8 +20114,10 @@ router.get("/anime/video-proxy", async (req, res) => {
     return;
   }
 
-  await serveMediaVPS(url, ref, req, res);
-});
+  await serveMediaVPS(url, ref, req, res, isDl ? { isDownload: true } : undefined);
+}
+router.get("/anime/video-proxy", (req, res) => { void handleVideoProxy(req, res); });
+router.head("/anime/video-proxy", (req, res) => { void handleVideoProxy(req, res); });
 
 // Lightweight JSON endpoint for the VPS operator. It reports process-level
 // pressure and active proxy work without inspecting or storing media bytes.
@@ -20558,15 +20576,22 @@ async function preparePegasusMp4(pegasusUrl: string): Promise<string> {
   }
 }
 
-router.get("/anime/download-mp4", async (req, res) => {
+async function handleDownloadMp4(req: Request, res: ExpressResponse, headOnly: boolean): Promise<void> {
   const site = String(req.query.site || "").trim().toLowerCase();
   const rawRequestedUrl = String(req.query.url || "");
+  const prepareOnly = !headOnly && String(req.query.prepare || "") === "1";
+  const dispositionHeader = formatSafeAttachmentDisposition(req.query.filename, "nova-episode.mp4");
   const pegasusDirectUrl = extractPegasusHlsUrl(rawRequestedUrl);
   if (pegasusDirectUrl) {
     try {
       const mp4FilePath = await preparePegasusMp4(pegasusDirectUrl);
       const size = statSync(mp4FilePath).size;
       if (size <= 0) throw new Error("empty converted video");
+      if (prepareOnly) {
+        res.setHeader("Cache-Control", "no-store");
+        res.json({ ok: true, ready: true, size });
+        return;
+      }
       const range = String(req.headers.range || "").trim();
       let streamStart = 0;
       let streamEnd = size - 1;
@@ -20604,47 +20629,46 @@ router.get("/anime/download-mp4", async (req, res) => {
       if (statusCode === 206) {
         res.setHeader("Content-Range", `bytes ${streamStart}-${streamEnd}/${size}`);
       }
-      res.setHeader("Content-Disposition", `attachment; filename="nova-episode.mp4"`);
+      res.setHeader("Content-Disposition", dispositionHeader);
+      if (headOnly) { res.end(); return; }
       await pipeline(createReadStream(mp4FilePath, { start: streamStart, end: streamEnd }), res);
     } catch (error: any) {
       if (!res.headersSent && !res.destroyed) {
-        res.status(502).send(`video conversion failed: ${error?.message || "unknown error"}`);
+        const code = error?.statusCode === 503 ? 503 : 502;
+        if (prepareOnly) {
+          res.status(code).json({ ok: false, code: code === 503 ? "SERVER_BUSY" : "CONVERSION_FAILED", error: error?.message || "unknown error" });
+        } else {
+          res.status(code).send(`video conversion failed: ${error?.message || "unknown error"}`);
+        }
       }
     }
     return;
   }
-  /* Download and playback providers are intentionally separate. Keep this
-     allowlist server-side as the final guard: clients and old cached picker
-     rows must not be able to turn a playback-only source into a download. */
   const DOWNLOAD_SOURCE_SITES = new Set([
-    "nova_tg",        // NOVA VIP
-    "nova_tg_dub",    // NOVA VIP (EN)
-    "nova_vip",       // NOVA VIP
-    "tg",             // NOVA VIP
-    "anime4up2_hard", // AD 1
-    "animewitcher", // AW
-    "sanime",       // SA
-    "anslayer",     // AS
-    "animeify",     // AF — direct MediaFire/FileMoon sources are downloadable
-    "anifox",       // FX
-    // External-subtitle HLS download servers (phone-first; this endpoint
-    // is only their conversion fallback, so they must be allowlisted or
-    // every phone-HLS failure dies here with 403).
-    "kawaii",         // KW
-    "megaplay",       // MP
+    "nova_tg",
+    "nova_tg_dub",
+    "nova_vip",
+    "tg",
+    "anime4up2_hard",
+    "animewitcher",
+    "sanime",
+    "anslayer",
+    "animeify",
+    "anifox",
+    "kawaii",
+    "megaplay",
     "megaplay_dub",
-    "reflix",         // RE
+    "reflix",
     "reflix_dub",
     "reanime",
-    "animerift_cr2",  // AX
-    "animerift_bbz",  // NV
+    "animerift_cr2",
+    "animerift_bbz",
     "animerift_cr2_dub",
-    "anime4up2",      // AD 2
-    "donghua_ax",     // DX 1
-    "donghua_ak",     // DX 2
-    "donghua_ds",     // DX 3
-    "stardima",       // cartoon catalog (phone-first, conversion fallback)
-    // Dubbed Spacetoon & Carateen sources
+    "anime4up2",
+    "donghua_ax",
+    "donghua_ak",
+    "donghua_ds",
+    "stardima",
     "sp",
     "spacetoon",
     "carateen",
@@ -20664,9 +20688,7 @@ router.get("/anime/download-mp4", async (req, res) => {
     res.status(403).send("downloads are available only from approved sources");
     return;
   }
-
   const requestedUrl = String(req.query.url || "");
-  // Direct first-party NOVA VIP (Telegram) MP4 download — instant streaming with Range, no ffmpeg conversion
   try {
     const parsedTg = requestedUrl.startsWith("/")
       ? new URL(requestedUrl, "http://127.0.0.1")
@@ -20684,6 +20706,11 @@ router.get("/anime/download-mp4", async (req, res) => {
       if (!ep) { res.status(404).send("episode not found"); return; }
       const totalSize = await getEpisodeFileSizeFallback(ep);
       if (!totalSize || totalSize <= 0) { res.status(502).send("unable to determine file size"); return; }
+      if (prepareOnly) {
+        res.setHeader("Cache-Control", "no-store");
+        res.json({ ok: true, ready: true, instant: true, size: totalSize });
+        return;
+      }
       const rangeHeader = typeof req.headers.range === "string" ? req.headers.range : undefined;
       const range = parseHttpByteRange(rangeHeader, totalSize);
       if (!range) { res.setHeader("Content-Range", `bytes */${totalSize}`); res.status(416).end(); return; }
@@ -20691,13 +20718,14 @@ router.get("/anime/download-mp4", async (req, res) => {
       res.setHeader("Content-Type", mime);
       res.setHeader("Accept-Ranges", "bytes");
       res.setHeader("Content-Length", String(range.chunkLength));
-      res.setHeader("Content-Disposition", `attachment; filename="nova-episode-${tgEpId}.mp4"`);
+      res.setHeader("Content-Disposition", formatSafeAttachmentDisposition(req.query.filename, `nova-episode-${tgEpId}.mp4`));
       if (range.isPartial) {
         res.setHeader("Content-Range", `bytes ${range.start}-${range.end}/${totalSize}`);
         res.status(206);
       } else {
         res.status(200);
       }
+      if (headOnly) { res.end(); return; }
       await streamTelegramEpisodeRange(ep, range, req, res);
       return;
     }
@@ -20707,7 +20735,7 @@ router.get("/anime/download-mp4", async (req, res) => {
   }
   let sourceUrl = localApiUrl(
     requestedUrl,
-    ["/api/anime/hls-proxy", "/api/anime/video-proxy"],
+    ["/api/anime/hls-proxy", "/api/anime/video-proxy", "/api/animation/hls-proxy", "/api/animation/video-proxy"],
     req,
   );
   const rawKawaiiUrl = site === "kawaii" && !sourceUrl
@@ -20726,11 +20754,6 @@ router.get("/anime/download-mp4", async (req, res) => {
     const port = process.env.PORT || "5000";
     sourceUrl = `http://127.0.0.1:${port}/api/anime/hls-proxy?url=${encodeURIComponent(requestedUrl)}&ref=${encodeURIComponent("https://carateen.tv/")}`;
   }
-
-  /* A raw signed KW URL is valid input for this endpoint. HLS must go through
-     the local proxy so ffmpeg receives the provider Referer on the manifest
-     and every segment; MP4 can be streamed directly when no sidecar is being
-     requested. */
   if (!sourceUrl && rawKawaiiUrl) {
     const ref = kawaiiReferrer(rawKawaiiUrl);
     const path = kawaiiMediaIsHls(rawKawaiiUrl)
@@ -20739,31 +20762,45 @@ router.get("/anime/download-mp4", async (req, res) => {
     const port = process.env.PORT || "5000";
     sourceUrl = `http://127.0.0.1:${port}${path}?url=${encodeURIComponent(rawKawaiiUrl)}&ref=${encodeURIComponent(ref)}`;
   }
-
   try {
     if (sourceUrl && !kawaiiMediaIsHls(sourceUrl)) {
       try {
         const sourcePath = new URL(sourceUrl).pathname;
-        if (sourcePath === "/api/anime/video-proxy" && await streamLocalVideoProxy(sourceUrl, req, res)) {
-          return;
+        if (sourcePath === "/api/anime/video-proxy" || sourcePath === "/api/animation/video-proxy") {
+          if (prepareOnly) {
+            res.setHeader("Cache-Control", "no-store");
+            res.json({ ok: true, ready: true, instant: true });
+            return;
+          }
+          res.setHeader("Content-Disposition", dispositionHeader);
+          if (await streamLocalVideoProxy(sourceUrl, req, res)) {
+            return;
+          }
         }
       } catch {}
     }
-
     if (site === "kawaii" && rawKawaiiUrl && !kawaiiMediaIsHls(rawKawaiiUrl)) {
-      res.setHeader("Content-Disposition", `attachment; filename="nova-episode.mp4"`);
+      if (prepareOnly) {
+        res.setHeader("Cache-Control", "no-store");
+        res.json({ ok: true, ready: true, instant: true });
+        return;
+      }
+      res.setHeader("Content-Disposition", dispositionHeader);
       await serveMediaVPS(rawKawaiiUrl, kawaiiReferrer(rawKawaiiUrl), req, res, { isDownload: true });
       return;
     }
-
     if (!sourceUrl) {
       res.status(400).send("invalid media url");
       return;
     }
-
     const outputPath = await prepareCachedHlsMp4(sourceUrl, site);
     const size = statSync(outputPath).size;
     if (size <= 0) throw new Error("empty converted video");
+    if (prepareOnly) {
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ ok: true, ready: true, size });
+      return;
+    }
     const range = String(req.headers.range || "").trim();
     let streamStart = 0;
     let streamEnd = size - 1;
@@ -20796,25 +20833,43 @@ router.get("/anime/download-mp4", async (req, res) => {
     if (statusCode === 206) {
       res.setHeader("Content-Range", `bytes ${streamStart}-${streamEnd}/${size}`);
     }
-    res.setHeader("Content-Disposition", `attachment; filename="nova-episode.mp4"`);
+    res.setHeader("Content-Disposition", dispositionHeader);
+    if (headOnly) { res.end(); return; }
     await pipeline(createReadStream(outputPath, { start: streamStart, end: streamEnd }), res);
   } catch (error: any) {
     if (!res.headersSent && !res.destroyed) {
-      res.status(502).send(`video conversion failed: ${error?.message || "unknown error"}`);
+      const statusCode = error?.statusCode === 503 ? 503 : 502;
+      if (prepareOnly) {
+        res.status(statusCode).json({
+          ok: false,
+          code: statusCode === 503 ? "SERVER_BUSY" : "CONVERSION_FAILED",
+          error: error?.message || "unknown error",
+        });
+      } else {
+        res.status(statusCode).send(`video conversion failed: ${error?.message || "unknown error"}`);
+      }
     }
   }
-});
+}
+router.get("/anime/download-mp4", (req, res) => { void handleDownloadMp4(req, res, false); });
+router.head("/anime/download-mp4", (req, res) => { void handleDownloadMp4(req, res, true); });
 
 const HLS_DL_CACHE_DIR = "/tmp/nova-hls-dl-cache";
 const HLS_DL_CACHE_TTL_MS = 45 * 60_000;
 const HLS_DL_MAX_CACHE_FILES = 12;
-const MAX_CONCURRENT_HLS_DL = 2;
+const MAX_CONCURRENT_HLS_DL = 3;
+const MAX_QUEUED_HLS_DL = 6;
 const HLS_DL_INFLIGHT = new Map<string, Promise<string>>();
 let activeHlsConversions = 0;
 const hlsConversionWaiters: Array<() => void> = [];
 
 async function withHlsConversionSlot<T>(fn: () => Promise<T>): Promise<T> {
   if (activeHlsConversions >= MAX_CONCURRENT_HLS_DL) {
+    if (hlsConversionWaiters.length >= MAX_QUEUED_HLS_DL) {
+      const busyErr = new Error("server_busy") as Error & { statusCode?: number };
+      busyErr.statusCode = 503;
+      throw busyErr;
+    }
     await new Promise<void>((resolve) => hlsConversionWaiters.push(resolve));
   }
   activeHlsConversions += 1;

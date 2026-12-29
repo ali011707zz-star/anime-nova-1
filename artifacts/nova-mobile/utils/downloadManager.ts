@@ -124,12 +124,12 @@ import {
 const DOWNLOADS_KEY = "nova-downloads-v3";
 const ACTIVE_PENDING_KEY = "nova-downloads-active-v2";
 const DOWNLOADS_ROOT = `${FileSystem.documentDirectory ?? ""}downloads/`;
-const MAX_RETRIES = 10;
+const MAX_RETRIES = 3;
 // One active download at a time: each engine already parallelises
 // segments/Range parts internally, so a second task only splits a 4G
 // link, doubles JS/native polling and freezes the UI. Extra presses
 // queue visibly as «بالانتظار» and start automatically in order.
-const MAX_CONCURRENT_JS_DOWNLOADS = 1;
+const MAX_CONCURRENT_JS_DOWNLOADS = 2;
 const HLS_SEGMENT_RETRIES = 8;
 const HLS_BUFFER_WINDOW_SEGMENTS = 16;
 const HLS_BUFFER_MAX_BYTES = 16 * 1024 * 1024;
@@ -1680,9 +1680,13 @@ async function pollNativeDownload(entry: RuntimeDownload): Promise<void> {
     }
 
     entry.localPath = record.localPath || entry.localPath;
-    entry.bytesWritten = Math.max(entry.bytesWritten, Math.max(0, record.bytesWritten || 0));
+    const recBytes = Math.max(0, record.bytesWritten || 0);
+    const recTotal = Math.max(0, record.totalBytes || 0);
+    entry.bytesWritten = Math.max(entry.bytesWritten, recBytes);
     updateDownloadSpeed(entry);
-    entry.totalBytes = Math.max(entry.totalBytes, Math.max(0, record.totalBytes || 0));
+    if (recTotal >= 256 * 1024) {
+      entry.totalBytes = Math.max(entry.totalBytes, recTotal);
+    }
     if (entry.totalBytes > 0) {
       entry.progress = cappedProgress(entry.bytesWritten, entry.totalBytes);
     } else {
@@ -1821,9 +1825,16 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
       entry.stallResumeAttempts = 0;
       entry.statusText = undefined;
     }
-    entry.bytesWritten = Math.max(entry.bytesWritten, Math.max(0, record.bytesWritten || 0));
+    const hlsBytes = Math.max(0, record.bytesWritten || 0);
+    const hlsTotal = Math.max(0, record.totalBytes || 0);
+    const hasRealSegs = (record.segmentsDone || 0) > 0 && (record.segmentsTotal || 0) > 0;
+    if (hasRealSegs || hlsBytes >= 256 * 1024) {
+      entry.bytesWritten = Math.max(entry.bytesWritten, hlsBytes);
+    }
     updateDownloadSpeed(entry);
-    entry.totalBytes = Math.max(entry.totalBytes, Math.max(0, record.totalBytes || 0));
+    if (hlsTotal >= 256 * 1024) {
+      entry.totalBytes = Math.max(entry.totalBytes, hlsTotal);
+    }
     if (record.segmentsTotal > 0) {
       entry.segmentsDone = record.segmentsDone;
       entry.segmentsTotal = record.segmentsTotal;
@@ -1911,16 +1922,24 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
     // repeated stalls fall back to the JS engine, still without deleting
     // the partial files (forget drops the record, not the data).
     const stuckBeforeFirstSegment =
-      Math.max(0, entry.bytesWritten || 0) === 0 && !entry.segmentsTotal;
-    if ((record.status === "running" || record.status === "pending") &&
+      Math.max(0, entry.bytesWritten || 0) < 256 * 1024 && !(entry.segmentsDone && entry.segmentsDone > 0);
+    const nativeStatusStuck =
+      record.status === "running" ||
+      record.status === "pending" ||
+      (String(record.status) === "paused" && !isPaused(entry));
+    if (nativeStatusStuck &&
         isDownloadStalled({
           lastProgressAt: entry.lastProgressAt,
           now: Date.now(),
-          stallMs: stuckBeforeFirstSegment ? 12_000 : 50_000,
+          stallMs: stuckBeforeFirstSegment ? (entry.nativeHlsPreferProxy ? 9_000 : 8_000) : 35_000,
         })) {
       entry.nativePollTimer = undefined;
       entry.lastProgressAt = Date.now();
-      await pauseNativeHlsDownload(entry.id).catch(() => false);
+      if (stuckBeforeFirstSegment) {
+        await forgetNativeHlsDownload(entry.id).catch(() => false);
+      } else {
+        await pauseNativeHlsDownload(entry.id).catch(() => false);
+      }
       if (!active.has(entry.id) || isPaused(entry)) return;
       const canRetrySameEngine = stuckBeforeFirstSegment
         ? !entry.nativeHlsPreferProxy
@@ -1935,18 +1954,19 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
         entry.errorMessage = undefined;
         notifyListeners();
         const restarted = await beginNativeHlsDownload(entry, { preferProxy: stuckBeforeFirstSegment }).catch(() => false);
-        if (!restarted && active.has(entry.id) && !isPaused(entry)) {
-          await resumeNativeHlsDownload(entry.id).catch(() => false);
-          entry.nativePollTimer = setTimeout(() => {
-            void pollNativeHlsDownload(entry);
-          }, 1500);
-        }
-        return;
+        if (restarted) return;
+        // If proxy native restart failed, fall straight through to JS HLS / MP4
+        // instead of resuming the stalled direct job.
       }
       await forgetNativeHlsDownload(entry.id).catch(() => false);
       entry.nativeHls = false;
       entry.hlsDirect = false;
       entry.nativeHlsTried = true;
+      if (stuckBeforeFirstSegment) {
+        entry.bytesWritten = 0;
+        entry.totalBytes = 0;
+        entry.progress = 0;
+      }
       entry.status = "downloading";
       entry.statusText = "نجرّب طريقة تنزيل بديلة...";
       entry.errorMessage = undefined;
@@ -2488,27 +2508,43 @@ async function fetchManifestWithMeta(
   url: string,
   headers: Record<string, string>,
   signal: AbortSignal,
-  timeoutMs = 12_000,
+  timeoutMs = 8_000,
 ): Promise<{ text: string; directSegsHeader: string | null; segReferer: string; finalUrl: string }> {
   const localCtrl = new AbortController();
+  let timedOut = false;
   const onParentAbort = () => localCtrl.abort();
   signal.addEventListener("abort", onParentAbort);
-  const timer = setTimeout(() => localCtrl.abort(), timeoutMs);
+  let rejectTimeout: ((err: Error) => void) | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    rejectTimeout = reject;
+  });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    localCtrl.abort();
+    rejectTimeout?.(new Error("manifest_timeout"));
+  }, timeoutMs);
   try {
     const reqHeaders: Record<string, string> = {
       ...headers,
       Accept: "application/vnd.apple.mpegurl, application/x-mpegURL, text/plain, */*",
     };
-    let res = await fetch(url, { headers: reqHeaders, signal: localCtrl.signal });
+    let res = await Promise.race([
+      fetch(url, { headers: reqHeaders, signal: localCtrl.signal }),
+      timeoutPromise,
+    ]);
     if ((res.status === 401 || res.status === 403) &&
         await renewFirstPartyHeaders(reqHeaders, url)) {
-      res = await fetch(url, { headers: reqHeaders, signal: localCtrl.signal });
+      res = await Promise.race([
+        fetch(url, { headers: reqHeaders, signal: localCtrl.signal }),
+        timeoutPromise,
+      ]);
     }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const directSegsHeader = res.headers?.get("x-nova-direct-segs") ?? null;
     const encodedRef = res.headers?.get("x-nova-seg-referer") ?? "";
     const segReferer = encodedRef ? decodeBase64Utf8(encodedRef) : "";
-    const text = await res.text();
+    const text = await Promise.race([res.text(), timeoutPromise]);
+    if (timedOut) throw new Error("manifest_timeout");
     return { text, directSegsHeader, segReferer, finalUrl: res.url || url };
   } finally {
     clearTimeout(timer);
@@ -2743,6 +2779,11 @@ async function downloadHlsDirectToPhone(
       return "interrupted";
     }
     if (!anySegmentDownloaded) {
+      if (entry.bytesWritten < 256 * 1024 && !(entry.segmentsDone && entry.segmentsDone > 0)) {
+        entry.bytesWritten = 0;
+        entry.totalBytes = 0;
+        entry.progress = 0;
+      }
       entry.statusText = candidate.mode === "vps-hls-proxy"
         ? "جارٍ جلب قائمة التشغيل عبر الخادم..."
         : "جارٍ جلب قائمة التشغيل...";
@@ -2774,7 +2815,7 @@ async function downloadHlsDirectToPhone(
         for (const variant of rankHlsVariants(master.variants, entry.quality)) {
           try {
             const variantHdrs = requestHeaders(entry.params, variant.uri, candidate.headers);
-            const variantMeta = await fetchManifestWithMeta(variant.uri, variantHdrs, ctrl.signal);
+            const variantMeta = await fetchManifestWithMeta(variant.uri, variantHdrs, ctrl.signal, 8_000);
             const resolvedVariantUrl = variantMeta.finalUrl || variant.uri;
             const parsed = parseMediaM3u8(variantMeta.text, resolvedVariantUrl);
             if (!parsed.supported || !parsed.segments.length) {
@@ -3911,7 +3952,7 @@ function makeResumable(
     options,
     (progress) => {
       entry.bytesWritten = Math.max(entry.bytesWritten, Math.max(0, progress.totalBytesWritten));
-      if (progress.totalBytesExpectedToWrite > 0) {
+      if (progress.totalBytesExpectedToWrite >= 256 * 1024) {
         entry.totalBytes = progress.totalBytesExpectedToWrite;
       }
       entry.progress = entry.totalBytes > 0
@@ -4047,7 +4088,7 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
       entry.retryCount = attempt + 1;
       notifyListeners();
       updateDownloadNotification(entry, true);
-      await wait(Math.min(15000, 1000 * 2 ** attempt));
+      await wait(Math.min(4000, 1000 * 2 ** attempt));
     }
   }
 }
@@ -4064,15 +4105,17 @@ async function entryNeedsAudioMux(entry: RuntimeDownload): Promise<boolean> {
   if (!candidates.length) return false;
   entry.statusText = "جارٍ التحقق من رابط الحلقة...";
   notifyListeners();
-  for (const candidate of candidates) {
-    if (!active.has(entry.id) || isPaused(entry)) return false;
+  const muxDeadline = Date.now() + 3_500;
+  for (const candidate of candidates.slice(0, 2)) {
+    const remainingMs = muxDeadline - Date.now();
+    if (remainingMs < 600 || !active.has(entry.id) || isPaused(entry)) return false;
     try {
       const ctrl = new AbortController();
       const meta = await fetchManifestWithMeta(
         candidate.url,
         requestHeaders(entry.params, candidate.url, candidate.headers),
         ctrl.signal,
-        3_500,
+        Math.min(2_200, remainingMs),
       );
       if (!meta.text.includes("#EXTM3U")) continue;
       const master = parseMasterM3u8(meta.text, candidate.url);
@@ -4304,7 +4347,9 @@ async function maybePromptBatteryExemption(): Promise<void> {
   } catch {}
 }
 
-export async function startGlobalDownload(params: StartDownloadParams): Promise<void> {
+export type StartDownloadOutcome = "started" | "resumed" | "already_active" | "already_completed";
+
+export async function startGlobalDownload(params: StartDownloadParams): Promise<StartDownloadOutcome> {
   await ensureDownloadsDir();
   void maybePromptBatteryExemption();
   const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
@@ -4312,33 +4357,28 @@ export async function startGlobalDownload(params: StartDownloadParams): Promise<
     ?? findDuplicateDownload(Array.from(active.values()), params)
     ?? undefined;
   if (activeEntry) {
-    // Pressing download again on the SAME server resumes partial progress,
-    // never wipes it. While it is actively downloading, never overwrite
-    // its URL/headers mid-flight; only a paused/error resume adopts the
-    // freshly resolved link.
     if (activeEntry.status === "paused" || activeEntry.status === "error") {
       activeEntry.params = { ...activeEntry.params, url: params.url, hlsManifestUrl: params.hlsManifestUrl ?? activeEntry.params.hlsManifestUrl, headers: params.headers ?? activeEntry.params.headers, authToken: params.authToken, downloadToken: params.downloadToken, fallbackSources: params.fallbackSources ?? activeEntry.params.fallbackSources, resolveContext: params.resolveContext ?? activeEntry.params.resolveContext };
       activeEntry.status = "paused";
-      resumeActiveDownload(id);
+      resumeActiveDownload(activeEntry.id);
       if (activeEntry.status === "paused") {
         activeEntry.status = "downloading";
         activeEntry.queued = true;
         activeEntry.runningWorker = false;
         dispatchQueuedDownloads();
       }
+      return "resumed";
     }
-    return;
+    return "already_active";
   }
   const existing = await getDownloads();
   const existingItem = existing.find((entry) => entry.id === id)
     ?? findDuplicateDownload(existing, params);
   if (existingItem) {
-    // Already downloaded (same work+episode+quality): pressing again must
-    // not delete the good file and start a duplicate task.
     const stillThere = await isDownloaded(
       existingItem.animeId, existingItem.ep, existingItem.site, existingItem.quality,
     );
-    if (stillThere) return;
+    if (stillThere) return "already_completed";
   }
   const partialPath = localPathFor(params);
   const partialBytes = await readDiskFileSize(partialPath);
@@ -4349,6 +4389,7 @@ export async function startGlobalDownload(params: StartDownloadParams): Promise<
     options: { headers: requestHeaders(params, params.url, undefined, true), sessionType: FileSystem.FileSystemSessionType.BACKGROUND },
     resumeData: String(partialBytes),
   } : undefined, partialPath);
+  return "started";
 }
 
 /**

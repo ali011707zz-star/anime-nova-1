@@ -85,6 +85,7 @@ import {
   launchAdmDownload,
   pickCrossServerAdmCandidates,
   resolveStrictAdmUrlForClient,
+  resolveUniversalAdmUrlForClient,
   scoreAdmCandidateHost,
   useDownloadMethodPref,
   type DownloadMethodPref,
@@ -3808,7 +3809,55 @@ export default function WatchScreen() {
       }
     }
 
-    // Smart Cross-Server ADM Auto-Finder (0% VPS bandwidth):
+    // Universal ADM Pass 2 (Selected server via signed VPS relay / HLS-to-MP4 remux):
+    // Enables ADM for NV (Telegram VIP), AW/SA/AS/AF protected MP4s, and HLS-only
+    // servers (KW, MP, RE, AD, HD, BBZ, DX) when no direct external MP4 succeeded above.
+    const serverAssistPool = ordered.filter((c) => !c.isEmbed).slice(0, 2);
+    for (const cand of serverAssistPool) {
+      let candUrl = getPlayUrl(cand);
+      let candDirect = cand.directUrl;
+      let candRaw = cand.rawUrl;
+      let candType = cand.directType;
+      let candHeaders = cand.headers || extractProxyHeaders(candUrl);
+      if (cand.clientExtract?.embedUrl) {
+        try {
+          const extracted = await extractDirectStreamOnPhone({
+            ...cand.clientExtract,
+            referer: cand.clientExtract.referer || candHeaders?.Referer || "",
+          });
+          if (extracted?.url) {
+            candUrl = extracted.url;
+            candDirect = extracted.url;
+            candRaw = extracted.url;
+            candType = extracted.type;
+            candHeaders = extracted.headers;
+          }
+        } catch {}
+      }
+      const universalCheck = await resolveUniversalAdmUrlForClient({
+        url: candUrl,
+        rawUrl: candRaw,
+        directUrl: candDirect,
+        directType: candType,
+        site: isAwDubbedFlag ? "animewitcher" : site,
+        isEmbed: cand.isEmbed,
+        headers: candHeaders,
+        apiBase: base,
+        title: displayTitle,
+        ep: epNum,
+        quality: getSrcQuality(cand),
+        skipDirectTier: true,
+      });
+      if (universalCheck.eligible && universalCheck.directUrl) {
+        return { ok: true as const, directUrl: universalCheck.directUrl, src: cand, headers: candHeaders };
+      }
+      if (universalCheck.messageAr) {
+        lastMsg = universalCheck.messageAr;
+      }
+      if (universalCheck.serverBusy) break;
+    }
+
+        // Smart Cross-Server ADM Auto-Finder (0% VPS bandwidth):
     // 1) Try already-loaded direct MP4 candidates from OTHER servers of this episode
     const crossLoaded = pickCrossServerAdmCandidates(sources, {
       excludeSite: site,
@@ -3935,7 +3984,7 @@ export default function WatchScreen() {
     }
 
     return { ok: false, messageAr: lastMsg };
-  }, [sources, titleStr, englishStr, titleVariants, format, year, epNum]);
+  }, [sources, displayTitle, titleStr, englishStr, titleVariants, format, year, epNum]);
 
   /* ── تنزيل حلقة من موقع معين (Global — يستمر عند التنقل) ── */
   const handleDownloadSite = useCallback(async (site: string, preferredQuality?: QualityKey, downloadMode: "internal" | "adm" = "internal", forceFresh = false): Promise<boolean> => {
@@ -4112,7 +4161,7 @@ export default function WatchScreen() {
         setDownloadProgress(prev => ({ ...prev, [stateKey]: 0 }));
       }
       try {
-        await startGlobalDownload({
+        const outcome = await startGlobalDownload({
           animeId:  numericId,
           ep:       epNum,
           title:    displayTitle,
@@ -4134,6 +4183,27 @@ export default function WatchScreen() {
             anslayerId: anslayerId || undefined, awAnimeId: awAnimeId || undefined,
           },
         });
+        if (outcome === "already_active" && isMountedRef.current) {
+          setDownloadStates(prev => ({ ...prev, [stateKey]: "idle" }));
+          Alert.alert(
+            "قيد التنزيل بالفعل",
+            "هذه الحلقة بنفس الجودة قيد التنزيل حالياً. يمكنك متابعتها من شاشة تنزيلاتي.",
+            [
+              { text: "عرض تنزيلاتي", onPress: () => router.push("/(tabs)/downloads" as any) },
+              { text: "حسناً", style: "cancel" },
+            ],
+          );
+        } else if (outcome === "already_completed" && isMountedRef.current) {
+          setDownloadStates(prev => ({ ...prev, [stateKey]: "done" }));
+          Alert.alert(
+            "تم تنزيلها مسبقاً",
+            "هذه الحلقة موجودة بالفعل في تنزيلاتي.",
+            [
+              { text: "عرض تنزيلاتي", onPress: () => router.push("/(tabs)/downloads" as any) },
+              { text: "حسناً", style: "cancel" },
+            ],
+          );
+        }
       } finally {
         startingDlKeysRef.current.delete(stateKey);
       }
@@ -4620,7 +4690,7 @@ export default function WatchScreen() {
       setDownloadStates(prev => ({ ...prev, [stateKey]: "downloading" }));
       setDownloadProgress(prev => ({ ...prev, [stateKey]: 0 }));
       try {
-        await startGlobalDownload({
+        const outcome = await startGlobalDownload({
           animeId:    parseInt(anime || "0"),
           ep:         epNum,
           title:      displayTitle,
@@ -4642,6 +4712,27 @@ export default function WatchScreen() {
             anslayerId: anslayerId || undefined, awAnimeId: awAnimeId || undefined,
           },
         });
+        if (outcome === "already_active" && isMountedRef.current) {
+          setDownloadStates(prev => ({ ...prev, [stateKey]: "idle" }));
+          Alert.alert(
+            "قيد التنزيل بالفعل",
+            "هذه الحلقة بنفس الجودة قيد التنزيل حالياً. يمكنك متابعتها من شاشة تنزيلاتي.",
+            [
+              { text: "عرض تنزيلاتي", onPress: () => router.push("/(tabs)/downloads" as any) },
+              { text: "حسناً", style: "cancel" },
+            ],
+          );
+        } else if (outcome === "already_completed" && isMountedRef.current) {
+          setDownloadStates(prev => ({ ...prev, [stateKey]: "done" }));
+          Alert.alert(
+            "تم تنزيلها مسبقاً",
+            "هذه الحلقة موجودة بالفعل في تنزيلاتي.",
+            [
+              { text: "عرض تنزيلاتي", onPress: () => router.push("/(tabs)/downloads" as any) },
+              { text: "حسناً", style: "cancel" },
+            ],
+          );
+        }
       } finally {
         startingDlKeysRef.current.delete(stateKey);
       }
@@ -4663,63 +4754,17 @@ export default function WatchScreen() {
 
   const handleDownloadSlotPress = useCallback(async (slot: { site: string; quality: QualityKey; tag: string }) => {
     const admDevice = isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode });
-    const siteAdmEligible = isAwDubbed || isSiteStaticallyEligibleForAdm(slot.site);
     const pref = admDevice ? await getDownloadMethodPref() : "internal";
-
     if (!admDevice || pref === "internal") {
       void handleFetchAndDownload(slot.site, slot.quality, "internal");
       return;
     }
-
-    if (!siteAdmEligible) {
-      if (pref === "adm") {
-        // User explicitly prefers ADM: automatically search other servers of this
-        // episode for a verified direct MP4 before falling back to internal download.
-        const stateKey = `${slot.site}:${slot.quality}`;
-        setDlFetchingSites(prev => new Set([...prev, stateKey]));
-        try {
-          const crossCheck = await tryAdmAcrossCandidates({
-            site: slot.site,
-            candidates: [],
-            preferredQuality: slot.quality,
-            wantedQuality: PICKER_QUALITY[slot.quality],
-            base: getBaseUrl(),
-            isAwDubbedFlag: isAwDubbed,
-            alreadyFreshRift: false,
-          });
-          if (crossCheck.ok) {
-            await launchAdmDownload({
-              directUrl: crossCheck.directUrl,
-              title: displayTitle,
-              ep: epNum,
-              quality: getSrcQuality(crossCheck.src),
-              headers: crossCheck.headers,
-              alreadyProbed: true,
-              onFallbackInternal: () => {
-                void handleFetchAndDownload(slot.site, slot.quality, "internal");
-              },
-            });
-            return;
-          }
-        } finally {
-          setDlFetchingSites(prev => { const s = new Set(prev); s.delete(stateKey); return s; });
-        }
-        showAdmIneligibleAlert(
-          "لا يوجد رابط MP4 مباشر متوافق مع ADM لهذه الحلقة حالياً.",
-          () => { void handleFetchAndDownload(slot.site, slot.quality, "internal"); },
-        );
-        return;
-      }
-      void handleFetchAndDownload(slot.site, slot.quality, "internal");
-      return;
-    }
-
     if (pref === "adm") {
       void handleFetchAndDownload(slot.site, slot.quality, "adm");
     } else {
       setPendingAdmSlot(slot);
     }
-  }, [displayTitle, epNum, handleFetchAndDownload, isAwDubbed, tryAdmAcrossCandidates, tvMode]);
+  }, [handleFetchAndDownload, tvMode]);
 
   /* ── خروج آمن من شاشة المشاهدة ──
      مسار "أحدث الحلقات" لا يملك صفحة حلقات خلفه دائماً، كما أن router.back()
@@ -6735,35 +6780,31 @@ export default function WatchScreen() {
                     <View style={{ flex: 1, minWidth: 0, overflow: "hidden", flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
                       <View style={{ flex: 1, minWidth: 0, alignItems: "flex-end", gap: 3 }}>
                         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 6, flexWrap: "nowrap" }}>
-                          {isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode }) && (() => {
-                            const admReady = isAwDubbed || isSiteStaticallyEligibleForAdm(slot.site);
-                            if (!admReady && downloadMethodPref !== "adm") return null;
-                            return (
+                          {isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode }) && (
                               <View
                                 style={{
                                   paddingHorizontal: 5.5,
                                   paddingVertical: 1.5,
                                   borderRadius: 6,
-                                  backgroundColor: admReady ? "rgba(16,185,129,0.16)" : "rgba(148,163,184,0.12)",
+                                  backgroundColor: "rgba(16,185,129,0.16)",
                                   borderWidth: 1,
-                                  borderColor: admReady ? "rgba(16,185,129,0.45)" : "rgba(148,163,184,0.28)",
+                                  borderColor: "rgba(16,185,129,0.45)",
                                   flexShrink: 0,
                                 }}
                               >
                                 <Text
                                   style={{
-                                    color: admReady ? "#34D399" : "#94A3B8",
+                                    color: "#34D399",
                                     fontSize: 9,
                                     fontFamily: "Cairo_800ExtraBold",
                                   }}
                                   maxFontSizeMultiplier={1.1}
                                   numberOfLines={1}
                                 >
-                                  {admReady ? "ADM ✓" : "داخلي"}
+                                  ADM ✓
                                 </Text>
                               </View>
-                            );
-                          })()}
+                            )}
                           <View style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6, backgroundColor: "rgba(255,255,255,0.06)", borderWidth: 1, borderColor: "rgba(255,255,255,0.14)", flexShrink: 0 }}>
                             <Text style={{ color: qColor, fontSize: 9.5, fontFamily: "Cairo_800ExtraBold" }} maxFontSizeMultiplier={1.15} numberOfLines={1}>
                               {slot.quality.replace("p", "P")}

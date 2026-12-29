@@ -1650,7 +1650,14 @@ async function reextractFoupixUrl(epUrl: string): Promise<string | null> {
 // يدعم Range requests للتقديم والتأخير (seeking).
 const FOUPIX_HOSTS = new Set(["stream.foupix.com"]);
 
-router.get("/dubbed/stream", async (req, res) => {
+router.all("/dubbed/stream", async (req, res) => {
+  if (req.method !== "GET" && req.method !== "HEAD") { res.status(405).end(); return; }
+  if (String(req.query.dl || "") === "1" && req.query.filename) {
+    const clean = String(req.query.filename).trim().replace(/[\\/:*?"<>|\r\n]+/g, "_").slice(0, 120);
+    const fn = /\.mp4$/i.test(clean) ? clean : `${clean}.mp4`;
+    const ascii = fn.replace(/[^\x20-\x7E]/g, "_").replace(/"/g, "") || "nova-episode.mp4";
+    res.setHeader("Content-Disposition", `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(fn)}`);
+  }
   const rawUrl = (req.query.url as string || "").trim();
   if (!rawUrl) { res.status(400).json({ error: "missing url" }); return; }
   let parsed: URL;
@@ -2940,7 +2947,14 @@ router.get("/aw-dubbed/watch-src", async (req, res) => {
 
 // ── mf-stream: يحلّ رابط Mediafire CDN وقت التشغيل ويبثّ الفيديو ────────────
 // لا نحلّ رابط CDN عند scrape (ينتهي صلاحيته) — نؤجّل الحلّ لطلب التشغيل الفعلي
-router.get("/aw-dubbed/mf-stream", async (req, res) => {
+router.all("/aw-dubbed/mf-stream", async (req, res) => {
+  if (req.method !== "GET" && req.method !== "HEAD") { res.status(405).end(); return; }
+  if (String(req.query.dl || "") === "1" && req.query.filename) {
+    const clean = String(req.query.filename).trim().replace(/[\\/:*?"<>|\r\n]+/g, "_").slice(0, 120);
+    const fn = /\.mp4$/i.test(clean) ? clean : `${clean}.mp4`;
+    const ascii = fn.replace(/[^\x20-\x7E]/g, "_").replace(/"/g, "") || "nova-episode.mp4";
+    res.setHeader("Content-Disposition", `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(fn)}`);
+  }
   const link = (req.query.link as string || "").trim();
   if (!link || !link.includes("mediafire.com")) {
     res.status(400).json({ error: "invalid mediafire link" }); return;

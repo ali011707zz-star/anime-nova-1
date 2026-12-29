@@ -91,7 +91,11 @@ async function handleStream(req: Request, res: Response, headOnly: boolean) {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Disposition");
     if (String(req.query.dl || "") === "1") {
-      res.setHeader("Content-Disposition", `attachment; filename="nova-episode-${epId}.mp4"`);
+      const rawName = String(req.query.filename || "").trim().replace(/[\\/:*?"<>|\r\n]+/g, "_").replace(/\s+/g, " ").slice(0, 120);
+      const baseName = rawName || `nova-episode-${epId}.mp4`;
+      const finalName = /\.mp4$/i.test(baseName) ? baseName : `${baseName}.mp4`;
+      const asciiName = finalName.replace(/[^\x20-\x7E]/g, "_").replace(/"/g, "") || `nova-episode-${epId}.mp4`;
+      res.setHeader("Content-Disposition", `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(finalName)}`);
     }
 
     if (range.isPartial) {

@@ -680,3 +680,251 @@ export function pickCrossServerAdmCandidates(allSources, { excludeSite = "", wan
   pool.sort((a, b) => b.score - a.score);
   return pool.map((p) => p.src);
 }
+
+
+/**
+ * Every downloadable server can now work with ADM:
+ * - Tier 1: Direct external MP4 (0% VPS bandwidth via resolveAdmDirectMp4)
+ * - Tier 2: Protected progressive MP4 via signed VPS relay (TG VIP / video-proxy / dubbed)
+ * - Tier 3: HLS servers via signed VPS remux (/api/anime/download-mp4?prepare=1 -> instant Range MP4)
+ */
+export function isSiteAdmSupported(site) {
+  const s = String(site || "").trim().toLowerCase();
+  return Boolean(s);
+}
+
+/**
+ * Builds a signed, ADM-ready URL on our API server for servers that cannot be
+ * sent directly from an external CDN (Telegram VIP, Referer/UA-locked MP4s,
+ * or HLS playlists). Always attaches `dlToken` and clean `filename`.
+ */
+export function buildAdmServerAssistedUrl(input = {}) {
+  const {
+    url = "",
+    rawUrl = "",
+    directUrl = "",
+    directType = "",
+    mediaType = "",
+    site = "",
+    headers = null,
+    apiBase = "https://anime-nova.top",
+    downloadToken = "",
+    title = "",
+    ep = "",
+    quality = "",
+  } = input;
+
+  const cleanToken = String(downloadToken || "").trim();
+  const cleanBase = String(apiBase || "https://anime-nova.top").replace(/\/+$/, "");
+  if (!cleanToken) {
+    return {
+      ok: false,
+      admUrl: null,
+      prepareUrl: null,
+      needsPrepare: false,
+      mode: "none",
+      reason: "missing_download_token",
+      messageAr: "تعذّر توثيق رابط التنزيل مؤقتاً. أعد المحاولة بعد لحظة.",
+    };
+  }
+
+  const fileName = buildAdmFileName({ title, ep, quality });
+  const normalizedSite = String(site || "").trim().toLowerCase() || "animewitcher";
+  const candidates = [url, directUrl, rawUrl]
+    .map((v) => String(v || "").trim())
+    .filter(Boolean);
+  if (!candidates.length) {
+    return {
+      ok: false,
+      admUrl: null,
+      prepareUrl: null,
+      needsPrepare: false,
+      mode: "none",
+      reason: "empty_url",
+      messageAr: "لم يتوفر رابط تحميل صالح لهذا السيرفر.",
+    };
+  }
+
+  const dt = String(directType || "").trim().toLowerCase();
+  const mt = String(mediaType || "").trim().toLowerCase();
+  const primary = candidates[0];
+
+  const resolveAgainstBase = (raw) => {
+    try {
+      return new URL(raw, cleanBase);
+    } catch {
+      return null;
+    }
+  };
+
+  // Case A: First-party Telegram VIP MP4 (/api/tg-media/stream/:id)
+  for (const cand of candidates) {
+    if (cand.includes("/api/tg-media/stream/")) {
+      const u = resolveAgainstBase(cand);
+      if (u) {
+        u.searchParams.set("dl", "1");
+        u.searchParams.set("dlToken", cleanToken);
+        u.searchParams.set("filename", fileName);
+        return {
+          ok: true,
+          admUrl: u.toString(),
+          prepareUrl: null,
+          needsPrepare: false,
+          mode: "tg-direct",
+          reason: "tg_signed",
+          messageAr: "",
+        };
+      }
+    }
+  }
+
+  // Case B: Dubbed / AW MediaFire streams (/api/dubbed/stream, /api/aw-dubbed/mf-stream)
+  for (const cand of candidates) {
+    if (cand.includes("/api/dubbed/stream") || cand.includes("/api/aw-dubbed/mf-stream")) {
+      const u = resolveAgainstBase(cand);
+      if (u) {
+        u.searchParams.set("dl", "1");
+        u.searchParams.set("dlToken", cleanToken);
+        u.searchParams.set("filename", fileName);
+        return {
+          ok: true,
+          admUrl: u.toString(),
+          prepareUrl: null,
+          needsPrepare: false,
+          mode: "vps-mp4-relay",
+          reason: "dubbed_stream_signed",
+          messageAr: "",
+        };
+      }
+    }
+  }
+
+  // Case C: Already a /api/anime/download-mp4 URL
+  for (const cand of candidates) {
+    if (cand.includes("/api/anime/download-mp4")) {
+      const u = resolveAgainstBase(cand);
+      if (u) {
+        if (!u.searchParams.get("site")) u.searchParams.set("site", normalizedSite);
+        u.searchParams.set("dlToken", cleanToken);
+        u.searchParams.set("filename", fileName);
+        const inner = String(u.searchParams.get("url") || "");
+        const isInstant = inner.includes("/api/tg-media/stream/") || inner.includes("/api/anime/video-proxy") || inner.includes("/api/animation/video-proxy");
+        const admUrl = u.toString();
+        let prepareUrl = null;
+        if (!isInstant) {
+          const prep = new URL(admUrl);
+          prep.searchParams.set("prepare", "1");
+          prepareUrl = prep.toString();
+        }
+        return {
+          ok: true,
+          admUrl,
+          prepareUrl,
+          needsPrepare: !isInstant,
+          mode: isInstant ? "vps-mp4-relay" : "vps-hls-remux",
+          reason: isInstant ? "download_mp4_instant" : "download_mp4_remux",
+          messageAr: "",
+        };
+      }
+    }
+  }
+
+  // Case D: Progressive MP4 via /api/anime/video-proxy or /api/animation/video-proxy
+  for (const cand of candidates) {
+    if (cand.includes("/api/anime/video-proxy") || cand.includes("/api/animation/video-proxy")) {
+      const u = resolveAgainstBase(cand);
+      if (u) {
+        u.searchParams.set("dl", "1");
+        u.searchParams.set("dlToken", cleanToken);
+        u.searchParams.set("filename", fileName);
+        return {
+          ok: true,
+          admUrl: u.toString(),
+          prepareUrl: null,
+          needsPrepare: false,
+          mode: "vps-mp4-relay",
+          reason: "video_proxy_signed",
+          messageAr: "",
+        };
+      }
+    }
+  }
+
+  // Determine whether the source is HLS
+  const looksHls =
+    dt === "hls" ||
+    dt === "m3u8" ||
+    mt === "hls" ||
+    mt === "m3u8" ||
+    candidates.some((c) => {
+      const l = c.toLowerCase();
+      return l.includes(".m3u8") || l.includes("/hls-proxy") || HLS_PATH_RE.test(l);
+    });
+
+  const ref = String(headers?.Referer || headers?.referer || "").trim();
+  const customUa = String(headers?.["User-Agent"] || headers?.["user-agent"] || "").trim();
+
+  // Case E: HLS stream -> wrap in hls-proxy if raw external, then route through /api/anime/download-mp4
+  if (looksHls) {
+    const hlsCand =
+      candidates.find((c) => c.includes("/api/anime/hls-proxy") || c.includes("/api/animation/hls-proxy")) ||
+      candidates.find((c) => c.toLowerCase().includes(".m3u8")) ||
+      primary;
+    let proxyInput = hlsCand;
+    if (proxyInput.startsWith("/")) {
+      proxyInput = `${cleanBase}${proxyInput}`;
+    } else if (!proxyInput.includes("/api/anime/hls-proxy") && !proxyInput.includes("/api/animation/hls-proxy")) {
+      const hp = new URL(`${cleanBase}/api/anime/hls-proxy`);
+      hp.searchParams.set("url", proxyInput);
+      if (ref) hp.searchParams.set("ref", ref);
+      proxyInput = hp.toString();
+    }
+    const dl = new URL(`${cleanBase}/api/anime/download-mp4`);
+    dl.searchParams.set("site", normalizedSite);
+    dl.searchParams.set("url", proxyInput);
+    dl.searchParams.set("dlToken", cleanToken);
+    dl.searchParams.set("filename", fileName);
+    const admUrl = dl.toString();
+    const prep = new URL(admUrl);
+    prep.searchParams.set("prepare", "1");
+    return {
+      ok: true,
+      admUrl,
+      prepareUrl: prep.toString(),
+      needsPrepare: true,
+      mode: "vps-hls-remux",
+      reason: "hls_remux_signed",
+      messageAr: "",
+    };
+  }
+
+  // Case F: Protected/Referer-locked external MP4 -> wrap in signed /api/anime/video-proxy
+  if (/^https?:\/\//i.test(primary)) {
+    const vp = new URL(`${cleanBase}/api/anime/video-proxy`);
+    vp.searchParams.set("url", primary);
+    if (ref) vp.searchParams.set("ref", ref);
+    if (customUa === "IBRAHIMSEVEN") vp.searchParams.set("ua", "IBRAHIMSEVEN");
+    vp.searchParams.set("dl", "1");
+    vp.searchParams.set("dlToken", cleanToken);
+    vp.searchParams.set("filename", fileName);
+    return {
+      ok: true,
+      admUrl: vp.toString(),
+      prepareUrl: null,
+      needsPrepare: false,
+      mode: "vps-mp4-relay",
+      reason: "external_mp4_relayed",
+      messageAr: "",
+    };
+  }
+
+  return {
+    ok: false,
+    admUrl: null,
+    prepareUrl: null,
+    needsPrepare: false,
+    mode: "none",
+    reason: "unsupported_url",
+    messageAr: "تعذّر تجهيز رابط ADM صالح لهذا السيرفر.",
+  };
+}
