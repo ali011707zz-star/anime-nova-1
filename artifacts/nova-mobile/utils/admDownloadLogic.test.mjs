@@ -15,6 +15,8 @@ import {
   buildAdmHeaderlessProbeVariants,
   shouldUseFinalRedirectUrl,
   pickCrossServerAdmCandidates,
+  buildAdmServerAssistedUrl,
+  isSiteAdmSupported,
 } from "./admDownloadLogic.mjs";
 
 test("isAdmAvailableOnDevice hides ADM on TV mode, iOS, and Web", () => {
@@ -303,4 +305,85 @@ test("pickCrossServerAdmCandidates skips excluded/HLS/blocked sites and prioriti
   assert.equal(picked.length, 2);
   assert.equal(picked[0].site, "anime4up2_hard");
   assert.equal(picked[1].site, "animerift_cr2");
+});
+
+
+test("isSiteAdmSupported returns true for all downloadable anime servers", () => {
+  for (const site of ["nova_tg", "animewitcher", "animerift_cr2", "kawaii", "megaplay", "reflix", "anime4up2_hard", "donghua_ax"]) {
+    assert.equal(isSiteAdmSupported(site), true);
+  }
+  assert.equal(isSiteAdmSupported(""), false);
+});
+
+test("buildAdmServerAssistedUrl signs Telegram VIP (/api/tg-media/stream) as instant ADM MP4", () => {
+  const res = buildAdmServerAssistedUrl({
+    url: "https://anime-nova.top/api/tg-media/stream/42?exp=9999999999&sig=abc",
+    site: "nova_tg",
+    downloadToken: "dl-tok-123",
+    title: "Beyond Time",
+    ep: 13,
+    quality: "1080p",
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.needsPrepare, false);
+  assert.equal(res.mode, "tg-direct");
+  const u = new URL(res.admUrl);
+  assert.equal(u.pathname, "/api/tg-media/stream/42");
+  assert.equal(u.searchParams.get("dl"), "1");
+  assert.equal(u.searchParams.get("dlToken"), "dl-tok-123");
+  assert.equal(u.searchParams.get("filename"), "Beyond_Time_EP13_1080P.mp4");
+});
+
+test("buildAdmServerAssistedUrl wraps HLS servers (KW/MP/RE) into /api/anime/download-mp4 with prepareUrl", () => {
+  const res = buildAdmServerAssistedUrl({
+    url: "https://cdn.example.com/stream/master.m3u8",
+    directType: "hls",
+    site: "kawaii",
+    headers: { Referer: "https://kawaii-anime.com/" },
+    downloadToken: "dl-tok-456",
+    title: "With Vengeance",
+    ep: 12,
+    quality: "1080p",
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.needsPrepare, true);
+  assert.equal(res.mode, "vps-hls-remux");
+  const u = new URL(res.admUrl);
+  assert.equal(u.pathname, "/api/anime/download-mp4");
+  assert.equal(u.searchParams.get("site"), "kawaii");
+  assert.equal(u.searchParams.get("dlToken"), "dl-tok-456");
+  assert.equal(u.searchParams.get("filename"), "With_Vengeance_EP12_1080P.mp4");
+  assert.ok(u.searchParams.get("url").includes("/api/anime/hls-proxy"));
+  const prep = new URL(res.prepareUrl);
+  assert.equal(prep.searchParams.get("prepare"), "1");
+});
+
+test("buildAdmServerAssistedUrl signs video-proxy MP4 URLs as instant vps-mp4-relay", () => {
+  const res = buildAdmServerAssistedUrl({
+    url: "/api/anime/video-proxy?url=https%3A%2F%2Fcdn.example.com%2Fep.mp4&ref=https%3A%2F%2Fsanime.net%2F",
+    site: "sanime",
+    downloadToken: "dl-tok-789",
+    title: "Naruto",
+    ep: 5,
+    quality: "720p",
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.needsPrepare, false);
+  assert.equal(res.mode, "vps-mp4-relay");
+  const u = new URL(res.admUrl);
+  assert.equal(u.pathname, "/api/anime/video-proxy");
+  assert.equal(u.searchParams.get("dl"), "1");
+  assert.equal(u.searchParams.get("dlToken"), "dl-tok-789");
+  assert.equal(u.searchParams.get("filename"), "Naruto_EP5_720P.mp4");
+});
+
+test("buildAdmServerAssistedUrl fails cleanly when downloadToken is missing", () => {
+  const res = buildAdmServerAssistedUrl({
+    url: "https://cdn.example.com/master.m3u8",
+    directType: "hls",
+    site: "megaplay",
+    downloadToken: "",
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, "missing_download_token");
 });

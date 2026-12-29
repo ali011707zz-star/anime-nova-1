@@ -83,3 +83,26 @@ export function pickCrossServerAdmCandidates<T extends {
   allSources: T[],
   options?: { excludeSite?: string; wantedQuality?: string },
 ): T[];
+
+export function isSiteAdmSupported(site?: string | null): boolean;
+
+export interface AdmServerAssistedInput extends AdmResolutionInput {
+  downloadToken?: string | null;
+  title?: string | null;
+  ep?: number | string | null;
+  quality?: string | null;
+}
+
+export interface AdmServerAssistedResult {
+  ok: boolean;
+  admUrl: string | null;
+  prepareUrl: string | null;
+  needsPrepare: boolean;
+  mode: "tg-direct" | "vps-mp4-relay" | "vps-hls-remux" | "none";
+  reason: string;
+  messageAr: string;
+}
+
+export function buildAdmServerAssistedUrl(
+  input: AdmServerAssistedInput,
+): AdmServerAssistedResult;

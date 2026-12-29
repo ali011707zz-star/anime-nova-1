@@ -3,6 +3,7 @@ import { Alert, Linking, Platform, Share } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { hasNativeOpenInAdm, openInAdmNative } from "expo-nova-download";
 import { getBaseUrl } from "@/utils/baseUrl";
+import { getDownloadToken } from "@/utils/secureApi";
 import {
   ADM_MARKET_URL,
   ADM_PLAY_STORE_URL,
@@ -12,6 +13,8 @@ import {
   buildAdmHeaderlessProbeVariants,
   isAdmAvailableOnDevice,
   isRetriableAdmProbeFailure,
+  buildAdmServerAssistedUrl,
+  isSiteAdmSupported,
   isSiteStaticallyEligibleForAdm,
   normalizeDownloadMethodPref,
   pickCrossServerAdmCandidates,
@@ -29,6 +32,7 @@ import {
 
 export {
   isAdmAvailableOnDevice,
+  isSiteAdmSupported,
   isSiteStaticallyEligibleForAdm,
   normalizeDownloadMethodPref,
   pickCrossServerAdmCandidates,
@@ -298,6 +302,185 @@ export async function resolveStrictAdmUrlForClient(
   };
 }
 
+/**
+ * Universal ADM resolver supporting ALL servers:
+ * 1) Tier 1: Direct external MP4 (0% VPS bandwidth) via resolveStrictAdmUrlForClient.
+ * 2) Tier 2: Protected progressive MP4 (Telegram VIP, video-proxy, dubbed/stream) via signed VPS URL.
+ * 3) Tier 3: HLS servers (KW, MP, RE, AD, HD, BBZ, DX) via signed /api/anime/download-mp4?prepare=1
+ *    so the remuxed MP4 is cached BEFORE ADM opens it (instant HTTP 206 + multi-thread speed).
+ */
+export async function resolveUniversalAdmUrlForClient(
+  input: AdmResolutionInput & {
+    title?: string;
+    ep?: number | string;
+    quality?: string;
+    skipDirectTier?: boolean;
+  },
+): Promise<AdmResolutionResult & { admMode?: string; serverBusy?: boolean }> {
+  const apiBase = input.apiBase || getBaseUrl();
+
+  // Tier 1: Always prefer direct external CDN MP4 (0% VPS bandwidth) when eligible
+  if (!input.skipDirectTier && isSiteStaticallyEligibleForAdm(input.site, input.provider)) {
+    const directRes = await resolveStrictAdmUrlForClient({ ...input, apiBase });
+    if (directRes.eligible && directRes.directUrl) {
+      return { ...directRes, admMode: "direct-external" };
+    }
+  }
+
+  // Tier 2 & 3: Signed server-assisted MP4 / HLS remux
+  let downloadToken = await getDownloadToken().catch(() => "");
+  if (!downloadToken) {
+    return {
+      eligible: false,
+      directUrl: null,
+      needsMfResolve: false,
+      mfLink: null,
+      reason: "missing_download_token",
+      messageAr: "تعذّر توثيق رابط التحميل. تأكد من اتصالك بالإنترنت وأعد المحاولة.",
+    };
+  }
+
+  const plan = buildAdmServerAssistedUrl({
+    ...input,
+    apiBase,
+    downloadToken,
+    title: input.title,
+    ep: input.ep,
+    quality: input.quality,
+  });
+
+  if (!plan.ok || !plan.admUrl) {
+    return {
+      eligible: false,
+      directUrl: null,
+      needsMfResolve: false,
+      mfLink: null,
+      reason: plan.reason,
+      messageAr: plan.messageAr || "تعذّر تجهيز رابط ADM لهذا السيرفر.",
+    };
+  }
+
+  // Tier 3 (HLS): Pre-warm / remux on server before handing off to ADM
+  if (plan.needsPrepare && plan.prepareUrl) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 55_000);
+    try {
+      const res = await fetch(plan.prepareUrl, {
+        method: "GET",
+        cache: "no-store",
+        signal: ctrl.signal,
+      });
+      if (res.status === 503) {
+        return {
+          eligible: false,
+          directUrl: null,
+          needsMfResolve: false,
+          mfLink: null,
+          reason: "server_busy",
+          serverBusy: true,
+          messageAr: "خادم التحويل مشغول حالياً بطلبات أخرى. جرّب سيرفراً آخر أو التحميل داخل التطبيق.",
+        };
+      }
+      if (!res.ok) {
+        return {
+          eligible: false,
+          directUrl: null,
+          needsMfResolve: false,
+          mfLink: null,
+          reason: `prepare_http_${res.status}`,
+          messageAr: "تعذّر تجهيز ملف MP4 من هذا السيرفر حالياً. جرّب سيرفراً آخر أو التحميل داخل التطبيق.",
+        };
+      }
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; ready?: boolean } | null;
+      if (!data?.ok || !data?.ready) {
+        return {
+          eligible: false,
+          directUrl: null,
+          needsMfResolve: false,
+          mfLink: null,
+          reason: "prepare_not_ready",
+          messageAr: "لم يكتمل تجهيز ملف MP4 لهذا السيرفر. جرّب سيرفراً آخر.",
+        };
+      }
+      return {
+        eligible: true,
+        directUrl: plan.admUrl,
+        needsMfResolve: false,
+        mfLink: null,
+        reason: plan.reason,
+        messageAr: "",
+        admMode: plan.mode,
+      };
+    } catch {
+      return {
+        eligible: false,
+        directUrl: null,
+        needsMfResolve: false,
+        mfLink: null,
+        reason: "prepare_timeout",
+        messageAr: "استغرق تجهيز هذا السيرفر وقتاً طويلاً. جرّب سيرفراً آخر أو التحميل داخل التطبيق.",
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Tier 2 (Telegram VIP / protected MP4 proxy): Lightweight headerless Range probe
+  // to confirm the signed URL answers 200/206 before launching ADM.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8_000);
+  try {
+    const res = await fetch(plan.admUrl, {
+      method: "GET",
+      cache: "no-store",
+      signal: ctrl.signal,
+      headers: {
+        Range: `bytes=0-${MP4_PROBE_RANGE_BYTES - 1}`,
+      },
+    });
+    const ct = String(res.headers.get("content-type") || "").toLowerCase();
+    try { await res.body?.cancel(); } catch {}
+    ctrl.abort();
+    const ok =
+      (res.status === 200 || res.status === 206) &&
+      !ct.includes("text/html") &&
+      !ct.includes("application/json");
+    if (!ok) {
+      return {
+        eligible: false,
+        directUrl: null,
+        needsMfResolve: false,
+        mfLink: null,
+        reason: `relay_http_${res.status}`,
+        messageAr: "رفض السيرفر تجهيز رابط التحميل المباشر. جرّب سيرفراً آخر أو التحميل داخل التطبيق.",
+      };
+    }
+    return {
+      eligible: true,
+      directUrl: plan.admUrl,
+      needsMfResolve: false,
+      mfLink: null,
+      reason: plan.reason,
+      messageAr: "",
+      admMode: plan.mode,
+    };
+  } catch {
+    // Signed first-party URLs (TG VIP / video-proxy) work reliably in ADM even if
+    // the phone's quick probe timed out on slow mobile data.
+    return {
+      eligible: true,
+      directUrl: plan.admUrl,
+      needsMfResolve: false,
+      mfLink: null,
+      reason: "relay_timeout_allow",
+      messageAr: "",
+      admMode: plan.mode,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function openAdmPlayStore(): Promise<void> {
   try {
     await Linking.openURL(ADM_MARKET_URL);
@@ -320,8 +503,8 @@ export function showAdmIneligibleAlert(
   buttons.push({ text: "إلغاء", style: "cancel" });
 
   Alert.alert(
-    "السيرفر لا يدعم ADM",
-    `${reasonAr}\n\nيدعم ADM ملفات MP4 المباشرة الخارجية فقط.`,
+    "تعذّر التحميل عبر ADM",
+    `${reasonAr}\n\nيمكنك المحاولة بسيرفر آخر أو التحميل داخل التطبيق.`,
     buttons,
   );
 }

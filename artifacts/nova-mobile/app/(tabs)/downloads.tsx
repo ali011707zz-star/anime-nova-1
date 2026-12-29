@@ -127,8 +127,9 @@ function ActiveDownloadCard({
   const isPaused = item.status === "paused";
   const isError = item.status === "error";
   const isQueued = Boolean(item.queued) && item.status === "downloading";
-  const hasRealProgress = item.totalBytes > 0 || (item.segmentsTotal != null && item.segmentsTotal > 0 && (item.segmentsDone || 0) > 0);
-  const isPreparing = !isError && !isPaused && !isQueued && !hasRealProgress && item.bytesWritten <= 0;
+  const hasValidTotal = item.totalBytes >= 256 * 1024;
+  const hasRealProgress = hasValidTotal || (item.segmentsTotal != null && item.segmentsTotal > 0 && (item.segmentsDone || 0) > 0);
+  const isPreparing = !isError && !isPaused && !isQueued && !hasRealProgress && item.bytesWritten < 256 * 1024;
   const pct = hasRealProgress ? Math.round(item.progress * 100) : 0;
   const canPause = item.pauseSupported !== false;
 
@@ -163,7 +164,7 @@ function ActiveDownloadCard({
           <View style={{ flex: 1 }}>
             <Text style={s.activeTitle} numberOfLines={1}>{item.title}</Text>
             <Text style={s.activeEp} numberOfLines={1}>
-              الحلقة {item.ep} · {item.quality || "جودة غير محددة"}{item.totalBytes > 0 ? ` · ${formatFileSize(item.totalBytes)}` : item.bytesWritten > 0 ? ` · ${formatFileSize(item.bytesWritten)}` : ""}
+              الحلقة {item.ep} · {item.quality || "جودة غير محددة"}{hasValidTotal ? ` · ${formatFileSize(item.totalBytes)}` : item.bytesWritten >= 256 * 1024 ? ` · ${formatFileSize(item.bytesWritten)}` : ""}
             </Text>
           </View>
           {/* Percentage badge */}
@@ -177,7 +178,7 @@ function ActiveDownloadCard({
                     ? "بالانتظار"
                     : hasRealProgress
                       ? `${Math.max(1, pct)}%`
-                      : item.bytesWritten > 0
+                      : item.bytesWritten >= 256 * 1024
                         ? formatFileSize(item.bytesWritten)
                         : "تجهيز"}
             </Text>
@@ -199,9 +200,9 @@ function ActiveDownloadCard({
               ? "في قائمة الانتظار..."
               : item.hlsDirect && item.segmentsTotal
                 ? `${item.bytesWritten > 0 ? `${formatFileSize(item.bytesWritten)}${item.totalBytes > 0 ? ` من ~${formatFileSize(item.totalBytes)}` : ""} · ` : ""}مقطع ${item.segmentsDone || 0}/${item.segmentsTotal}`
-                : item.totalBytes > 0
+                : hasValidTotal
                   ? `${formatFileSize(item.bytesWritten)} من ${formatFileSize(item.totalBytes)}`
-                  : item.bytesWritten > 0
+                  : item.bytesWritten >= 256 * 1024
                     ? `تم تنزيل ${formatFileSize(item.bytesWritten)}${isError ? "" : " · جارٍ التنزيل..."}`
                     : isError
                       ? "فشل قبل بدء التحميل"
@@ -214,7 +215,7 @@ function ActiveDownloadCard({
                 ? "انتظار"
                 : hasRealProgress
                   ? `${Math.max(1, pct)}%${item.speedBytesPerSec ? ` · ${formatFileSize(item.speedBytesPerSec)}/ث` : ""}`
-                  : item.bytesWritten > 0
+                  : item.bytesWritten >= 256 * 1024
                     ? "جارٍ..."
                     : "تجهيز"}
           </Text>
