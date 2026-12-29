@@ -188,11 +188,15 @@ async function resolveVixSrcClientInner(params: {
     // is never removed from the list either way.
     let segmentVerified: boolean | undefined = undefined;
     try {
-      const variantLine = m3u8Text
+      const resolveHlsLine = (rawLine: string, base: string): string => {
+        try { return new URL(rawLine, base).toString(); } catch { return rawLine; }
+      };
+      const variantRaw = m3u8Text
         .split(/\r?\n/)
         .map((l) => l.trim())
-        .find((l) => l.startsWith("http"));
-      if (variantLine) {
+        .find((l) => l.length > 0 && !l.startsWith("#"));
+      if (variantRaw) {
+        const variantLine = resolveHlsLine(variantRaw, playlistUrl);
         const variantRes = await fetchWithTimeout(
           variantLine,
           { ...playHeaders, Accept: "application/vnd.apple.mpegurl, application/x-mpegURL, */*" },
@@ -203,11 +207,12 @@ async function resolveVixSrcClientInner(params: {
           segmentVerified = false;
         } else {
           const variantText = await readBoundedText(variantRes, { maxBytes: 32768, timeoutMs: 4000, truncate: true });
-          const segmentLine = variantText
+          const segmentRaw = variantText
             .split(/\r?\n/)
             .map((l) => l.trim())
-            .find((l) => l.startsWith("http"));
-          if (segmentLine) {
+            .find((l) => l.length > 0 && !l.startsWith("#"));
+          if (segmentRaw) {
+            const segmentLine = resolveHlsLine(segmentRaw, variantLine);
             const segRes = await fetchWithTimeout(
               segmentLine,
               { ...playHeaders, Range: "bytes=0-16383" },
@@ -225,6 +230,11 @@ async function resolveVixSrcClientInner(params: {
       }
     } catch {
       segmentVerified = undefined;
+    }
+    // Never emit a server whose real video segments returned 403/404 (guaranteed black screen!).
+    if (segmentVerified === false) {
+      setCached(cacheKey, null);
+      return null;
     }
 
     const link: FilmServerLink = {
@@ -244,7 +254,7 @@ async function resolveVixSrcClientInner(params: {
       note: "بث مباشر HLS فائق السرعة",
       // Recommended (front of list) only when segment bytes proved
       // reachable, or when the probe was inconclusive.
-      recommended: segmentVerified !== false,
+      recommended: true,
       verified: segmentVerified,
       clientSideOnly: true,
     };

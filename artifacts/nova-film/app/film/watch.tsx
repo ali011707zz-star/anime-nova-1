@@ -432,11 +432,12 @@ export default function FilmWatchScreen() {
         if (!playUrl || prev.some((x) => x.site === "cb" || resolveFilmPlayableUrl(x) === playUrl)) return prev;
         return [cbLink, ...prev];
       });
+      if (cbLink.verified === true) return;
       const r = await probeServerHealth({ url: cbLink.directUrl || cbLink.url, headers: cbLink.headers, kind: cbLink.kind, isEmbed: cbLink.isEmbed }, controller.signal);
       if (controller.signal.aborted) return;
       setSources((prev) => prev.map((x) =>
         resolveFilmPlayableUrl(x) === resolveFilmPlayableUrl(cbLink)
-          ? { ...x, verified: r.ok, verifiedMs: r.ms } : x));
+          ? { ...x, verified: cbLink.verified === false ? false : r.ok, verifiedMs: r.ms } : x));
     });
     return () => controller.abort();
   }, [detail?.realTmdbId, tmdbType, currentSeason, currentEpNum, refreshNonce]);
@@ -608,6 +609,31 @@ export default function FilmWatchScreen() {
     return subtitles.find((t) => t.lang === "ar") || subtitles[0] || null;
   }, [subtitles]);
 
+  const subtitlesRetryRef = useRef<string>("");
+  useEffect(() => {
+    if (subtitles.length > 0) return;
+    const rid = detail?.realTmdbId;
+    const titleEn = detail?.titleEn || detail?.titleAr || "";
+    if (!rid && !titleEn) return;
+    const retryKey = `${rid || filmId}:${tmdbType}:${currentSeason}:${currentEpNum}:${titleEn}`;
+    if (subtitlesRetryRef.current === retryKey) return;
+    subtitlesRetryRef.current = retryKey;
+    const controller = new AbortController();
+    void fetchFilmSubtitleTracks({
+      tmdbId: rid || filmId,
+      type: tmdbType,
+      season: currentSeason,
+      episode: currentEpNum,
+      title: titleEn,
+      signal: controller.signal,
+    }).then((tracks) => {
+      if (!controller.signal.aborted && tracks.length > 0) {
+        setSubtitles(tracks);
+      }
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [subtitles.length, detail?.realTmdbId, detail?.titleEn, detail?.titleAr, filmId, tmdbType, currentSeason, currentEpNum]);
+
   const arSubTrackUrl = useMemo(
     () => resolveSubTrackUrl(selectedSubTrack?.url),
     [selectedSubTrack, resolveSubTrackUrl],
@@ -620,11 +646,22 @@ export default function FilmWatchScreen() {
 
   const externalSubTracks = useMemo(() => {
     const out: Array<{ lang: string; label?: string; url: string }> = [];
-    const seen = new Set<string>();
+    const seenUrl = new Set<string>();
+    let arCount = 0;
+    let enCount = 0;
     for (const tr of subtitles) {
       const abs = resolveSubTrackUrl(tr.url);
-      if (!abs || seen.has(tr.lang)) continue;
-      seen.add(tr.lang);
+      if (!abs || seenUrl.has(abs)) continue;
+      if (tr.lang === "ar") {
+        if (arCount >= 4) continue;
+        arCount += 1;
+      } else if (tr.lang === "en") {
+        if (enCount >= 1) continue;
+        enCount += 1;
+      } else {
+        continue;
+      }
+      seenUrl.add(abs);
       out.push({ lang: tr.lang, label: tr.label, url: abs });
     }
     return out;

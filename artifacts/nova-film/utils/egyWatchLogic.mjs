@@ -383,51 +383,75 @@ export function classifyEgyWatchServer(video) {
   return null;
 }
 
+function extractEgySequelNumbers(normTitle) {
+  const nums = new Set();
+  const romanMap = { ii: "2", iii: "3", iv: "4", v: "5", vi: "6", vii: "7", viii: "8", ix: "9", x: "10" };
+  for (const tok of String(normTitle || "").split(" ")) {
+    if (!tok) continue;
+    if (/^[2-9]$|^1[0-9]$/.test(tok)) nums.add(tok);
+    else if (romanMap[tok]) nums.add(romanMap[tok]);
+  }
+  return nums;
+}
+
+function sameEgySequelNumbers(aSet, bSet) {
+  if (aSet.size !== bSet.size) return false;
+  for (const v of aSet) if (!bSet.has(v)) return false;
+  return true;
+}
+
 export function pickBestEgyWatchMatch(candidates, target) {
   if (!Array.isArray(candidates) || candidates.length === 0) return null;
   const targetTmdbId = Number(target?.tmdbId || 0) || 0;
   const wantMovie = target?.tmdbType === "movie" || target?.type === "movie";
   const wantDubbed = Boolean(target?.preferDubbed);
   const targetYear = Number(target?.year || 0) || 0;
-
   const targetTitles = [target?.titleAr, target?.titleEn, target?.title]
     .map((t) => normalizeEgyTitle(t))
     .filter((t) => t.length >= 2);
 
   let best = null;
-
   for (const item of candidates) {
     if (!item || typeof item !== "object" || !item.id) continue;
     const rawType = String(item.type || "").toLowerCase();
     const isItemMovie = rawType === "movie";
     const isItemAnime = rawType === "anime";
     const isItemSeries = rawType === "serie" || rawType === "series" || rawType === "tv" || isItemAnime;
-
     if (wantMovie && !isItemMovie) continue;
     if (!wantMovie && !isItemSeries) continue;
 
     const itemTmdbId = Number(item.tmdb_id || item.tmdbId || 0) || 0;
+    // HARD REJECT: if both items carry TMDB IDs and they disagree, this is GUARANTEED a different movie/series!
+    if (targetTmdbId > 0 && itemTmdbId > 0 && itemTmdbId !== targetTmdbId) continue;
+
+    const itemYear = Number(String(item.release_date || item.first_air_date || "").slice(0, 4)) || 0;
+    // HARD REJECT: >=3 year gap when not verified by identical TMDB ID
+    if (targetYear > 1950 && itemYear > 1950 && Math.abs(itemYear - targetYear) >= 3 && itemTmdbId !== targetTmdbId) {
+      continue;
+    }
+
     const rawName = String(item.name || item.title || item.original_name || "").trim();
     const normName = normalizeEgyTitle(rawName);
     const normOrig = normalizeEgyTitle(item.original_name || "");
     const isDubTitle = isItemAnime || /مدبلج/.test(rawName);
 
     let score = 0;
-
-    if (targetTmdbId > 0 && itemTmdbId === targetTmdbId) {
+    const exactTmdbMatch = targetTmdbId > 0 && itemTmdbId === targetTmdbId;
+    if (exactTmdbMatch) {
       score += 1000;
     }
 
     if (targetTitles.length > 0) {
       let bestTitleScore = 0;
       for (const tt of targetTitles) {
+        const ttSeq = extractEgySequelNumbers(tt);
         for (const cand of [normName, normOrig]) {
           if (!cand) continue;
+          if (!exactTmdbMatch && !sameEgySequelNumbers(ttSeq, extractEgySequelNumbers(cand))) {
+            continue;
+          }
           if (cand === tt) {
             bestTitleScore = Math.max(bestTitleScore, 500);
-          } else if (cand.length >= 4 && tt.length >= 4 && (cand.includes(tt) || tt.includes(cand))) {
-            const ratio = Math.min(cand.length, tt.length) / Math.max(cand.length, tt.length);
-            bestTitleScore = Math.max(bestTitleScore, Math.round(280 + ratio * 180));
           } else {
             const aTokens = new Set(tt.split(" ").filter((w) => w.length >= 2));
             const bTokens = new Set(cand.split(" ").filter((w) => w.length >= 2));
@@ -435,8 +459,8 @@ export function pickBestEgyWatchMatch(candidates, target) {
             let common = 0;
             for (const w of aTokens) if (bTokens.has(w)) common++;
             const overlap = common / Math.max(aTokens.size, bTokens.size);
-            if (overlap >= 0.6) {
-              bestTitleScore = Math.max(bestTitleScore, Math.round(overlap * 320));
+            if (overlap >= 0.72) {
+              bestTitleScore = Math.max(bestTitleScore, Math.round(overlap * 420));
             }
           }
         }
@@ -444,7 +468,7 @@ export function pickBestEgyWatchMatch(candidates, target) {
       score += bestTitleScore;
     }
 
-    if (score < 260) continue;
+    if (score < 300) continue;
 
     if (wantDubbed) {
       score += isDubTitle ? 120 : -80;
@@ -452,11 +476,9 @@ export function pickBestEgyWatchMatch(candidates, target) {
       score += isDubTitle ? -60 : 40;
     }
 
-    const itemYear = Number(String(item.release_date || item.first_air_date || "").slice(0, 4)) || 0;
     if (targetYear > 1950 && itemYear > 1950) {
       if (itemYear === targetYear) score += 60;
       else if (Math.abs(itemYear - targetYear) <= 1) score += 25;
-      else if (Math.abs(itemYear - targetYear) >= 5 && itemTmdbId !== targetTmdbId) score -= 90;
     }
 
     if (!best || score > best.score) {
@@ -469,15 +491,9 @@ export function pickBestEgyWatchMatch(candidates, target) {
       };
     }
   }
-
   return best;
 }
 
-/**
- * Parse ONLY direct playable media URLs (.m3u8 / .mp4) from Server Turki JSON,
- * Cloudflare JSON workers, or raw/Dean-Edwards-packed JWPlayer HTML embeds.
- * Strictly rejects HTML embed wrappers (`isDirect: false`, `/embed/`, `.html`).
- */
 export function parseExtractedMediaLinks(body) {
   if (!body || typeof body !== "string") return [];
   const trimmed = body.trim();
