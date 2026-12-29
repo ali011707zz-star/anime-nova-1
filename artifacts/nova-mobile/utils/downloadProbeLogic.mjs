@@ -122,11 +122,11 @@ export function evaluateMp4Probe({ status, contentType, contentRange, contentLen
 }
 
 /** 4–8 parallel Range workers, scaled by size; 0 = not worth multipart. */
-export function planMp4Multipart(totalBytes, { chunkBytes = MP4_CHUNK_BYTES, maxWorkers = 8 } = {}) {
+export function planMp4Multipart(totalBytes, { chunkBytes = MP4_CHUNK_BYTES, maxWorkers = 6 } = {}) {
   const total = Math.floor(Number(totalBytes) || 0);
   if (total < 4 * 1024 * 1024) return { workers: 0, chunkBytes, chunkCount: 0, chunks: [] };
-  const targetWorkers = total >= 20 * 1024 * 1024 ? 8 : total >= 8 * 1024 * 1024 ? 6 : 4;
-  const workers = Math.max(1, Math.min(targetWorkers, Number(maxWorkers) || 8));
+  const targetWorkers = total >= 20 * 1024 * 1024 ? 6 : 4;
+  const workers = Math.max(1, Math.min(targetWorkers, Number(maxWorkers) || 6));
   const chunkCount = Math.ceil(total / chunkBytes);
   const chunks = [];
   for (let i = 0; i < chunkCount; i += 1) {

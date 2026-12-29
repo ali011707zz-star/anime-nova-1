@@ -129,7 +129,47 @@ const MAX_RETRIES = 3;
 // segments/Range parts internally, so a second task only splits a 4G
 // link, doubles JS/native polling and freezes the UI. Extra presses
 // queue visibly as «بالانتظار» and start automatically in order.
-const MAX_CONCURRENT_JS_DOWNLOADS = 2;
+const MAX_CONCURRENT_JS_DOWNLOADS = 1;
+
+const JS_WRITE_SLICE_BYTES = 256 * 1024;
+const yieldJsFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+async function writeSequentialYielding(
+  writer: SequentialPartWriter,
+  bytes: Uint8Array,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (bytes.byteLength <= JS_WRITE_SLICE_BYTES) {
+    writer.writeBytes(bytes);
+    return;
+  }
+  for (let off = 0; off < bytes.byteLength; off += JS_WRITE_SLICE_BYTES) {
+    if (signal?.aborted) break;
+    const end = Math.min(bytes.byteLength, off + JS_WRITE_SLICE_BYTES);
+    writer.writeBytes(bytes.subarray(off, end));
+    if (end < bytes.byteLength) await yieldJsFrame();
+  }
+}
+
+async function writeRandomAccessYielding(
+  writer: { writeBytesAt: (offset: number, bytes: Uint8Array) => void },
+  startOffset: number,
+  bytes: Uint8Array,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (bytes.byteLength <= JS_WRITE_SLICE_BYTES) {
+    writer.writeBytesAt(startOffset, bytes);
+    return;
+  }
+  for (let off = 0; off < bytes.byteLength; off += JS_WRITE_SLICE_BYTES) {
+    if (signal?.aborted) break;
+    const end = Math.min(bytes.byteLength, off + JS_WRITE_SLICE_BYTES);
+    writer.writeBytesAt(startOffset + off, bytes.subarray(off, end));
+    if (end < bytes.byteLength) await yieldJsFrame();
+  }
+}
+
+
 const HLS_SEGMENT_RETRIES = 8;
 const HLS_BUFFER_WINDOW_SEGMENTS = 16;
 const HLS_BUFFER_MAX_BYTES = 16 * 1024 * 1024;
@@ -1040,12 +1080,12 @@ function notifyProgressListeners(): void {
     return;
   }
   const elapsed = now - lastProgressNotifyAt;
-  if (elapsed >= 1000) {
+  if (elapsed >= 1200) {
     lastProgressNotifyAt = now;
     for (const listener of listeners) {
       try { listener(); } catch {}
     }
-    if (now - lastProgressPersistAt >= 2_500) {
+    if (now - lastProgressPersistAt >= 4_000) {
       lastProgressPersistAt = now;
       persistActive();
     }
@@ -1156,7 +1196,7 @@ function updateDownloadNotification(entry: RuntimeDownload, force = false): void
   if (Platform.OS === "web") return;
   if (entry.nativeJobId != null || entry.nativeHls || entry.nativeMp4) return;
   const now = Date.now();
-  if (!force && now - entry.notificationAt < 800) return;
+  if (!force && now - entry.notificationAt < 2_500) return;
   entry.notificationAt = now;
   if (entry.notificationPromise) return;
 
@@ -2913,7 +2953,11 @@ async function downloadHlsDirectToPhone(
       let nextWriteIdx = resumeWriteIdx;
       let finishedChunks = resumeWriteIdx;
       let writeBytesTotal = entry.bytesWritten;
-      const persistPartState = () => {
+      let lastPartPersistAt = 0;
+      const persistPartState = (force = false) => {
+        const now = Date.now();
+        if (!force && now - lastPartPersistAt < 1_500) return;
+        lastPartPersistAt = now;
         void FileSystem.writeAsStringAsync(partStateUri, JSON.stringify({
           signature, nextWriteIdx, bytesWritten: writeBytesTotal,
         })).catch(() => {});
@@ -2937,22 +2981,30 @@ async function downloadHlsDirectToPhone(
         notifyProgressListeners();
         updateDownloadNotification(entry);
       };
-
-      const flushOrdered = () => {
-        while (handle && buffered.has(nextWriteIdx)) {
-          const bytes = buffered.get(nextWriteIdx)!;
-          buffered.delete(nextWriteIdx);
-          bufferedBytes = Math.max(0, bufferedBytes - bytes.byteLength);
-          if (!firstMediaBytes && bytes.byteLength > 0) {
-            firstMediaBytes = bytes.subarray(0, Math.min(512, bytes.byteLength));
+      let flushRunning: Promise<void> | null = null;
+      const flushOrdered = (): Promise<void> => {
+        if (flushRunning) return flushRunning;
+        flushRunning = (async () => {
+          try {
+            while (handle && !ctrl.signal.aborted && buffered.has(nextWriteIdx)) {
+              const bytes = buffered.get(nextWriteIdx)!;
+              buffered.delete(nextWriteIdx);
+              bufferedBytes = Math.max(0, bufferedBytes - bytes.byteLength);
+              if (!firstMediaBytes && bytes.byteLength > 0) {
+                firstMediaBytes = bytes.subarray(0, Math.min(512, bytes.byteLength));
+              }
+              await writeSequentialYielding(handle, bytes, ctrl.signal);
+              writeBytesTotal += bytes.byteLength;
+              nextWriteIdx += 1;
+              await yieldJsFrame();
+            }
+            persistPartState(false);
+          } finally {
+            flushRunning = null;
           }
-          handle.writeBytes(bytes);
-          writeBytesTotal += bytes.byteLength;
-          nextWriteIdx += 1;
-        }
-        persistPartState();
+        })();
+        return flushRunning;
       };
-
       const worker = async () => {
         while (!ctrl.signal.aborted) {
           // Wide non-stalling out-of-order window while capping RAM under 40 MB.
@@ -3016,14 +3068,16 @@ async function downloadHlsDirectToPhone(
       if (!active.has(entry.id) || isPaused(entry)) {
         try { handle.close(); } catch {}
         handle = null;
-        persistPartState();
+        if (flushRunning) await flushRunning;
+        persistPartState(true);
         return "interrupted";
       }
 
       if (workerErr || nextWriteIdx < total) {
         try { handle.close(); } catch {}
         handle = null;
-        persistPartState();
+        if (flushRunning) await flushRunning;
+        persistPartState(true);
         // If signed CDN/manifest URLs expired mid-download (401/403/410), mint fresh links
         // IN-PLACE so the next round resumes from exact nextWriteIdx without restarting at 0%!
         const errStatus = workerErr instanceof SegmentFetchError ? workerErr.status : 0;
@@ -3046,7 +3100,8 @@ async function downloadHlsDirectToPhone(
         continue;
       }
 
-      flushOrdered();
+      await flushOrdered();
+      persistPartState(true);
       try { handle.close(); } catch {}
       handle = null;
 
@@ -3404,7 +3459,7 @@ async function downloadMp4Multipart(
         const chunk = pending[pos];
         const buf = await fetchChunk(chunk);
         if (ctrl.signal.aborted) break;
-        writer.writeBytesAt(chunk.start, buf);
+        await writeRandomAccessYielding(writer, chunk.start, buf, ctrl.signal);
         mp4InflightBytes -= buf.byteLength;
         state.done[chunk.index] = true;
         persistState();
@@ -3467,7 +3522,7 @@ async function runMp4Download(entry: RuntimeDownload): Promise<void> {
     throw err;
   }
   if (probe.verdict === "ok" && probe.rangeSupported) {
-    const outcome = await downloadMp4Multipart(entry, probe, isVps ? 6 : 8);
+    const outcome = await downloadMp4Multipart(entry, probe, isVps ? 4 : 6);
     if (outcome === "completed" || outcome === "interrupted") return;
     // Range support vanished mid-flight: fall through to verifying single stream.
   } else if (probe.totalBytes > 0) {
