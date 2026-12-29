@@ -29,6 +29,8 @@ const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useColors } from "@/hooks/useColors";
 import { usePlayerContentFit, usePlayerStyle } from "@/utils/playerThemeStore";
+import { HomeLayoutModal } from "@/components/HomeLayoutModal";
+import { useHomeLayout } from "@/utils/homeLayoutStore";
 import paletteColors from "@/constants/colors";
 import { useApp } from "@/context/AppContext";
 import type { MobileUser } from "@/context/AppContext";
@@ -1932,6 +1934,8 @@ export default function SettingsScreen() {
   const colors = useColors();
   const [playerStyle, setPlayerStyle] = usePlayerStyle();
   const [playerFit, setPlayerFit] = usePlayerContentFit();
+  const { layout: homeLayout } = useHomeLayout();
+  const [showHomeLayout, setShowHomeLayout] = useState(false);
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   const [tvOverride, updateTvOverride] = useTvModeOverride();
   const { tv: tvMode } = useTvMetrics();
@@ -2581,6 +2585,25 @@ export default function SettingsScreen() {
           </Card>
 
           <Card>
+            <Pressable
+              onPress={() => setShowHomeLayout(true)}
+              android_ripple={{ color: colors.pressFeedback }}
+              style={{ padding: 16, flexDirection: "row", alignItems: "center", gap: 12 }}
+            >
+              <Ionicons name="chevron-back" size={18} color={colors.textMuted} />
+              <View style={{ flex: 1, alignItems: "flex-end" }}>
+                <Text style={[ts.navLabel, { color: colors.textPrimary }]}>تخصيص الصفحة الرئيسية</Text>
+                <Text style={[ts.navSub, { color: colors.textMuted }]}>
+                  إظهار أو إخفاء الأقسام وترتيبها ({homeLayout.filter((x) => x.visible).length}/{homeLayout.length} ظاهر)
+                </Text>
+              </View>
+              <View style={[ts.navIcon, { backgroundColor: `${colors.accent}1E`, borderColor: `${colors.accent}4D` }]}>
+                <Ionicons name="layers-outline" size={18} color={colors.accent} />
+              </View>
+            </Pressable>
+          </Card>
+
+          <Card>
             <View style={{ padding: 16 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 }}>
                 <View style={[ts.navIcon, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
@@ -3125,6 +3148,8 @@ export default function SettingsScreen() {
 
       {/* Report Sheet */}
       <ReportSheet open={showReport} onClose={() => setShowReport(false)} />
+
+      <HomeLayoutModal visible={showHomeLayout} onClose={() => setShowHomeLayout(false)} />
 
       {/* Crash Log Modal */}
       {showCrashLog && (

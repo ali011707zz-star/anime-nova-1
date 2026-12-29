@@ -15,6 +15,8 @@ import { DrawerMenu } from "@/components/DrawerMenu";
 import { RandomPickerModal } from "@/components/RandomPickerModal";
 import { openJoinPartyModal } from "@/components/JoinPartyModal";
 import { useActivePartySession } from "@/utils/partySessionStore";
+import { useHomeLayout } from "@/utils/homeLayoutStore";
+import { isHomeSectionVisible, orderHomeItems } from "@/utils/homeLayoutLogic.mjs";
 import { reportChromeScroll, resetChromeVisibility } from "@/utils/chromeScrollVisibility";
 import { HeroSection } from "@/components/HeroSection";
 import { SectionHeader } from "@/components/SectionHeader";
@@ -113,6 +115,7 @@ export default function HomeScreen() {
   const { width, height } = useWindowDimensions();
   const [showDrawer, setShowDrawer] = useState(false);
   const [showRandomPicker, setShowRandomPicker] = useState(false);
+  const { layout: homeLayout } = useHomeLayout();
   const activeParty = useActivePartySession();
   const [headerSearch, setHeaderSearch] = useState("");
   const [activeTvSectionIdx, setActiveTvSectionIdx] = useState(-1);
@@ -519,8 +522,9 @@ export default function HomeScreen() {
         { kind: "latestNews" as const, key: "latestNews" },
       );
     }
-    return sections;
+    return orderHomeItems(sections, homeLayout);
   }, [
+    homeLayout,
     recentHistory.length,
     todayEps.length,
     todayChecking,
@@ -1336,7 +1340,7 @@ export default function HomeScreen() {
                 const chH = Math.round(cw * 1.42);
                 return (
                   <Pressable
-                    onPress={() => router.push({ pathname: "/characters" as any, params: { selected: String(ch.id) } })}
+                    onPress={() => router.push({ pathname: "/character/[id]" as any, params: { id: String(ch.id), name: ch.name, image: ch.image } })}
                     focusable={isTvLayout && sectionFocusable}
                     style={({ focused, pressed }) => [
                       {
@@ -2533,14 +2537,18 @@ export default function HomeScreen() {
           </View>
         )}
 
-        {isLoading ? (
-          <View style={{ height: 420, backgroundColor: colors.card }} />
+        {isHomeSectionVisible(homeLayout, "hero") ? (
+          isLoading ? (
+            <View style={{ height: 420, backgroundColor: colors.card }} />
+          ) : (
+            <HeroSection
+              items={heroItems}
+              initialTVFocus={isTvLayout && ready}
+              tvFocusable={heroTvFocusable}
+            />
+          )
         ) : (
-          <HeroSection
-            items={heroItems}
-            initialTVFocus={isTvLayout && ready}
-            tvFocusable={heroTvFocusable}
-          />
+          <View style={{ height: topPad + (isTvLayout ? 66 : 62) }} />
         )}
 
         {isLoading && (
@@ -2552,7 +2560,7 @@ export default function HomeScreen() {
         )}
       </View>
     ),
-    [colors.accent, colors.accentBorder, colors.accentSurface, colors.card, colors.border, colors.input, colors.surface, colors.text, colors.textMuted, activeParty, errorP, errorT, headerTvFocusable, heroItems, heroTvFocusable, homeNewsError, isLoading, isNarrowPhone, isTvLayout, popular, ready, router, scaleSize, topPad, trending],
+    [colors.accent, colors.accentBorder, colors.accentSurface, colors.card, colors.border, colors.input, colors.surface, colors.text, colors.textMuted, activeParty, errorP, errorT, headerTvFocusable, heroItems, heroTvFocusable, homeLayout, homeNewsError, isLoading, isNarrowPhone, isTvLayout, popular, ready, router, scaleSize, topPad, trending],
   );
 
   const homeExtraData = useMemo(
@@ -2565,8 +2573,9 @@ export default function HomeScreen() {
       newsLen: homeNewsList.length,
       newsLoading: homeNewsLoading,
       newsErr: homeNewsError,
+      homeLayout,
     }),
-    [activeLatestTab, activeAnimeTab, activeDubbedTab, activeMangaTab, popularCharacters.length, homeNewsList.length, homeNewsLoading, homeNewsError],
+    [activeLatestTab, activeAnimeTab, activeDubbedTab, activeMangaTab, popularCharacters.length, homeNewsList.length, homeNewsLoading, homeNewsError, homeLayout],
   );
   const handleHomeScroll = useCallback(
     (e: { nativeEvent: { contentOffset: { y: number } } }) => {
