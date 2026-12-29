@@ -5,7 +5,7 @@ import React, { useCallback, useMemo } from "react";
 import { Image, Platform, StyleSheet, Text, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
 import { getImageSource, type FilmSummary } from "@/utils/filmCatalog";
-import { tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { isNativeTvRingActive, tvFocusStyle, TvPressable as Pressable, useTvMetrics, type TvHorizontalRailFocusProps } from "@/utils/tv";
 
 export function getFilmRailCardWidth(
   screenWidth: number,
@@ -16,7 +16,7 @@ export function getFilmRailCardWidth(
   const usable = Math.max(screenWidth - sidePadding, 260);
   const cols = screenWidth >= 900 ? 5 : screenWidth >= 600 ? 4 : mobileColumns;
   const raw = Math.floor((usable - (cols - 1) * gap) / cols);
-  return Math.max(102, Math.min(raw, 178));
+  return Math.max(102, Math.min(raw, screenWidth >= 900 ? 204 : 178));
 }
 
 export function getFilmGridColumnCount(screenWidth: number): number {
@@ -33,6 +33,7 @@ type Props = {
   tvFocusable?: boolean;
   hasTVPreferredFocus?: boolean;
   onFocus?: () => void;
+  tvRailFocusProps?: TvHorizontalRailFocusProps;
 };
 
 export const FilmPosterCard = React.memo(function FilmPosterCard({
@@ -43,6 +44,7 @@ export const FilmPosterCard = React.memo(function FilmPosterCard({
   tvFocusable = true,
   hasTVPreferredFocus = false,
   onFocus,
+  tvRailFocusProps,
 }: Props) {
   const router = useRouter();
   const colors = useColors();
@@ -76,6 +78,10 @@ export const FilmPosterCard = React.memo(function FilmPosterCard({
 
   return (
     <Pressable
+      ref={tvRailFocusProps?.ref}
+      onLayout={tvRailFocusProps?.onLayout}
+      nextFocusRight={tvRailFocusProps?.nextFocusRight}
+      nextFocusLeft={tvRailFocusProps?.nextFocusLeft}
       onPress={openDetail}
       onFocus={onFocus}
       focusable={tvMode && tvFocusable}
@@ -87,6 +93,7 @@ export const FilmPosterCard = React.memo(function FilmPosterCard({
         styles.card,
         { width: cardWidth, opacity: pressed ? 0.86 : 1 },
         tvMode && styles.tvCard,
+        tvMode && focused && !isNativeTvRingActive() && { transform: [{ scale: 1.04 }], zIndex: 10 },
         tvMode && tvFocusStyle(focused),
       ]}
     >

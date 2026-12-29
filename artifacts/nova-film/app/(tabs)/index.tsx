@@ -24,6 +24,7 @@ import { DrawerMenu } from "@/components/DrawerMenu";
 import { FilmHeroSection } from "@/components/FilmHeroSection";
 import { FilmRandomPickerModal } from "@/components/FilmRandomPickerModal";
 import { FilmPosterCard, getFilmRailCardWidth } from "@/components/FilmPosterCard";
+import { TvHorizontalRail } from "@/components/TvHorizontalRail";
 import { SafePosterImage } from "@/components/SafePosterImage";
 import { FilmSectionHeader } from "@/components/FilmSectionHeader";
 import { useColors } from "@/hooks/useColors";
@@ -136,8 +137,8 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
               }}
               style={({ focused, pressed }) => [
                 {
-                  paddingHorizontal: 16,
-                  paddingVertical: 7,
+                  paddingHorizontal: isTv ? 20 : 16,
+                  paddingVertical: isTv ? 9 : 7,
                   borderRadius: 12,
                   borderWidth: 1,
                   flexShrink: 0,
@@ -152,8 +153,8 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
             >
               <Text
                 style={{
-                  fontSize: 12.5,
-                  lineHeight: 19,
+                  fontSize: isTv ? 15 : 12.5,
+                  lineHeight: isTv ? 22 : 19,
                   fontFamily: "Cairo_700Bold",
                   color: isActive ? tabOpt.color : colors.textSecondary,
                   includeFontPadding: false,
@@ -168,24 +169,23 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
           );
         })}
       </ScrollView>
-      <FlatList
-        ref={listRef}
+      <TvHorizontalRail
+        tvMode={isTv}
+        maxTvItems={14}
         data={activeTab.items}
-        horizontal
+        flatListRef={listRef}
         keyExtractor={(item) => `${activeTab.key}-${item.tmdbType}-${item.id}`}
-        showsHorizontalScrollIndicator={false}
-        overScrollMode="never"
-        nestedScrollEnabled
-        initialNumToRender={isTv ? 24 : 4}
-        maxToRenderPerBatch={isTv ? 16 : 4}
-        updateCellsBatchingPeriod={30}
-        windowSize={isTv ? 21 : 3}
-        removeClippedSubviews={false}
-        onViewableItemsChanged={isTv ? focusScroll.onViewableItemsChanged : undefined}
-        viewabilityConfig={isTv ? focusScroll.viewabilityConfig : undefined}
-        getItemLayout={(_, index) => ({ length: itemStride, offset: itemStride * index, index })}
-        contentContainerStyle={{ paddingHorizontal: 14, gap: 11 }}
-        renderItem={({ item, index }) => {
+        contentContainerStyle={{ paddingHorizontal: isTv ? 24 : 14, gap: isTv ? 14 : 11 }}
+        flatListProps={{
+          overScrollMode: "never",
+          nestedScrollEnabled: true,
+          initialNumToRender: 4,
+          maxToRenderPerBatch: 4,
+          updateCellsBatchingPeriod: 30,
+          windowSize: 3,
+          getItemLayout: (_, index) => ({ length: itemStride, offset: itemStride * index, index }),
+        }}
+        renderItem={({ item, index, tvRailFocusProps }) => {
           const watchedKey = makeEpisodeKey(item.id, 1, 1, item.tmdbType);
           const watchedCount = watchedMap[watchedKey] ? 1 : 0;
           return (
@@ -195,6 +195,7 @@ const TabbedHomeSection = React.memo(function TabbedHomeSection({
               watchedCount={watchedCount}
               progress={0}
               tvFocusable={isTv}
+              tvRailFocusProps={tvRailFocusProps}
               hasTVPreferredFocus={false}
               onFocus={isTv ? () => focusScroll.scrollToFocusedIndex(index) : undefined}
             />
@@ -747,24 +748,23 @@ export default function NovaFilmHomeScreen() {
                   seeAllRef={undefined}
                   nextFocusUpTag={isTv ? heroWatchTag : undefined}
                 />
-                <FlatList
-                  ref={continueListRef}
+                <TvHorizontalRail
+                  tvMode={isTv}
+                  maxTvItems={12}
                   data={continueItems}
-                  horizontal
+                  flatListRef={continueListRef}
                   keyExtractor={(item) => item.rec.key}
-                  showsHorizontalScrollIndicator={false}
-                  overScrollMode="never"
-                  nestedScrollEnabled
-                  initialNumToRender={isTv ? 24 : 3}
-                  maxToRenderPerBatch={isTv ? 16 : 3}
-                  updateCellsBatchingPeriod={30}
-                  windowSize={isTv ? 21 : 3}
-                  removeClippedSubviews={false}
-                  onViewableItemsChanged={isTv ? onContinueViewable : undefined}
-                  viewabilityConfig={isTv ? continueViewability : undefined}
-                  getItemLayout={(_, index) => ({ length: historyStride, offset: historyStride * index, index })}
-                  contentContainerStyle={{ paddingHorizontal: 14, gap: 11 }}
-                  renderItem={({ item: { rec, title }, index }) => {
+                  contentContainerStyle={{ paddingHorizontal: isTv ? 24 : 14, gap: isTv ? 14 : 11 }}
+                  flatListProps={{
+                    overScrollMode: "never",
+                    nestedScrollEnabled: true,
+                    initialNumToRender: 3,
+                    maxToRenderPerBatch: 3,
+                    updateCellsBatchingPeriod: 30,
+                    windowSize: 3,
+                    getItemLayout: (_, index) => ({ length: historyStride, offset: historyStride * index, index }),
+                  }}
+                  renderItem={({ item: { rec, title }, index, tvRailFocusProps }) => {
                     const pct = Math.min(
                       99,
                       Math.max(4, Math.round((rec.positionSec / Math.max(1, rec.durationSec)) * 100)),
@@ -772,7 +772,13 @@ export default function NovaFilmHomeScreen() {
                     const imgSrc = getImageSource(title.backdropUrl || title.posterUrl);
                     return (
                       <Pressable
-                        ref={index === 0 ? continueFirstCardNode : undefined}
+                        ref={(node) => {
+                          if (index === 0) continueFirstCardNode(node as any);
+                          tvRailFocusProps?.ref?.(node as any);
+                        }}
+                        onLayout={tvRailFocusProps?.onLayout}
+                        nextFocusRight={tvRailFocusProps?.nextFocusRight}
+                        nextFocusLeft={tvRailFocusProps?.nextFocusLeft}
                         nextFocusUp={isTv ? heroWatchTag : undefined}
                         focusable={isTv}
                         nativeFocusOnly

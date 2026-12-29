@@ -10,7 +10,7 @@ import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-
 import { Stack, usePathname, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import * as SplashScreen from "expo-splash-screen";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Animated, AppState, BackHandler, Easing, I18nManager, Image, Platform, StatusBar, StyleSheet, Text, TextInput, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -31,6 +31,7 @@ import { isTvDevice, requestTvFocusRecovery, useTvMetrics } from "@/utils/tv";
 import { resolveTvRootBackExit } from "@/utils/playerUxLogic.mjs";
 import { pingMobileAppPresence } from "@/utils/analytics";
 import { checkAndApplyOtaUpdate } from "@/utils/otaUpdater";
+import { shouldAutoReloadOta } from "@/utils/otaAutoReloadLogic.mjs";
 import { registerPushNotifications, subscribeToPushTokenChanges } from "@/utils/pushNotifications";
 
 if (Platform.OS !== "web") {
@@ -118,6 +119,79 @@ function RootLayoutNav() {
   const { theme } = useApp();
   const router = useRouter();
   const pathname = usePathname();
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+
+  // Instant OTA auto-updater (mirrors Anime NOVA: no app close / Force Stop needed).
+  // Checks 1.5s after launch and on foreground resume (60s throttle); applies immediately
+  // on safe screens or right when exiting the video player.
+  const pendingOtaReloadRef = useRef(false);
+  const reloadingOtaRef = useRef(false);
+  const triggerPendingOtaReload = useCallback(async () => {
+    if (reloadingOtaRef.current) return;
+    reloadingOtaRef.current = true;
+    pendingOtaReloadRef.current = false;
+    try {
+      const Updates = await import("expo-updates");
+      if (Updates.isEnabled) {
+        await Updates.reloadAsync();
+      }
+    } catch {
+      reloadingOtaRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (__DEV__ || Platform.OS === "web" || !RUNTIME_INTEGRITY.trusted) return;
+    let disposed = false;
+    let lastCheckedAt = 0;
+    let inFlight = false;
+    const checkOta = async () => {
+      if (disposed || inFlight || AppState.currentState === "background") return;
+      const now = Date.now();
+      if (now - lastCheckedAt < 60_000) return;
+      lastCheckedAt = now;
+      inFlight = true;
+      try {
+        const Updates = await import("expo-updates");
+        if (!Updates.isEnabled) return;
+        const res = await Updates.checkForUpdateAsync();
+        if (res.isAvailable && !disposed) {
+          const fetched = await Updates.fetchUpdateAsync();
+          if (fetched?.isNew !== false && !disposed) {
+            pendingOtaReloadRef.current = true;
+            if (shouldAutoReloadOta({ isUpdateFetched: true, pathname: pathnameRef.current })) {
+              setTimeout(() => {
+                if (!disposed) void triggerPendingOtaReload();
+              }, 250);
+            }
+          }
+        }
+      } catch {
+        // Silent OTA check must never interrupt startup or playback.
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = setTimeout(() => { void checkOta(); }, 1500);
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") void checkOta();
+    });
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      sub.remove();
+    };
+  }, [triggerPendingOtaReload]);
+
+  useEffect(() => {
+    if (!pendingOtaReloadRef.current || reloadingOtaRef.current) return;
+    if (!shouldAutoReloadOta({ isUpdateFetched: true, pathname })) return;
+    const t = setTimeout(() => {
+      void triggerPendingOtaReload();
+    }, 250);
+    return () => clearTimeout(t);
+  }, [pathname, triggerPendingOtaReload]);
   const [tvExitHintVisible, setTvExitHintVisible] = useState(false);
   const tvExitHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTvBackAt = useRef(0);
@@ -316,7 +390,7 @@ function RootLayout() {
         if (!isTvDevice()) {
           setTelegramAnnouncementVisible(true);
         }
-      }, 450);
+      }, 220);
       return () => clearTimeout(t);
     }
   }, [brandSplashVisible, tvMode]);
@@ -350,23 +424,29 @@ function RootContent({
   const colors = useColors();
   const { themeHydrated, authReady, currentUser } = useApp();
   const { tv: tvMode } = useTvMetrics();
+  const pathname = usePathname();
+  const isHomeRoute = pathname === "/" || pathname === "/(tabs)" || pathname === "/index";
   const [welcomeChecked, setWelcomeChecked] = useState(Platform.OS === "web");
   const [welcomeVisible, setWelcomeVisible] = useState(false);
 
+  // Fast local check first so returning users are NEVER blocked waiting for slow auth network
+  // (which previously delayed the Telegram announcement until seconds later mid-browse!).
   useEffect(() => {
-    if (Platform.OS === "web" || !themeHydrated || !authReady) return;
+    if (Platform.OS === "web" || !themeHydrated) return;
     let cancelled = false;
     void AsyncStorage.getItem(WELCOME_SEEN_KEY)
       .then((val) => {
         if (cancelled) return;
-        if (currentUser) {
+        if (val === "1" || currentUser) {
           if (val !== "1") void AsyncStorage.setItem(WELCOME_SEEN_KEY, "1").catch(() => {});
           setWelcomeVisible(false);
           setWelcomeChecked(true);
           return;
         }
-        setWelcomeVisible(val !== "1");
-        setWelcomeChecked(true);
+        if (authReady) {
+          setWelcomeVisible(true);
+          setWelcomeChecked(true);
+        }
       })
       .catch(() => {
         if (!cancelled) {
@@ -378,6 +458,14 @@ function RootContent({
       cancelled = true;
     };
   }, [themeHydrated, authReady, currentUser]);
+
+  // If the user already navigated into a movie/watch screen before the Telegram modal appeared,
+  // auto-dismiss it so it NEVER pops up late on top of browsing or playback.
+  useEffect(() => {
+    if (!isHomeRoute && telegramAnnouncementVisible) {
+      onCloseAnnouncement();
+    }
+  }, [isHomeRoute, telegramAnnouncementVisible, onCloseAnnouncement]);
 
   const holdOverlays = brandSplashVisible || !welcomeChecked || welcomeVisible;
 
@@ -409,7 +497,7 @@ function RootContent({
       {!brandSplashVisible && welcomeVisible && (
         <FirstLaunchWelcome onDone={() => setWelcomeVisible(false)} />
       )}
-      {!holdOverlays && !tvMode && (
+      {!holdOverlays && !tvMode && isHomeRoute && (
         <TelegramAnnouncementModal
           visible={telegramAnnouncementVisible}
           onClose={onCloseAnnouncement}

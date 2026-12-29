@@ -790,6 +790,7 @@ export async function streamFilmSources(params: {
     ...(params.egyWatchType ? { ewType: params.egyWatchType } : {}),
     ...(params.preferDubbed ? { preferDubbed: "1" } : {}),
     ...(origLangLower ? { origLang: origLangLower } : {}),
+    ...(params.year ? { year: String(params.year) } : {}),
   });
 
   let idxCounter = 0;

@@ -61,9 +61,9 @@ export default function TabLayout() {
   const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
   const bottomInset = isWeb ? 18 : insets.bottom;
-  const iconSize = tvMode ? 19 : scaleSize(20, 21);
+  const iconSize = tvMode ? 22 : scaleSize(20, 21);
   const labelSize = tvMode ? 11.5 : isTablet ? 11 : 10.5;
-  const tabBarTotalHeight = (tvMode ? 58 : isTablet ? 58 : 56) + Math.max(bottomInset, 6);
+  const tabBarTotalHeight = (tvMode ? 64 : isTablet ? 60 : 56) + Math.max(bottomInset, 6);
   const useAutoHideTabBar = !tvMode && !isWeb;
 
   const tabTranslateY = chromeHiddenAnim.interpolate({
@@ -185,7 +185,7 @@ export default function TabLayout() {
         },
         tabBarIconStyle: {
           width: "100%",
-          height: tvMode ? 44 : 42,
+          height: tvMode ? 48 : 42,
           overflow: "visible",
         },
         tabBarBackground: () => null,
