@@ -94,8 +94,46 @@ class NovaHlsForegroundService : Service() {
   override fun onCreate() {
     super.onCreate()
     activeService = this
-    ensureChannelAsync()
+    ensureChannelSync()
     startInForeground(buildNotification("جاري تجهيز التنزيل...", "", 0, true))
+  }
+
+  /**
+   * Android 8+ throws fatal RemoteServiceException if startForeground() is
+   * called with a channel that has not yet been created. Fast-path returns
+   * immediately when SharedPreferences confirms the channel already exists
+   * (zero Binder IPC on subsequent runs); on a fresh install it creates the
+   * channel synchronously once before startForeground().
+   */
+  private fun ensureChannelSync() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || channelEnsured.get()) return
+    val ok = runCatching {
+      val appCtx = applicationContext
+      val prefs = appCtx.getSharedPreferences("nova_download_notifications", Context.MODE_PRIVATE)
+      val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        ?: error("NotificationManager unavailable")
+      if (!prefs.getBoolean("channel_$CHANNEL_ID", false)) {
+        nm.createNotificationChannel(
+          NotificationChannel(
+            CHANNEL_ID,
+            "التنزيلات السريعة",
+            NotificationManager.IMPORTANCE_LOW,
+          ).apply {
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+          }
+        )
+        prefs.edit().putBoolean("channel_$CHANNEL_ID", true).apply()
+      }
+      true
+    }.getOrDefault(false)
+    if (ok) {
+      channelEnsured.set(true)
+      channelEnsureStarted.set(true)
+    } else {
+      ensureChannelAsync()
+    }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

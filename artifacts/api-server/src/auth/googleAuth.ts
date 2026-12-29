@@ -2,8 +2,9 @@ import type { Express, Request, Response } from "express";
 import { sbSelect, sbInsert, sbPatch } from "../lib/supabaseClient.js";
 import { issueUserToken, checkRateLimit, getClientIp } from "../lib/security.js";
 import { authScopeFromRequest, usersTable, type AppScope } from "../lib/accountScope.js";
+import { getRequestAppScope } from "../lib/security.js";
 
-import { isGoogleAudienceAllowed } from "../lib/googleClientScope.mjs";
+import { resolveGoogleAuthScope } from "../lib/googleClientScope.mjs";
 import { approveTvSessionForUser, recordPendingTvCodeFromRequest } from "../routes/deviceLink.js";
 
 async function generateUniqueUsername(base: string, scope: AppScope = "anime"): Promise<string> {
@@ -73,10 +74,19 @@ export function registerGoogleAuthRoutes(app: Express): void {
 
       const tokenInfo = await infoRes.json() as any;
       const tokenAud = String(tokenInfo?.aud || tokenInfo?.azp || "").trim();
-      if (!isGoogleAudienceAllowed(scope, tokenAud)) {
-        console.warn("[google-auth] Rejected Google token with unexpected audience");
+      const hasExplicitScope =
+        getRequestAppScope(req) === "film" ||
+        Boolean(String((req.body as any)?.appScope || (req.body as any)?.app || "").trim());
+      const resolvedScope = resolveGoogleAuthScope(scope, tokenAud, hasExplicitScope);
+      if (!resolvedScope.ok) {
+        console.warn("[google-auth] Rejected Google token with unexpected audience", {
+          scope,
+          hasExplicitScope,
+          audPrefix: tokenAud.slice(0, 24),
+        });
         return res.status(401).json({ error: "رمز Google غير صالح لهذا التطبيق" });
       }
+      const effectiveScope: AppScope = resolvedScope.scope;
 
       const googleUser = await userRes.json() as any;
       const emailVerified = googleUser?.email_verified === true || googleUser?.email_verified === "true";
@@ -89,7 +99,7 @@ export function registerGoogleAuthRoutes(app: Express): void {
       const avatarUrl = googleUser.picture || null;
       const fullName  = googleUser.name || email.split("@")[0];
 
-      const existing = await sbSelect(usersTable(scope), { email: `eq.${email}` }, { limit: 1 });
+      const existing = await sbSelect(usersTable(effectiveScope), { email: `eq.${email}` }, { limit: 1 });
       let user: any;
 
       if (existing.length > 0) {
@@ -105,12 +115,12 @@ export function registerGoogleAuthRoutes(app: Express): void {
         }
         if (Object.keys(patch).length > 0) {
           patch.updated_at = new Date().toISOString();
-          const updated = await sbPatch(usersTable(scope), { id: `eq.${user.id}` }, patch);
+          const updated = await sbPatch(usersTable(effectiveScope), { id: `eq.${user.id}` }, patch);
           if (updated) user = updated;
         }
       } else {
-        const username = await generateUniqueUsername(fullName.split(" ")[0], scope);
-        user = await sbInsert(usersTable(scope), {
+        const username = await generateUniqueUsername(fullName.split(" ")[0], effectiveScope);
+        user = await sbInsert(usersTable(effectiveScope), {
           email,
           display_name:      fullName.slice(0, 50),
           username,
@@ -122,8 +132,8 @@ export function registerGoogleAuthRoutes(app: Express): void {
       }
 
       (req.session as any).userId = user.id;
-      (req.session as any).appScope = scope;
-      if (scope === "film") {
+      (req.session as any).appScope = effectiveScope;
+      if (effectiveScope === "film") {
         await sbPatch("film_users", { id: `eq.${user.id}` }, { last_seen_at: new Date().toISOString() }).catch(() => null);
       }
       req.session.cookie.maxAge   = 30 * 24 * 60 * 60 * 1000;
@@ -131,12 +141,12 @@ export function registerGoogleAuthRoutes(app: Express): void {
       // Automatically approve any pending TV login session for this user/phone
       let tvApproved = false;
       try {
-        const tvResult = scope === "anime" ? await approveTvSessionForUser(String(user.id), { code: tvCode, req }) : { ok: false };
+        const tvResult = effectiveScope === "anime" ? await approveTvSessionForUser(String(user.id), { code: tvCode, req }) : { ok: false };
         tvApproved = tvResult.ok;
       } catch {}
 
       return res.json({
-        ...userPayload(user, scope),
+        ...userPayload(user, effectiveScope),
         tvApproved,
       });
     } catch (err: any) {

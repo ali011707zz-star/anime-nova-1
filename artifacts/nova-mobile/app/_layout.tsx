@@ -708,6 +708,7 @@ function PushRegistrationBridge({ disabled }: { disabled: boolean }) {
       }
     });
 
+    void import("@/utils/downloadManager").then((m) => m.ensureNativeDownloadChannels?.()).catch(() => {});
     void import("expo-notifications")
       .then((Notifications) => {
         if (disposed) return;

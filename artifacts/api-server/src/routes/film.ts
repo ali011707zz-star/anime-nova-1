@@ -1,3 +1,4 @@
+import { rankStremioSubtitles, cleanSubtitleTextToVtt, filmArabicTrackPriority } from "../lib/filmSubtitleLogic.mjs";
 import zlib from "node:zlib";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -3017,12 +3018,7 @@ function decodeSubtitleBytes(buf: Buffer): string {
 }
 
 function srtOrVttToCleanVtt(text: string): string {
-  const norm = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
-  if (!norm) return "";
-  if (/^WEBVTT\b/i.test(norm)) return norm + "\n";
-  // Convert SRT timestamp commas (00:01:02,345 --> 00:01:05,678) to WebVTT dots
-  const body = norm.replace(/(\d{1,2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2");
-  return `WEBVTT\n\n${body}\n`;
+  return cleanSubtitleTextToVtt(text);
 }
 
 function wrapSubtitleUrlForProxy(rawUrl: string): string {
@@ -3124,25 +3120,40 @@ async function fetchStremioOpenSubtitles(
       signal: AbortSignal.timeout(4000),
     });
     if (!r.ok) return [];
-    const j = (await r.json()) as { subtitles?: Array<{ url?: string; lang?: string; subtitleFileName?: string }> };
+    const j = (await r.json()) as {
+      subtitles?: Array<{
+        url?: string;
+        lang?: string;
+        subtitleFileName?: string;
+        movieReleaseName?: string;
+        releaseGroup?: string;
+        releaseOther?: string;
+        fpsMilli?: number;
+      }>;
+    };
     const rows = Array.isArray(j?.subtitles) ? j.subtitles : [];
     const out: SubTrack[] = [];
-    const arRows = rows.filter((s) => s?.url && /^(ara|ar)$/i.test(String(s.lang || ""))).slice(0, 4);
-    const enRows = rows.filter((s) => s?.url && /^(eng|en)$/i.test(String(s.lang || ""))).slice(0, 1);
-    arRows.forEach((item, i) => {
+    const arRanked = rankStremioSubtitles(
+      rows.filter((s) => s?.url && /^(ara|ar)$/i.test(String(s.lang || ""))),
+    ).slice(0, 5);
+    const enRanked = rankStremioSubtitles(
+      rows.filter((s) => s?.url && /^(eng|en)$/i.test(String(s.lang || ""))),
+    ).slice(0, 2);
+    arRanked.forEach((entry, i) => {
+      const tag = entry.tier === "web" ? "WEB-DL" : entry.tier === "cam" ? "نسخة بديلة" : "متزامن";
       out.push({
-        id: `ar-stremio-${i}`,
+        id: `ar-stremio-${entry.tier}-${i}`,
         lang: "ar",
-        label: i === 0 ? "عربي · سريع 1" : `عربي · سريع ${i + 1}`,
-        url: String(item.url),
+        label: `عربي · ${tag} ${i + 1}`,
+        url: String(entry.row.url),
       });
     });
-    enRows.forEach((item, i) => {
+    enRanked.forEach((entry, i) => {
       out.push({
-        id: `en-stremio-${i}`,
+        id: `en-stremio-${entry.tier}-${i}`,
         lang: "en",
-        label: "إنجليزي · سريع",
-        url: String(item.url),
+        label: i === 0 ? "إنجليزي · متزامن" : `إنجليزي · متزامن ${i + 1}`,
+        url: String(entry.row.url),
       });
     });
     return out;
@@ -3213,6 +3224,8 @@ router.get("/subtitle-tracks", async (req: Request, res: Response) => {
     const seenUrls = new Set<string>();
     const deduped = tracks
       .filter((t) => {
+        const id = String(t?.id || "");
+        if (id === "ar-kitsunekko" || id === "ar-animeday-gh") return false;
         const u = String(t?.url || "").trim();
         if (!u || seenUrls.has(u)) return false;
         seenUrls.add(u);
@@ -3223,15 +3236,7 @@ router.get("/subtitle-tracks", async (req: Request, res: Response) => {
         url: wrapSubtitleUrlForProxy(t.url),
       }));
 
-    const arPriority = (t: SubTrack): number => {
-      const id = String(t?.id || "");
-      if (id.startsWith("mb-sub") || id.startsWith("vh-sub")) return 0;
-      if (id === "ar-cdn-v2") return 1;
-      if (id.startsWith("ar-stremio")) return 2;
-      if (id.startsWith("ar-opensubs")) return 3;
-      if (id.startsWith("ar-cdn")) return 3;
-      return 5;
-    };
+    const arPriority = (t: SubTrack): number => filmArabicTrackPriority(t);
     deduped.sort((a, b) => {
       const aAr = a.lang === "ar";
       const bAr = b.lang === "ar";
