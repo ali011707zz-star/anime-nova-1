@@ -592,3 +592,91 @@ export function buildAdmIntentUrls(directUrl, fileName) {
       "end",
   );
 }
+
+/**
+ * Builds header variants that match what ADM actually sends on Android
+ * (NO Referer, NO Origin, NO Cookie). Using Referer-free probing prevents
+ * false positives where the phone succeeds with Referer/Dart UA but ADM
+ * later fails with 403 or downloads a 10KB protection HTML page.
+ */
+export function buildAdmHeaderlessProbeVariants() {
+  return [
+    {
+      "User-Agent": ADM_PROBE_CHROME_UA,
+      Accept: "*/*",
+    },
+    {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+      Accept: "*/*",
+    },
+  ];
+}
+
+/**
+ * Resolves whether the final post-redirect URL returned by fetch() should be
+ * handed to ADM directly instead of the original redirect gateway URL.
+ * Handing ADM the resolved CDN edge URL avoids multi-thread redirect loops
+ * and expired/re-signed gateway tokens.
+ */
+export function shouldUseFinalRedirectUrl(originalUrl, finalUrl, apiBase = "https://anime-nova.top") {
+  const orig = String(originalUrl || "").trim();
+  const fin = String(finalUrl || "").trim();
+  if (!fin || fin === orig) return orig;
+  let parsed;
+  try {
+    parsed = new URL(fin);
+  } catch {
+    return orig;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return orig;
+  const host = parsed.hostname.toLowerCase();
+  if (isPrivateOrLocalHost(host)) return orig;
+  try {
+    const ownHost = new URL(apiBase || "https://anime-nova.top").hostname.toLowerCase();
+    if (host === ownHost) return orig;
+  } catch {}
+  if (BLOCKED_HOST_SUFFIXES.some((s) => hostMatchesSuffix(host, s))) return orig;
+  if (NON_MP4_EXT_RE.test(parsed.pathname) || HLS_PATH_RE.test(parsed.pathname) || parsed.href.toLowerCase().includes(".m3u8")) {
+    return orig;
+  }
+  if (EMBED_PAGE_PATH_RE.test(parsed.pathname)) return orig;
+  return fin;
+}
+
+/**
+ * Picks and ranks cross-server ADM MP4 candidates from already-loaded sources
+ * across other servers of the same episode, preferring direct external hosts
+ * (Pixeldrain / MediaFire / Buzzheavier / direct .mp4) and matching quality.
+ */
+export function pickCrossServerAdmCandidates(allSources, { excludeSite = "", wantedQuality = "" } = {}) {
+  const excluded = String(excludeSite || "").trim().toLowerCase();
+  const wanted = String(wantedQuality || "").trim().toLowerCase();
+  const seen = new Set();
+  const pool = [];
+
+  for (const src of Array.isArray(allSources) ? allSources : []) {
+    if (!src || src.isEmbed) continue;
+    const site = String(src.site || "").trim().toLowerCase();
+    if (excluded && site === excluded) continue;
+    if (site && !isSiteStaticallyEligibleForAdm(site)) continue;
+    const url = String(src.directUrl || src.rawUrl || src.url || "").trim();
+    if (!url || seen.has(url)) continue;
+    if (String(src.directType || "").toLowerCase() === "hls" || url.toLowerCase().includes(".m3u8")) {
+      continue;
+    }
+    const hostScore = scoreAdmCandidateHost({
+      url: src.url,
+      rawUrl: src.rawUrl,
+      directUrl: src.directUrl,
+      directType: src.directType,
+    });
+    if (hostScore <= 0) continue;
+    seen.add(url);
+    const q = String(src.quality || "").trim().toLowerCase();
+    const qualityBonus = wanted && q === wanted ? 40 : 0;
+    pool.push({ src, score: hostScore + qualityBonus });
+  }
+
+  pool.sort((a, b) => b.score - a.score);
+  return pool.map((p) => p.src);
+}

@@ -12,6 +12,9 @@ import {
   scoreAdmCandidateHost,
   ADM_PROBE_CHROME_UA,
   ADM_PROBE_ALT_UA,
+  buildAdmHeaderlessProbeVariants,
+  shouldUseFinalRedirectUrl,
+  pickCrossServerAdmCandidates,
 } from "./admDownloadLogic.mjs";
 
 test("isAdmAvailableOnDevice hides ADM on TV mode, iOS, and Web", () => {
@@ -266,4 +269,38 @@ test("scoreAdmCandidateHost prioritizes Pixeldrain/MediaFire over Krakenfiles/St
   assert.ok(pd > kf && mf > kf);
   assert.ok(pd > st && mf > st);
   assert.ok(kf > hls);
+});
+
+test("buildAdmHeaderlessProbeVariants never includes Referer, Origin, or Cookie", () => {
+  const variants = buildAdmHeaderlessProbeVariants();
+  assert.ok(variants.length >= 1);
+  for (const v of variants) {
+    assert.equal(v.Referer, undefined);
+    assert.equal(v.Origin, undefined);
+    assert.equal(v.Cookie, undefined);
+    assert.ok(v["User-Agent"]);
+  }
+});
+
+test("shouldUseFinalRedirectUrl promotes valid CDN edge URL and rejects blocked/HTML/HLS redirects", () => {
+  const orig = "https://pixeldrain.com/api/file/abc123";
+  const good = "https://edge-5.pixeldrain.com/data/abc123.mp4?sig=xyz";
+  assert.equal(shouldUseFinalRedirectUrl(orig, good), good);
+  assert.equal(shouldUseFinalRedirectUrl(orig, "https://anime-nova.top/api/anime/video-proxy?url=x"), orig);
+  assert.equal(shouldUseFinalRedirectUrl(orig, "https://cdn.example/master.m3u8"), orig);
+  assert.equal(shouldUseFinalRedirectUrl(orig, "https://streamtape.com/v/abc/ep.mp4"), orig);
+  assert.equal(shouldUseFinalRedirectUrl(orig, "https://example.com/login.html"), orig);
+});
+
+test("pickCrossServerAdmCandidates skips excluded/HLS/blocked sites and prioritizes direct MP4 + quality match", () => {
+  const sources = [
+    { site: "megaplay", url: "https://cdn.example/a.m3u8", directType: "hls", quality: "1080p" },
+    { site: "animerift_cr2", url: "https://cdn.example/a.mp4", directType: "mp4", quality: "720p" },
+    { site: "anime4up2_hard", url: "https://pixeldrain.com/api/file/xyz", directType: "mp4", quality: "1080p" },
+    { site: "kawaii", url: "https://kawaii-anime.com/v.mp4", directType: "mp4", quality: "1080p" },
+  ];
+  const picked = pickCrossServerAdmCandidates(sources, { excludeSite: "megaplay", wantedQuality: "1080p" });
+  assert.equal(picked.length, 2);
+  assert.equal(picked[0].site, "anime4up2_hard");
+  assert.equal(picked[1].site, "animerift_cr2");
 });
