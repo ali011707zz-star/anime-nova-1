@@ -130,6 +130,7 @@ type AppContextType = {
 };
 
 const AppContext = createContext<AppContextType | null>(null);
+const ThemeContext = createContext<Theme>("white");
 
 const HISTORY_DELETED_KEY = (userId: string) => `nova-history-deleted:${userId}`;
 const FAVORITES_DELETED_KEY = (userId: string) => `nova-favorites-deleted:${userId}`;
@@ -1624,6 +1625,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     remoteConfig.apkUrl || "https://anime-nova.top/nova.apk?v=1.0.10";
 
   return (
+    <ThemeContext.Provider value={theme}>
     <AppContext.Provider value={contextValue}>
       {officialAppRequired || isHardMandatoryUpdate ? (
         <View style={blockedStyles.container}>
@@ -1693,7 +1695,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         </View>
       ) : children}
     </AppContext.Provider>
+    </ThemeContext.Provider>
   );
+}
+
+export function useTheme(): Theme {
+  return useContext(ThemeContext);
 }
 
 export function useApp() {

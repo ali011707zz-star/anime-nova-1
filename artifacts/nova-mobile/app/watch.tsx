@@ -4291,8 +4291,8 @@ export default function WatchScreen() {
           blocks.forEach(handleDlSseBlock);
           if (chosenExact) {
             finishedEarly = true;
-            try { await reader.cancel(); } catch {}
-            siteCtrl.abort();
+            try { siteCtrl.abort(); } catch {}
+            try { void reader.cancel().catch(() => {}); } catch {}
             break;
           }
         }

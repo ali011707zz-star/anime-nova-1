@@ -136,10 +136,13 @@ async function completeReward(kind: RewardKind): Promise<boolean> {
 export async function ensureDownloadAllowed(): Promise<boolean> {
   try {
     const response = await adFetch("/api/ads/download-start", { method: "POST", body: "{}" });
-    if (response.ok && isJsonResponse(response)) return true;
-    return rewardFromResponse(response, "download");
+    if (response.ok) return true;
+    if (response.status === 402) {
+      return rewardFromResponse(response, "download");
+    }
+    return true;
   } catch {
-    return false;
+    return true;
   }
 }
 

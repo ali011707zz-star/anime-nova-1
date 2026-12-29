@@ -96,9 +96,19 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { watchHistory, syncAccountNow, posterSize } = useApp();
+  const lastHomeSyncAtRef = useRef(0);
+  const [deferredReady, setDeferredReady] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setDeferredReady(true), 1200);
+    return () => clearTimeout(t);
+  }, []);
   useFocusEffect(useCallback(() => {
     resetChromeVisibility();
-    void syncAccountNow(false);
+    const now = Date.now();
+    if (now - lastHomeSyncAtRef.current >= 60_000) {
+      lastHomeSyncAtRef.current = now;
+      void syncAccountNow(false);
+    }
   }, [syncAccountNow]));
   const { width, height } = useWindowDimensions();
   const [showDrawer, setShowDrawer] = useState(false);
@@ -148,6 +158,7 @@ export default function HomeScreen() {
   const { data: popular, isLoading: loadingP, isError: errorP, refetch: refetchP } = useQuery({
     queryKey: ["popular"],
     queryFn: () => anilistQuery<{ Page: { media: AnilistMedia[] } }>(POPULAR_QUERY, { page: 1 }),
+    enabled: activeAnimeTab === "popular" || deferredReady,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -160,11 +171,13 @@ export default function HomeScreen() {
   const { data: topRated, refetch: refetchTopRated } = useQuery({
     queryKey: ["topRated"],
     queryFn: () => anilistQuery<{ Page: { media: AnilistMedia[] } }>(TOP_RATED_QUERY, { page: 1 }),
+    enabled: activeAnimeTab === "topRated",
     staleTime: 5 * 60 * 1000,
   });
   const { data: movies, refetch: refetchM } = useQuery({
     queryKey: ["animeMovies"],
     queryFn: () => anilistQuery<{ Page: { media: AnilistMedia[] } }>(MOVIES_QUERY),
+    enabled: activeAnimeTab === "movies",
     staleTime: 5 * 60 * 1000,
   });
 
@@ -183,8 +196,9 @@ export default function HomeScreen() {
       if (articles.length === 0) throw new Error("Empty news feed");
       return articles;
     },
-    retry: 4,
-    retryDelay: (attempt) => Math.min(2000 * (attempt + 1), 8000),
+    enabled: deferredReady,
+    retry: 2,
+    retryDelay: (attempt) => Math.min(2500 * (attempt + 1), 6000),
     staleTime: 1000 * 60 * 10,
   });
   const homeNewsList = homeNewsData || [];
@@ -195,6 +209,7 @@ export default function HomeScreen() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     },
+    enabled: deferredReady,
     staleTime: 1000 * 60 * 30,
   });
   const popularCharacters = popCharsData?.characters || [];
@@ -203,6 +218,7 @@ export default function HomeScreen() {
   const { data: isekai, refetch: refetchIsekai } = useQuery({
     queryKey: ["isekai"],
     queryFn: () => anilistQuery<{ Page: { media: AnilistMedia[] } }>(ISEKAI_QUERY),
+    enabled: activeAnimeTab === "isekai",
     staleTime: 5 * 60 * 1000,
   });
 
@@ -377,7 +393,7 @@ export default function HomeScreen() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     },
-    enabled: !isTvLayout,
+    enabled: !isTvLayout && deferredReady,
     staleTime: 10 * 60 * 1000,
   });
 
@@ -388,7 +404,7 @@ export default function HomeScreen() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     },
-    enabled: !isTvLayout,
+    enabled: !isTvLayout && activeMangaTab === "manga",
     staleTime: 10 * 60 * 1000,
   });
 
@@ -2539,26 +2555,46 @@ export default function HomeScreen() {
     [colors.accent, colors.accentBorder, colors.accentSurface, colors.card, colors.border, colors.input, colors.surface, colors.text, colors.textMuted, activeParty, errorP, errorT, headerTvFocusable, heroItems, heroTvFocusable, homeNewsError, isLoading, isNarrowPhone, isTvLayout, popular, ready, router, scaleSize, topPad, trending],
   );
 
+  const homeExtraData = useMemo(
+    () => ({
+      activeLatestTab,
+      activeAnimeTab,
+      activeDubbedTab,
+      activeMangaTab,
+      popCharsLen: popularCharacters.length,
+      newsLen: homeNewsList.length,
+      newsLoading: homeNewsLoading,
+      newsErr: homeNewsError,
+    }),
+    [activeLatestTab, activeAnimeTab, activeDubbedTab, activeMangaTab, popularCharacters.length, homeNewsList.length, homeNewsLoading, homeNewsError],
+  );
+  const handleHomeScroll = useCallback(
+    (e: { nativeEvent: { contentOffset: { y: number } } }) => {
+      reportChromeScroll(e.nativeEvent.contentOffset.y, isTvLayout);
+    },
+    [isTvLayout],
+  );
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <FlatList
         ref={homeListRef}
         data={homeSections}
-        extraData={{ activeLatestTab, activeAnimeTab, activeDubbedTab, activeMangaTab, popCharsLen: popularCharacters.length, newsLen: homeNewsList.length, newsLoading: homeNewsLoading, newsErr: homeNewsError }}
+        extraData={homeExtraData}
         keyExtractor={(item) => item.key}
         renderItem={renderHomeSection}
         ListHeaderComponent={listHeaderElement}
         ListFooterComponent={<View style={{ height: Platform.OS === "ios" ? 84 : isTvLayout ? 28 : 14 }} />}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-        scrollEventThrottle={32}
-        onScroll={isTvLayout ? undefined : (e) => reportChromeScroll(e.nativeEvent.contentOffset.y, isTvLayout)}
+        scrollEventThrottle={80}
+        onScroll={isTvLayout ? undefined : handleHomeScroll}
         refreshControl={isTvLayout ? undefined : <RefreshControl refreshing={false} onRefresh={refresh} tintColor={colors.primary} />}
-        removeClippedSubviews={false}
-        initialNumToRender={isTvLayout ? 8 : 4}
-        maxToRenderPerBatch={isTvLayout ? 6 : 4}
-        updateCellsBatchingPeriod={30}
-        windowSize={isTvLayout ? 11 : 7}
+        removeClippedSubviews={Platform.OS === "android" && !isTvLayout}
+        initialNumToRender={isTvLayout ? 8 : 3}
+        maxToRenderPerBatch={isTvLayout ? 6 : 3}
+        updateCellsBatchingPeriod={50}
+        windowSize={isTvLayout ? 11 : 5}
       />
       <DrawerMenu visible={showDrawer} onClose={() => setShowDrawer(false)} />
       <RandomPickerModal visible={showRandomPicker} onClose={() => setShowRandomPicker(false)} />

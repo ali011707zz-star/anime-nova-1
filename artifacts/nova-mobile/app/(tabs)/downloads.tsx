@@ -17,7 +17,7 @@ import {
   getActiveMangaDownloadsSnapshot,
 } from "@/utils/mangaDownloadManager";
 import {
-  getDownloads, deleteDownload, clearAllDownloads,
+  getDownloads, reconcileDiskDownloads, resolveExistingFileUri, deleteDownload, clearAllDownloads,
   formatFileSize, DownloadItem, ActiveDownload,
   subscribeActiveDownloads, getActiveDownloadsSnapshot, cancelActiveDownload,
   pauseActiveDownload, resumeActiveDownload,
@@ -482,7 +482,7 @@ function toFileUri(path: string): string {
   return path;
 }
 
-function LocalPlayer({
+const LocalPlayer = React.memo(function LocalPlayer({
   item,
   onClose,
   onPlaybackError,
@@ -492,59 +492,71 @@ function LocalPlayer({
   onPlaybackError?: (failedItem: DownloadItem) => void;
 }) {
   const { addToHistory } = useApp();
+  const addToHistoryRef = useRef(addToHistory);
+  addToHistoryRef.current = addToHistory;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onPlaybackErrorRef = useRef(onPlaybackError);
+  onPlaybackErrorRef.current = onPlaybackError;
+  const itemRef = useRef(item);
+  itemRef.current = item;
   const startedHistoryRef = useRef(false);
   const lastHistorySaveAtRef = useRef(0);
   const lastPositionRef = useRef(0);
   const lastDurationRef = useRef(0);
   const saveLocalHistory = useCallback((position: number, duration: number) => {
-    if (!item.animeId || position <= 0) return;
-    void addToHistory({
-      animeId: item.animeId,
-      ep: item.ep,
-      title: item.title,
-      english: item.title,
-      thumbnail: item.cover,
+    const cur = itemRef.current;
+    if (!cur.animeId || position <= 0) return;
+    void addToHistoryRef.current({
+      animeId: cur.animeId,
+      ep: cur.ep,
+      title: cur.title,
+      english: cur.title,
+      thumbnail: cur.cover,
       position: Math.max(1, Math.floor(position)),
       duration: duration > 0 ? Math.floor(duration) : undefined,
       updatedAt: Date.now(),
     }).catch(() => {});
-  }, [addToHistory, item.animeId, item.cover, item.ep, item.title]);
-  const src: PlayerSource = {
+  }, []);
+  const localSources = useMemo<PlayerSource[]>(() => [{
     url: toFileUri(item.localPath),
     label: `${item.quality} · ${item.site}`,
     quality: (item.quality as any) || "720p HD",
     subtitleUrl: item.subtitleLocalPath ? toFileUri(item.subtitleLocalPath) : undefined,
     isArabic: true,
-  };
+  }], [item.localPath, item.quality, item.site, item.subtitleLocalPath]);
+  const handleBack = useCallback(() => {
+    if (lastPositionRef.current > 0) saveLocalHistory(lastPositionRef.current, lastDurationRef.current);
+    onCloseRef.current();
+  }, [saveLocalHistory]);
+  const handleProgress = useCallback((position: number, duration: number) => {
+    lastPositionRef.current = position;
+    if (duration > 0) lastDurationRef.current = duration;
+    if (position > 0 && !startedHistoryRef.current) {
+      startedHistoryRef.current = true;
+      lastHistorySaveAtRef.current = Date.now();
+      saveLocalHistory(position, duration);
+    } else if (position > 3 && Date.now() - lastHistorySaveAtRef.current >= 20_000) {
+      lastHistorySaveAtRef.current = Date.now();
+      saveLocalHistory(position, duration);
+    }
+  }, [saveLocalHistory]);
+  const handleError = useCallback(() => {
+    if (onPlaybackErrorRef.current) onPlaybackErrorRef.current(itemRef.current);
+    else onCloseRef.current();
+  }, []);
   return (
     <RiftPlayer
-      sources={[src]}
+      sources={localSources}
       initialSourceIndex={0}
       title={item.title}
       episode={item.ep}
-      onBack={() => {
-        if (lastPositionRef.current > 0) saveLocalHistory(lastPositionRef.current, lastDurationRef.current);
-        onClose();
-      }}
-      onProgress={(position, duration) => {
-        lastPositionRef.current = position;
-        if (duration > 0) lastDurationRef.current = duration;
-        if (position > 0 && !startedHistoryRef.current) {
-          startedHistoryRef.current = true;
-          lastHistorySaveAtRef.current = Date.now();
-          saveLocalHistory(position, duration);
-        } else if (position > 3 && Date.now() - lastHistorySaveAtRef.current >= 20_000) {
-          lastHistorySaveAtRef.current = Date.now();
-          saveLocalHistory(position, duration);
-        }
-      }}
-      onError={() => {
-        if (onPlaybackError) onPlaybackError(item);
-        else onClose();
-      }}
+      onBack={handleBack}
+      onProgress={handleProgress}
+      onError={handleError}
     />
   );
-}
+});
 
 // ── Section Header ────────────────────────────────────────────────────────
 
@@ -625,7 +637,7 @@ export default function DownloadsScreen() {
   }, [loadMangaDownloads]);
 
   const loadDownloads = useCallback(async () => {
-    const [items, mangaItems] = await Promise.all([getDownloads(), getDownloadedMangaChapters()]);
+    const [items, mangaItems] = await Promise.all([reconcileDiskDownloads(), getDownloadedMangaChapters()]);
     if (mountedRef.current) {
       setDownloads(items.sort((a, b) => b.downloadedAt - a.downloadedAt));
       setMangaDownloads(mangaItems);
@@ -784,23 +796,19 @@ export default function DownloadsScreen() {
 
   const handlePlay = useCallback(async (item: DownloadItem) => {
     try {
-      const fileUri = toFileUri(item.localPath);
-      const info = await FileSystem.getInfoAsync(fileUri, { size: true });
-      const size = (info as { size?: number }).size ?? 0;
-      if (!info.exists || size < MIN_VALID_VIDEO_BYTES) {
+      const resolved = await resolveExistingFileUri(item.localPath);
+      if (!resolved || resolved.size < MIN_VALID_VIDEO_BYTES) {
         Alert.alert(
-          "التنزيل غير مكتمل",
-          "لم يكتمل حفظ الحلقة على الجهاز، لذلك لن يتم فتح شاشة بيضاء.",
+          "تعذر فتح الحلقة",
+          "ملف الحلقة غير موجود أو لم يكتمل تنزيله على الجهاز. يمكنك حذفه وإعادة تنزيله من السيرفر.",
         );
-        await deleteDownload(item);
-        await loadDownloads();
         return;
       }
-      setPlayingItem({ ...item, localPath: info.uri || item.localPath });
+      setPlayingItem({ ...item, localPath: resolved.uri || item.localPath });
     } catch {
-      Alert.alert("التنزيل غير مكتمل", "تعذر قراءة ملف الحلقة المحفوظ.");
+      Alert.alert("تعذر فتح الحلقة", "تعذر قراءة ملف الحلقة المحفوظ.");
     }
-  }, [loadDownloads]);
+  }, []);
 
   const handleSaveToGallery = useCallback(async (item: DownloadItem) => {
     if (gallerySavingId) return;

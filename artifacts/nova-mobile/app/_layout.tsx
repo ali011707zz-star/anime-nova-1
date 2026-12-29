@@ -73,7 +73,7 @@ if (SENTRY_DSN && RUNTIME_INTEGRITY.trusted) {
     enableNative: true,
     enableNativeCrashHandling: true,
     attachStacktrace: true,
-    tracesSampleRate: isTvDevice() ? 0 : 0.1,
+    tracesSampleRate: 0,
     debug: false,
     beforeSend(event) {
       const firstEx = event?.exception?.values?.[0];
