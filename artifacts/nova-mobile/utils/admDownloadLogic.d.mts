@@ -1,4 +1,4 @@
-export type DownloadMethodPref = "ask" | "internal" | "adm";
+export type DownloadMethodPref = "ask" | "internal" | "adm" | "1dm";
 
 export const DOWNLOAD_METHOD_STORAGE_KEY: string;
 export const ADM_PLAY_STORE_URL: string;
@@ -106,3 +106,28 @@ export interface AdmServerAssistedResult {
 export function buildAdmServerAssistedUrl(
   input: AdmServerAssistedInput,
 ): AdmServerAssistedResult;
+
+export const ONEDM_PLAY_STORE_URL: string;
+export const ONEDM_MARKET_URL: string;
+export const ONEDM_PACKAGES: string[];
+
+export function isDirectExternalHlsEligibleForOneDm(params: {
+  url?: string | null;
+  headers?: Record<string, string> | null;
+  apiBase?: string;
+}): boolean;
+
+export function buildOneDmIntentUrls(targetUrl: string, fileName?: string): string[];
+
+export interface OneDmUrlResult {
+  ok: boolean;
+  targetUrl: string | null;
+  kind: "mp4" | "hls" | "none";
+  mode: string;
+  needsProbe: boolean;
+  fileName: string;
+  reason: string;
+  messageAr: string;
+}
+
+export function buildOneDmUrl(input: AdmServerAssistedInput): OneDmUrlResult;

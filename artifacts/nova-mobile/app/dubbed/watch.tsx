@@ -89,8 +89,11 @@ import {
   isAdmAvailableOnDevice,
   isSiteStaticallyEligibleForAdm,
   launchAdmDownload,
-  resolveStrictAdmUrlForClient,
+  launchOneDmDownload,
+  resolveUniversalAdmUrlForClient,
+  resolveUniversalOneDmUrlForClient,
   showAdmIneligibleAlert,
+  showOneDmErrorAlert,
 } from "@/utils/admDownloader";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
@@ -1902,7 +1905,7 @@ export default function DubbedWatchScreen() {
     };
   }, [slots, numericAnimeId, episodeNumber]);
 
-  const handleDownloadSlot = useCallback(async (slot: DubbedServerSlot, downloadMode: "internal" | "adm" = "internal") => {
+  const handleDownloadSlot = useCallback(async (slot: DubbedServerSlot, downloadMode: "internal" | "adm" | "1dm" = "internal") => {
     const current = dlStates[slot.key] ?? "idle";
     if (current === "fetching" || current === "downloading" || current === "done") return;
 
@@ -1924,7 +1927,7 @@ export default function DubbedWatchScreen() {
 
       const base = getBaseUrl();
 
-      if (downloadMode === "adm") {
+      if (downloadMode === "adm" || downloadMode === "1dm") {
         const effectiveProvider = isLarozaSource
           ? "laroza"
           : isAzSource
@@ -1934,13 +1937,65 @@ export default function DubbedWatchScreen() {
             : isCarateenSource
               ? provider
               : "arabic-toons";
-        const admCheck = await resolveStrictAdmUrlForClient({
-          url: extracted.url,
-          rawUrl: extracted.rawUrl,
-          directType: extracted.contentType === "hls" ? "hls" : "mp4",
+        let extUrl = extracted.url;
+        let extRaw = extracted.rawUrl;
+        let extType: "hls" | "mp4" = extracted.contentType === "hls" ? "hls" : "mp4";
+        let extHeaders: Record<string, string> | undefined = (extracted as any).headers;
+        if ((extracted as any).pendingClientExtract?.embedUrl) {
+          const phoneExt = await extractDirectStreamOnPhone({
+            ...(extracted as any).pendingClientExtract,
+            referer: (extracted as any).pendingClientExtract.referer || extHeaders?.Referer || "",
+          }).catch(() => null);
+          if (phoneExt?.url) {
+            extUrl = phoneExt.url;
+            extRaw = phoneExt.url;
+            extType = phoneExt.type === "hls" ? "hls" : "mp4";
+            extHeaders = phoneExt.headers;
+          }
+        }
+        if (downloadMode === "1dm") {
+          const oneDmCheck = await resolveUniversalOneDmUrlForClient({
+            url: extUrl,
+            rawUrl: extRaw,
+            directType: extType,
+            site: slot.site,
+            provider: effectiveProvider,
+            headers: extHeaders,
+            apiBase: base,
+            title: title || "مدبلج",
+            ep: episodeNumber,
+            quality: slot.quality,
+          });
+          setDlStates((p) => ({ ...p, [slot.key]: "idle" }));
+          if (oneDmCheck.eligible && oneDmCheck.directUrl) {
+            await launchOneDmDownload({
+              targetUrl: oneDmCheck.directUrl,
+              title: title || "مدبلج",
+              ep: episodeNumber,
+              quality: slot.quality,
+              kind: oneDmCheck.oneDmKind === "hls" ? "hls" : "mp4",
+              onFallbackInternal: () => {
+                void handleDownloadSlot(slot, "internal");
+              },
+            });
+            return;
+          }
+          showOneDmErrorAlert(oneDmCheck.messageAr, () => {
+            void handleDownloadSlot(slot, "internal");
+          });
+          return;
+        }
+        const admCheck = await resolveUniversalAdmUrlForClient({
+          url: extUrl,
+          rawUrl: extRaw,
+          directType: extType,
           site: slot.site,
           provider: effectiveProvider,
+          headers: extHeaders,
           apiBase: base,
+          title: title || "مدبلج",
+          ep: episodeNumber,
+          quality: slot.quality,
         });
         setDlStates((p) => ({ ...p, [slot.key]: "idle" }));
         if (admCheck.eligible && admCheck.directUrl) {
@@ -2116,17 +2171,7 @@ export default function DubbedWatchScreen() {
   }, [dlStates, episodeNumber, extractPlayableSource, isAzSource, isCarateenSource, isSd2Source, numericAnimeId, posterUrl, provider, title]);
 
   const handleDownloadSlotPress = useCallback(async (slot: DubbedServerSlot) => {
-    const effectiveProvider = isAzSource
-      ? "az"
-      : isSd2Source
-        ? "sd2"
-        : isCarateenSource
-          ? provider
-          : "arabic-toons";
-    const admPossible =
-      isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode }) &&
-      isSiteStaticallyEligibleForAdm(slot.site, effectiveProvider);
-    if (!admPossible) {
+    if (!isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode })) {
       void handleDownloadSlot(slot, "internal");
       return;
     }
@@ -2135,10 +2180,12 @@ export default function DubbedWatchScreen() {
       void handleDownloadSlot(slot, "internal");
     } else if (pref === "adm") {
       void handleDownloadSlot(slot, "adm");
+    } else if (pref === "1dm") {
+      void handleDownloadSlot(slot, "1dm");
     } else {
       setPendingAdmSlot(slot);
     }
-  }, [handleDownloadSlot, isAzSource, isCarateenSource, isSd2Source, provider, tvMode]);
+  }, [handleDownloadSlot, tvMode]);
 
   const retryAfterPlaybackError = useCallback(() => {
     if (!mountedRef.current) return;
@@ -3196,6 +3243,11 @@ export default function DubbedWatchScreen() {
             const picked = pendingAdmSlot;
             setPendingAdmSlot(null);
             if (picked) void handleDownloadSlot(picked, "adm");
+          }}
+          onChooseOneDm={() => {
+            const picked = pendingAdmSlot;
+            setPendingAdmSlot(null);
+            if (picked) void handleDownloadSlot(picked, "1dm");
           }}
         />
       )}

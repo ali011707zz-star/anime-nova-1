@@ -83,13 +83,16 @@ import {
   isAdmAvailableOnDevice,
   isSiteStaticallyEligibleForAdm,
   launchAdmDownload,
+  launchOneDmDownload,
   pickCrossServerAdmCandidates,
   resolveStrictAdmUrlForClient,
   resolveUniversalAdmUrlForClient,
+  resolveUniversalOneDmUrlForClient,
   scoreAdmCandidateHost,
   useDownloadMethodPref,
   type DownloadMethodPref,
   showAdmIneligibleAlert,
+  showOneDmErrorAlert,
 } from "@/utils/admDownloader";
 import { ensureDownloadAllowed, ensureWatchAccess, getAdState } from "@/utils/adPolicy";
 import { RewardedAdPrompt } from "@/components/RewardedAdPrompt";
@@ -3987,7 +3990,7 @@ export default function WatchScreen() {
   }, [sources, displayTitle, titleStr, englishStr, titleVariants, format, year, epNum]);
 
   /* ── تنزيل حلقة من موقع معين (Global — يستمر عند التنقل) ── */
-  const handleDownloadSite = useCallback(async (site: string, preferredQuality?: QualityKey, downloadMode: "internal" | "adm" = "internal", forceFresh = false): Promise<boolean> => {
+  const handleDownloadSite = useCallback(async (site: string, preferredQuality?: QualityKey, downloadMode: "internal" | "adm" | "1dm" = "internal", forceFresh = false): Promise<boolean> => {
     if (!isAwDubbed && !DOWNLOAD_SOURCE_SITES.has(site)) return false;
     const stateKey = preferredQuality ? `${site}:${preferredQuality}` : site;
     const wantedQuality = preferredQuality ? PICKER_QUALITY[preferredQuality] : undefined;
@@ -4051,6 +4054,56 @@ export default function WatchScreen() {
           return true;
         }
         showAdmIneligibleAlert(admCheck.messageAr, () => {
+          void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
+        });
+        return true;
+      }
+      if (downloadMode === "1dm") {
+        let candUrl = rawUrl;
+        let candDirect = best.directUrl;
+        let candRaw = best.rawUrl;
+        let candType = best.directType;
+        let candHeaders = headers;
+        if (best.clientExtract?.embedUrl) {
+          const extracted = await extractDirectStreamOnPhone({
+            ...best.clientExtract,
+            referer: best.clientExtract.referer || candHeaders?.Referer || "",
+          }).catch(() => null);
+          if (extracted?.url) {
+            candUrl = extracted.url;
+            candDirect = extracted.url;
+            candRaw = extracted.url;
+            candType = extracted.type;
+            candHeaders = extracted.headers;
+          }
+        }
+        const oneDmCheck = await resolveUniversalOneDmUrlForClient({
+          url: candUrl,
+          rawUrl: candRaw,
+          directUrl: candDirect,
+          directType: candType,
+          site: isAwDubbed ? "animewitcher" : site,
+          isEmbed: best.isEmbed,
+          headers: candHeaders,
+          apiBase: base,
+          title: displayTitle,
+          ep: epNum,
+          quality: getSrcQuality(best),
+        });
+        if (oneDmCheck.eligible && oneDmCheck.directUrl) {
+          await launchOneDmDownload({
+            targetUrl: oneDmCheck.directUrl,
+            title: displayTitle,
+            ep: epNum,
+            quality: getSrcQuality(best),
+            kind: oneDmCheck.oneDmKind === "hls" ? "hls" : "mp4",
+            onFallbackInternal: () => {
+              void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
+            },
+          });
+          return true;
+        }
+        showOneDmErrorAlert(oneDmCheck.messageAr, () => {
           void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
         });
         return true;
@@ -4222,7 +4275,7 @@ export default function WatchScreen() {
    * - إذا كان المصدر مجلوباً مسبقاً وفيه رابط مباشر صالح → يُنزَّل فوراً.
    * - إذا لم يُجلب بعد → يجلبه بالوضع السريع (progressive=1&forDownload=1) ثم يبدأ التنزيل.
    */
-  const handleFetchAndDownload = useCallback(async (site: string, preferredQuality: QualityKey, downloadMode: "internal" | "adm" = "internal") => {
+  const handleFetchAndDownload = useCallback(async (site: string, preferredQuality: QualityKey, downloadMode: "internal" | "adm" | "1dm" = "internal") => {
     if (!isAwDubbed && !DOWNLOAD_SOURCE_SITES.has(site)) return;
     const stateKey = `${site}:${preferredQuality}`;
     const wantedQuality = PICKER_QUALITY[preferredQuality];
@@ -4616,6 +4669,56 @@ export default function WatchScreen() {
         });
         return;
       }
+      if (downloadMode === "1dm") {
+        let candUrl = rawUrl;
+        let candDirect = best.directUrl;
+        let candRaw = best.rawUrl;
+        let candType = best.directType;
+        let candHeaders = hdrs;
+        if (best.clientExtract?.embedUrl) {
+          const extracted = await extractDirectStreamOnPhone({
+            ...best.clientExtract,
+            referer: best.clientExtract.referer || candHeaders?.Referer || "",
+          }).catch(() => null);
+          if (extracted?.url) {
+            candUrl = extracted.url;
+            candDirect = extracted.url;
+            candRaw = extracted.url;
+            candType = extracted.type;
+            candHeaders = extracted.headers;
+          }
+        }
+        const oneDmCheck = await resolveUniversalOneDmUrlForClient({
+          url: candUrl,
+          rawUrl: candRaw,
+          directUrl: candDirect,
+          directType: candType,
+          site: isAwDubbed ? "animewitcher" : site,
+          isEmbed: best.isEmbed,
+          headers: candHeaders,
+          apiBase: base,
+          title: displayTitle,
+          ep: epNum,
+          quality: getSrcQuality(best),
+        });
+        if (oneDmCheck.eligible && oneDmCheck.directUrl) {
+          await launchOneDmDownload({
+            targetUrl: oneDmCheck.directUrl,
+            title: displayTitle,
+            ep: epNum,
+            quality: getSrcQuality(best),
+            kind: oneDmCheck.oneDmKind === "hls" ? "hls" : "mp4",
+            onFallbackInternal: () => {
+              void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
+            },
+          });
+          return;
+        }
+        showOneDmErrorAlert(oneDmCheck.messageAr, () => {
+          void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
+        });
+        return;
+      }
 
       let resolvedUrl = rawUrl;
       let resolvedDirectUrl = best.directUrl;
@@ -4761,6 +4864,8 @@ export default function WatchScreen() {
     }
     if (pref === "adm") {
       void handleFetchAndDownload(slot.site, slot.quality, "adm");
+    } else if (pref === "1dm") {
+      void handleFetchAndDownload(slot.site, slot.quality, "1dm");
     } else {
       setPendingAdmSlot(slot);
     }
@@ -6662,8 +6767,9 @@ export default function WatchScreen() {
               <View style={{ flexDirection: ROW_RTL, alignItems: "center", gap: 6, marginTop: 6, marginBottom: 2 }}>
                 {([
                   { label: "اسألني", value: "ask" as DownloadMethodPref },
-                  { label: "داخل التطبيق", value: "internal" as DownloadMethodPref },
-                  { label: "خارج التطبيق (ADM)", value: "adm" as DownloadMethodPref },
+                  { label: "داخلي", value: "internal" as DownloadMethodPref },
+                  { label: "ADM", value: "adm" as DownloadMethodPref },
+                  { label: "1DM", value: "1dm" as DownloadMethodPref },
                 ]).map((opt) => {
                   const active = downloadMethodPref === opt.value;
                   return (
@@ -6801,7 +6907,7 @@ export default function WatchScreen() {
                                   maxFontSizeMultiplier={1.1}
                                   numberOfLines={1}
                                 >
-                                  ADM ✓
+                                  ADM · 1DM ✓
                                 </Text>
                               </View>
                             )}
@@ -6890,6 +6996,11 @@ export default function WatchScreen() {
             const picked = pendingAdmSlot;
             setPendingAdmSlot(null);
             if (picked) void handleFetchAndDownload(picked.site, picked.quality, "adm");
+          }}
+          onChooseOneDm={() => {
+            const picked = pendingAdmSlot;
+            setPendingAdmSlot(null);
+            if (picked) void handleFetchAndDownload(picked.site, picked.quality, "1dm");
           }}
         />
       )}

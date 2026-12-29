@@ -12,10 +12,17 @@ export const DOWNLOAD_METHOD_STORAGE_KEY = "nova-download-method-v1";
 export const ADM_PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.dv.adm";
 export const ADM_MARKET_URL = "market://details?id=com.dv.adm";
 export const ADM_PACKAGES = ["com.dv.adm", "com.dv.adm.pay"];
+export const ONEDM_PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=idm.internet.download.manager";
+export const ONEDM_MARKET_URL = "market://details?id=idm.internet.download.manager";
+export const ONEDM_PACKAGES = [
+  "idm.internet.download.manager",
+  "idm.internet.download.manager.plus",
+  "idm.internet.download.manager.adm.lite",
+];
 
-/** @typedef {"ask" | "internal" | "adm"} DownloadMethodPref */
+/** @typedef {"ask" | "internal" | "adm" | "1dm"} DownloadMethodPref */
 
-const VALID_PREFS = new Set(["ask", "internal", "adm"]);
+const VALID_PREFS = new Set(["ask", "internal", "adm", "1dm"]);
 
 export function normalizeDownloadMethodPref(value) {
   const s = String(value || "").trim().toLowerCase();
@@ -926,5 +933,290 @@ export function buildAdmServerAssistedUrl(input = {}) {
     mode: "none",
     reason: "unsupported_url",
     messageAr: "تعذّر تجهيز رابط ADM صالح لهذا السيرفر.",
+  };
+}
+
+
+/**
+ * Pure helper to determine whether a raw external HLS URL is safe to hand
+ * directly to 1DM (0% VPS bandwidth, 0% ffmpeg CPU).
+ */
+export function isDirectExternalHlsEligibleForOneDm({ url, headers = null, apiBase = "https://anime-nova.top" } = {}) {
+  const raw = String(url || "").trim();
+  if (!raw || !/^https?:\/\//i.test(raw)) return false;
+  let parsed;
+  try { parsed = new URL(raw); } catch { return false; }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  let ownHost = "anime-nova.top";
+  try { ownHost = new URL(apiBase).hostname.toLowerCase(); } catch {}
+  const host = parsed.hostname.toLowerCase();
+  if (host === ownHost || isPrivateOrLocalHost(host)) return false;
+  if (BLOCKED_HOST_SUFFIXES.some((s) => hostMatchesSuffix(host, s))) return false;
+  const ipsParam = (parsed.searchParams.get("ips") || parsed.searchParams.get("ip") || "").trim();
+  if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ipsParam)) return false;
+  if (headers && typeof headers === "object") {
+    const ua = String(headers["User-Agent"] || headers["user-agent"] || "").trim();
+    if (ua && !/^Mozilla\/5\.0/i.test(ua)) return false;
+    const ref = String(headers.Referer || headers.referer || "").trim().toLowerCase();
+    if (ref && REFERER_LOCKED_DOMAINS.some((d) => ref.includes(d))) return false;
+  }
+  const lower = parsed.href.toLowerCase();
+  return lower.includes(".m3u8") || HLS_PATH_RE.test(parsed.pathname);
+}
+
+/**
+ * Builds an Android Intent URI targeting 1DM / 1DM+ / 1DM Lite.
+ */
+export function buildOneDmIntentUrls(targetUrl, fileName) {
+  const url = String(targetUrl || "").trim();
+  if (!url) return [];
+  const encodedName = fileName ? encodeURIComponent(fileName) : "";
+  const extraTitle = encodedName ? `;S.android.intent.extra.TITLE=${encodedName}` : "";
+  const extraFilename = encodedName ? `;S.extra_filename=${encodedName}` : "";
+  const withoutScheme = url.replace(/^https?:\/\//i, "");
+  const scheme = /^http:///i.test(url) ? "http" : "https";
+  return ONEDM_PACKAGES.map(
+    (pkg) => `intent://${withoutScheme}#Intent;scheme=${scheme};action=android.intent.action.VIEW;package=${pkg}${extraTitle}${extraFilename};end`,
+  );
+}
+
+/**
+ * Universal 1DM URL builder supporting ALL servers and ALL sections with
+ * ZERO ffmpeg CPU load on VPS (1DM natively downloads & muxes HLS .m3u8 on phone!).
+ *
+ * Priority:
+ * 1) Direct external MP4 (0% VPS bandwidth)
+ * 2) Direct external HLS .m3u8 (0% VPS bandwidth, 0% ffmpeg CPU)
+ * 3) Signed VPS Telegram MP4 / video-proxy / dubbed stream (0% ffmpeg CPU)
+ * 4) Signed VPS hls-proxy?directSegs=1&dlToken=... (0% ffmpeg CPU, instant launch!)
+ */
+export function buildOneDmUrl(input = {}) {
+  const {
+    url = "",
+    rawUrl = "",
+    directUrl = "",
+    directType = "",
+    mediaType = "",
+    site = "",
+    headers = null,
+    apiBase = "https://anime-nova.top",
+    downloadToken = "",
+    title = "",
+    ep = "",
+    quality = "",
+  } = input;
+
+  const cleanBase = String(apiBase || "https://anime-nova.top").replace(/\/+$/, "");
+  const cleanToken = String(downloadToken || "").trim();
+  const fileName = buildAdmFileName({ title, ep, quality });
+  const candidates = [url, directUrl, rawUrl]
+    .map((v) => String(v || "").trim())
+    .filter(Boolean);
+
+  if (!candidates.length) {
+    return {
+      ok: false,
+      targetUrl: null,
+      kind: "none",
+      mode: "none",
+      needsProbe: false,
+      fileName,
+      reason: "empty_url",
+      messageAr: "لم يتوفر رابط تحميل صالح لهذا السيرفر.",
+    };
+  }
+
+  // Tier 1: Direct external MP4 (0% VPS bandwidth)
+  const directMp4 = resolveAdmDirectMp4({ ...input, apiBase: cleanBase });
+  if (directMp4.eligible && directMp4.directUrl) {
+    return {
+      ok: true,
+      targetUrl: directMp4.directUrl,
+      kind: "mp4",
+      mode: "direct-external-mp4",
+      needsProbe: true,
+      fileName,
+      reason: "direct_mp4",
+      messageAr: "",
+    };
+  }
+
+  const dt = String(directType || "").trim().toLowerCase();
+  const mt = String(mediaType || "").trim().toLowerCase();
+  const looksHls =
+    dt === "hls" ||
+    dt === "m3u8" ||
+    mt === "hls" ||
+    mt === "m3u8" ||
+    candidates.some((c) => {
+      const l = c.toLowerCase();
+      return l.includes(".m3u8") || l.includes("/hls-proxy") || HLS_PATH_RE.test(l);
+    });
+
+  // Tier 2: Direct external HLS .m3u8 without private Referer/UA (0% VPS bandwidth, 0% CPU)
+  if (looksHls) {
+    for (const cand of candidates) {
+      if (isDirectExternalHlsEligibleForOneDm({ url: cand, headers, apiBase: cleanBase })) {
+        return {
+          ok: true,
+          targetUrl: cand,
+          kind: "hls",
+          mode: "direct-external-hls",
+          needsProbe: true,
+          fileName,
+          reason: "direct_hls",
+          messageAr: "",
+        };
+      }
+    }
+  }
+
+  // Tier 3 needs signed download token for VPS proxy/HLS routes
+  if (!cleanToken) {
+    return {
+      ok: false,
+      targetUrl: null,
+      kind: "none",
+      mode: "none",
+      needsProbe: false,
+      fileName,
+      reason: "missing_download_token",
+      messageAr: "تعذّر توثيق رابط التنزيل مؤقتاً. أعد المحاولة بعد لحظة.",
+    };
+  }
+
+  const resolveAgainstBase = (raw) => {
+    try { return new URL(raw, cleanBase); } catch { return null; }
+  };
+
+  // Tier 3A: Unwrap /api/anime/download-mp4?url=... back into fast HLS proxy for 1DM!
+  for (const cand of candidates) {
+    if (cand.includes("/api/anime/download-mp4")) {
+      const u = resolveAgainstBase(cand);
+      const inner = u ? String(u.searchParams.get("url") || "").trim() : "";
+      if (inner) {
+        const innerUrl = resolveAgainstBase(inner);
+        if (innerUrl && (innerUrl.pathname.includes("/hls-proxy") || innerUrl.pathname.includes(".m3u8"))) {
+          innerUrl.searchParams.set("directSegs", "1");
+          innerUrl.searchParams.set("dlToken", cleanToken);
+          return {
+            ok: true,
+            targetUrl: innerUrl.toString(),
+            kind: "hls",
+            mode: "vps-hls-proxy",
+            needsProbe: false,
+            fileName,
+            reason: "hls_proxy_signed",
+            messageAr: "",
+          };
+        }
+        if (innerUrl && innerUrl.pathname.includes("/tg-media/stream/")) {
+          innerUrl.searchParams.set("dl", "1");
+          innerUrl.searchParams.set("dlToken", cleanToken);
+          innerUrl.searchParams.set("filename", fileName);
+          return {
+            ok: true,
+            targetUrl: innerUrl.toString(),
+            kind: "mp4",
+            mode: "tg-direct",
+            needsProbe: false,
+            fileName,
+            reason: "tg_signed",
+            messageAr: "",
+          };
+        }
+        if (innerUrl && innerUrl.pathname.includes("/video-proxy")) {
+          innerUrl.searchParams.set("dl", "1");
+          innerUrl.searchParams.set("dlToken", cleanToken);
+          innerUrl.searchParams.set("filename", fileName);
+          return {
+            ok: true,
+            targetUrl: innerUrl.toString(),
+            kind: "mp4",
+            mode: "vps-mp4-relay",
+            needsProbe: false,
+            fileName,
+            reason: "video_proxy_signed",
+            messageAr: "",
+          };
+        }
+      }
+    }
+  }
+
+  // Tier 3B: Existing /api/anime/hls-proxy or /api/animation/hls-proxy
+  for (const cand of candidates) {
+    if (cand.includes("/api/anime/hls-proxy") || cand.includes("/api/animation/hls-proxy")) {
+      const u = resolveAgainstBase(cand);
+      if (u) {
+        u.searchParams.set("directSegs", "1");
+        u.searchParams.set("dlToken", cleanToken);
+        return {
+          ok: true,
+          targetUrl: u.toString(),
+          kind: "hls",
+          mode: "vps-hls-proxy",
+          needsProbe: false,
+          fileName,
+          reason: "hls_proxy_signed",
+          messageAr: "",
+        };
+      }
+    }
+  }
+
+  // Tier 3C: Protected external HLS -> wrap in signed /api/anime/hls-proxy?directSegs=1 (0% ffmpeg!)
+  const ref = String(headers?.Referer || headers?.referer || "").trim();
+  const customUa = String(headers?.["User-Agent"] || headers?.["user-agent"] || "").trim();
+  if (looksHls) {
+    const rawHls = candidates.find((c) => /^https?:\/\//i.test(c)) || candidates[0];
+    if (/^https?:\/\//i.test(rawHls)) {
+      const hp = new URL(`${cleanBase}/api/anime/hls-proxy`);
+      hp.searchParams.set("url", rawHls);
+      if (ref) hp.searchParams.set("ref", ref);
+      hp.searchParams.set("directSegs", "1");
+      hp.searchParams.set("dlToken", cleanToken);
+      return {
+        ok: true,
+        targetUrl: hp.toString(),
+        kind: "hls",
+        mode: "vps-hls-proxy",
+        needsProbe: false,
+        fileName,
+        reason: "hls_proxy_wrapped",
+        messageAr: "",
+      };
+    }
+  }
+
+  // Tier 3D: Telegram VIP / dubbed / video-proxy / protected external MP4 -> delegate to buildAdmServerAssistedUrl
+  const mp4Plan = buildAdmServerAssistedUrl({
+    ...input,
+    apiBase: cleanBase,
+    downloadToken: cleanToken,
+    site,
+  });
+  if (mp4Plan.ok && mp4Plan.admUrl && !mp4Plan.needsPrepare) {
+    return {
+      ok: true,
+      targetUrl: mp4Plan.admUrl,
+      kind: "mp4",
+      mode: mp4Plan.mode,
+      needsProbe: false,
+      fileName,
+      reason: mp4Plan.reason,
+      messageAr: "",
+    };
+  }
+
+  return {
+    ok: false,
+    targetUrl: null,
+    kind: "none",
+    mode: "none",
+    needsProbe: false,
+    fileName,
+    reason: "unsupported_url",
+    messageAr: "تعذّر تجهيز رابط 1DM صالح لهذا السيرفر.",
   };
 }

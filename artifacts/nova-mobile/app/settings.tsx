@@ -2715,19 +2715,22 @@ export default function SettingsScreen() {
                   <View style={{ flex: 1, alignItems: "flex-end" }}>
                     <Text style={[ts.navLabel, { color: colors.textPrimary }]}>طريقة التحميل</Text>
                     <Text style={[ts.navSub, { color: colors.textSecondary }]}>
-                      {downloadMethod === "adm"
-                        ? "التحميل عبر ADM لملفات MP4 المباشرة الخارجية فقط"
-                        : downloadMethod === "internal"
-                          ? "التحميل داخل التطبيق مباشرة بدون سؤال"
-                          : "اسألني في كل مرة بين التحميل داخل التطبيق أو ADM"}
+                      {downloadMethod === "1dm"
+                        ? "التحميل عبر 1DM (يدعم MP4 و HLS مباشرة على هاتفك لكل السيرفرات)"
+                        : downloadMethod === "adm"
+                          ? "التحميل عبر ADM (يدعم كل السيرفرات والأقسام)"
+                          : downloadMethod === "internal"
+                            ? "التحميل داخل التطبيق مباشرة بدون سؤال"
+                            : "اسألني في كل مرة بين داخلي / ADM / 1DM"}
                     </Text>
                   </View>
                 </View>
-                <View style={ts.themesRow}>
+                <View style={[ts.themesRow, { flexWrap: "wrap", gap: 8 }]}>
                   {([
                     { label: "اسألني كل مرة", value: "ask" as DownloadMethodPref, icon: "help-circle-outline" as const },
                     { label: "داخل التطبيق", value: "internal" as DownloadMethodPref, icon: "download-outline" as const },
                     { label: "عبر ADM", value: "adm" as DownloadMethodPref, icon: "flash-outline" as const },
+                    { label: "عبر 1DM", value: "1dm" as DownloadMethodPref, icon: "rocket-outline" as const },
                   ]).map((opt) => {
                     const active = downloadMethod === opt.value;
                     const activeColor = colors.textPrimary;
@@ -2738,16 +2741,20 @@ export default function SettingsScreen() {
                         onPress={async () => {
                           await updateDownloadMethod(opt.value);
                           showToast(
-                            opt.value === "adm"
-                              ? "تم اختيار ADM (لملفات MP4 المباشرة فقط) ⚡"
-                              : opt.value === "internal"
-                                ? "تم ضبط التحميل داخل التطبيق 📥"
-                                : "سيظهر لك خيار التحميل عند كل تنزيل",
+                            opt.value === "1dm"
+                              ? "تم اختيار 1DM (MP4 و HLS لكل السيرفرات) 🚀"
+                              : opt.value === "adm"
+                                ? "تم اختيار ADM لكل السيرفرات ⚡"
+                                : opt.value === "internal"
+                                  ? "تم ضبط التحميل داخل التطبيق 📥"
+                                  : "سيظهر لك خيار التحميل عند كل تنزيل",
                           );
                         }}
                         style={[
                           ts.themeBtn,
                           {
+                            minWidth: "46%",
+                            flexBasis: "46%",
                             paddingVertical: 10,
                             backgroundColor: active ? activeBg : colors.surface,
                             borderColor: active ? activeColor : colors.border,

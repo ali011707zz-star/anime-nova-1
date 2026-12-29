@@ -7,6 +7,8 @@ import { getDownloadToken } from "@/utils/secureApi";
 import {
   ADM_MARKET_URL,
   ADM_PLAY_STORE_URL,
+  ONEDM_MARKET_URL,
+  ONEDM_PLAY_STORE_URL,
   DOWNLOAD_METHOD_STORAGE_KEY,
   buildAdmFileName,
   buildAdmIntentUrls,
@@ -14,6 +16,7 @@ import {
   isAdmAvailableOnDevice,
   isRetriableAdmProbeFailure,
   buildAdmServerAssistedUrl,
+  buildOneDmUrl,
   isSiteAdmSupported,
   isSiteStaticallyEligibleForAdm,
   normalizeDownloadMethodPref,
@@ -605,6 +608,250 @@ export async function launchAdmDownload(params: {
   } catch {
     // Never hand the raw URL to a browser/OS downloader: that path cannot
     // validate the file and announces fake completions for protection pages.
+    admLaunchGuard.delete(guardKey);
+    if (params.onFallbackInternal) {
+      params.onFallbackInternal();
+    }
+    return false;
+  }
+}
+
+
+/**
+ * Resolves a verified, instant URL for 1DM / 1DM+ across ALL servers and ALL sections:
+ * - Direct external MP4 (0% VPS load)
+ * - Direct external HLS .m3u8 (0% VPS load, 0% ffmpeg CPU)
+ * - Protected TG VIP / video-proxy / dubbed MP4 (signed, 0% ffmpeg CPU)
+ * - Protected HLS via signed /api/anime/hls-proxy?directSegs=1&dlToken=... (0% ffmpeg CPU, instant!)
+ */
+export async function resolveUniversalOneDmUrlForClient(
+  input: AdmResolutionInput & {
+    title?: string;
+    ep?: number | string;
+    quality?: string;
+  },
+): Promise<AdmResolutionResult & { oneDmKind?: "mp4" | "hls" | "none"; oneDmMode?: string }> {
+  const apiBase = input.apiBase || getBaseUrl();
+
+  // Handle /api/aw-dubbed/mf-stream?link=... cleanly for 1DM direct MediaFire speed
+  const directCheck = resolveAdmDirectMp4({ ...input, apiBase });
+  if (directCheck.needsMfResolve && directCheck.mfLink) {
+    try {
+      const resolved = await resolveStrictAdmUrlForClient({ ...input, apiBase });
+      if (resolved.eligible && resolved.directUrl) {
+        return { ...resolved, oneDmKind: "mp4", oneDmMode: "direct-external-mp4" };
+      }
+    } catch {
+      /* fall through to signed VPS relay below */
+    }
+  }
+
+  const downloadToken = await getDownloadToken().catch(() => "");
+  const plan = buildOneDmUrl({
+    ...input,
+    apiBase,
+    downloadToken,
+    title: input.title,
+    ep: input.ep,
+    quality: input.quality,
+  });
+
+  if (!plan.ok || !plan.targetUrl) {
+    return {
+      eligible: false,
+      directUrl: null,
+      needsMfResolve: false,
+      mfLink: null,
+      reason: plan.reason,
+      messageAr: plan.messageAr || "تعذّر تجهيز رابط 1DM لهذا السيرفر.",
+      oneDmKind: "none",
+      oneDmMode: "none",
+    };
+  }
+
+  // If Tier 1 direct external MP4, run lightweight headerless probe; on failure fallback to signed VPS proxy
+  if (plan.mode === "direct-external-mp4") {
+    const probe = await probeDirectMp4FromDevice(plan.targetUrl, undefined, apiBase);
+    if (probe.ok) {
+      return {
+        eligible: true,
+        directUrl: probe.finalUrl || plan.targetUrl,
+        needsMfResolve: false,
+        mfLink: null,
+        reason: "direct_mp4",
+        messageAr: "",
+        oneDmKind: "mp4",
+        oneDmMode: "direct-external-mp4",
+      };
+    }
+    if (downloadToken) {
+      const fallbackPlan = buildOneDmUrl({
+        ...input,
+        apiBase,
+        downloadToken,
+        site: "animewitcher",
+        url: plan.targetUrl,
+        rawUrl: plan.targetUrl,
+        directUrl: plan.targetUrl,
+        directType: "mp4",
+      });
+      if (fallbackPlan.ok && fallbackPlan.targetUrl && fallbackPlan.targetUrl !== plan.targetUrl) {
+        return {
+          eligible: true,
+          directUrl: fallbackPlan.targetUrl,
+          needsMfResolve: false,
+          mfLink: null,
+          reason: fallbackPlan.reason,
+          messageAr: "",
+          oneDmKind: fallbackPlan.kind,
+          oneDmMode: fallbackPlan.mode,
+        };
+      }
+    }
+    return {
+      eligible: false,
+      directUrl: null,
+      needsMfResolve: false,
+      mfLink: null,
+      reason: "device_probe_rejected",
+      messageAr: probe.messageAr || "هذا الرابط لا يقبل التحميل المباشر حالياً.",
+      oneDmKind: "none",
+      oneDmMode: "none",
+    };
+  }
+
+  // If Tier 2 direct external HLS (.m3u8), verify it returns #EXTM3U without custom headers;
+  // otherwise seamlessly wrap via signed /api/anime/hls-proxy?directSegs=1!
+  if (plan.mode === "direct-external-hls") {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5_500);
+    let directOk = false;
+    try {
+      const res = await fetch(plan.targetUrl, {
+        method: "GET",
+        redirect: "follow",
+        signal: ctrl.signal,
+      });
+      const text = res.ok ? (await res.text()).slice(0, 1024) : "";
+      directOk = res.ok && text.includes("#EXTM3U");
+    } catch {
+      directOk = false;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (directOk) {
+      return {
+        eligible: true,
+        directUrl: plan.targetUrl,
+        needsMfResolve: false,
+        mfLink: null,
+        reason: "direct_hls",
+        messageAr: "",
+        oneDmKind: "hls",
+        oneDmMode: "direct-external-hls",
+      };
+    }
+    if (downloadToken) {
+      const ref = String(input.headers?.Referer || input.headers?.referer || "").trim();
+      const hp = new URL(`${apiBase.replace(/\/+$/, "")}/api/anime/hls-proxy`);
+      hp.searchParams.set("url", plan.targetUrl);
+      if (ref) hp.searchParams.set("ref", ref);
+      hp.searchParams.set("directSegs", "1");
+      hp.searchParams.set("dlToken", downloadToken);
+      return {
+        eligible: true,
+        directUrl: hp.toString(),
+        needsMfResolve: false,
+        mfLink: null,
+        reason: "hls_proxy_fallback",
+        messageAr: "",
+        oneDmKind: "hls",
+        oneDmMode: "vps-hls-proxy",
+      };
+    }
+  }
+
+  // Tier 3 (signed VPS MP4 or HLS proxy): launch immediately with zero ffmpeg wait!
+  return {
+    eligible: true,
+    directUrl: plan.targetUrl,
+    needsMfResolve: false,
+    mfLink: null,
+    reason: plan.reason,
+    messageAr: "",
+    oneDmKind: plan.kind,
+    oneDmMode: plan.mode,
+  };
+}
+
+export async function openOneDmPlayStore(): Promise<void> {
+  try {
+    await Linking.openURL(ONEDM_MARKET_URL);
+  } catch {
+    await Linking.openURL(ONEDM_PLAY_STORE_URL).catch(() => {});
+  }
+}
+
+export function showOneDmErrorAlert(
+  reasonAr: string,
+  onFallbackInternal?: () => void,
+): void {
+  const buttons: { text: string; style?: "default" | "cancel" | "destructive"; onPress?: () => void }[] = [];
+  if (onFallbackInternal) {
+    buttons.push({
+      text: "التحميل داخل التطبيق",
+      onPress: onFallbackInternal,
+    });
+  }
+  buttons.push({ text: "إلغاء", style: "cancel" });
+  Alert.alert(
+    "تعذّر التحميل عبر 1DM",
+    `${reasonAr}\n\nيمكنك المحاولة بسيرفر آخر أو التحميل داخل التطبيق.`,
+    buttons,
+  );
+}
+
+/**
+ * Hands a direct/signed MP4 or HLS (.m3u8) URL to 1DM / 1DM+ via Android ACTION_SEND.
+ * Works 100% over OTA on existing APKs without needing a native rebuild.
+ */
+export async function launchOneDmDownload(params: {
+  targetUrl: string;
+  title?: string;
+  ep?: number | string;
+  quality?: string;
+  kind?: "mp4" | "hls";
+  onFallbackInternal?: () => void;
+}): Promise<boolean> {
+  const url = String(params.targetUrl || "").trim();
+  if (!url) return false;
+  const guardKey = `1dm:${url}`;
+  const now = Date.now();
+  const prev = admLaunchGuard.get(guardKey) || 0;
+  if (now - prev < 3_000) return true;
+  admLaunchGuard.set(guardKey, now);
+
+  const fileName = buildAdmFileName({
+    title: params.title,
+    ep: params.ep,
+    quality: params.quality,
+  });
+  const dialogLabel = params.kind === "hls"
+    ? "اختر 1DM / 1DM+ لتنزيل البث ودمجه تلقائياً"
+    : "اختر 1DM / 1DM+ لبدء التنزيل";
+
+  try {
+    await Share.share(
+      {
+        title: fileName,
+        message: url,
+      },
+      {
+        dialogTitle: dialogLabel,
+      },
+    );
+    return true;
+  } catch {
     admLaunchGuard.delete(guardKey);
     if (params.onFallbackInternal) {
       params.onFallbackInternal();
