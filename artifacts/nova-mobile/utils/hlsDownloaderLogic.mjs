@@ -374,9 +374,11 @@ export function computeHlsSegmentConcurrency(mode, directSegsHeaderConfirmed = t
   // thread: 8 parallel froze the UI on 4G when several tasks were pressed.
   // 4 direct / 3 proxied keeps the pipe full without starving rendering;
   // the native engine remains the primary HLS path.
-  if (mode === "direct" || mode === "direct-unwrapped") return 4;
-  if (mode === "vps-direct-segs" && directSegsHeaderConfirmed !== false) return 4;
-  return 3;
+  // Nova Turbo HLS: 8 parallel direct CDN segment workers / 5 proxied workers
+  // keeps mobile pipes saturated like 1DM while remaining smooth on mid-range phones.
+  if (mode === "direct" || mode === "direct-unwrapped") return 8;
+  if (mode === "vps-direct-segs" && directSegsHeaderConfirmed !== false) return 8;
+  return 5;
 }
 
 /**

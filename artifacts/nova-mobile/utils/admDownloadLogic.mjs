@@ -30,9 +30,17 @@ export function normalizeDownloadMethodPref(value) {
 }
 
 /**
- * ADM is strictly Android phone/tablet only — hidden in TV mode, Web, and iOS.
+ * External downloaders (ADM / 1DM) are disabled in favor of Nova Turbo internal
+ * multi-connection downloader so zero links ever leave the app.
  */
-export function isAdmAvailableOnDevice({ platformOs, tvMode }) {
+export const EXTERNAL_DOWNLOADERS_ENABLED = false;
+
+/**
+ * External downloaders are disabled when EXTERNAL_DOWNLOADERS_ENABLED is false
+ * (unless allowDisabled is explicitly set in tests), and strictly Android phone/tablet only.
+ */
+export function isAdmAvailableOnDevice({ platformOs, tvMode, allowDisabled = false }) {
+  if (!EXTERNAL_DOWNLOADERS_ENABLED && !allowDisabled) return false;
   return String(platformOs || "").toLowerCase() === "android" && !tvMode;
 }
 

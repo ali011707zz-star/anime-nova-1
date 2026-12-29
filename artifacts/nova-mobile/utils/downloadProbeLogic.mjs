@@ -121,11 +121,12 @@ export function evaluateMp4Probe({ status, contentType, contentRange, contentLen
   return { ...base, verdict: "ok", reason: "ok", messageAr: "" };
 }
 
-/** 4–6 parallel Range workers, scaled by size; 0 = not worth multipart. */
-export function planMp4Multipart(totalBytes, { chunkBytes = MP4_CHUNK_BYTES } = {}) {
+/** 4–8 parallel Range workers, scaled by size; 0 = not worth multipart. */
+export function planMp4Multipart(totalBytes, { chunkBytes = MP4_CHUNK_BYTES, maxWorkers = 8 } = {}) {
   const total = Math.floor(Number(totalBytes) || 0);
-  if (total < 8 * 1024 * 1024) return { workers: 0, chunkBytes, chunkCount: 0, chunks: [] };
-  const workers = 4; // 4 Range streams saturate 4G without starving UI/other flows
+  if (total < 4 * 1024 * 1024) return { workers: 0, chunkBytes, chunkCount: 0, chunks: [] };
+  const targetWorkers = total >= 20 * 1024 * 1024 ? 8 : total >= 8 * 1024 * 1024 ? 6 : 4;
+  const workers = Math.max(1, Math.min(targetWorkers, Number(maxWorkers) || 8));
   const chunkCount = Math.ceil(total / chunkBytes);
   const chunks = [];
   for (let i = 0; i < chunkCount; i += 1) {
@@ -224,7 +225,7 @@ export function classifyFetchFailure({ status, errorName, message } = {}) {
     messageAr: "انقطع الاتصال أثناء التنزيل، تتم إعادة المحاولة دون فقدان التقدم…" };
 }
 
-export function retryDelayMs(attempt, { baseMs = 600, capMs = 12000, retryAfterSec = 0 } = {}) {
+export function retryDelayMs(attempt, { baseMs = 350, capMs = 8000, retryAfterSec = 0 } = {}) {
   const ra = Number(retryAfterSec) > 0 ? Math.min(Number(retryAfterSec) * 1000, 30000) : 0;
   const backoff = Math.min(capMs, baseMs * 2 ** Math.max(0, attempt));
   // Deterministic jitter (attempt-derived) avoids thundering herd in tests.
@@ -270,9 +271,9 @@ export function planStallRecovery({ attempts = 0 } = {}) {
 export function computeIdleTimeoutMs(kind = "mp4", attempt = 0) {
   const a = Math.max(0, Number(attempt) || 0);
   if (kind === "hls") {
-    return Math.min(60_000, 35_000 + a * 5_000);
+    return Math.min(45_000, 15_000 + a * 5_000);
   }
-  return Math.min(75_000, 45_000 + a * 7_500);
+  return Math.min(55_000, 20_000 + a * 7_500);
 }
 
 /**

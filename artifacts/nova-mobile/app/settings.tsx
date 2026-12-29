@@ -2705,6 +2705,23 @@ export default function SettingsScreen() {
               </View>
             </View>
           </Card>
+          {!showAdmSetting && Platform.OS === "android" && !tvMode && (
+            <Card>
+              <View style={{ padding: 16 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                  <View style={[ts.navIcon, { backgroundColor: "rgba(16,185,129,0.12)", borderColor: "rgba(16,185,129,0.35)" }]}>
+                    <Ionicons name="flash" size={18} color="#34D399" />
+                  </View>
+                  <View style={{ flex: 1, alignItems: "flex-end" }}>
+                    <Text style={[ts.navLabel, { color: colors.textPrimary }]}>محرك التحميل الداخلي السريع</Text>
+                    <Text style={[ts.navSub, { color: colors.textSecondary }]}>
+                      تحميل متعدد الاتصالات فائق السرعة لجميع السيرفرات داخل التطبيق مباشرة بدون تطبيقات خارجية
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            </Card>
+          )}
           {showAdmSetting && (
             <Card>
               <View style={{ padding: 16 }}>
