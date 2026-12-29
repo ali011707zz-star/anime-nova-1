@@ -134,6 +134,8 @@ const HLS_SEGMENT_RETRIES = 8;
 const HLS_BUFFER_WINDOW_SEGMENTS = 16;
 const HLS_BUFFER_MAX_BYTES = 16 * 1024 * 1024;
 const NOTIFICATION_CHANNEL = "nova-downloads";
+const NATIVE_HLS_NOTIFICATION_CHANNEL = "nova-hls-downloads";
+const NATIVE_COMPLETE_NOTIFICATION_CHANNEL = "nova-downloads-complete";
 const MOBILE_CLIENT_ID = "nova-anime-mobile-v1";
 const MOBILE_PACKAGE_NAME =
   Constants.expoConfig?.android?.package ||
@@ -1063,6 +1065,46 @@ function notifyProgressListeners(): void {
   }, Math.max(80, 1000 - elapsed));
 }
 
+let nativeDownloadChannelsReady = false;
+let nativeDownloadChannelsInFlight: Promise<boolean> | null = null;
+
+/**
+ * Ensure Android's native foreground-service notification channels exist BEFORE
+ * starting NovaHlsForegroundService (HLS or MP4). On Android 8+, calling
+ * startForeground() with a channel that hasn't been registered yet throws a
+ * fatal RemoteServiceException. Creating notification channels does NOT require
+ * POST_NOTIFICATIONS runtime permission, so this runs unconditionally on Android.
+ */
+export async function ensureNativeDownloadChannels(): Promise<boolean> {
+  if (Platform.OS !== "android") return true;
+  if (nativeDownloadChannelsReady) return true;
+  if (!nativeDownloadChannelsInFlight) {
+    nativeDownloadChannelsInFlight = (async () => {
+      try {
+        await Notifications.setNotificationChannelAsync(NATIVE_HLS_NOTIFICATION_CHANNEL, {
+          name: "التنزيلات السريعة",
+          importance: Notifications.AndroidImportance.LOW,
+          sound: null,
+          enableVibrate: false,
+          showBadge: false,
+        });
+        await Notifications.setNotificationChannelAsync(NATIVE_COMPLETE_NOTIFICATION_CHANNEL, {
+          name: "اكتمال التنزيلات",
+          importance: Notifications.AndroidImportance.DEFAULT,
+          showBadge: false,
+        }).catch(() => {});
+        nativeDownloadChannelsReady = true;
+        return true;
+      } catch {
+        return false;
+      } finally {
+        nativeDownloadChannelsInFlight = null;
+      }
+    })();
+  }
+  return nativeDownloadChannelsInFlight;
+}
+
 async function configureNotifications(): Promise<boolean> {
   if (Platform.OS === "web") return false;
   if (!notificationsReady) {
@@ -1076,6 +1118,7 @@ async function configureNotifications(): Promise<boolean> {
             shouldSetBadge: false,
           }),
         });
+        await ensureNativeDownloadChannels().catch(() => false);
         const current = await Notifications.getPermissionsAsync();
         const permission = current.granted
           ? current
@@ -1923,6 +1966,7 @@ async function beginNativeHlsDownload(entry: RuntimeDownload): Promise<boolean> 
   const vpsTarget = base ? `${base.replace(/\/+$/, "")}/api/anime/hls-proxy` : "https://anime-nova.top/api/anime/hls-proxy";
   const vpsHeaders = requestHeaders(entry.params, vpsTarget);
 
+  await ensureNativeDownloadChannels().catch(() => false);
   const res = await startNativeHlsDownload({
     appId: entry.id,
     title: `${entry.title} · الحلقة ${entry.ep}`,
@@ -2116,6 +2160,7 @@ async function beginNativeMp4Download(entry: RuntimeDownload): Promise<boolean> 
   await refreshEntryTokens(entry);
   const base = getBaseUrl();
   const vpsTarget = base ? `${base.replace(/\/+$/, "")}/api/anime/video-proxy` : "https://anime-nova.top/api/anime/video-proxy";
+  await ensureNativeDownloadChannels().catch(() => false);
   const res = await startNativeMp4Download({
     appId: entry.id,
     title: `${entry.title} · الحلقة ${entry.ep}`,
@@ -4310,6 +4355,7 @@ export async function restoreInterruptedDownloads(): Promise<void> {
 
 async function restoreNativeHlsDownloads(): Promise<void> {
   if (Platform.OS !== "android" || !hasNativeHlsDownloader()) return;
+  await ensureNativeDownloadChannels().catch(() => false);
   const records = await listNativeHlsDownloads().catch(() => []);
   if (!records.length) return;
 
