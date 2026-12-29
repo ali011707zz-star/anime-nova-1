@@ -17,6 +17,9 @@ import {
   pickCrossServerAdmCandidates,
   buildAdmServerAssistedUrl,
   isSiteAdmSupported,
+  isDirectExternalHlsEligibleForOneDm,
+  buildOneDmIntentUrls,
+  buildOneDmUrl,
 } from "./admDownloadLogic.mjs";
 
 test("isAdmAvailableOnDevice hides ADM on TV mode, iOS, and Web", () => {
@@ -28,6 +31,7 @@ test("isAdmAvailableOnDevice hides ADM on TV mode, iOS, and Web", () => {
 
 test("normalizeDownloadMethodPref defaults safely to ask", () => {
   assert.equal(normalizeDownloadMethodPref("adm"), "adm");
+  assert.equal(normalizeDownloadMethodPref("1dm"), "1dm");
   assert.equal(normalizeDownloadMethodPref("internal"), "internal");
   assert.equal(normalizeDownloadMethodPref("ask"), "ask");
   assert.equal(normalizeDownloadMethodPref("unknown"), "ask");
@@ -386,4 +390,82 @@ test("buildAdmServerAssistedUrl fails cleanly when downloadToken is missing", ()
   });
   assert.equal(res.ok, false);
   assert.equal(res.reason, "missing_download_token");
+});
+
+
+test("isDirectExternalHlsEligibleForOneDm allows public CDN HLS and blocks locked/VPS hosts", () => {
+  assert.equal(
+    isDirectExternalHlsEligibleForOneDm({ url: "https://cdn.example.net/ep12/master.m3u8" }),
+    true,
+  );
+  assert.equal(
+    isDirectExternalHlsEligibleForOneDm({ url: "https://anime-nova.top/api/anime/hls-proxy?url=x" }),
+    false,
+  );
+  assert.equal(
+    isDirectExternalHlsEligibleForOneDm({
+      url: "https://cdn.example.net/ep12/master.m3u8",
+      headers: { Referer: "https://megaplay.buzz/" },
+    }),
+    false,
+  );
+});
+
+test("buildOneDmUrl uses direct HLS when public and signed hls-proxy?directSegs=1 when protected (0% ffmpeg)", () => {
+  const pub = buildOneDmUrl({
+    url: "https://cdn.example.net/ep1/master.m3u8",
+    directType: "hls",
+    site: "animerift_cr2",
+    title: "Frieren",
+    ep: 1,
+    quality: "1080p",
+  });
+  assert.equal(pub.ok, true);
+  assert.equal(pub.kind, "hls");
+  assert.equal(pub.mode, "direct-external-hls");
+  assert.equal(pub.targetUrl, "https://cdn.example.net/ep1/master.m3u8");
+
+  const prot = buildOneDmUrl({
+    url: "https://cdn.kawaii-anime.com/ep1/master.m3u8",
+    directType: "hls",
+    site: "kawaii",
+    headers: { Referer: "https://kawaii-anime.com/" },
+    downloadToken: "dl-1dm-999",
+    title: "Frieren",
+    ep: 1,
+    quality: "1080p",
+  });
+  assert.equal(prot.ok, true);
+  assert.equal(prot.kind, "hls");
+  assert.equal(prot.mode, "vps-hls-proxy");
+  const u = new URL(prot.targetUrl);
+  assert.equal(u.pathname, "/api/anime/hls-proxy");
+  assert.equal(u.searchParams.get("directSegs"), "1");
+  assert.equal(u.searchParams.get("dlToken"), "dl-1dm-999");
+});
+
+test("buildOneDmUrl unwraps /api/anime/download-mp4 into fast hls-proxy for 1DM", () => {
+  const res = buildOneDmUrl({
+    url: "https://anime-nova.top/api/anime/download-mp4?site=megaplay&url=" + encodeURIComponent("https://anime-nova.top/api/anime/hls-proxy?url=https%3A%2F%2Fcdn.example.com%2Fm.m3u8"),
+    site: "megaplay",
+    downloadToken: "dl-tok-1dm",
+    title: "Solo Leveling",
+    ep: 3,
+    quality: "1080p",
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.kind, "hls");
+  assert.equal(res.mode, "vps-hls-proxy");
+  const u = new URL(res.targetUrl);
+  assert.equal(u.pathname, "/api/anime/hls-proxy");
+  assert.equal(u.searchParams.get("dlToken"), "dl-tok-1dm");
+  assert.equal(u.searchParams.get("directSegs"), "1");
+});
+
+test("buildOneDmIntentUrls builds intent URIs for 1DM, 1DM+, and 1DM Lite", () => {
+  const intents = buildOneDmIntentUrls("https://cdn.example.net/ep1.m3u8", "Anime_EP1.mp4");
+  assert.equal(intents.length, 3);
+  assert.ok(intents[0].includes("package=idm.internet.download.manager"));
+  assert.ok(intents[1].includes("package=idm.internet.download.manager.plus"));
+  assert.ok(intents[2].includes("package=idm.internet.download.manager.adm.lite"));
 });

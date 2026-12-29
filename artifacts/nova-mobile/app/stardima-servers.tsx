@@ -43,8 +43,11 @@ import {
   isAdmAvailableOnDevice,
   isSiteStaticallyEligibleForAdm,
   launchAdmDownload,
-  resolveStrictAdmUrlForClient,
+  launchOneDmDownload,
+  resolveUniversalAdmUrlForClient,
+  resolveUniversalOneDmUrlForClient,
   showAdmIneligibleAlert,
+  showOneDmErrorAlert,
 } from "@/utils/admDownloader";
 
 type CatalogServer = {
@@ -336,7 +339,7 @@ export default function StardimaServersScreen() {
     };
   }, [servers, numericAnimeId, numericEp]);
 
-  const handleDownloadServer = useCallback(async (server: CatalogServer, downloadMode: "internal" | "adm" = "internal") => {
+  const handleDownloadServer = useCallback(async (server: CatalogServer, downloadMode: "internal" | "adm" | "1dm" = "internal") => {
     const serverId = String(server.id || "");
     if (!serverId) return;
     const current = dlStates[serverId] ?? "idle";
@@ -380,14 +383,50 @@ export default function StardimaServersScreen() {
         ? `${base}${data.streamUrl}`
         : data.streamUrl;
 
-      if (downloadMode === "adm") {
+      if (downloadMode === "adm" || downloadMode === "1dm") {
         const qualityLabel = String(server.quality || "720p").trim();
-        const admCheck = await resolveStrictAdmUrlForClient({
+        const hdrs = Object.keys(resolvedHeaders).length ? resolvedHeaders : undefined;
+        if (downloadMode === "1dm") {
+          const oneDmCheck = await resolveUniversalOneDmUrlForClient({
+            url: rawStreamUrl,
+            rawUrl: data.rawUrl || data.streamUrl,
+            mediaType: data.mediaType,
+            site: "stardima",
+            headers: hdrs,
+            apiBase: base,
+            title,
+            ep: numericEp,
+            quality: qualityLabel,
+          });
+          setDlStates((p) => ({ ...p, [serverId]: "idle" }));
+          if (oneDmCheck.eligible && oneDmCheck.directUrl) {
+            await launchOneDmDownload({
+              targetUrl: oneDmCheck.directUrl,
+              title,
+              ep: numericEp,
+              quality: qualityLabel,
+              kind: oneDmCheck.oneDmKind === "hls" ? "hls" : "mp4",
+              onFallbackInternal: () => {
+                void handleDownloadServer(server, "internal");
+              },
+            });
+            return;
+          }
+          showOneDmErrorAlert(oneDmCheck.messageAr, () => {
+            void handleDownloadServer(server, "internal");
+          });
+          return;
+        }
+        const admCheck = await resolveUniversalAdmUrlForClient({
           url: rawStreamUrl,
           rawUrl: data.rawUrl || data.streamUrl,
           mediaType: data.mediaType,
-          site: `stardima_${serverId}`,
+          site: "stardima",
+          headers: hdrs,
           apiBase: base,
+          title,
+          ep: numericEp,
+          quality: qualityLabel,
         });
         setDlStates((p) => ({ ...p, [serverId]: "idle" }));
         if (admCheck.eligible && admCheck.directUrl) {
@@ -484,11 +523,7 @@ export default function StardimaServersScreen() {
   }, [dlStates, numericAnimeId, numericEp, poster, title]);
 
   const handleDownloadServerPress = useCallback(async (server: CatalogServer) => {
-    const serverId = String(server.id || "");
-    const admPossible =
-      isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode }) &&
-      isSiteStaticallyEligibleForAdm(`stardima_${serverId}`);
-    if (!admPossible) {
+    if (!isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode })) {
       void handleDownloadServer(server, "internal");
       return;
     }
@@ -497,6 +532,8 @@ export default function StardimaServersScreen() {
       void handleDownloadServer(server, "internal");
     } else if (pref === "adm") {
       void handleDownloadServer(server, "adm");
+    } else if (pref === "1dm") {
+      void handleDownloadServer(server, "1dm");
     } else {
       setPendingAdmServer(server);
     }
@@ -949,6 +986,11 @@ export default function StardimaServersScreen() {
             const picked = pendingAdmServer;
             setPendingAdmServer(null);
             if (picked) void handleDownloadServer(picked, "adm");
+          }}
+          onChooseOneDm={() => {
+            const picked = pendingAdmServer;
+            setPendingAdmServer(null);
+            if (picked) void handleDownloadServer(picked, "1dm");
           }}
         />
       )}

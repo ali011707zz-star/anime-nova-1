@@ -11,6 +11,7 @@ export interface DownloadMethodModalProps {
   onClose: () => void;
   onChooseInternal: () => void;
   onChooseAdm: () => void;
+  onChooseOneDm?: () => void;
 }
 
 export function DownloadMethodModal({
@@ -20,6 +21,7 @@ export function DownloadMethodModal({
   onClose,
   onChooseInternal,
   onChooseAdm,
+  onChooseOneDm,
 }: DownloadMethodModalProps) {
   const colors = useColors();
 
@@ -120,11 +122,46 @@ export function DownloadMethodModal({
                 </Text>
               </View>
               <Text style={[styles.optionDesc, { color: colors.textSecondary }]}>
-                تنزيل خارجي سريع لملفات MP4 المباشرة فقط
+                تنزيل خارجي سريع — يدعم كل السيرفرات (تحويل MP4 تلقائي للبث)
               </Text>
             </View>
             <Ionicons name="chevron-back" size={18} color={colors.textMuted} />
           </Pressable>
+
+          {/* Option 3: 1DM Direct MP4 + HLS */}
+          {onChooseOneDm ? (
+            <Pressable
+              onPress={onChooseOneDm}
+              style={({ pressed }) => [
+                styles.optionCard,
+                {
+                  backgroundColor: colors.surfaceElevated,
+                  borderColor: "rgba(168, 85, 247, 0.42)",
+                  opacity: pressed ? 0.8 : 1,
+                },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="التحميل عبر 1DM"
+            >
+              <View style={[styles.optionIcon, { backgroundColor: "rgba(168, 85, 247, 0.16)", borderColor: "rgba(192, 132, 252, 0.45)" }]}>
+                <Ionicons name="rocket-outline" size={22} color="#c084fc" />
+              </View>
+              <View style={styles.optionTextWrap}>
+                <View style={styles.optionTitleRow}>
+                  <View style={styles.hlsBadge}>
+                    <Text style={styles.hlsBadgeText}>MP4 · HLS</Text>
+                  </View>
+                  <Text style={[styles.optionTitle, { color: colors.textPrimary }]}>
+                    التحميل عبر 1DM
+                  </Text>
+                </View>
+                <Text style={[styles.optionDesc, { color: colors.textSecondary }]}>
+                  الأسرع والأخف — يدمج بث HLS على هاتفك مباشرة بدون انتظار
+                </Text>
+              </View>
+              <Ionicons name="chevron-back" size={18} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
 
           <Text style={[styles.hint, { color: colors.textMuted }]}>
             يمكنك حفظ اختيارك الافتراضي في أي وقت من الإعدادات ← طريقة التحميل
@@ -224,6 +261,19 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(16, 185, 129, 0.16)",
     borderWidth: 1,
     borderColor: "rgba(52, 211, 153, 0.4)",
+  },
+  hlsBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 6,
+    backgroundColor: "rgba(168, 85, 247, 0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(192, 132, 252, 0.45)",
+  },
+  hlsBadgeText: {
+    color: "#c084fc",
+    fontSize: 9,
+    fontFamily: "Cairo_800ExtraBold",
   },
   mp4BadgeText: {
     color: "#34d399",
