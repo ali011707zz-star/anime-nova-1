@@ -9,13 +9,15 @@ import {
   DOWNLOAD_METHOD_STORAGE_KEY,
   buildAdmFileName,
   buildAdmIntentUrls,
-  buildAdmProbeHeaderVariants,
+  buildAdmHeaderlessProbeVariants,
   isAdmAvailableOnDevice,
   isRetriableAdmProbeFailure,
   isSiteStaticallyEligibleForAdm,
   normalizeDownloadMethodPref,
+  pickCrossServerAdmCandidates,
   resolveAdmDirectMp4,
   scoreAdmCandidateHost,
+  shouldUseFinalRedirectUrl,
   type AdmResolutionInput,
   type AdmResolutionResult,
   type DownloadMethodPref,
@@ -29,6 +31,7 @@ export {
   isAdmAvailableOnDevice,
   isSiteStaticallyEligibleForAdm,
   normalizeDownloadMethodPref,
+  pickCrossServerAdmCandidates,
   resolveAdmDirectMp4,
   scoreAdmCandidateHost,
   type DownloadMethodPref,
@@ -104,10 +107,14 @@ export function useDownloadMethodPref(): [
  */
 async function probeDirectMp4FromDevice(
   directUrl: string,
-  headers?: Record<string, string>,
-): Promise<{ ok: boolean; messageAr?: string; reason?: string; status?: number }> {
-  const variants = buildAdmProbeHeaderVariants(headers);
-  let lastResult: { ok: boolean; messageAr?: string; reason?: string; status?: number } = {
+  _headers?: Record<string, string>,
+  apiBase?: string,
+): Promise<{ ok: boolean; finalUrl?: string; messageAr?: string; reason?: string; status?: number }> {
+  // Always probe WITHOUT Referer/Origin/Cookie so we test the exact request
+  // ADM will make. Never approve a link that only works with private headers
+  // ADM cannot send.
+  const variants = buildAdmHeaderlessProbeVariants();
+  let lastResult: { ok: boolean; finalUrl?: string; messageAr?: string; reason?: string; status?: number } = {
     ok: false,
     reason: "probe_error",
     messageAr: "تعذر التحقق من رابط التنزيل من جهازك، لذا لن يُرسل إلى ADM. جرّب التحميل داخل التطبيق.",
@@ -127,6 +134,7 @@ async function probeDirectMp4FromDevice(
           Range: `bytes=0-${MP4_PROBE_RANGE_BYTES - 1}`,
         },
       });
+      const resolvedFinalUrl = shouldUseFinalRedirectUrl(directUrl, res.url, apiBase);
       const contentLength = Number(res.headers.get("content-length")) || 0;
       let headBytes: Uint8Array | null = null;
       if (res.status === 206 && contentLength > 0 && contentLength <= 256 * 1024) {
@@ -143,7 +151,9 @@ async function probeDirectMp4FromDevice(
         contentLength: res.status === 200 ? contentLength : 0,
         headBytes,
       });
-      if (probe.verdict === "ok") return { ok: true, status: res.status, reason: "ok" };
+      if (probe.verdict === "ok") {
+        return { ok: true, finalUrl: resolvedFinalUrl, status: res.status, reason: "ok" };
+      }
 
       const ct = String(res.headers.get("content-type") || "").toLowerCase();
       // Many legitimate direct MP4 CDNs (e.g. MediaFire/Pixeldrain/Buzzheavier)
@@ -155,7 +165,9 @@ async function probeDirectMp4FromDevice(
         !ct.includes("mpegurl") &&
         !ct.includes("text/plain") &&
         (ct.includes("video/") || ct.includes("octet-stream") || !ct);
-      if (looksLikeNonHtmlDirect) return { ok: true, status: res.status, reason: "direct_non_html" };
+      if (looksLikeNonHtmlDirect) {
+        return { ok: true, finalUrl: resolvedFinalUrl, status: res.status, reason: "direct_non_html" };
+      }
 
       if (probe.verdict === "fake") {
         lastResult = {
@@ -267,8 +279,8 @@ export async function resolveStrictAdmUrlForClient(
     return result;
   }
 
-  // Final smart device-side verification (0 VPS bandwidth)
-  const probe = await probeDirectMp4FromDevice(result.directUrl, input.headers || undefined);
+  // Final smart device-side verification (0 VPS bandwidth, headerless like ADM)
+  const probe = await probeDirectMp4FromDevice(result.directUrl, undefined, apiBase);
   if (!probe.ok) {
     return {
       eligible: false,
@@ -280,7 +292,10 @@ export async function resolveStrictAdmUrlForClient(
     };
   }
 
-  return result;
+  return {
+    ...result,
+    directUrl: probe.finalUrl || result.directUrl,
+  };
 }
 
 export async function openAdmPlayStore(): Promise<void> {
@@ -328,15 +343,16 @@ export async function launchAdmDownload(params: {
 }): Promise<boolean> {
   if (Platform.OS !== "android" || !params.directUrl) return false;
 
-  // Double-taps / retry spam must not create two ADM tasks for one episode.
+  // Short 3s guard blocks accidental double-taps without swallowing real retries.
   const guardKey = `${params.title || ""}|${params.ep ?? ""}|${params.quality || ""}|${params.directUrl}`;
   const lastLaunch = admLaunchGuard.get(guardKey) || 0;
-  if (Date.now() - lastLaunch < 60_000) return true;
+  if (Date.now() - lastLaunch < 3_000) return true;
   admLaunchGuard.set(guardKey, Date.now());
 
   // Avoid consuming short-lived signed URLs twice when resolveStrictAdmUrlForClient already probed.
+  let finalLaunchUrl = params.directUrl;
   if (!params.alreadyProbed) {
-    const probe = await probeDirectMp4FromDevice(params.directUrl, params.headers);
+    const probe = await probeDirectMp4FromDevice(params.directUrl, undefined);
     if (!probe.ok) {
       admLaunchGuard.delete(guardKey);
       showAdmIneligibleAlert(
@@ -345,6 +361,7 @@ export async function launchAdmDownload(params: {
       );
       return false;
     }
+    if (probe.finalUrl) finalLaunchUrl = probe.finalUrl;
   }
 
   const fileName = buildAdmFileName({
@@ -357,7 +374,7 @@ export async function launchAdmDownload(params: {
   //    (zero extra taps + pre-filled filename when compiled into APK).
   if (hasNativeOpenInAdm()) {
     try {
-      const opened = await openInAdmNative(params.directUrl, fileName);
+      const opened = await openInAdmNative(finalLaunchUrl, fileName);
       if (opened) return true;
     } catch {
       /* fall through to not-installed alert */
@@ -395,7 +412,7 @@ export async function launchAdmDownload(params: {
     await Share.share(
       {
         title: fileName,
-        message: params.directUrl,
+        message: finalLaunchUrl,
       },
       {
         dialogTitle: "اختر ADM Editor لبدء التنزيل",

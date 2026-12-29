@@ -64,3 +64,22 @@ export function scoreAdmCandidateHost(candidate?: {
   directUrl?: string | null;
   directType?: string | null;
 }): number;
+
+export function buildAdmHeaderlessProbeVariants(): Record<string, string>[];
+export function shouldUseFinalRedirectUrl(
+  originalUrl: string,
+  finalUrl?: string | null,
+  apiBase?: string,
+): string;
+export function pickCrossServerAdmCandidates<T extends {
+  site?: string;
+  url?: string;
+  rawUrl?: string;
+  directUrl?: string;
+  directType?: string;
+  quality?: string;
+  isEmbed?: boolean;
+}>(
+  allSources: T[],
+  options?: { excludeSite?: string; wantedQuality?: string },
+): T[];

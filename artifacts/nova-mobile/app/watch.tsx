@@ -83,6 +83,7 @@ import {
   isAdmAvailableOnDevice,
   isSiteStaticallyEligibleForAdm,
   launchAdmDownload,
+  pickCrossServerAdmCandidates,
   resolveStrictAdmUrlForClient,
   scoreAdmCandidateHost,
   useDownloadMethodPref,
@@ -3807,8 +3808,134 @@ export default function WatchScreen() {
       }
     }
 
+    // Smart Cross-Server ADM Auto-Finder (0% VPS bandwidth):
+    // 1) Try already-loaded direct MP4 candidates from OTHER servers of this episode
+    const crossLoaded = pickCrossServerAdmCandidates(sources, {
+      excludeSite: site,
+      wantedQuality,
+    });
+    for (const alt of crossLoaded) {
+      const altUrl = getPlayUrl(alt);
+      if (!altUrl || seenKeys.has(altUrl)) continue;
+      seenKeys.add(altUrl);
+      const altHeaders = alt.headers || extractProxyHeaders(altUrl);
+      const altCheck = await resolveStrictAdmUrlForClient({
+        url: altUrl,
+        rawUrl: alt.rawUrl,
+        directUrl: alt.directUrl,
+        directType: alt.directType,
+        site: isAwDubbedFlag ? "animewitcher" : alt.site,
+        isEmbed: alt.isEmbed,
+        headers: altHeaders,
+        apiBase: base,
+      });
+      if (altCheck.eligible && altCheck.directUrl) {
+        return { ok: true as const, directUrl: altCheck.directUrl, src: alt, headers: altHeaders };
+      }
+    }
+
+    // 2) On phone (non-aw-dubbed), try fast on-phone MP4 resolvers (AD1 & AnimeRift CR2)
+    //    if they were not the failing site — 0% VPS load, high ADM success rate.
+    if (Platform.OS !== "web" && !isAwDubbedFlag) {
+      const altSites: Array<"anime4up2_hard" | "animerift_cr2"> = [];
+      if (site !== "anime4up2_hard" && DOWNLOAD_SOURCE_SITES.has("anime4up2_hard")) {
+        altSites.push("anime4up2_hard");
+      }
+      if (!isAnimeRiftSite(site) && DOWNLOAD_SOURCE_SITES.has("animerift_cr2")) {
+        altSites.push("animerift_cr2");
+      }
+      for (const altSite of altSites) {
+        try {
+          if (altSite === "anime4up2_hard") {
+            const ad1Res = await resolveAd1OnPhone({
+              title: titleStr,
+              english: englishStr,
+              epNum,
+              preferredQuality,
+              forDownload: true,
+            });
+            const ad1List = ad1Res?.primary?.url ? [ad1Res.primary, ...(ad1Res.fallbacks || [])] : [];
+            for (const item of ad1List) {
+              if (!item?.url || seenKeys.has(item.url) || item.directType === "hls") continue;
+              seenKeys.add(item.url);
+              const altSrc: Src = {
+                site: "anime4up2_hard",
+                name: item.name,
+                label: item.label,
+                quality: item.quality,
+                url: item.url,
+                directUrl: item.url,
+                rawUrl: item.url,
+                directType: item.directType,
+                isEmbed: false,
+                deliveryMode: "direct",
+                headers: item.headers,
+              };
+              const altCheck = await resolveStrictAdmUrlForClient({
+                url: altSrc.url,
+                rawUrl: altSrc.rawUrl,
+                directUrl: altSrc.directUrl,
+                directType: altSrc.directType,
+                site: "anime4up2_hard",
+                isEmbed: false,
+                headers: altSrc.headers,
+                apiBase: base,
+              });
+              if (altCheck.eligible && altCheck.directUrl) {
+                return { ok: true as const, directUrl: altCheck.directUrl, src: altSrc, headers: altSrc.headers };
+              }
+            }
+          } else if (altSite === "animerift_cr2") {
+            const riftRes = await resolveAnimeRiftOnPhone({
+              site: "animerift_cr2",
+              title: titleStr,
+              english: englishStr,
+              titles: titleVariants,
+              format: format || "",
+              year: year || "",
+              epNum,
+              preferredQuality,
+              isDownload: true,
+              forceFresh: false,
+            });
+            if (riftRes?.url && !seenKeys.has(riftRes.url) && riftRes.directType !== "hls") {
+              seenKeys.add(riftRes.url);
+              const altSrc: Src = {
+                site: "animerift_cr2",
+                name: riftRes.name,
+                label: riftRes.label,
+                quality: riftRes.quality,
+                url: riftRes.url,
+                directUrl: riftRes.url,
+                rawUrl: riftRes.url,
+                directType: riftRes.directType,
+                isEmbed: false,
+                deliveryMode: "direct",
+                headers: riftRes.headers,
+              };
+              const altCheck = await resolveStrictAdmUrlForClient({
+                url: altSrc.url,
+                rawUrl: altSrc.rawUrl,
+                directUrl: altSrc.directUrl,
+                directType: altSrc.directType,
+                site: "animerift_cr2",
+                isEmbed: false,
+                headers: altSrc.headers,
+                apiBase: base,
+              });
+              if (altCheck.eligible && altCheck.directUrl) {
+                return { ok: true as const, directUrl: altCheck.directUrl, src: altSrc, headers: altSrc.headers };
+              }
+            }
+          }
+        } catch {
+          /* best-effort cross-server ADM probe */
+        }
+      }
+    }
+
     return { ok: false, messageAr: lastMsg };
-  }, [titleStr, englishStr, titleVariants, format, year, epNum]);
+  }, [sources, titleStr, englishStr, titleVariants, format, year, epNum]);
 
   /* ── تنزيل حلقة من موقع معين (Global — يستمر عند التنقل) ── */
   const handleDownloadSite = useCallback(async (site: string, preferredQuality?: QualityKey, downloadMode: "internal" | "adm" = "internal", forceFresh = false): Promise<boolean> => {
@@ -4535,22 +4662,64 @@ export default function WatchScreen() {
   }, [isAwDubbed, sourceAnimeId, awAnimeId, titleVariants, sources, downloadStates, dlFetchingSites, anime, epNum, titleStr, englishStr, titleArStr, format, year, episodes, native, anslayerId, displayTitle, coverUrl, globalSubUrl, handleDownloadSite]);
 
   const handleDownloadSlotPress = useCallback(async (slot: { site: string; quality: QualityKey; tag: string }) => {
-    const admPossible =
-      isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode }) &&
-      (isAwDubbed || isSiteStaticallyEligibleForAdm(slot.site));
-    if (!admPossible) {
+    const admDevice = isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode });
+    const siteAdmEligible = isAwDubbed || isSiteStaticallyEligibleForAdm(slot.site);
+    const pref = admDevice ? await getDownloadMethodPref() : "internal";
+
+    if (!admDevice || pref === "internal") {
       void handleFetchAndDownload(slot.site, slot.quality, "internal");
       return;
     }
-    const pref = await getDownloadMethodPref();
-    if (pref === "internal") {
+
+    if (!siteAdmEligible) {
+      if (pref === "adm") {
+        // User explicitly prefers ADM: automatically search other servers of this
+        // episode for a verified direct MP4 before falling back to internal download.
+        const stateKey = `${slot.site}:${slot.quality}`;
+        setDlFetchingSites(prev => new Set([...prev, stateKey]));
+        try {
+          const crossCheck = await tryAdmAcrossCandidates({
+            site: slot.site,
+            candidates: [],
+            preferredQuality: slot.quality,
+            wantedQuality: PICKER_QUALITY[slot.quality],
+            base: getBaseUrl(),
+            isAwDubbedFlag: isAwDubbed,
+            alreadyFreshRift: false,
+          });
+          if (crossCheck.ok) {
+            await launchAdmDownload({
+              directUrl: crossCheck.directUrl,
+              title: displayTitle,
+              ep: epNum,
+              quality: getSrcQuality(crossCheck.src),
+              headers: crossCheck.headers,
+              alreadyProbed: true,
+              onFallbackInternal: () => {
+                void handleFetchAndDownload(slot.site, slot.quality, "internal");
+              },
+            });
+            return;
+          }
+        } finally {
+          setDlFetchingSites(prev => { const s = new Set(prev); s.delete(stateKey); return s; });
+        }
+        showAdmIneligibleAlert(
+          "لا يوجد رابط MP4 مباشر متوافق مع ADM لهذه الحلقة حالياً.",
+          () => { void handleFetchAndDownload(slot.site, slot.quality, "internal"); },
+        );
+        return;
+      }
       void handleFetchAndDownload(slot.site, slot.quality, "internal");
-    } else if (pref === "adm") {
+      return;
+    }
+
+    if (pref === "adm") {
       void handleFetchAndDownload(slot.site, slot.quality, "adm");
     } else {
       setPendingAdmSlot(slot);
     }
-  }, [handleFetchAndDownload, isAwDubbed, tvMode]);
+  }, [displayTitle, epNum, handleFetchAndDownload, isAwDubbed, tryAdmAcrossCandidates, tvMode]);
 
   /* ── خروج آمن من شاشة المشاهدة ──
      مسار "أحدث الحلقات" لا يملك صفحة حلقات خلفه دائماً، كما أن router.back()
@@ -6566,6 +6735,35 @@ export default function WatchScreen() {
                     <View style={{ flex: 1, minWidth: 0, overflow: "hidden", flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 }}>
                       <View style={{ flex: 1, minWidth: 0, alignItems: "flex-end", gap: 3 }}>
                         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 6, flexWrap: "nowrap" }}>
+                          {isAdmAvailableOnDevice({ platformOs: Platform.OS, tvMode }) && (() => {
+                            const admReady = isAwDubbed || isSiteStaticallyEligibleForAdm(slot.site);
+                            if (!admReady && downloadMethodPref !== "adm") return null;
+                            return (
+                              <View
+                                style={{
+                                  paddingHorizontal: 5.5,
+                                  paddingVertical: 1.5,
+                                  borderRadius: 6,
+                                  backgroundColor: admReady ? "rgba(16,185,129,0.16)" : "rgba(148,163,184,0.12)",
+                                  borderWidth: 1,
+                                  borderColor: admReady ? "rgba(16,185,129,0.45)" : "rgba(148,163,184,0.28)",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: admReady ? "#34D399" : "#94A3B8",
+                                    fontSize: 9,
+                                    fontFamily: "Cairo_800ExtraBold",
+                                  }}
+                                  maxFontSizeMultiplier={1.1}
+                                  numberOfLines={1}
+                                >
+                                  {admReady ? "ADM ✓" : "داخلي"}
+                                </Text>
+                              </View>
+                            );
+                          })()}
                           <View style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6, backgroundColor: "rgba(255,255,255,0.06)", borderWidth: 1, borderColor: "rgba(255,255,255,0.14)", flexShrink: 0 }}>
                             <Text style={{ color: qColor, fontSize: 9.5, fontFamily: "Cairo_800ExtraBold" }} maxFontSizeMultiplier={1.15} numberOfLines={1}>
                               {slot.quality.replace("p", "P")}
