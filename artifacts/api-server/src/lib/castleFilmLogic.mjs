@@ -89,16 +89,32 @@ export function isCastleTvType(movieType) {
   return n === 1 || n === 3 || n === 5;
 }
 
+function extractSequelNumbers(normTitle) {
+  const nums = new Set();
+  const romanMap = { ii: "2", iii: "3", iv: "4", v: "5", vi: "6", vii: "7", viii: "8", ix: "9", x: "10" };
+  for (const tok of String(normTitle || "").split(" ")) {
+    if (!tok) continue;
+    if (/^[2-9]$|^1[0-9]$/.test(tok)) nums.add(tok);
+    else if (romanMap[tok]) nums.add(romanMap[tok]);
+  }
+  return nums;
+}
+
+function sameSequelNumbers(aSet, bSet) {
+  if (aSet.size !== bSet.size) return false;
+  for (const v of aSet) if (!bSet.has(v)) return false;
+  return true;
+}
+
 export function pickBestCastleCandidate(rows, queryTitle, wantType, wantYear = 0) {
   if (!Array.isArray(rows) || !rows.length) return null;
   const qNorm = normalizeCastleTitle(queryTitle);
   if (!qNorm) return null;
   const qTokens = qNorm.split(" ").filter(Boolean);
+  const qSeqNums = extractSequelNumbers(qNorm);
   const wantTv = wantType === "tv";
-
   let best = null;
   let bestScore = -1;
-
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
     const id = String(row.movieId || row.id || row.redirectId || "").trim();
@@ -106,38 +122,36 @@ export function pickBestCastleCandidate(rows, queryTitle, wantType, wantYear = 0
     const title = String(row.title || row.name || "").trim();
     const tNorm = normalizeCastleTitle(title);
     if (!tNorm) continue;
-
     const rowIsTv = isCastleTvType(row.movieType);
-    let score = 0;
-
-    if (tNorm === qNorm) {
-      score += 100;
-    } else if (tNorm.startsWith(qNorm + " ") || qNorm.startsWith(tNorm + " ")) {
-      score += 65;
-    } else {
-      const tSet = new Set(tNorm.split(" ").filter(Boolean));
-      const matched = qTokens.filter((tok) => tSet.has(tok)).length;
-      const ratio = qTokens.length ? matched / Math.max(qTokens.length, tSet.size) : 0;
-      if (ratio < 0.6) continue;
-      score += Math.round(ratio * 60);
-    }
-
-    if (rowIsTv === wantTv) {
-      score += 35;
-    } else {
-      score -= 40;
-    }
-
+    // Never cross-match movie vs TV series (causes wrong movie/series playback!)
+    if (rowIsTv !== wantTv) continue;
+    // Strict year filter when both years are known
+    let yearBonus = 0;
     if (wantYear > 1900 && row.publishTime) {
       const y = new Date(Number(row.publishTime)).getUTCFullYear();
-      if (Number.isFinite(y)) {
+      if (Number.isFinite(y) && y > 1900) {
         const diff = Math.abs(y - wantYear);
-        if (diff === 0) score += 15;
-        else if (diff === 1) score += 8;
-        else if (diff >= 4) score -= 12;
+        if (diff >= 3) continue;
+        if (diff === 0) yearBonus = 20;
+        else if (diff === 1) yearBonus = 10;
       }
     }
+    const tTokens = tNorm.split(" ").filter(Boolean);
+    const tSet = new Set(tTokens);
+    const tSeqNums = extractSequelNumbers(tNorm);
+    // Never match "Avatar" to "Avatar 2" or "Smile" to "Smile 2"
+    if (!sameSequelNumbers(qSeqNums, tSeqNums)) continue;
 
+    let score = 0;
+    if (tNorm === qNorm) {
+      score += 110;
+    } else {
+      const matched = qTokens.filter((tok) => tSet.has(tok)).length;
+      const ratio = qTokens.length ? matched / Math.max(qTokens.length, tSet.size) : 0;
+      if (ratio < 0.72) continue;
+      score += Math.round(ratio * 85);
+    }
+    score += 35 + yearBonus;
     if (score > bestScore) {
       bestScore = score;
       best = {
@@ -148,8 +162,7 @@ export function pickBestCastleCandidate(rows, queryTitle, wantType, wantYear = 0
       };
     }
   }
-
-  return best && best.score >= 55 ? best : null;
+  return best && best.score >= 85 ? best : null;
 }
 
 export function pickOriginalCastleAudioTrack(tracks, origLangIso = "") {

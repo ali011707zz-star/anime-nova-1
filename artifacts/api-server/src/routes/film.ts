@@ -1,3 +1,4 @@
+import zlib from "node:zlib";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -789,7 +790,7 @@ async function resolveMovieBoxServer(
       if (isPublicWebApi) {
         // AnyFilm-verified public web contract (full-length MP4s + captions, avoids 23s trap URL).
         const webPlayUrl = `${domain}/wefeed-h5api-bff/subject/play?subjectId=${encodeURIComponent(subjectId)}&se=${se}&ep=${ep}&detailPath=${encodeURIComponent(detailPath)}`;
-        const wpResp = await fetch(webPlayUrl, { headers: reqHeaders, signal: AbortSignal.timeout(10_000) });
+        const wpResp = await fetch(webPlayUrl, { headers: reqHeaders, signal: AbortSignal.timeout(4_500) });
         if (wpResp.ok) {
           const wpJson: any = await wpResp.json().catch(() => null);
           streams = normalizeMovieBoxStreams(wpJson?.data?.streams);
@@ -797,7 +798,7 @@ async function resolveMovieBoxServer(
         }
         if (streams.length > 0 && captions.length === 0 && streams[0].id) {
           const capUrl = `${domain}/wefeed-h5api-bff/subject/caption?subjectId=${encodeURIComponent(subjectId)}&id=${encodeURIComponent(streams[0].id)}`;
-          const cResp = await fetch(capUrl, { headers: reqHeaders, signal: AbortSignal.timeout(8_000) });
+          const cResp = await fetch(capUrl, { headers: reqHeaders, signal: AbortSignal.timeout(4_500) });
           if (cResp.ok) {
             const cJson: any = await cResp.json().catch(() => null);
             if (Array.isArray(cJson?.data?.captions)) captions = cJson.data.captions;
@@ -805,7 +806,7 @@ async function resolveMovieBoxServer(
         }
       } else {
         const dlUrl = `${domain}/wefeed-h5-bff/web/subject/download?subjectId=${encodeURIComponent(subjectId)}&se=${se}&ep=${ep}&detail_path=${encodeURIComponent(detailPath)}`;
-        const dlResp = await fetch(dlUrl, { headers: reqHeaders, signal: AbortSignal.timeout(10_000) });
+        const dlResp = await fetch(dlUrl, { headers: reqHeaders, signal: AbortSignal.timeout(4_500) });
         if (dlResp.ok) {
           const dlJson: any = await dlResp.json().catch(() => null);
           streams = normalizeMovieBoxStreams(dlJson?.data?.downloads);
@@ -814,14 +815,14 @@ async function resolveMovieBoxServer(
 
         if (streams.length === 0) {
           const playUrl = `${domain}/wefeed-h5-bff/web/subject/play?subjectId=${encodeURIComponent(subjectId)}&se=${se}&ep=${ep}&detail_path=${encodeURIComponent(detailPath)}`;
-          const pResp = await fetch(playUrl, { headers: reqHeaders, signal: AbortSignal.timeout(10_000) });
+          const pResp = await fetch(playUrl, { headers: reqHeaders, signal: AbortSignal.timeout(4_500) });
           if (pResp.ok) {
             const pJson: any = await pResp.json().catch(() => null);
             streams = normalizeMovieBoxStreams(pJson?.data?.streams);
           }
           if (streams.length > 0 && captions.length === 0 && streams[0].id) {
             const capUrl = `${domain}/wefeed-h5-bff/web/subject/caption?format=MP4&id=${encodeURIComponent(streams[0].id)}&subjectId=${encodeURIComponent(subjectId)}`;
-            const cResp = await fetch(capUrl, { headers: reqHeaders, signal: AbortSignal.timeout(8_000) });
+            const cResp = await fetch(capUrl, { headers: reqHeaders, signal: AbortSignal.timeout(4_500) });
             if (cResp.ok) {
               const cJson: any = await cResp.json().catch(() => null);
               if (Array.isArray(cJson?.data?.captions)) captions = cJson.data.captions;
@@ -920,7 +921,7 @@ async function resolveDivHardServer(
 
     const mResp = await fetch(absMediaUrl, {
       headers: { "User-Agent": BROWSER_UA, Referer: refForHls, Accept: "*/*" },
-      signal: AbortSignal.timeout(9_000),
+      signal: AbortSignal.timeout(4_500),
     });
     if (!mResp.ok) return { sources: outSources, tracks: outTracks };
     const mText = await mResp.text();
@@ -1056,7 +1057,7 @@ async function resolveMoviztimeServer(
               Referer: refForHls,
               Accept: "*/*",
             },
-            signal: AbortSignal.timeout(10_000),
+            signal: AbortSignal.timeout(4_500),
           });
           if (mResp.ok) {
             const mText = await mResp.text();
@@ -1252,7 +1253,7 @@ router.get("/poster", async (req: Request, res: Response) => {
         Referer: `${parsed.origin}/`,
         Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
       },
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.timeout(4_500),
     });
     if (!up.ok) {
       res.status(up.status === 404 ? 404 : 502).end();
@@ -2559,7 +2560,7 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
             tmdbType: type,
             titleAr: titleArParam,
             titleEn: effectiveTitleEn,
-            year: verifiedEw?.year,
+            year: Number.parseInt(String(req.query.year || "0"), 10) || verifiedEw?.year || 0,
             season,
             ep,
             preferDubbed,
@@ -2717,12 +2718,12 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
         // has been emitted, stop after 2.5s of silence and keep the partial
         // result instead of holding the done event hostage.
         const controller = new AbortController();
-        const overallTimer = setTimeout(() => controller.abort(), 9_000);
+        const overallTimer = setTimeout(() => controller.abort(), 3_500);
         let idleTimer: ReturnType<typeof setTimeout> | null = null;
         let multiEmitted = 0;
         const armIdle = () => {
           if (idleTimer) clearTimeout(idleTimer);
-          if (multiEmitted > 0) idleTimer = setTimeout(() => controller.abort(), 2_500);
+          if (multiEmitted > 0) idleTimer = setTimeout(() => controller.abort(), 1_500);
         };
         try {
           const port = Number(process.env.PORT || 5000);
@@ -2795,7 +2796,12 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
       parallelTasks.push(
         (async () => {
           try {
-            const resolved = await resolveEpisodeFromVault(tmdbId, type, season, ep);
+            const resolved = await Promise.race([
+              resolveEpisodeFromVault(tmdbId, type, season, ep).catch(() => ({ sources: [], tracks: [], tmdbId: null, titleEn: "" })),
+              new Promise<{ sources: any[]; tracks: any[]; tmdbId: null; titleEn: string }>((r) =>
+                setTimeout(() => r({ sources: [], tracks: [], tmdbId: null, titleEn: "" }), 4500),
+              ),
+            ]);
             const nextRealId = resolveEffectiveRealTmdbId(
               tmdbId,
               decodedId?.realTmdbId,
@@ -2867,7 +2873,7 @@ router.get("/sources-stream", async (req: Request, res: Response) => {
             },
           }).catch(() => []),
         )),
-        new Promise((r) => setTimeout(r, 5000)),
+        new Promise((r) => setTimeout(r, 3500)),
       ]);
     }
     if (emitted > 0) recordAvailability({ type, id: tmdbId, season, episode: ep, hasServers: true, count: emitted, source: "server-stream" });
@@ -2956,46 +2962,187 @@ router.post("/source-resolve", async (req: Request, res: Response) => {
   }
 });
 
-async function fetchVdrkSubtitleIndex(tmdbId: number, type: "movie" | "tv", season: number, ep: number): Promise<SubTrack[]> {
-  if (!tmdbId || tmdbId <= 0) return [];
-  const pathStr = type === "tv" ? `tv/${tmdbId}/${season}/${ep}` : `movie/${tmdbId}`;
+const SUB_PROXY_ALLOWED_HOSTS = [
+  "opensubtitles.org",
+  "opensubtitles.com",
+  "subdl.com",
+  "subtitlecat.com",
+  "bhcxy.com",
+  "hwnou.com",
+  "aoneroom.com",
+  "movieboxhd.net",
+  "hakunaymatata.com",
+  "wyzie.io",
+  "jsdelivr.net",
+  "strem.io",
+  "subsource.net",
+];
+
+const _subVttCache = new Map<string, { vtt: string; ts: number }>();
+const SUB_VTT_CACHE_TTL_MS = 30 * 60_000;
+
+function isAllowedSubtitleProxyUrl(raw: string): boolean {
   try {
-    const r = await fetch(`https://sub.vdrk.site/v1/${pathStr}`, {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return false;
+    const host = u.hostname.toLowerCase();
+    return SUB_PROXY_ALLOWED_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
+  } catch {
+    return false;
+  }
+}
+
+function decodeSubtitleBytes(buf: Buffer): string {
+  let raw = buf;
+  if (raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b) {
+    try {
+      raw = zlib.gunzipSync(raw);
+    } catch {
+      // keep original bytes
+    }
+  }
+  // Strip UTF-8 BOM if present
+  if (raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf) {
+    raw = raw.subarray(3);
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(raw);
+  } catch {
+    try {
+      return new TextDecoder("windows-1256").decode(raw);
+    } catch {
+      return raw.toString("utf8");
+    }
+  }
+}
+
+function srtOrVttToCleanVtt(text: string): string {
+  const norm = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  if (!norm) return "";
+  if (/^WEBVTT\b/i.test(norm)) return norm + "\n";
+  // Convert SRT timestamp commas (00:01:02,345 --> 00:01:05,678) to WebVTT dots
+  const body = norm.replace(/(\d{1,2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2");
+  return `WEBVTT\n\n${body}\n`;
+}
+
+function wrapSubtitleUrlForProxy(rawUrl: string): string {
+  const u = String(rawUrl || "").trim();
+  if (!u || u.startsWith("/api/")) return u;
+  if (isAllowedSubtitleProxyUrl(u)) {
+    return `/api/film/sub-vtt?u=${encodeURIComponent(u)}`;
+  }
+  return u;
+}
+
+router.get("/sub-vtt", async (req: Request, res: Response) => {
+  try {
+    const rawUrl = String(req.query.u || "").trim();
+    if (!rawUrl || !isAllowedSubtitleProxyUrl(rawUrl)) {
+      res.status(400).type("text/plain").send("Invalid subtitle source");
+      return;
+    }
+    const cached = _subVttCache.get(rawUrl);
+    if (cached && Date.now() - cached.ts < SUB_VTT_CACHE_TTL_MS) {
+      res.setHeader("Cache-Control", "public, max-age=1800");
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.type("text/vtt; charset=utf-8").send(cached.vtt);
+      return;
+    }
+    const up = await fetch(rawUrl, {
+      headers: {
+        "User-Agent": BROWSER_UA,
+        Accept: "text/vtt, text/plain, */*",
+      },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!up.ok) {
+      res.status(502).type("text/plain").send("Subtitle upstream error");
+      return;
+    }
+    const arr = await up.arrayBuffer();
+    if (arr.byteLength > 2 * 1024 * 1024) {
+      res.status(413).type("text/plain").send("Subtitle too large");
+      return;
+    }
+    const decoded = decodeSubtitleBytes(Buffer.from(arr));
+    const vtt = srtOrVttToCleanVtt(decoded);
+    if (!vtt || !vtt.includes("-->")) {
+      res.status(422).type("text/plain").send("Empty subtitle");
+      return;
+    }
+    _subVttCache.set(rawUrl, { vtt, ts: Date.now() });
+    if (_subVttCache.size > 200) {
+      const oldest = _subVttCache.keys().next().value;
+      if (oldest) _subVttCache.delete(oldest);
+    }
+    res.setHeader("Cache-Control", "public, max-age=1800");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.type("text/vtt; charset=utf-8").send(vtt);
+  } catch {
+    res.status(504).type("text/plain").send("Subtitle timeout");
+  }
+});
+
+const _imdbIdCache = new Map<string, { imdbId: string | null; ts: number }>();
+const IMDB_CACHE_TTL_MS = 24 * 3_600_000;
+
+async function resolveImdbIdFromTmdb(tmdbId: number, type: "movie" | "tv"): Promise<string | null> {
+  if (!tmdbId || tmdbId <= 0) return null;
+  const key = `${type}:${tmdbId}`;
+  const cached = _imdbIdCache.get(key);
+  if (cached && Date.now() - cached.ts < IMDB_CACHE_TTL_MS) return cached.imdbId;
+  try {
+    const data = await tmdbFetchOptional(`/${type}/${tmdbId}/external_ids`, "en");
+    const imdbId = typeof data?.imdb_id === "string" && /^tt\d+$/.test(data.imdb_id.trim())
+      ? data.imdb_id.trim()
+      : null;
+    _imdbIdCache.set(key, { imdbId, ts: Date.now() });
+    if (_imdbIdCache.size > 2000) {
+      const oldest = _imdbIdCache.keys().next().value;
+      if (oldest) _imdbIdCache.delete(oldest);
+    }
+    return imdbId;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchStremioOpenSubtitles(
+  tmdbId: number,
+  type: "movie" | "tv",
+  season: number,
+  ep: number,
+): Promise<SubTrack[]> {
+  try {
+    const imdbId = await resolveImdbIdFromTmdb(tmdbId, type);
+    if (!imdbId) return [];
+    const stremioType = type === "tv" ? "series" : "movie";
+    const idSpec = type === "tv" ? `${imdbId}:${season}:${ep}` : imdbId;
+    const url = `https://opensubtitles-v3.strem.io/subtitles/${stremioType}/${encodeURIComponent(idSpec)}.json`;
+    const r = await fetch(url, {
       headers: { "User-Agent": BROWSER_UA, Accept: "application/json" },
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(4000),
     });
     if (!r.ok) return [];
-    const rows = (await r.json()) as Array<{ label?: string; file?: string }>;
-    if (!Array.isArray(rows)) return [];
+    const j = (await r.json()) as { subtitles?: Array<{ url?: string; lang?: string; subtitleFileName?: string }> };
+    const rows = Array.isArray(j?.subtitles) ? j.subtitles : [];
     const out: SubTrack[] = [];
-    const arRows = rows
-      .filter((x) => x?.file && /^arabic/i.test(String(x.label || "")))
-      .sort((a, b) => {
-        const score = (l: string) => (l === "arabic" ? 0 : /^arabic\d+$/.test(l) ? 1 : 2);
-        return score(String(a.label || "").toLowerCase()) - score(String(b.label || "").toLowerCase());
-      })
-      .slice(0, 4);
-    const enRows = rows
-      .filter((x) => x?.file && /^english/i.test(String(x.label || "")))
-      .sort((a, b) => {
-        const score = (l: string) => (l === "english" ? 0 : /^english\d+$/.test(l) ? 1 : 2);
-        return score(String(a.label || "").toLowerCase()) - score(String(b.label || "").toLowerCase());
-      })
-      .slice(0, 2);
+    const arRows = rows.filter((s) => s?.url && /^(ara|ar)$/i.test(String(s.lang || ""))).slice(0, 4);
+    const enRows = rows.filter((s) => s?.url && /^(eng|en)$/i.test(String(s.lang || ""))).slice(0, 1);
     arRows.forEach((item, i) => {
       out.push({
-        id: `ar-vdrk-${i}`,
+        id: `ar-stremio-${i}`,
         lang: "ar",
-        label: i === 0 ? "عربي · VDRK" : `عربي · VDRK ${i + 1}`,
-        url: encodeURI(String(item.file)),
+        label: i === 0 ? "عربي · سريع 1" : `عربي · سريع ${i + 1}`,
+        url: String(item.url),
       });
     });
     enRows.forEach((item, i) => {
       out.push({
-        id: `en-vdrk-${i}`,
+        id: `en-stremio-${i}`,
         lang: "en",
-        label: i === 0 ? "إنجليزي · VDRK" : `إنجليزي · VDRK ${i + 1}`,
-        url: encodeURI(String(item.file)),
+        label: "إنجليزي · سريع",
+        url: String(item.url),
       });
     });
     return out;
@@ -3013,25 +3160,22 @@ router.get("/subtitle-tracks", async (req: Request, res: Response) => {
     const titleParam = String(req.query.title || "").trim();
 
     const decoded = tmdbId > 0 ? decodeSyntheticTmdbId(tmdbId) : null;
-    const preRealTmdbId = decoded?.realTmdbId ?? null;
+    const verifiedEw = tmdbId > 0 ? lookupVerifiedEgyWatchItem(tmdbId) : null;
+    const preRealTmdbId = decoded?.realTmdbId ?? verifiedEw?.realTmdbId ?? null;
     const effectiveType: "movie" | "tv" = decoded?.tmdbType || type;
 
     let tracks: SubTrack[] = [];
-    let lookupTitle = titleParam;
+    let lookupTitle = verifiedEw?.titleEn || titleParam;
     let realTmdbId: number | null = preRealTmdbId;
 
     const vaultPromise = tmdbId > 0
       ? Promise.race([
           resolveEpisodeFromVault(tmdbId, type, season, ep).catch(() => null),
-          new Promise<null>((r) => setTimeout(() => r(null), 5000)),
+          new Promise<null>((r) => setTimeout(() => r(null), 3000)),
         ])
       : Promise.resolve(null);
 
-    const vdrkFastPromise = preRealTmdbId
-      ? fetchVdrkSubtitleIndex(preRealTmdbId, effectiveType, season, ep)
-      : Promise.resolve([] as SubTrack[]);
-
-    const [resolved, fastVdrk] = await Promise.all([vaultPromise, vdrkFastPromise]);
+    const resolved = await vaultPromise;
     if (resolved) {
       tracks.push(...resolved.tracks);
       if (resolved.titleEn) lookupTitle = resolved.titleEn;
@@ -3039,11 +3183,6 @@ router.get("/subtitle-tracks", async (req: Request, res: Response) => {
     }
     if (!realTmdbId && tmdbId > 0 && !decoded && !isExternalFilmId(tmdbId) && !resolved?.vaultId) {
       realTmdbId = tmdbId;
-    }
-    tracks.push(...fastVdrk);
-
-    if (realTmdbId && realTmdbId !== preRealTmdbId) {
-      tracks.push(...(await fetchVdrkSubtitleIndex(realTmdbId, effectiveType, season, ep)));
     }
 
     if (realTmdbId || lookupTitle) {
@@ -3055,43 +3194,42 @@ router.get("/subtitle-tracks", async (req: Request, res: Response) => {
         ep: String(ep),
         title: lookupTitle,
       });
-      try {
-        const subRes = await fetch(`http://127.0.0.1:${port}/api/animation/subtitle-tracks?${qs.toString()}`, {
-          signal: AbortSignal.timeout(7000),
-        });
-        if (subRes.ok) {
-          const data = (await subRes.json()) as { tracks?: SubTrack[] };
-          if (Array.isArray(data?.tracks)) tracks.push(...data.tracks);
-        }
-      } catch {
-        // external subtitles optional
-      }
+      const [stremioTracks, animTracks] = await Promise.all([
+        realTmdbId ? fetchStremioOpenSubtitles(realTmdbId, effectiveType, season, ep) : Promise.resolve([] as SubTrack[]),
+        fetch(`http://127.0.0.1:${port}/api/animation/subtitle-tracks?${qs.toString()}`, {
+          headers: { "x-internal": "1" },
+          signal: AbortSignal.timeout(4500),
+        })
+          .then(async (subRes) => {
+            if (!subRes.ok) return [] as SubTrack[];
+            const data = (await subRes.json()) as { tracks?: SubTrack[] };
+            return Array.isArray(data?.tracks) ? data.tracks : [];
+          })
+          .catch(() => [] as SubTrack[]),
+      ]);
+      tracks.push(...stremioTracks, ...animTracks);
     }
 
-    // Deduplicate by URL and keep Arabic tracks first.
-    // Arabic priority (measured 2026-12-23 on Avengers: Age of Ultron +
-    // Infinity War + Fight Club controls): the HEAD-verified ar-cdn-v2
-    // track matches the reference English timing at start/middle/end,
-    // while ar-vdrk-* files can belong to a shorter cut (Ultron: cues
-    // 9.5-11.5s off with growing drift) and some are mojibake-encoded.
-    // The client auto-selects the FIRST Arabic track and passes only one
-    // track per language to the player, so this order IS the default
-    // subtitle. No track is removed; only the default choice changes.
     const seenUrls = new Set<string>();
-    const deduped = tracks.filter((t) => {
-      const u = String(t?.url || "").trim();
-      if (!u || seenUrls.has(u)) return false;
-      seenUrls.add(u);
-      return true;
-    });
+    const deduped = tracks
+      .filter((t) => {
+        const u = String(t?.url || "").trim();
+        if (!u || seenUrls.has(u)) return false;
+        seenUrls.add(u);
+        return true;
+      })
+      .map((t) => ({
+        ...t,
+        url: wrapSubtitleUrlForProxy(t.url),
+      }));
+
     const arPriority = (t: SubTrack): number => {
       const id = String(t?.id || "");
-      // Source captions (MovieBox/Vault) are timed to their own stream.
       if (id.startsWith("mb-sub") || id.startsWith("vh-sub")) return 0;
       if (id === "ar-cdn-v2") return 1;
-      if (id.startsWith("ar-opensubs")) return 2;
+      if (id.startsWith("ar-stremio")) return 2;
+      if (id.startsWith("ar-opensubs")) return 3;
       if (id.startsWith("ar-cdn")) return 3;
-      if (id.startsWith("ar-vdrk")) return 4;
       return 5;
     };
     deduped.sort((a, b) => {
@@ -3107,7 +3245,6 @@ router.get("/subtitle-tracks", async (req: Request, res: Response) => {
     res.json({ tracks: [], error: String(err?.message || err) });
   }
 });
-
 
 // ── 9. Real HLS -> MP4 Download Converter (with Range + Single-Flight Cache) ─
 const FILM_DL_CACHE_DIR = "/tmp/nova-film-dl-cache";

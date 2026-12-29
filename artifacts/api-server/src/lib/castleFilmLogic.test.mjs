@@ -50,3 +50,17 @@ test("isSignedCastleUrl & isCastlePreviewStream detect signatures and preview tr
   assert.equal(isCastlePreviewStream({ isPreview: false, videoUrl: "https://a/index_preview.m3u8" }), true);
   assert.equal(isCastlePreviewStream({ isPreview: false, videoUrl: "https://a/index_287.m3u8" }), false);
 });
+
+test("pickBestCastleCandidate rejects sequel and year mismatch", () => {
+  const rows = [
+    { movieId: "1", title: "Avatar 2", movieType: 2, publishTime: Date.UTC(2022, 11, 16) },
+    { movieId: "2", title: "Avatar: The Way of Water", movieType: 2, publishTime: Date.UTC(2022, 11, 16) },
+    { movieId: "3", title: "Avatar", movieType: 1, publishTime: Date.UTC(2009, 11, 18) },
+  ];
+  // Looking for Avatar (2009) movie must NOT pick Avatar 2 or TV series
+  assert.equal(pickBestCastleCandidate(rows, "Avatar", "movie", 2009), null);
+  // Adding the exact movie returns id "4"
+  rows.push({ movieId: "4", title: "Avatar", movieType: 2, publishTime: Date.UTC(2009, 11, 18) });
+  const hit = pickBestCastleCandidate(rows, "Avatar", "movie", 2009);
+  assert.equal(hit?.movieId, "4");
+});

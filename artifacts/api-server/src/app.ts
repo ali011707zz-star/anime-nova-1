@@ -400,7 +400,7 @@ export async function createApp(): Promise<Express> {
   // shared playback/subtitle infrastructure the film app legitimately uses
   // (proxies, subtitles, StarDima resolve, latest-episodes sync).
   // Nova2 (no shipped client found) needs a valid cert on source routes.
-  const FILM_PUBLIC_PATH = /^\/api\/film\/(?:config|poster)\/?$/;
+  const FILM_PUBLIC_PATH = /^\/api\/film\/(?:config|poster|sub-vtt)\/?$/;
   const FILM_SHARED_ANIME_PATH =
     /^\/api\/anime\/(?:hls-proxy|video-proxy|seg-proxy|download-mp4|proxy-text|translate-vtt|translate-vtt-stream|subtitle-tracks|subtitles|translate|skip-times|stardima\/resolve|whisper-transcribe|whisper-detect|anslayer-latest)(?:\/|$)/;
   const SOURCE_EXTRACTION_PATH =

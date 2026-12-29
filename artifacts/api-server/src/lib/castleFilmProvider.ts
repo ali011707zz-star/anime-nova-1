@@ -166,16 +166,28 @@ export async function resolveCastleFilmStreams(opts: {
     let detailData = det?.data;
     if (!detailData || typeof detailData !== "object") return [];
 
-    // Resolve the requested season movieId if TV show has separate season entries
-    if (opts.type === "tv" && Array.isArray(detailData.seasons) && detailData.seasons.length > 0) {
-      const matchedSeason = detailData.seasons.find((s: any) => Number(s?.number) === season);
-      const seasonMovieId = String(matchedSeason?.movieId || "").trim();
-      if (seasonMovieId && seasonMovieId !== targetMovieId) {
-        const sDet = await castleGet(sess, "film-api/v1.9.9/movie", { movieId: seasonMovieId });
-        if (sDet?.data && typeof sDet.data === "object") {
-          targetMovieId = seasonMovieId;
-          detailData = sDet.data;
+    // Resolve the requested season movieId if TV show has separate season entries.
+    // STRICT: if season > 1 is requested and Castle does NOT explicitly list that season,
+    // abort rather than silently playing Season 1 (wrong episode!).
+    if (opts.type === "tv") {
+      const seasonsList = Array.isArray(detailData.seasons) ? detailData.seasons : [];
+      if (seasonsList.length > 0) {
+        const matchedSeason = seasonsList.find((s: any) => Number(s?.number) === season);
+        if (!matchedSeason && season > 1) return [];
+        const seasonMovieId = String(matchedSeason?.movieId || "").trim();
+        if (seasonMovieId && seasonMovieId !== targetMovieId) {
+          const sDet = await castleGet(sess, "film-api/v1.9.9/movie", { movieId: seasonMovieId });
+          if (sDet?.data && typeof sDet.data === "object") {
+            targetMovieId = seasonMovieId;
+            detailData = sDet.data;
+          } else if (season > 1) {
+            return [];
+          }
         }
+      } else if (season > 1) {
+        const detTitle = String(detailData.title || "");
+        const hasSeasonInTitle = new RegExp(`(?:season|s)\s*0?${season}\b`, "i").test(detTitle);
+        if (!hasSeasonInTitle) return [];
       }
     }
 
@@ -191,7 +203,11 @@ export async function resolveCastleFilmStreams(opts: {
     // If tracks exist and none matched a non-dubbed original track, abort rather than serving a wrong-language dub.
     if (tracks.length > 0 && !pickedTrack) return [];
 
-    const vid = await castlePost(sess, "film-api/v2.0.1/movie/getVideo2", {
+    const epVideos: any[] = Array.isArray(targetEp.videos) ? targetEp.videos : [];
+    const free1080 = epVideos.find(
+      (v: any) => Number(v?.resolution) >= 3 && v?.premiumProPermission === false,
+    );
+    const reqBase = {
       mode: "1",
       appMarket: "GuanWang",
       clientType: CASTLE_CLIENT_TYPE,
@@ -201,10 +217,15 @@ export async function resolveCastleFilmStreams(opts: {
       movieId: targetMovieId,
       episodeId: String(targetEp.id),
       isNewUser: "true",
-      resolution: "2",
       packageName: CASTLE_PACKAGE,
       ...(pickedTrack?.languageId ? { languageId: pickedTrack.languageId } : {}),
-    });
+    };
+    const [vid, vid1080] = await Promise.all([
+      castlePost(sess, "film-api/v2.0.1/movie/getVideo2", { ...reqBase, resolution: "2" }),
+      free1080
+        ? castlePost(sess, "film-api/v2.0.1/movie/getVideo2", { ...reqBase, resolution: String(free1080.resolution) }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
 
     const streamData = vid?.data;
     if (!streamData || isCastlePreviewStream(streamData)) return [];

@@ -2381,13 +2381,22 @@ export async function resolveExternalFilmStreams(params: {
         .split(/\s+/)
         .filter((w) => w.length >= 2 && !/^(the|and|for|of|in|to|on|with|movie|film|season|episode|1080p|720p|web|dl)$/.test(w));
     const wantWords = normWords(params.titleHint);
+    const seqTokens = (s: string): string => {
+      const m = String(s || "").toLowerCase().match(/\b([2-9]|1\d|ii|iii|iv|v|vi)\b/g) || [];
+      return [...new Set(m)].sort().join(",");
+    };
+    const wantSeq = seqTokens(params.titleHint || "");
     const isStrongMatch = (candTitle: string): boolean => {
+      if (seqTokens(candTitle) !== wantSeq) return false;
       if (canonicalTitleKey(candTitle, params.type) === wantKey) return true;
       if (wantWords.length === 0) return false;
       const candWords = new Set(normWords(candTitle));
+      if (candWords.size === 0) return false;
       let hits = 0;
       for (const w of wantWords) if (candWords.has(w)) hits++;
-      return hits / wantWords.length >= 0.75 && hits >= Math.min(2, wantWords.length);
+      const recall = hits / wantWords.length;
+      const precision = hits / candWords.size;
+      return recall >= 0.8 && precision >= 0.72 && hits >= Math.min(2, wantWords.length);
     };
     const matched = candidates.find(
       (c) =>
