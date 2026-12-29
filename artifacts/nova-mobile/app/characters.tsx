@@ -65,6 +65,10 @@ export default function PopularCharactersScreen() {
   const [favIds, setFavIds] = useState<Set<number>>(new Set());
   const [selected, setSelected] = useState<PopularCharacter | null>(null);
   const [commentCount, setCommentCount] = useState<number | null>(null);
+  const [bioAr, setBioAr] = useState<string | null>(null);
+  const [bioLoading, setBioLoading] = useState(false);
+  const [showOriginalBio, setShowOriginalBio] = useState(false);
+  const bioArCacheRef = useRef<Map<number, string | null>>(new Map());
   const selectedParamHandledRef = useRef<string>("");
 
   useEffect(() => {
@@ -133,12 +137,36 @@ export default function PopularCharactersScreen() {
       return;
     }
     let active = true;
+    setShowOriginalBio(false);
     fetch(`${getBaseUrl()}/api/comments/count?tmdbId=${encodeURIComponent(`character-${selected.id}`)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (active && d?.counts) setCommentCount(Number(d.counts.anime || 0));
       })
       .catch(() => {});
+    if (!selected.description) {
+      setBioAr(null);
+      setBioLoading(false);
+    } else if (bioArCacheRef.current.has(selected.id)) {
+      setBioAr(bioArCacheRef.current.get(selected.id) ?? null);
+      setBioLoading(false);
+    } else {
+      setBioAr(null);
+      setBioLoading(true);
+      fetch(`${getBaseUrl()}/api/discover/character-bio-ar?id=${selected.id}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          const translated = typeof d?.descriptionAr === "string" && d.descriptionAr.trim()
+            ? d.descriptionAr.trim()
+            : null;
+          bioArCacheRef.current.set(selected.id, translated);
+          if (active) setBioAr(translated);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setBioLoading(false);
+        });
+    }
     return () => { active = false; };
   }, [selected]);
 
@@ -325,9 +353,38 @@ export default function PopularCharactersScreen() {
                 </View>
 
                 {selected.description ? (
-                  <Text style={styles.modalDesc} numberOfLines={6}>
-                    {selected.description}
-                  </Text>
+                  <View style={{ gap: 6 }}>
+                    {bioLoading ? (
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <ActivityIndicator size="small" color={colors.accent} />
+                        <Text style={[styles.modalStatText, { color: colors.textMuted }]}>
+                          جارٍ ترجمة التعريف إلى العربية...
+                        </Text>
+                      </View>
+                    ) : null}
+                    <Text
+                      style={[
+                        styles.modalDesc,
+                        bioAr && !showOriginalBio
+                          ? { textAlign: "right", writingDirection: "rtl", fontFamily: "Cairo_600SemiBold", lineHeight: 22 }
+                          : null,
+                      ]}
+                      numberOfLines={12}
+                    >
+                      {bioAr && !showOriginalBio ? bioAr : selected.description}
+                    </Text>
+                    {bioAr ? (
+                      <Pressable
+                        onPress={() => setShowOriginalBio((v) => !v)}
+                        hitSlop={8}
+                        style={{ alignSelf: "flex-start" }}
+                      >
+                        <Text style={{ color: colors.accent, fontSize: 11.5, fontFamily: "Cairo_700Bold" }}>
+                          {showOriginalBio ? "عرض الترجمة العربية" : "عرض النص الأصلي"}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
                 ) : null}
 
                 <View style={styles.modalActions}>

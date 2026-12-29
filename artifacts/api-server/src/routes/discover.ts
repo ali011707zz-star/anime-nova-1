@@ -31,6 +31,7 @@ const recapCache = new Map<number, CacheEntry<any>>();
 const bridgeCache = new Map<string, CacheEntry<any>>();
 const randomPoolCache = new Map<string, CacheEntry<any[]>>();
 const popularCharsCache = new Map<string, CacheEntry<any>>();
+const characterBioArCache = new Map<number, CacheEntry<{ id: number; descriptionAr: string | null; descriptionEn: string | null; translated: boolean }>>();
 const CACHE_TTL_1H = 60 * 60 * 1000;
 const arTranslateCache = new Map<string, string>();
 
@@ -816,7 +817,7 @@ router.get("/discover/popular-characters", async (req: Request, res: Response) =
     const characters = rawList.map((c) => {
       const topMedia = c?.media?.nodes?.[0] || null;
       const desc = typeof c?.description === "string"
-        ? stripHtml(c.description).replace(/~!|!~/g, "").replace(/\s+/g, " ").trim().slice(0, 420)
+        ? stripHtml(c.description).replace(/~!|!~/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/(\*\*|__|~~|`)/g, "").replace(/(^|\s)[*_](?=\S)|(?<=\S)[*_](?=\s|$)/g, "$1").replace(/\s+/g, " ").trim().slice(0, 420)
         : "";
       return {
         id: Number(c?.id || 0),
@@ -840,6 +841,62 @@ router.get("/discover/popular-characters", async (req: Request, res: Response) =
   } catch (err: any) {
     logger.error({ err: err?.message, page, search }, "[discover/popular-characters] failed");
     return res.status(502).json({ error: "تعذر تحميل الشخصيات الآن" });
+  }
+});
+
+router.get("/discover/character-bio-ar", async (req: Request, res: Response) => {
+  const id = Number(req.query.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: "معرّف الشخصية غير صالح" });
+  }
+  if (!checkRateLimit(`char-bio:${getClientIp(req)}`, 60, 60_000)) {
+    return res.status(429).json({ error: "عدد الطلبات كبير، حاول بعد قليل" });
+  }
+  const cached = getBoundedCache(characterBioArCache, id);
+  if (cached) {
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    return res.json(cached);
+  }
+  try {
+    const query = `query ($id: Int) {
+      Character(id: $id) {
+        id
+        description(asHtml: false)
+      }
+    }`;
+    const response = await fetch(ANILIST_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ query, variables: { id } }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) {
+      throw new Error(`AniList status ${response.status}`);
+    }
+    const json: any = await response.json();
+    const rawDesc = typeof json?.data?.Character?.description === "string"
+      ? stripHtml(json.data.Character.description).replace(/~!|!~/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/(\*\*|__|~~|`)/g, "").replace(/(^|\s)[*_](?=\S)|(?<=\S)[*_](?=\s|$)/g, "$1").replace(/\s+/g, " ").trim().slice(0, 700)
+      : "";
+    if (!rawDesc) {
+      const empty = { id, descriptionAr: null, descriptionEn: null, translated: false };
+      setBoundedCache(characterBioArCache, id, empty, CACHE_TTL_24H);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      return res.json(empty);
+    }
+    const ar = await translateToArabicLight(rawDesc);
+    const hasAr = Boolean(ar && /[\u0600-\u06FF]/.test(ar));
+    const payload = {
+      id,
+      descriptionAr: hasAr ? ar : null,
+      descriptionEn: rawDesc,
+      translated: hasAr,
+    };
+    setBoundedCache(characterBioArCache, id, payload, hasAr ? CACHE_TTL_24H : CACHE_TTL_15M);
+    res.setHeader("Cache-Control", hasAr ? "public, max-age=86400" : "public, max-age=300");
+    return res.json(payload);
+  } catch (err: any) {
+    logger.error({ err: err?.message, id }, "[discover/character-bio-ar] failed");
+    return res.status(502).json({ error: "تعذر ترجمة نبذة الشخصية الآن" });
   }
 });
 

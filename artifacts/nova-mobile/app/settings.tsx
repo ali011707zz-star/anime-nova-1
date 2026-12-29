@@ -28,7 +28,7 @@ import {
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useColors } from "@/hooks/useColors";
-import { usePlayerStyle } from "@/utils/playerThemeStore";
+import { usePlayerContentFit, usePlayerStyle } from "@/utils/playerThemeStore";
 import paletteColors from "@/constants/colors";
 import { useApp } from "@/context/AppContext";
 import type { MobileUser } from "@/context/AppContext";
@@ -1931,6 +1931,7 @@ export default function SettingsScreen() {
   } = useApp();
   const colors = useColors();
   const [playerStyle, setPlayerStyle] = usePlayerStyle();
+  const [playerFit, setPlayerFit] = usePlayerContentFit();
   const topPad = Platform.OS === "web" ? 0 : insets.top;
   const [tvOverride, updateTvOverride] = useTvModeOverride();
   const { tv: tvMode } = useTvMetrics();
@@ -2517,6 +2518,59 @@ export default function SettingsScreen() {
                         )}
                       </View>
                       <Text style={[ts.themeLabel, { color: active ? colors.textPrimary : colors.textSecondary }]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </Card>
+
+          <Card>
+            <View style={{ padding: 16 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 }}>
+                <View style={[ts.navIcon, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
+                  <Ionicons name="expand-outline" size={18} color={colors.accent} />
+                </View>
+                <View style={{ flex: 1, alignItems: "flex-end" }}>
+                  <Text style={[ts.navLabel, { color: colors.textPrimary }]}>حجم شاشة المشغل الافتراضي</Text>
+                  <Text style={[ts.navSub, { color: colors.textMuted }]}>
+                    {playerFit === "cover"
+                      ? "ملء الشاشة · يُطبّق تلقائياً على كل الحلقات"
+                      : playerFit === "fill"
+                        ? "تمديد كامل · يُطبّق تلقائياً على كل الحلقات"
+                        : "مع الحواف · الحجم الأصلي بدون قص أو تمديد"}
+                  </Text>
+                </View>
+              </View>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                {([
+                  { value: "contain" as const, label: "مع الحواف", icon: "expand-outline" as const },
+                  { value: "cover" as const, label: "ملء الشاشة", icon: "scan-outline" as const },
+                  { value: "fill" as const, label: "تمديد كامل", icon: "resize-outline" as const },
+                ]).map((opt) => {
+                  const active = playerFit === opt.value;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      onPress={() => setPlayerFit(opt.value)}
+                      android_ripple={{ color: colors.pressFeedback }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      style={[
+                        ts.themeGridBtn,
+                        {
+                          flex: 1,
+                          minWidth: 0,
+                          paddingHorizontal: 6,
+                          backgroundColor: active ? colors.surfaceElevated : colors.surface,
+                          borderColor: active ? colors.accent : colors.border,
+                        },
+                      ]}
+                    >
+                      <Ionicons name={opt.icon} size={17} color={active ? colors.accent : colors.textSecondary} />
+                      <Text style={[ts.themeLabel, { color: active ? colors.textPrimary : colors.textSecondary, fontSize: 11.5 }]} numberOfLines={1}>
                         {opt.label}
                       </Text>
                     </Pressable>
