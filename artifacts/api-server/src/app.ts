@@ -44,6 +44,7 @@ import { buildAndroidAssetLinks } from "./lib/telegramLinksLogic.mjs";
 import { getAnimeSeoEntryById, getArabicAnimeTitleById } from "./lib/arabicAnimeTitles.js";
 import crashReportRouter from "./routes/crashReport.js";
 import hlsProxyRouter from "./routes/hlsProxy.js";
+import dlTicketRouter from "./routes/dlTicket.js";
 import otaRouter from "./routes/ota.js";
 import avatarsRouter from "./routes/avatars.js";
 import filmRouter from "./routes/film.js";
@@ -135,7 +136,7 @@ export async function createApp(): Promise<Express> {
   // media proxy (for example megaplay.buzz). Those origins must never be
   // allowed to call the application API, but they also must not be rejected
   // by this global CORS guard before the proxy can handle the request.
-  const MEDIA_PROXY_PATH = /^\/api\/(?:(?:anime|animation|film)\/(?:hls-proxy|video-proxy|seg-proxy|download-mp4)|tg-media\/(?:stream|poster|manga-page)\/.+)$/;
+  const MEDIA_PROXY_PATH = /^(?:\/d\/[A-Za-z0-9_-]{12,32}\/[^/]+$|\/api\/(?:(?:anime|animation|film)\/(?:hls-proxy|video-proxy|seg-proxy|download-mp4)|tg-media\/(?:stream|poster|manga-page)\/.+)$)/;
   const ALLOWED_ORIGINS = new Set([
     process.env.FRONTEND_ORIGIN || "",
     process.env.APP_DOMAIN ? `https://${process.env.APP_DOMAIN}` : "",
@@ -203,7 +204,7 @@ export async function createApp(): Promise<Express> {
   // separate, still bounded bucket; downstream token/encrypted-URL/grace
   // authorization is unchanged, so this does not open the proxy.
   const POSTER_IMAGE_PATH = /^\/api\/(?:dubbed\/(?:animezid\/poster|carateen\/poster|sd2\/poster|img)|source-catalog\/tmdb-poster\/|tg-media\/poster\/|avatars\/|film\/poster(?:\?|$))/;
-  const MEDIA_STREAM_PATH = /^\/api\/(?:(?:anime|animation)\/(?:seg-proxy|hls-proxy|video-proxy)|aw-dubbed\/mf-stream|tg-media\/stream\/.+)$/;
+  const MEDIA_STREAM_PATH = /^(?:\/d\/[A-Za-z0-9_-]{12,32}\/[^/]+$|\/api\/(?:(?:anime|animation)\/(?:seg-proxy|hls-proxy|video-proxy)|aw-dubbed\/mf-stream|tg-media\/stream\/.+)$)/;
   app.use(async (req, res, next) => {
     if (isTrustedInternalRequest(req)) return next();
     const ip = getClientIp(req);
@@ -610,6 +611,7 @@ export async function createApp(): Promise<Express> {
   app.use("/api/crash-report", crashReportRouter);
   // Manifest-only proxy used by the mobile AniNeko player. Segment URLs are
   // rewritten to absolute upstream URLs and are fetched directly by ExoPlayer.
+  app.use(dlTicketRouter);
   app.use(hlsProxyRouter);
 
   // ── Proxy /nova-mobile/* → port 3000 (Nova Mobile static server) ──

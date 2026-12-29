@@ -4059,51 +4059,57 @@ export default function WatchScreen() {
         return true;
       }
       if (downloadMode === "1dm") {
-        let candUrl = rawUrl;
-        let candDirect = best.directUrl;
-        let candRaw = best.rawUrl;
-        let candType = best.directType;
-        let candHeaders = headers;
-        if (best.clientExtract?.embedUrl) {
-          const extracted = await extractDirectStreamOnPhone({
-            ...best.clientExtract,
-            referer: best.clientExtract.referer || candHeaders?.Referer || "",
-          }).catch(() => null);
-          if (extracted?.url) {
-            candUrl = extracted.url;
-            candDirect = extracted.url;
-            candRaw = extracted.url;
-            candType = extracted.type;
-            candHeaders = extracted.headers;
+        const oneDmCands = [best, ...siteSrcs.filter(s => s !== best && isDirectPlayable(s))].slice(0, 3);
+        let lastMsg = "تعذّر تجهيز رابط 1DM لهذا السيرفر.";
+        for (const cand of oneDmCands) {
+          const candBaseUrl = getPlayUrl(cand);
+          let candUrl = candBaseUrl;
+          let candDirect = cand.directUrl;
+          let candRaw = cand.rawUrl;
+          let candType = cand.directType;
+          let candHeaders = cand.headers || extractProxyHeaders(candBaseUrl);
+          if (cand.clientExtract?.embedUrl) {
+            const extracted = await extractDirectStreamOnPhone({
+              ...cand.clientExtract,
+              referer: cand.clientExtract.referer || candHeaders?.Referer || "",
+            }).catch(() => null);
+            if (extracted?.url) {
+              candUrl = extracted.url;
+              candDirect = extracted.url;
+              candRaw = extracted.url;
+              candType = extracted.type;
+              candHeaders = extracted.headers;
+            }
           }
-        }
-        const oneDmCheck = await resolveUniversalOneDmUrlForClient({
-          url: candUrl,
-          rawUrl: candRaw,
-          directUrl: candDirect,
-          directType: candType,
-          site: isAwDubbed ? "animewitcher" : site,
-          isEmbed: best.isEmbed,
-          headers: candHeaders,
-          apiBase: base,
-          title: displayTitle,
-          ep: epNum,
-          quality: getSrcQuality(best),
-        });
-        if (oneDmCheck.eligible && oneDmCheck.directUrl) {
-          await launchOneDmDownload({
-            targetUrl: oneDmCheck.directUrl,
+          const oneDmCheck = await resolveUniversalOneDmUrlForClient({
+            url: candUrl,
+            rawUrl: candRaw,
+            directUrl: candDirect,
+            directType: candType,
+            site: isAwDubbed ? "animewitcher" : site,
+            isEmbed: cand.isEmbed,
+            headers: candHeaders,
+            apiBase: base,
             title: displayTitle,
             ep: epNum,
-            quality: getSrcQuality(best),
-            kind: oneDmCheck.oneDmKind === "hls" ? "hls" : "mp4",
-            onFallbackInternal: () => {
-              void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
-            },
+            quality: getSrcQuality(cand),
           });
-          return true;
+          if (oneDmCheck.eligible && oneDmCheck.directUrl) {
+            await launchOneDmDownload({
+              targetUrl: oneDmCheck.directUrl,
+              title: displayTitle,
+              ep: epNum,
+              quality: getSrcQuality(cand),
+              kind: oneDmCheck.oneDmKind === "hls" ? "hls" : "mp4",
+              onFallbackInternal: () => {
+                void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
+              },
+            });
+            return true;
+          }
+          if (oneDmCheck.messageAr) lastMsg = oneDmCheck.messageAr;
         }
-        showOneDmErrorAlert(oneDmCheck.messageAr, () => {
+        showOneDmErrorAlert(lastMsg, () => {
           void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
         });
         return true;
@@ -4670,51 +4676,57 @@ export default function WatchScreen() {
         return;
       }
       if (downloadMode === "1dm") {
-        let candUrl = rawUrl;
-        let candDirect = best.directUrl;
-        let candRaw = best.rawUrl;
-        let candType = best.directType;
-        let candHeaders = hdrs;
-        if (best.clientExtract?.embedUrl) {
-          const extracted = await extractDirectStreamOnPhone({
-            ...best.clientExtract,
-            referer: best.clientExtract.referer || candHeaders?.Referer || "",
-          }).catch(() => null);
-          if (extracted?.url) {
-            candUrl = extracted.url;
-            candDirect = extracted.url;
-            candRaw = extracted.url;
-            candType = extracted.type;
-            candHeaders = extracted.headers;
+        const oneDmCands = [best, ...newSrcs.filter(s => s !== best && isDirectPlayable(s))].slice(0, 3);
+        let lastMsg = "تعذّر تجهيز رابط 1DM لهذا السيرفر.";
+        for (const cand of oneDmCands) {
+          const candBaseUrl = getPlayUrl(cand);
+          let candUrl = candBaseUrl;
+          let candDirect = cand.directUrl;
+          let candRaw = cand.rawUrl;
+          let candType = cand.directType;
+          let candHeaders = cand.headers || extractProxyHeaders(candBaseUrl);
+          if (cand.clientExtract?.embedUrl) {
+            const extracted = await extractDirectStreamOnPhone({
+              ...cand.clientExtract,
+              referer: cand.clientExtract.referer || candHeaders?.Referer || "",
+            }).catch(() => null);
+            if (extracted?.url) {
+              candUrl = extracted.url;
+              candDirect = extracted.url;
+              candRaw = extracted.url;
+              candType = extracted.type;
+              candHeaders = extracted.headers;
+            }
           }
-        }
-        const oneDmCheck = await resolveUniversalOneDmUrlForClient({
-          url: candUrl,
-          rawUrl: candRaw,
-          directUrl: candDirect,
-          directType: candType,
-          site: isAwDubbed ? "animewitcher" : site,
-          isEmbed: best.isEmbed,
-          headers: candHeaders,
-          apiBase: base,
-          title: displayTitle,
-          ep: epNum,
-          quality: getSrcQuality(best),
-        });
-        if (oneDmCheck.eligible && oneDmCheck.directUrl) {
-          await launchOneDmDownload({
-            targetUrl: oneDmCheck.directUrl,
+          const oneDmCheck = await resolveUniversalOneDmUrlForClient({
+            url: candUrl,
+            rawUrl: candRaw,
+            directUrl: candDirect,
+            directType: candType,
+            site: isAwDubbed ? "animewitcher" : site,
+            isEmbed: cand.isEmbed,
+            headers: candHeaders,
+            apiBase: base,
             title: displayTitle,
             ep: epNum,
-            quality: getSrcQuality(best),
-            kind: oneDmCheck.oneDmKind === "hls" ? "hls" : "mp4",
-            onFallbackInternal: () => {
-              void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
-            },
+            quality: getSrcQuality(cand),
           });
-          return;
+          if (oneDmCheck.eligible && oneDmCheck.directUrl) {
+            await launchOneDmDownload({
+              targetUrl: oneDmCheck.directUrl,
+              title: displayTitle,
+              ep: epNum,
+              quality: getSrcQuality(cand),
+              kind: oneDmCheck.oneDmKind === "hls" ? "hls" : "mp4",
+              onFallbackInternal: () => {
+                void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
+              },
+            });
+            return;
+          }
+          if (oneDmCheck.messageAr) lastMsg = oneDmCheck.messageAr;
         }
-        showOneDmErrorAlert(oneDmCheck.messageAr, () => {
+        showOneDmErrorAlert(lastMsg, () => {
           void handleDownloadSite(site, preferredQuality, "internal", isAnimeRiftSite(site));
         });
         return;
