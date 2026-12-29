@@ -18491,7 +18491,7 @@ async function translateBatchFree(texts: string[], from: string, to: string): Pr
 
   const nonEmptyGroups = groups.filter(g => g.text.length > 0);
   const BATCH_SIZE = 16;
-  const PARALLEL = 4;
+  const PARALLEL = 2;
 
   const batches: Group[][] = [];
   for (let b = 0; b < nonEmptyGroups.length; b += BATCH_SIZE) {
@@ -18503,6 +18503,10 @@ async function translateBatchFree(texts: string[], from: string, to: string): Pr
     await Promise.allSettled(wave.map(async batch => {
       const inputs = batch.map(g => g.text);
       let translatedList = await translateGoogleClients5Batch(inputs, from, to);
+      if (!translatedList) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        translatedList = await translateGoogleClients5Batch(inputs, from, to);
+      }
 
       if (!translatedList) {
         translatedList = await Promise.all(inputs.map(async txt => {
@@ -18518,6 +18522,36 @@ async function translateBatchFree(texts: string[], from: string, to: string): Pr
             return txt;
           }
         }));
+      }
+
+      if (to === "ar" && translatedList) {
+        const missedIndices: number[] = [];
+        for (let k = 0; k < translatedList.length; k++) {
+          if (
+            isUntranslatedEnglishSubtitleCue(translatedList[k] || "") &&
+            isUntranslatedEnglishSubtitleCue(inputs[k] || "")
+          ) {
+            missedIndices.push(k);
+          }
+        }
+        if (missedIndices.length > 0) {
+          await new Promise((resolve) => setTimeout(resolve, 450));
+          const retryFrom = from === "ar" ? "en" : from;
+          const retryInputs = missedIndices.map((k) => inputs[k]);
+          const retried = await translateGoogleClients5Batch(retryInputs, retryFrom, to);
+          if (retried) {
+            missedIndices.forEach((origK, rIdx) => {
+              if (retried[rIdx] && /[\u0600-\u06FF]/.test(retried[rIdx])) {
+                translatedList![origK] = retried[rIdx];
+              }
+            });
+          } else {
+            for (const origK of missedIndices) {
+              const single = await translateGoogleSingle(inputs[origK], retryFrom, to);
+              if (single && /[\u0600-\u06FF]/.test(single)) translatedList[origK] = single;
+            }
+          }
+        }
       }
 
       batch.forEach((grp, idx) => {
@@ -18536,6 +18570,29 @@ async function translateBatchFree(texts: string[], from: string, to: string): Pr
   }
 
   return results;
+}
+
+function isUntranslatedEnglishSubtitleCue(text: string): boolean {
+  const t = String(text || "").trim();
+  if (t.length < 3) return false;
+  return /[A-Za-z]{3,}/.test(t) && !/[\u0600-\u06FF]/.test(t);
+}
+
+function hasCompleteArabicSubtitleCoverage(cues: Array<{ text?: string; rawText?: string }>): boolean {
+  if (!cues.length) return false;
+  let dialogue = 0;
+  let enOnly = 0;
+  for (const cue of cues) {
+    const t = String(cue.text ?? cue.rawText ?? "").trim();
+    if (t.length < 3) continue;
+    const hasAr = /[\u0600-\u06FF]/.test(t);
+    const hasEn = /[A-Za-z]{3,}/.test(t);
+    if (!hasAr && !hasEn) continue;
+    dialogue++;
+    if (hasEn && !hasAr) enOnly++;
+  }
+  if (dialogue < 10) return true;
+  return !(enOnly >= 8 && enOnly / dialogue >= 0.12);
 }
 
 async function fetchSubtitleBody(url: string): Promise<{ ok: boolean; status: number; text: string }> {
@@ -18588,11 +18645,11 @@ router.get("/anime/translate-vtt", async (req, res) => {
   const PORT = process.env.PORT || 5000;
   const url = rawUrl.startsWith("/") ? `http://localhost:${PORT}${rawUrl}` : rawUrl;
 
-  const cacheKey = `v2:${from}→${to}:${align}:${part}/${parts}:${rawUrl}`;
+  const cacheKey = `${to === "ar" ? "v3" : "v2"}:${from}→${to}:${align}:${part}/${parts}:${rawUrl}`;
 
-  // L1 + L2 (Supabase): إذا وُجدت ترجمة مُخزَّنة → أرجعها فوراً
+  // L1 + L2 (Supabase): إذا وُجدت ترجمة مُخزَّنة مكتملة → أرجعها فوراً
   const cached = await getSubtitleCache(cacheKey);
-  if (cached) {
+  if (cached && (to !== "ar" || hasCompleteArabicSubtitleCoverage(cached))) {
     res.json({ cues: cached, cached: true }); return;
   }
 
@@ -18604,8 +18661,27 @@ router.get("/anime/translate-vtt", async (req, res) => {
     const cues = align === "tv" ? alignTvBroadcastCues(parsed, part, parts) : parsed;
     if (!cues.length) { res.json({ cues: [] }); return; }
 
-    // إذا كانت اللغة المصدر = الهدف → لا داعي للترجمة
+    // إذا كانت اللغة المصدر = الهدف: للعربية نكمل ترجمة الأسطر الإنجليزية لو الملف مترجم جزئياً فقط!
     if (from === to) {
+      if (to === "ar" && !hasCompleteArabicSubtitleCoverage(cues)) {
+        const missingIndices: number[] = [];
+        const missingTexts: string[] = [];
+        cues.forEach((c, idx) => {
+          if (isUntranslatedEnglishSubtitleCue(c.rawText)) {
+            missingIndices.push(idx);
+            missingTexts.push(c.rawText);
+          }
+        });
+        const repairedTexts = missingTexts.length > 0
+          ? await translateBatchFree(missingTexts, "en", "ar")
+          : [];
+        const result = cues.map(c => ({ timing: c.timing, text: c.rawText }));
+        missingIndices.forEach((origIdx, rIdx) => {
+          if (repairedTexts[rIdx]) result[origIdx] = { timing: cues[origIdx].timing, text: repairedTexts[rIdx] };
+        });
+        if (hasCompleteArabicSubtitleCoverage(result)) void setSubtitleCache(cacheKey, result);
+        res.json({ cues: result }); return;
+      }
       const result = cues.map(c => ({ timing: c.timing, text: c.rawText }));
       void setSubtitleCache(cacheKey, result); // حفظ في L1 + Supabase
       res.json({ cues: result }); return;
@@ -18618,8 +18694,10 @@ router.get("/anime/translate-vtt", async (req, res) => {
       text: translatedTexts[i] ?? c.rawText,
     }));
 
-    // حفظ في L1 + L2 Supabase (fire-and-forget لا يؤخر الاستجابة)
-    void setSubtitleCache(cacheKey, result);
+    // حفظ في L1 + L2 Supabase فقط إذا اكتملت الترجمة العربية بنسبة سليمة
+    if (to !== "ar" || hasCompleteArabicSubtitleCoverage(result)) {
+      void setSubtitleCache(cacheKey, result);
+    }
 
     res.json({ cues: result });
   } catch (e: any) {
@@ -18645,7 +18723,7 @@ router.get("/anime/translate-vtt-stream", async (req, res) => {
 
   const PORT = process.env.PORT || 5000;
   const url  = rawUrl.startsWith("/") ? `http://localhost:${PORT}${rawUrl}` : rawUrl;
-  const cacheKey = `v2:${from}→${to}:${align}:${part}/${parts}:${rawUrl}`;
+  const cacheKey = `${to === "ar" ? "v3" : "v2"}:${from}→${to}:${align}:${part}/${parts}:${rawUrl}`;
 
   res.setHeader("Content-Type",  "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
@@ -18664,9 +18742,9 @@ router.get("/anime/translate-vtt-stream", async (req, res) => {
   req.on("close", () => clearInterval(ka));
 
   try {
-    // ── Cache hit: instant full response ──
+    // ── Cache hit: instant full response (only if Arabic coverage is complete) ──
     const cached = await getSubtitleCache(cacheKey);
-    if (cached) {
+    if (cached && (to !== "ar" || hasCompleteArabicSubtitleCoverage(cached))) {
       send({ type: "chunk", cues: cached, index: 0, total: 1, cached: true });
       finish(cached.length);
       return;
@@ -18680,8 +18758,9 @@ router.get("/anime/translate-vtt-stream", async (req, res) => {
     const cues    = align === "tv" ? alignTvBroadcastCues(parsedCues, part, parts) : parsedCues;
     if (!cues.length) { finish(0); return; }
 
-    // ── No translation needed ──
-    if (from === to) {
+    // ── No translation needed unless it's a partial Arabic file that flips to English ──
+    const needsPartialArabicRepair = from === to && to === "ar" && !hasCompleteArabicSubtitleCoverage(cues);
+    if (from === to && !needsPartialArabicRepair) {
       const result = cues.map(c => ({ timing: c.timing, text: c.rawText }));
       void setSubtitleCache(cacheKey, result);
       send({ type: "chunk", cues: result, index: 0, total: 1 });
@@ -18689,8 +18768,8 @@ router.get("/anime/translate-vtt-stream", async (req, res) => {
       return;
     }
 
-    const CHUNK    = 25;
-    const PARALLEL = 10;
+    const CHUNK    = 32;
+    const PARALLEL = 2;
     // Split all cues into chunks of CHUNK
     const allChunks: Array<{ timing: string; rawText: string }[]> = [];
     for (let i = 0; i < cues.length; i += CHUNK) allChunks.push(cues.slice(i, i + CHUNK));
@@ -18705,10 +18784,27 @@ router.get("/anime/translate-vtt-stream", async (req, res) => {
       if (res.writableEnded) return;
       const cueStart = chunkIdx * CHUNK;
       const cleaned  = chunk.map(t => t.rawText.replace(/\|\|\|/g, "").trim());
-      let translated: string[] = cleaned; // fallback = original
+      let translated: string[] = [...cleaned];
 
       try {
-        translated = await translateBatchFree(cleaned, from, to);
+        if (needsPartialArabicRepair) {
+          const enIdxs: number[] = [];
+          const enTexts: string[] = [];
+          cleaned.forEach((txt, idx) => {
+            if (isUntranslatedEnglishSubtitleCue(txt)) {
+              enIdxs.push(idx);
+              enTexts.push(txt);
+            }
+          });
+          if (enTexts.length > 0) {
+            const tr = await translateBatchFree(enTexts, "en", "ar");
+            enIdxs.forEach((origIdx, rIdx) => {
+              if (tr[rIdx]) translated[origIdx] = tr[rIdx];
+            });
+          }
+        } else {
+          translated = await translateBatchFree(cleaned, from, to);
+        }
       } catch {
         // The shared helper already falls back per cue; keep the raw cue if
         // both open translation services are unavailable.
@@ -18726,7 +18822,7 @@ router.get("/anime/translate-vtt-stream", async (req, res) => {
       }
     };
 
-    // Run PARALLEL chunks at a time, streaming each chunk the moment it finishes
+    // Run PARALLEL chunks at a time (gentle concurrency prevents Google 429 partial English fallbacks)
     for (let roundStart = 0; roundStart < allChunks.length && !res.writableEnded; roundStart += PARALLEL) {
       const group = allChunks.slice(roundStart, roundStart + PARALLEL);
       await Promise.allSettled(
@@ -18734,9 +18830,15 @@ router.get("/anime/translate-vtt-stream", async (req, res) => {
       );
     }
 
-    // Save complete translation to L1+L2 cache (fire-and-forget)
+    // Only cache when ALL chunks completed AND Arabic coverage is complete
     const finalCues = fullResult.filter(Boolean);
-    if (finalCues.length > 0) void setSubtitleCache(cacheKey, finalCues);
+    if (
+      !res.writableEnded &&
+      finalCues.length === cues.length &&
+      (to !== "ar" || hasCompleteArabicSubtitleCoverage(finalCues))
+    ) {
+      void setSubtitleCache(cacheKey, finalCues);
+    }
     finish(finalCues.length);
 
   } catch (e: any) {

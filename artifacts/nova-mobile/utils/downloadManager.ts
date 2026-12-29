@@ -385,6 +385,52 @@ function localFileUri(path: string): string {
   return path.startsWith("/") ? `file://${path}` : path;
 }
 
+function safeDecodeUri(value: string): string {
+  try { return decodeURI(value); } catch {
+    try { return decodeURIComponent(value); } catch { return value; }
+  }
+}
+
+function safeEncodeFileUri(value: string): string {
+  try {
+    const decoded = safeDecodeUri(value);
+    return encodeURI(decoded);
+  } catch {
+    return value;
+  }
+}
+
+function canonicalLocalPathKey(path: string): string {
+  if (!path) return "";
+  return safeDecodeUri(localFileUri(path)).replace(/^file:\/\/+/i, "/").replace(/\/+/g, "/");
+}
+
+function fileUriVariants(path: string): string[] {
+  if (!path) return [];
+  const raw = localFileUri(path);
+  const decoded = localFileUri(safeDecodeUri(raw));
+  const encoded = safeEncodeFileUri(decoded);
+  const stripped = decoded.startsWith("file://") ? decoded.slice(7) : decoded;
+  return Array.from(new Set([raw, decoded, encoded, path, stripped].filter(Boolean)));
+}
+
+export async function resolveExistingFileUri(
+  path: string,
+): Promise<{ uri: string; size: number } | null> {
+  for (const candidate of fileUriVariants(path)) {
+    try {
+      const info = await FileSystem.getInfoAsync(candidate, { size: true });
+      if (info.exists) {
+        return {
+          uri: (info as { uri?: string }).uri || candidate,
+          size: (info as { size?: number }).size ?? 0,
+        };
+      }
+    } catch {}
+  }
+  return null;
+}
+
 function subtitlePathForVideo(videoPath: string): string {
   return /\.(?:mp4|ts|m4v|mkv|webm)$/i.test(videoPath)
     ? videoPath.replace(/\.(?:mp4|ts|m4v|mkv|webm)$/i, ".vtt")
@@ -404,6 +450,21 @@ export async function ensureDownloadsDir(): Promise<void> {
   await ensureDirectoryFor(`${DOWNLOADS_ROOT}placeholder`);
 }
 
+let downloadsStoreQueue: Promise<unknown> = Promise.resolve();
+
+function mutateDownloads(
+  updater: (items: DownloadItem[]) => DownloadItem[],
+): Promise<DownloadItem[]> {
+  const run = downloadsStoreQueue.then(async () => {
+    const current = await getDownloads();
+    const next = updater(current);
+    await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(next));
+    return next;
+  });
+  downloadsStoreQueue = run.catch(() => {});
+  return run;
+}
+
 export async function getDownloads(): Promise<DownloadItem[]> {
   try {
     const raw = await AsyncStorage.getItem(DOWNLOADS_KEY);
@@ -416,10 +477,86 @@ export async function getDownloads(): Promise<DownloadItem[]> {
 }
 
 async function saveDownloads(items: DownloadItem[]): Promise<void> {
-  await AsyncStorage.setItem(DOWNLOADS_KEY, JSON.stringify(items));
+  await mutateDownloads(() => items);
 }
 
-/** Only a non-empty file is considered playable. */
+let lastReconcileAt = 0;
+
+/**
+ * Scans DOWNLOADS_ROOT for valid video files (.mp4/.ts) missing from AsyncStorage
+ * (for example after an encoding mismatch or interrupted metadata save) and restores
+ * them automatically so user downloads never vanish.
+ */
+export async function reconcileDiskDownloads(force = false): Promise<DownloadItem[]> {
+  const now = Date.now();
+  if (!force && now - lastReconcileAt < 15_000) {
+    return getDownloads();
+  }
+  lastReconcileAt = now;
+  const current = await getDownloads();
+  try {
+    const rootInfo = await FileSystem.getInfoAsync(DOWNLOADS_ROOT).catch(() => null);
+    if (!rootInfo?.exists) return current;
+    const knownPaths = new Set(current.map((item) => canonicalLocalPathKey(item.localPath)));
+    const activePaths = new Set(
+      [...active.values()].map((entry) => canonicalLocalPathKey(entry.localPath)),
+    );
+    const recovered: DownloadItem[] = [];
+    const titleDirs = await FileSystem.readDirectoryAsync(DOWNLOADS_ROOT).catch(() => []);
+    for (const titleEntry of titleDirs) {
+      if (titleEntry.startsWith(".")) continue;
+      const titleDir = `${DOWNLOADS_ROOT}${titleEntry}/`;
+      const siteDirs = await FileSystem.readDirectoryAsync(titleDir).catch(() => null);
+      if (!siteDirs) continue;
+      for (const siteEntry of siteDirs) {
+        if (siteEntry.startsWith(".")) continue;
+        const siteDir = `${titleDir}${siteEntry}/`;
+        const files = await FileSystem.readDirectoryAsync(siteDir).catch(() => null);
+        if (!files) continue;
+        for (const fileName of files) {
+          if (!/\.(?:mp4|ts|m4v|mkv)$/i.test(fileName)) continue;
+          if (/\.(?:part|tmp)$/i.test(fileName)) continue;
+          const fileUri = `${siteDir}${fileName}`;
+          const key = canonicalLocalPathKey(fileUri);
+          if (knownPaths.has(key) || activePaths.has(key)) continue;
+          const resolved = await resolveExistingFileUri(fileUri);
+          if (!resolved || resolved.size < MIN_VALID_VIDEO_BYTES) continue;
+          const m = fileName.match(/^(\d+)-([^.]+)\.(?:mp4|ts|m4v|mkv)$/i);
+          const ep = m ? Math.max(1, parseInt(m[1], 10) || 1) : 1;
+          const quality = m ? m[2] : "720p";
+          const cleanTitle = safeDecodeUri(titleEntry).replace(/-/g, " ").trim() || "حلقة محمّلة";
+          const cleanSite = safeDecodeUri(siteEntry).trim() || "source";
+          const subCandidate = await resolveExistingFileUri(subtitlePathForVideo(resolved.uri));
+          const recoveredId = `recovered_${variantKey(cleanTitle)}_ep${ep}_${variantKey(cleanSite)}_${variantKey(quality)}`;
+          knownPaths.add(key);
+          recovered.push({
+            id: recoveredId,
+            animeId: 0,
+            ep,
+            title: cleanTitle,
+            cover: "",
+            site: cleanSite,
+            quality,
+            localPath: resolved.uri,
+            subtitleLocalPath: subCandidate?.uri,
+            fileSize: resolved.size,
+            downloadedAt: Date.now(),
+          });
+        }
+      }
+    }
+    if (recovered.length > 0) {
+      return await mutateDownloads((latest) => {
+        const latestKeys = new Set(latest.map((item) => canonicalLocalPathKey(item.localPath)));
+        const fresh = recovered.filter((item) => !latestKeys.has(canonicalLocalPathKey(item.localPath)));
+        return fresh.length > 0 ? [...latest, ...fresh] : latest;
+      });
+    }
+  } catch {}
+  return getDownloads();
+}
+
+/** Only a non-empty file is considered playable. Never destructively wipes metadata on read glitches. */
 export async function isDownloaded(
   animeId: number,
   ep: number,
@@ -434,33 +571,23 @@ export async function isDownloaded(
     .sort((a, b) => b.downloadedAt - a.downloadedAt)[0];
   if (!item) return null;
 
-  try {
-    const uri = localFileUri(item.localPath);
-    const info = await FileSystem.getInfoAsync(uri, { size: true });
-    if (info.exists && ((info as { size?: number }).size ?? 0) >= MIN_VALID_VIDEO_BYTES) return item;
-    if (uri !== item.localPath) {
-      const altInfo = await FileSystem.getInfoAsync(item.localPath, { size: true });
-      if (altInfo.exists && ((altInfo as { size?: number }).size ?? 0) >= MIN_VALID_VIDEO_BYTES) return item;
-    }
-  } catch {
-    // Treat an unreadable file exactly like a missing file.
+  const resolved = await resolveExistingFileUri(item.localPath);
+  if (resolved && resolved.size >= MIN_VALID_VIDEO_BYTES) {
+    return resolved.uri !== item.localPath ? { ...item, localPath: resolved.uri } : item;
   }
-
-  await saveDownloads(items.filter((entry) => entry.id !== item.id));
   return null;
 }
 
 export async function deleteDownload(item: DownloadItem): Promise<void> {
-  const uri = localFileUri(item.localPath);
-  try { await FileSystem.deleteAsync(uri, { idempotent: true }); } catch {}
-  if (uri !== item.localPath) {
-    try { await FileSystem.deleteAsync(item.localPath, { idempotent: true }); } catch {}
+  for (const candidate of fileUriVariants(item.localPath)) {
+    try { await FileSystem.deleteAsync(candidate, { idempotent: true }); } catch {}
   }
   if (item.subtitleLocalPath) {
-    try { await FileSystem.deleteAsync(localFileUri(item.subtitleLocalPath), { idempotent: true }); } catch {}
+    for (const candidate of fileUriVariants(item.subtitleLocalPath)) {
+      try { await FileSystem.deleteAsync(candidate, { idempotent: true }); } catch {}
+    }
   }
-  const items = await getDownloads();
-  await saveDownloads(items.filter((entry) => entry.id !== item.id));
+  await mutateDownloads((items) => items.filter((entry) => entry.id !== item.id));
 }
 
 /**
@@ -1465,15 +1592,8 @@ function nativeMetadata(entry: RuntimeDownload): Record<string, unknown> {
 
 async function readDiskFileSize(path: string): Promise<number> {
   if (!path) return 0;
-  const uri = localFileUri(path);
-  const info = await FileSystem.getInfoAsync(uri, { size: true }).catch(() => null);
-  if (info?.exists) return (info as { size?: number }).size ?? 0;
-  const stripped = path.startsWith("file://") ? path.slice(7) : path;
-  if (stripped && stripped !== uri) {
-    const alt = await FileSystem.getInfoAsync(stripped, { size: true }).catch(() => null);
-    if (alt?.exists) return (alt as { size?: number }).size ?? 0;
-  }
-  return 0;
+  const resolved = await resolveExistingFileUri(path);
+  return resolved ? resolved.size : 0;
 }
 
 async function pollNativeDownload(entry: RuntimeDownload): Promise<void> {
@@ -1891,9 +2011,9 @@ async function pollNativeMp4Download(entry: RuntimeDownload): Promise<void> {
       entry.nativePollTimer = undefined;
       await forgetNativeMp4Download(entry.id);
       entry.nativeMp4 = false;
-      // A proven fake/protection response must not be retried on the same
-      // URL by the JS engine; go straight to the next server.
-      if (record.reasonCode === "fake") {
+      // Native engine only probes with one UA/Referer — let the JS multi-UA +
+      // no-Referer engine try once before falling back to the next server.
+      if (record.reasonCode === "fake" && entry.nativeMp4Tried) {
         if (await recoverOrFallback(entry, record.reasonMessage)) return;
         entry.status = "error";
         entry.errorMessage = record.reasonMessage || "أعاد السيرفر ملفاً غير صالح بدلاً من الحلقة. جرّب سيرفراً آخر.";
@@ -2132,28 +2252,38 @@ async function attachSubtitleSidecar(entry: RuntimeDownload): Promise<void> {
     await FileSystem.writeAsStringAsync(subtitlePath, vtt);
 
     const items = await getDownloads();
-    const saved = items.find((item) => item.id === entry.id);
-    if (!saved) {
-      await FileSystem.deleteAsync(subtitlePath, { idempotent: true });
+    let found = false;
+    await mutateDownloads((latest) => {
+      if (!latest.some((item) => item.id === entry.id)) return latest;
+      found = true;
+      return latest.map((item) => item.id === entry.id
+        ? { ...item, subtitleLocalPath: subtitlePath }
+        : item);
+    });
+    if (!found) {
+      await FileSystem.deleteAsync(subtitlePath, { idempotent: true }).catch(() => {});
       return;
     }
-    await saveDownloads(items.map((item) => item.id === entry.id
-      ? { ...item, subtitleLocalPath: subtitlePath }
-      : item));
   } catch {
     /* Subtitle retrieval is best-effort and must never delay video completion. */
   }
 }
 
 async function saveCompleted(entry: RuntimeDownload): Promise<void> {
-  let normalizedLocalPath = localFileUri(entry.localPath);
+  const resolvedInitial = await resolveExistingFileUri(entry.localPath);
+  let normalizedLocalPath = resolvedInitial?.uri || localFileUri(entry.localPath);
   // Legacy Android DownloadManager files land in external Downloads: move the
   // verified file into the app's own downloads folder so it is registered,
   // openable offline, and survives OS download cleanup.
-  if (!normalizedLocalPath.startsWith(localFileUri(DOWNLOADS_ROOT))) {
+  // Use canonical decoded keys so percent-encoded Arabic paths inside DOWNLOADS_ROOT
+  // are NEVER misidentified as external and deleted onto themselves!
+  const rootCanonical = canonicalLocalPathKey(DOWNLOADS_ROOT);
+  const srcCanonical = canonicalLocalPathKey(normalizedLocalPath);
+  if (!srcCanonical.startsWith(rootCanonical)) {
     const target = localFileUri(localPathFor(entry.params));
-    const srcSize = await readDiskFileSize(normalizedLocalPath);
-    if (srcSize > 0) {
+    const targetCanonical = canonicalLocalPathKey(target);
+    const srcSize = resolvedInitial?.size ?? await readDiskFileSize(normalizedLocalPath);
+    if (srcSize > 0 && targetCanonical !== srcCanonical) {
       await ensureDirectoryFor(target);
       await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => {});
       try {
@@ -2166,10 +2296,15 @@ async function saveCompleted(entry: RuntimeDownload): Promise<void> {
       entry.localPath = target;
     }
   }
-  let fileSize = await readDiskFileSize(normalizedLocalPath);
+  let resolvedFinal = await resolveExistingFileUri(normalizedLocalPath);
+  let fileSize = resolvedFinal?.size ?? 0;
   if (fileSize < MIN_VALID_VIDEO_BYTES) {
     await wait(600);
-    fileSize = await readDiskFileSize(normalizedLocalPath);
+    resolvedFinal = await resolveExistingFileUri(normalizedLocalPath);
+    fileSize = resolvedFinal?.size ?? 0;
+  }
+  if (resolvedFinal?.uri) {
+    normalizedLocalPath = resolvedFinal.uri;
   }
 
   const headBytes = readFileHeadBytes(normalizedLocalPath, 512);
@@ -2206,8 +2341,7 @@ async function saveCompleted(entry: RuntimeDownload): Promise<void> {
     fileSize,
     downloadedAt: Date.now(),
   };
-  const existing = await getDownloads();
-  await saveDownloads([...existing.filter((old) => old.id !== entry.id), item]);
+  await mutateDownloads((existing) => [...existing.filter((old) => old.id !== entry.id), item]);
   await Promise.race([
     attachSubtitleSidecar(entry).catch(() => {}),
     wait(10_000),
@@ -2869,19 +3003,32 @@ async function probeMp4FromPhone(
     };
     const first = await runProbeFetch(baseHeaders);
     if (
-      first.status === 403 &&
+      first.probe.verdict !== "ok" &&
       !isFirstPartyVpsUrl(url, getBaseUrl())
     ) {
       const currentUa = Object.entries(baseHeaders).find(([k]) => k.toLowerCase() === "user-agent")?.[1] || "";
       const altUa = /dart\//i.test(currentUa) ? DIRECT_CDN_UA : ALT_RIFT_UA;
-      const altHeaders = { ...baseHeaders, "User-Agent": altUa };
-      const retry = await runProbeFetch(altHeaders).catch(() => null);
-      if (retry && retry.probe.verdict === "ok") {
-        entry.params = {
-          ...entry.params,
-          headers: { ...(entry.params.headers || {}), "User-Agent": altUa },
-        };
-        return retry.probe;
+      const strippedHeaders: Record<string, string> = {};
+      for (const [k, v] of Object.entries(baseHeaders)) {
+        const lk = k.toLowerCase();
+        if (lk === "referer" || lk === "origin") continue;
+        strippedHeaders[k] = v;
+      }
+      const attempts: Array<{ headers: Record<string, string>; persist: Record<string, string>; stripReferer: boolean }> = [
+        { headers: { ...baseHeaders, "User-Agent": altUa }, persist: { ...(entry.params.headers || {}), "User-Agent": altUa }, stripReferer: false },
+        { headers: { ...strippedHeaders, "User-Agent": DIRECT_CDN_UA }, persist: { ...strippedHeaders, "User-Agent": DIRECT_CDN_UA }, stripReferer: true },
+        { headers: { ...strippedHeaders, "User-Agent": ALT_RIFT_UA }, persist: { ...strippedHeaders, "User-Agent": ALT_RIFT_UA }, stripReferer: true },
+      ];
+      for (const attempt of attempts) {
+        const retry = await runProbeFetch(attempt.headers).catch(() => null);
+        if (retry && retry.probe.verdict === "ok") {
+          entry.params = {
+            ...entry.params,
+            headers: attempt.persist,
+            ...(attempt.stripReferer ? { referer: undefined } : {}),
+          };
+          return retry.probe;
+        }
       }
     }
     return first.probe;
@@ -4224,10 +4371,14 @@ async function restoreNativeHlsDownloads(): Promise<void> {
       }
       if (record.status === "successful") {
         if (existing.nativePollTimer) clearTimeout(existing.nativePollTimer);
-        await saveCompleted(existing).catch(() => {});
-        active.delete(id);
-        await forgetNativeHlsDownload(id);
-        completeNotification(existing);
+        try {
+          await saveCompleted(existing);
+          active.delete(id);
+          await forgetNativeHlsDownload(id);
+          completeNotification(existing);
+        } catch (err) {
+          console.warn("[downloadManager] restoreNativeHls saveCompleted failed:", id, err);
+        }
         notifyListeners();
       } else if (record.status === "failed") {
         if (existing.nativePollTimer) clearTimeout(existing.nativePollTimer);

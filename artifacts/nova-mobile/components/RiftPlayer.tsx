@@ -186,6 +186,9 @@ function isProgressiveSourceUrl(url: string, contentType?: PlayerSource["content
 
 function toExpoVideoSource(source: PlayerSource | undefined, mediaToken?: string | null): NovaVideoSource | null {
   if (!source?.url) return null;
+  if (/^(?:file|content):\/\//i.test(source.url)) {
+    return { uri: source.url, contentType: "progressive" as const };
+  }
   const hls = isHlsSourceUrl(source.url, source.contentType);
   const progressive = !hls && isProgressiveSourceUrl(source.url, source.contentType);
   return hls || progressive || source.headers
@@ -429,6 +432,23 @@ function parseVTTTime(s: string): number {
 }
 
 /* ─── Merge + sort subtitle cue arrays by start time ─── */
+function _hasCompleteArabicCoverage(cues: SubCue[]): boolean {
+  if (!cues.length) return false;
+  let dialogue = 0;
+  let enOnly = 0;
+  for (const c of cues) {
+    const t = String(c.text || "").trim();
+    if (!t || t.length < 3) continue;
+    const hasAr = /[؀-ۿ]/.test(t);
+    const hasEn = /[A-Za-z]{3,}/.test(t);
+    if (!hasAr && !hasEn) continue;
+    dialogue++;
+    if (hasEn && !hasAr) enOnly++;
+  }
+  if (dialogue < 10) return true;
+  return !(enOnly >= 10 && enOnly / dialogue >= 0.18);
+}
+
 function _mergeCues(existing: SubCue[], incoming: SubCue[]): SubCue[] {
   return capSubtitleCues(normalizeAndSortSubtitleCues([...existing, ...incoming]));
 }
@@ -843,6 +863,8 @@ function ExpoVideoRiftPlayer(props: Props & { onOpenIsolated?: (positionSeconds?
     p.playbackRate = preferredSpeed;
     p.loop = false;
     p.volume = 1;
+    try { (p as any).keepScreenOnWhilePlaying = true; } catch {}
+    try { (p as any).audioMixingMode = "duckOthers"; } catch {}
   });
   return (
     <RiftPlayerInner
@@ -1380,6 +1402,11 @@ function RiftPlayerInner({
   const nativeLoadNonceRef = useRef(0);
   /** refs للحالات التي يحتاجها الـ polling interval بدون stale closure */
   const isPlayingRef      = useRef(false);
+  const userPausedRef     = useRef(false);
+  const unexpectedPauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unexpectedPauseTimesRef = useRef<number[]>([]);
+  const onProgressRef     = useRef(onProgress);
+  onProgressRef.current   = onProgress;
   /* Keep explicit Anime play/pause intent across source replacement. Native
      readyToPlay can arrive after a user pauses while a new source is loading. */
   const animePlaybackIntentRef = useRef(true);
@@ -1600,6 +1627,7 @@ function RiftPlayerInner({
          automatically. Calling release() here as well can double-release the
          native object during a fast route transition and crash the app. */
 
+      if (unexpectedPauseTimerRef.current) { clearTimeout(unexpectedPauseTimerRef.current); unexpectedPauseTimerRef.current = null; }
       /* 2. ألغِ timeout التحميل */
       if (loadTimeoutRef.current) { clearTimeout(loadTimeoutRef.current); loadTimeoutRef.current = null; }
 
@@ -1807,6 +1835,36 @@ function RiftPlayerInner({
       const reported = Boolean(e.isPlaying);
       if (Date.now() - lastPlayToggleAtRef.current < 420 && reported !== playIntentRef.current) {
         return;
+      }
+      if (reported) {
+        if (unexpectedPauseTimerRef.current) {
+          clearTimeout(unexpectedPauseTimerRef.current);
+          unexpectedPauseTimerRef.current = null;
+        }
+      } else if (
+        !userPausedRef.current &&
+        !isEndedRef.current &&
+        !terminalErrorRef.current &&
+        !replaceInFlightRef.current &&
+        AppState.currentState === "active" &&
+        playbackTraceStateRef.current.playingLogged
+      ) {
+        const nowMs = Date.now();
+        unexpectedPauseTimesRef.current = unexpectedPauseTimesRef.current.filter((t) => nowMs - t <= 30_000);
+        if (unexpectedPauseTimesRef.current.length < 6) {
+          unexpectedPauseTimesRef.current.push(nowMs);
+          if (unexpectedPauseTimerRef.current) clearTimeout(unexpectedPauseTimerRef.current);
+          unexpectedPauseTimerRef.current = setTimeout(() => {
+            unexpectedPauseTimerRef.current = null;
+            if (!aliveRef.current || isStale() || userPausedRef.current || isEndedRef.current || terminalErrorRef.current || AppState.currentState !== "active") return;
+            try {
+              playIntentRef.current = true;
+              if (animePlayback) animePlaybackIntentRef.current = true;
+              player.play();
+            } catch {}
+          }, 280);
+          return;
+        }
       }
       isPlayingRef.current = reported;
       playIntentRef.current = reported;
@@ -2397,7 +2455,7 @@ function RiftPlayerInner({
         if (!awaitingNativeSeek) {
           positionRef.current = pos;
           if (!isDraggingRef.current) setPosition(pos);
-          if (dur > 0 && onProgress && !isDraggingRef.current) onProgress(pos, dur);
+          if (dur > 0 && onProgressRef.current && !isDraggingRef.current) onProgressRef.current(pos, dur);
           if (pos > 0 && !playbackTraceStateRef.current.progressLogged) {
             playbackTraceStateRef.current.progressLogged = true;
             logPlaybackStage(
@@ -2464,7 +2522,7 @@ function RiftPlayerInner({
       clearInterval(id);
       if (progressTimer.current === id) progressTimer.current = null;
     };
-  }, [animePlayback, beginSeekRecovery, isLocalPlayback, player, onProgress]); // eslint-disable-line
+  }, [animePlayback, beginSeekRecovery, isLocalPlayback, player]); // eslint-disable-line
 
   /* ─── Pad 6 black-screen watchdog ───
      NovaMedia3 TextureView on large tablets can play audio/subtitles with a
@@ -2663,7 +2721,7 @@ function RiftPlayerInner({
     }
 
     /* مفتاح الكاش خاص بكل لغة لتجنب إرجاع cues الإنجليزية حين يطلب المستخدم العربية */
-    const cacheKey = (anilistId && episode && subLang === "ar") ? `sub-ar-v2-${anilistId}-${episode}` : null;
+    const cacheKey = (anilistId && episode && subLang === "ar") ? `sub-ar-v3-${anilistId}-${episode}` : null;
     const isTranslated = !isDirectArabic
       && (url.includes("translate-vtt") || url.includes("proxy-text"));
 
@@ -2674,7 +2732,7 @@ function RiftPlayerInner({
           const cached = await AsyncStorage.getItem(cacheKey);
           if (cached && !cancelled) {
             const cues: SubCue[] = capSubtitleCues(JSON.parse(cached));
-            if (cues.length > 0) {
+            if (cues.length > 0 && _hasCompleteArabicCoverage(cues)) {
               setCueCacheEntry(url, cues); // populate URL cache (size-limited)
               setLoadedCues(cues);
               setSubOn(true);
@@ -2712,7 +2770,7 @@ function RiftPlayerInner({
           }
           if (cancelled) return;
           setSubLoading(false);
-          if (allCues.length > 0) {
+          if (allCues.length > 0 && _hasCompleteArabicCoverage(allCues)) {
             setCueCacheEntry(url, allCues);
             if (cacheKey && isTranslated) {
               AsyncStorage.setItem(cacheKey, JSON.stringify(allCues)).catch(() => {});
@@ -2750,9 +2808,32 @@ function RiftPlayerInner({
           const text = await r.text();
           if (cancelled) return;
           const cues = parseVTT(text);
-          if (cues.length > 0) setCueCacheEntry(url, cues);
-          setLoadedCues(cues);
-          if (cues.length > 0) setSubOn(true);
+          if (cues.length > 0) {
+            setLoadedCues(cues);
+            setSubOn(true);
+          }
+          const isRemoteSub = /^https?:\/\//i.test(url);
+          if (subLang === "ar" && isRemoteSub && cues.length >= 10 && !_hasCompleteArabicCoverage(cues)) {
+            const repairUrl = withMediaToken(
+              `${getBaseUrl()}/api/anime/translate-vtt-stream?url=${encodeURIComponent(url)}&from=ar&to=ar`,
+              mediaTokenRef.current,
+              getBaseUrl(),
+            );
+            let repaired: SubCue[] = [];
+            await _fetchStreamedSubtitles(repairUrl, (incoming) => {
+              if (cancelled) return;
+              repaired = _mergeCues(repaired, incoming);
+              if (repaired.length > 0) {
+                setLoadedCues(repaired);
+                setSubOn(true);
+              }
+            }, streamAbort.signal).catch(() => {});
+            if (!cancelled && repaired.length > 0 && _hasCompleteArabicCoverage(repaired)) {
+              setCueCacheEntry(url, repaired);
+            }
+          } else if (cues.length > 0) {
+            setCueCacheEntry(url, cues);
+          }
         }).catch(() => {
           if (!cancelled) setLoadedCues([]);
         }).finally(() => {
@@ -3464,6 +3545,11 @@ function RiftPlayerInner({
         : (animePlayback ? animePlaybackIntentRef.current : isPlayingRef.current);
     const nextShouldPlay = !currentShouldPlay;
     lastPlayToggleAtRef.current = Date.now();
+    userPausedRef.current = !nextShouldPlay;
+    if (unexpectedPauseTimerRef.current) {
+      clearTimeout(unexpectedPauseTimerRef.current);
+      unexpectedPauseTimerRef.current = null;
+    }
     playIntentRef.current = nextShouldPlay;
     isPlayingRef.current = nextShouldPlay;
     if (animePlayback) animePlaybackIntentRef.current = nextShouldPlay;
@@ -4413,6 +4499,7 @@ function RiftPlayerInner({
           /* replace() يدير إيقاف الـpipeline السابق داخلياً؛ لا نضيف pause()
              قبله لأن استدعاءين native متتاليين كانا سبباً لسباق الكراش. */
           if (
+            !isLocalPlayback &&
             shouldApplyBufferOptionsBeforeReplace({
               platformOS: Platform.OS,
               hasLoadedOnce: nativeBufferAppliedRef.current,
