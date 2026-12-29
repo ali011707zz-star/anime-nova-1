@@ -19473,8 +19473,9 @@ async function serveHlsVPS(
   let fetchPromise = HLS_MANIFEST_INFLIGHT.get(key);
   if (!fetchPromise) {
     // ── 1. VPS direct ─────────────────────────────────────────────────────────
-    const fetchDirect = async (): Promise<string | null> => {
+    const fetchDirect = async (): Promise<{ body: string | null; status: number | null }> => {
       const fetchStartedAt = Date.now();
+      let lastStatus: number | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           // On retry (attempt 1), strip Accept-Language/Origin/Connection because strict CDNs
@@ -19492,10 +19493,12 @@ async function serveHlsVPS(
             const body = decodeEncryptedHlsPlaylist(await r.text(), manifestKey);
             if (isValidManifest(body)) {
               tracePlayback(trace, traceRoute, "upstream_manifest", safeHost(url), Date.now() - fetchStartedAt, `status=${r.status}`);
-              return body;
+              return { body, status: r.status };
             }
+            lastStatus = r.status;
             console.warn(`[hls-proxy] invalid manifest host=${safeHost(url)} status=${r.status} bytes=${body.length}`);
           } else {
+            lastStatus = r.status;
             console.warn(`[hls-proxy] upstream rejected host=${safeHost(url)} status=${r.status} attempt=${attempt + 1}`);
           }
           if (![403, 429, 502, 503, 504].includes(r.status)) break;
@@ -19507,7 +19510,7 @@ async function serveHlsVPS(
           else break;
         }
       }
-      return null;
+      return { body: null, status: lastStatus };
     };
 
     // ── 2. Hopx parallel ─────────────────────────────────────────────────────
@@ -19522,9 +19525,9 @@ async function serveHlsVPS(
     };
 
     // VPS مباشر فقط — Hopx / MediaFlow / CF Worker جميعها معطّلة
-    fetchPromise = fetchDirect().then((body) => {
-      if (body) putHlsManifestCache(key, body, url);
-      return body;
+    fetchPromise = fetchDirect().then((resObj) => {
+      if (resObj.body) putHlsManifestCache(key, resObj.body, url);
+      return resObj.body ?? (resObj.status === 404 || resObj.status === 410 ? `__HTTP_${resObj.status}__` : null);
     }).finally(() => {
       HLS_MANIFEST_INFLIGHT.delete(key);
     });
@@ -19533,16 +19536,23 @@ async function serveHlsVPS(
 
   try {
     const body = await fetchPromise;
-    if (body) sendManifest(body);
+    if (body && body !== "__HTTP_404__" && body !== "__HTTP_410__") sendManifest(body);
     else if (!res.headersSent) {
-      const workerUrl = buildCfWorkerUrl(url, ref);
-      if (workerUrl) {
-        tracePlayback(trace, traceRoute, "cf_worker_redirect", safeHost(url), Date.now() - requestStartedAt);
-        res.setHeader("Cache-Control", "no-store");
-        res.status(307).setHeader("Location", workerUrl).end();
-      } else {
+      if (body === "__HTTP_404__" || body === "__HTTP_410__") {
+        const code = body === "__HTTP_404__" ? 404 : 410;
         mediaMetrics.upstreamErrors++;
-        res.status(502).send("upstream error");
+        res.setHeader("Cache-Control", "no-store");
+        res.status(code).send("upstream not found");
+      } else {
+        const workerUrl = buildCfWorkerUrl(url, ref);
+        if (workerUrl) {
+          tracePlayback(trace, traceRoute, "cf_worker_redirect", safeHost(url), Date.now() - requestStartedAt);
+          res.setHeader("Cache-Control", "no-store");
+          res.status(307).setHeader("Location", workerUrl).end();
+        } else {
+          mediaMetrics.upstreamErrors++;
+          res.status(502).send("upstream error");
+        }
       }
     }
   } finally {

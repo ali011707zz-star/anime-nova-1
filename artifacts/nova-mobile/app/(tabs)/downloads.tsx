@@ -205,7 +205,7 @@ function ActiveDownloadCard({
                     ? `تم تنزيل ${formatFileSize(item.bytesWritten)}${isError ? "" : " · جارٍ التنزيل..."}`
                     : isError
                       ? "فشل قبل بدء التحميل"
-                      : "بانتظار بدء التحميل..."}
+                      : "جارٍ تجهيز الرابط..."}
           </Text>
           <Text style={s.activeStatus}>
             {isError
@@ -229,8 +229,10 @@ function ActiveDownloadCard({
               ? "متوقف مؤقتاً — اضغط ▶ للاستئناف"
                 : isQueued
                   ? "بانتظار اكتمال أحد التنزيلات الحالية..."
-                  : item.hlsDirect
+                  : item.hlsDirect && (hasRealProgress || item.bytesWritten > 0)
                     ? "تحميل مباشر على الهاتف بدون تحويل الخادم..."
+                    : item.hlsDirect
+                      ? "جارٍ الاتصال بسيرفر الحلقة وجلب البيانات..."
                     : canPause
                       ? "يجري التنزيل في الخلفية..."
                       : "تنزيل نظامي — يستمر حتى بعد إغلاق التطبيق"}

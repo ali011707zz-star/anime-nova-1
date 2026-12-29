@@ -304,6 +304,8 @@ type RuntimeDownload = ActiveDownload & {
   mp4AbortController?: AbortController;
   hlsLastErrorAr?: string;
   nativeHlsTried?: boolean;
+  nativeHlsPreferProxy?: boolean;
+  nativeMissingPolls?: number;
   separateAudioMux?: boolean;
   nativeMp4?: boolean;
   nativeMp4Tried?: boolean;
@@ -1240,6 +1242,8 @@ export function getActiveDownloadsSnapshot(): ActiveDownload[] {
     mp4AbortController: _mp4AbortController,
     hlsLastErrorAr: _hlsLastErrorAr,
     nativeHlsTried: _nativeHlsTried,
+    nativeHlsPreferProxy: _nativeHlsPreferProxy,
+    nativeMissingPolls: _nativeMissingPolls,
     nativeMp4: _nativeMp4,
     nativeMp4Tried: _nativeMp4Tried,
     lastProgressAt: _lastProgressAt,
@@ -1359,6 +1363,9 @@ export function resumeActiveDownload(id: string): void {
     entry.freshResolveAttempts = 0;
     entry.freshSiteQueue = undefined;
     entry.nativeHlsTried = false;
+    entry.nativeHlsPreferProxy = false;
+    entry.nativeMissingPolls = 0;
+    entry.stallResumeAttempts = 0;
     entry.nativeMp4Tried = false;
   }
   entry.status = "downloading";
@@ -1784,11 +1791,26 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
     const record = records.find((r) => r.appId === entry.id);
     if (!active.has(entry.id) || isPaused(entry)) return;
     if (!record) {
+      entry.nativeMissingPolls = (entry.nativeMissingPolls || 0) + 1;
+      if (entry.nativeMissingPolls >= 6) {
+        entry.nativePollTimer = undefined;
+        entry.nativeHls = false;
+        entry.hlsDirect = false;
+        entry.nativeHlsTried = true;
+        entry.runningWorker = false;
+        entry.queued = false;
+        entry.status = "downloading";
+        entry.statusText = "نجرّب طريقة تنزيل بديلة...";
+        notifyListeners();
+        void startJsDownloadEntry(entry);
+        return;
+      }
       entry.nativePollTimer = setTimeout(() => {
         void pollNativeHlsDownload(entry);
       }, isAppActive() ? 1200 : 3000);
       return;
     }
+    entry.nativeMissingPolls = 0;
 
     if (record.localPath) entry.localPath = localFileUri(record.localPath);
     const progressValue = Math.max(0, record.bytesWritten || 0) +
@@ -1797,6 +1819,7 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
       entry.lastProgressValue = progressValue;
       entry.lastProgressAt = Date.now();
       entry.stallResumeAttempts = 0;
+      entry.statusText = undefined;
     }
     entry.bytesWritten = Math.max(entry.bytesWritten, Math.max(0, record.bytesWritten || 0));
     updateDownloadSpeed(entry);
@@ -1893,22 +1916,25 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
         isDownloadStalled({
           lastProgressAt: entry.lastProgressAt,
           now: Date.now(),
-          stallMs: stuckBeforeFirstSegment ? 22_000 : 50_000,
+          stallMs: stuckBeforeFirstSegment ? 12_000 : 50_000,
         })) {
       entry.nativePollTimer = undefined;
       entry.lastProgressAt = Date.now();
       await pauseNativeHlsDownload(entry.id).catch(() => false);
       if (!active.has(entry.id) || isPaused(entry)) return;
       const canRetrySameEngine = stuckBeforeFirstSegment
-        ? (entry.stallResumeAttempts || 0) < 1
+        ? !entry.nativeHlsPreferProxy
         : planStallRecovery({ attempts: entry.stallResumeAttempts || 0 }) === "resume_same_engine";
       if (canRetrySameEngine) {
         entry.stallResumeAttempts = (entry.stallResumeAttempts || 0) + 1;
+        if (stuckBeforeFirstSegment) entry.nativeHlsPreferProxy = true;
         entry.status = "downloading";
-        entry.statusText = "توقف مؤقتاً… نستأنف من نفس النقطة";
+        entry.statusText = stuckBeforeFirstSegment
+          ? "الاتصال المباشر بطيء… نجرّب مسار الخادم..."
+          : "توقف مؤقتاً… نستأنف من نفس النقطة";
         entry.errorMessage = undefined;
         notifyListeners();
-        const restarted = await beginNativeHlsDownload(entry).catch(() => false);
+        const restarted = await beginNativeHlsDownload(entry, { preferProxy: stuckBeforeFirstSegment }).catch(() => false);
         if (!restarted && active.has(entry.id) && !isPaused(entry)) {
           await resumeNativeHlsDownload(entry.id).catch(() => false);
           entry.nativePollTimer = setTimeout(() => {
@@ -1922,12 +1948,12 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
       entry.hlsDirect = false;
       entry.nativeHlsTried = true;
       entry.status = "downloading";
-      entry.statusText = undefined;
+      entry.statusText = "نجرّب طريقة تنزيل بديلة...";
       entry.errorMessage = undefined;
-      entry.queued = true;
+      entry.queued = false;
       entry.runningWorker = false;
       notifyListeners();
-      dispatchQueuedDownloads();
+      void startJsDownloadEntry(entry);
       return;
     }
 
@@ -1951,16 +1977,31 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
   }
 }
 
-async function beginNativeHlsDownload(entry: RuntimeDownload): Promise<boolean> {
+function orderHlsCandidatesForEntry<T extends { mode: string }>(candidates: T[], preferProxy?: boolean): T[] {
+  if (!preferProxy) return candidates;
+  const proxyOnly = candidates.filter((c) => c.mode === "vps-direct-segs" || c.mode === "vps-hls-proxy");
+  return proxyOnly.length ? proxyOnly : candidates;
+}
+
+async function beginNativeHlsDownload(
+  entry: RuntimeDownload,
+  options?: { preferProxy?: boolean },
+): Promise<boolean> {
   if (Platform.OS !== "android" || !hasNativeHlsDownloader()) return false;
+  const useProxyFirst = Boolean(options?.preferProxy || entry.nativeHlsPreferProxy);
+  entry.statusText = useProxyFirst
+    ? "الاتصال المباشر بطيء… نجرّب مسار الخادم..."
+    : "جارٍ الاتصال بالسيرفر وجلب قائمة التشغيل...";
+  notifyListeners();
   await refreshEntryTokens(entry);
   const base = getBaseUrl();
-  const candidates = buildHlsManifestCandidates({
+  const rawCandidates = buildHlsManifestCandidates({
     manifestUrl: entry.params.hlsManifestUrl,
     fallbackUrl: entry.params.url,
     headers: entry.params.headers,
     baseUrl: base,
   });
+  const candidates = orderHlsCandidatesForEntry(rawCandidates, useProxyFirst);
   if (!candidates.length) return false;
 
   const vpsTarget = base ? `${base.replace(/\/+$/, "")}/api/anime/hls-proxy` : "https://anime-nova.top/api/anime/hls-proxy";
@@ -1992,6 +2033,7 @@ async function beginNativeHlsDownload(entry: RuntimeDownload): Promise<boolean> 
 
   entry.nativeHls = true;
   entry.hlsDirect = true;
+  entry.nativeMissingPolls = 0;
   entry.lastProgressAt = Date.now();
   entry.lastProgressValue = entry.lastProgressValue || 0;
   entry.pauseSupported = true;
@@ -2672,12 +2714,13 @@ async function downloadHlsDirectToPhone(
 
 
   const base = getBaseUrl();
-  const candidates = buildHlsManifestCandidates({
+  const rawCandidates = buildHlsManifestCandidates({
     manifestUrl: entry.params.hlsManifestUrl,
     fallbackUrl: entry.params.url,
     headers: entry.params.headers,
     baseUrl: base,
   });
+  const candidates = orderHlsCandidatesForEntry(rawCandidates, entry.nativeHlsPreferProxy);
   if (!candidates.length) return "fallback";
 
   const ctrl = new AbortController();
@@ -2689,22 +2732,28 @@ async function downloadHlsDirectToPhone(
   // Re-resolve the manifest (fresh signed URLs) for up to 3 rounds while
   // keeping every already-written segment in .part; never restart from zero
   // because one segment or a network drop failed.
-  // If 0 segments were ever fetched, stop after 2 rounds so a dead manifest
+  // If 0 segments were ever fetched, stop after 1 round so a dead manifest
   // falls back promptly instead of hanging on 'تجهيز'.
   let anySegmentDownloaded = false;
   for (let round = 0; round < 4; round += 1) {
-    if (round >= 2 && !anySegmentDownloaded) break;
+    if (round >= 1 && !anySegmentDownloaded) break;
   await refreshEntryTokens(entry);
   for (const candidate of candidates) {
     if (!active.has(entry.id) || isPaused(entry) || ctrl.signal.aborted) {
       return "interrupted";
+    }
+    if (!anySegmentDownloaded) {
+      entry.statusText = candidate.mode === "vps-hls-proxy"
+        ? "جارٍ جلب قائمة التشغيل عبر الخادم..."
+        : "جارٍ جلب قائمة التشغيل...";
+      notifyListeners();
     }
 
     let handle: SequentialPartWriter | null = null;
     try {
       const hdrs = requestHeaders(entry.params, candidate.url, candidate.headers);
       let playlistUrl = candidate.url;
-      const rootMeta = await fetchManifestWithMeta(playlistUrl, hdrs, ctrl.signal);
+      const rootMeta = await fetchManifestWithMeta(playlistUrl, hdrs, ctrl.signal, anySegmentDownloaded ? 12_000 : 8_000);
       playlistUrl = rootMeta.finalUrl || playlistUrl;
       let playlistText = rootMeta.text;
       let directSegsConfirmed = rootMeta.directSegsHeader !== "0";
@@ -2813,6 +2862,7 @@ async function downloadHlsDirectToPhone(
         firstMediaBytes = initBytes.subarray(0, Math.min(512, initBytes.byteLength));
         handle.writeBytes(initBytes);
         entry.bytesWritten += initBytes.byteLength;
+        entry.statusText = undefined;
       }
 
       const total = media.segments.length;
@@ -2905,7 +2955,7 @@ async function downloadHlsDirectToPhone(
           finishedChunks += 1;
           flushOrdered();
 
-          if (finishedChunks > 0) anySegmentDownloaded = true;
+          if (finishedChunks > 0) anySegmentDownloaded = true; entry.statusText = undefined;
           entry.segmentsDone = finishedChunks;
           refreshHlsProgress();
         }
@@ -3778,6 +3828,9 @@ async function recoverWithFreshLinks(entry: RuntimeDownload, dispatch = true): P
     // Fresh links go back to the native engine first so its cached
     // segments (e.g. 262MB) are reused instead of the JS .part restart.
     entry.nativeHlsTried = false;
+    entry.nativeHlsPreferProxy = false;
+    entry.nativeMissingPolls = 0;
+    entry.stallResumeAttempts = 0;
     entry.nativeMp4Tried = false;
     entry.resumeState = undefined;
     entry.lastProgressAt = Date.now();
@@ -3824,6 +3877,10 @@ function tryNextFallbackSource(entry: RuntimeDownload, dispatch = true): boolean
   entry.resumeState = undefined;
   entry.terminalNotified = false;
   entry.nativeHls = false;
+  entry.nativeHlsTried = false;
+  entry.nativeHlsPreferProxy = false;
+  entry.nativeMissingPolls = 0;
+  entry.stallResumeAttempts = 0;
   entry.nativeMp4 = false;
   entry.hlsDirect = false;
   entry.lastProgressAt = Date.now();
@@ -3997,20 +4054,25 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
 
 async function entryNeedsAudioMux(entry: RuntimeDownload): Promise<boolean> {
   if (entry.separateAudioMux) return true;
-  const candidates = buildHlsManifestCandidates({
+  const rawCandidates = buildHlsManifestCandidates({
     manifestUrl: entry.params.hlsManifestUrl,
     fallbackUrl: entry.params.url,
     headers: entry.params.headers,
     baseUrl: getBaseUrl(),
   });
+  const candidates = orderHlsCandidatesForEntry(rawCandidates, entry.nativeHlsPreferProxy);
+  if (!candidates.length) return false;
+  entry.statusText = "جارٍ التحقق من رابط الحلقة...";
+  notifyListeners();
   for (const candidate of candidates) {
+    if (!active.has(entry.id) || isPaused(entry)) return false;
     try {
       const ctrl = new AbortController();
       const meta = await fetchManifestWithMeta(
         candidate.url,
         requestHeaders(entry.params, candidate.url, candidate.headers),
         ctrl.signal,
-        8_000,
+        3_500,
       );
       if (!meta.text.includes("#EXTM3U")) continue;
       const master = parseMasterM3u8(meta.text, candidate.url);
@@ -4018,7 +4080,12 @@ async function entryNeedsAudioMux(entry: RuntimeDownload): Promise<boolean> {
       const needs = hlsMasterNeedsAudioMux(master, entry.quality);
       if (needs) entry.separateAudioMux = true;
       return needs;
-    } catch {}
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (/HTTP (404|410)/.test(msg) && candidate.mode === "vps-hls-proxy") {
+        return false;
+      }
+    }
   }
   return false;
 }
@@ -4057,7 +4124,7 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
       hlsManifestUrl: entry.params.hlsManifestUrl,
     });
     if (isHls) {
-      if (await entryNeedsAudioMux(entry)) {
+      if (!entry.nativeHlsTried && await entryNeedsAudioMux(entry)) {
         if (ensureMuxFallbackUrl(entry)) {
           await runDownload(entry);
           if ((entry.status as string) === "error") {
