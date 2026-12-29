@@ -86,7 +86,7 @@ import { secureFetch, getAuthToken, peekCachedAuthToken, refreshAuthToken } from
 import { withMediaToken, shouldRetryWithFreshToken } from "@/utils/mediaTokenLogic.mjs";
 import { getLastNativeTvFocusTag, hasNativeTvKeyBridge, isNativeTvRingActive, TvPressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
-import { usePlayerStyle } from "@/utils/playerThemeStore";
+import { usePlayerContentFit, usePlayerStyle } from "@/utils/playerThemeStore";
 import {
   clearSmartSleepEpisodes,
   consumeEpisodeSleepTimer,
@@ -1188,7 +1188,7 @@ function RiftPlayerInner({
     return () => subscription.remove();
   }, [onBack, showEpisodePanel, showSubPanel, showFitMenu, showSpeedMenu, tvMode, isLocked, error, isEnded]);
   const [showUnlock, setShowUnlock]     = useState(false);
-  const [contentFit, setContentFit]     = useState<"contain" | "cover" | "fill">("contain");
+  const [contentFit, setContentFit]     = usePlayerContentFit();
   const [screenshotSaved, setScreenshotSaved] = useState(false);
   const [downloadToast, setDownloadToast] = useState<{ text: string; tone: "info" | "done" } | null>(null);
   const [isFlipped, setIsFlipped]       = useState(false);
