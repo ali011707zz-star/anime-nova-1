@@ -42,3 +42,6 @@ export declare function appendUniqueWatchedValue<T extends number | string>(
   existing: unknown,
   value: T,
 ): { list: Array<number | string>; changed: boolean };
+export declare function filterDeletedHistory<T extends {
+  animeId?: number;
+}>(items: T[], deletedIds: Set<number> | number[], clearPending?: boolean): T[];

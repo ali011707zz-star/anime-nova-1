@@ -202,10 +202,14 @@ router.delete("/user/history/anime/:animeId", async (req: Request, res: Response
   const scope = getScope(req);
   if (!userId) return res.status(401).json({ error: "غير مصرّح" });
 
+  const animeId = Number(req.params.animeId);
+  if (!Number.isInteger(animeId) || animeId <= 0) {
+    return res.status(400).json({ error: "animeId غير صالح" });
+  }
   try {
     await sbDelete(scopedTable(scope, "watch_history"), {
       user_id: `eq.${userId}`,
-      anime_id: `eq.${Number(req.params.animeId)}`,
+      anime_id: `eq.${animeId}`,
     });
     invalidateLeaderboardCache(scope);
     return res.json({ ok: true });
