@@ -498,34 +498,71 @@ async function _fetchStreamedSubtitles(
   const decoder = new TextDecoder();
   let buffer = "";
   let total = 0;
+  let streamClosed = false;
+  let cancelCalled = false;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (signal?.aborted) { reader.cancel().catch(() => {}); break; }
-    buffer += decoder.decode(value, { stream: true });
+  const safeCancel = () => {
+    if (streamClosed || cancelCalled) return;
+    cancelCalled = true;
+    try {
+      const maybePromise = reader.cancel();
+      if (maybePromise && typeof (maybePromise as Promise<void>).catch === "function") {
+        (maybePromise as Promise<void>).catch(() => {});
+      }
+    } catch {}
+  };
 
-    // Parse complete SSE events (delimited by \n\n)
-    let sepIdx: number;
-    while ((sepIdx = buffer.indexOf("\n\n")) >= 0) {
-      const event = buffer.slice(0, sepIdx);
-      buffer = buffer.slice(sepIdx + 2);
-      for (const line of event.split("\n")) {
-        if (!line.startsWith("data: ")) continue;
-        try {
-          const msg = JSON.parse(line.slice(6)) as { type: string; cues?: any[]; totalCues?: number };
-          if (msg.type === "chunk" && msg.cues?.length) {
-            const parsed = msg.cues.map((c: any) => {
-              const pts = (c.timing || "").split("-->");
-              return { start: parseVTTTime((pts[0] || "").trim()), end: parseVTTTime((pts[1] || "").trim()), text: (c.text || "").trim() };
-            }).filter((c: SubCue) => c.start < c.end && c.text.length > 0);
-            if (parsed.length) { onChunk(parsed); total += parsed.length; }
-          } else if (msg.type === "done") {
-            return msg.totalCues ?? total;
-          }
-        } catch {}
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        safeCancel();
+        break;
+      }
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch {
+        // React Native fetch/ReadableStream can throw when aborted or closed concurrently
+        streamClosed = true;
+        break;
+      }
+      if (chunk.done) {
+        streamClosed = true;
+        break;
+      }
+      if (signal?.aborted) {
+        safeCancel();
+        break;
+      }
+      buffer += decoder.decode(chunk.value, { stream: true });
+
+      // Parse complete SSE events (delimited by \n\n)
+      let sepIdx: number;
+      while ((sepIdx = buffer.indexOf("\n\n")) >= 0) {
+        const event = buffer.slice(0, sepIdx);
+        buffer = buffer.slice(sepIdx + 2);
+        for (const line of event.split("\n")) {
+          if (!line.startsWith("data: ")) continue;
+          try {
+            const msg = JSON.parse(line.slice(6)) as { type: string; cues?: any[]; totalCues?: number };
+            if (msg.type === "chunk" && msg.cues?.length) {
+              const parsed = msg.cues.map((c: any) => {
+                const pts = (c.timing || "").split("-->");
+                return { start: parseVTTTime((pts[0] || "").trim()), end: parseVTTTime((pts[1] || "").trim()), text: (c.text || "").trim() };
+              }).filter((c: SubCue) => c.start < c.end && c.text.length > 0);
+              if (parsed.length) { onChunk(parsed); total += parsed.length; }
+            } else if (msg.type === "done") {
+              safeCancel();
+              return msg.totalCues ?? total;
+            }
+          } catch {}
+        }
       }
     }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {}
   }
   return total;
 }

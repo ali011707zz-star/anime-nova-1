@@ -6,6 +6,7 @@ import {
   prependHistoryItem,
   parseWatchedSeasonNumber,
   appendUniqueWatchedValue,
+  filterDeletedHistory,
 } from "./watchHistoryLogic.mjs";
 
 test("latestHistoryByWork shows the last watched episode once per work", () => {
@@ -53,4 +54,18 @@ test("appendUniqueWatchedValue deduplicates numbers and string IDs", () => {
   assert.deepEqual(appendUniqueWatchedValue(["ep-a"], "ep-b"), { list: ["ep-a", "ep-b"], changed: true });
   assert.deepEqual(appendUniqueWatchedValue(["ep-a"], "ep-a"), { list: ["ep-a"], changed: false });
   assert.deepEqual(appendUniqueWatchedValue([], 0), { list: [], changed: false });
+});
+
+test("filterDeletedHistory removes tombstoned animeIds and respects clearPending", () => {
+  const items = [
+    { animeId: 101, ep: 1, updatedAt: 10 },
+    { animeId: 202, ep: 3, updatedAt: 20 },
+    { animeId: 303, ep: 5, updatedAt: 30 },
+  ];
+  assert.deepEqual(
+    filterDeletedHistory(items, new Set([202]), false).map((i) => i.animeId),
+    [101, 303],
+  );
+  assert.deepEqual(filterDeletedHistory(items, [101, "303"], false).map((i) => i.animeId), [202]);
+  assert.deepEqual(filterDeletedHistory(items, new Set(), true), []);
 });

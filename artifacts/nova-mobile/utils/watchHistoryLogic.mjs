@@ -76,3 +76,11 @@ export function appendUniqueWatchedValue(existing, value) {
   list.push(str);
   return { list, changed: true };
 }
+export function filterDeletedHistory(items, deletedIds, clearPending = false) {
+  if (clearPending) return [];
+  const deletedSet = deletedIds instanceof Set
+    ? new Set([...deletedIds].map(Number).filter(Number.isFinite))
+    : new Set((Array.isArray(deletedIds) ? deletedIds : []).map(Number).filter(Number.isFinite));
+  if (deletedSet.size === 0) return Array.isArray(items) ? [...items] : [];
+  return (Array.isArray(items) ? items : []).filter((item) => item && !deletedSet.has(Number(item.animeId)));
+}

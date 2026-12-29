@@ -8,7 +8,7 @@ import { setActiveThemeIsWhite } from "@/utils/tv";
 import { syncLocalMangaReadsToLeaderboard } from "@/utils/achievements";
 import { resolveDubbedHistoryParams } from "@/utils/carateenEpisodeRef.mjs";
 import { normalizeWatchlistStatus, resolveWatchlistStatus, WatchlistStatus } from "@/utils/watchlistStatus";
-import { historyEpisodeKey, mergeHistorySnapshots, prependHistoryItem } from "@/utils/watchHistoryLogic.mjs";
+import { filterDeletedHistory, historyEpisodeKey, mergeHistorySnapshots, prependHistoryItem } from "@/utils/watchHistoryLogic.mjs";
 
 export type Theme = "white" | "black" | "amoled" | "vivid";
 export type PosterSize = "normal" | "large";
@@ -581,6 +581,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const favoritesRef = useRef<FavoriteAnime[]>([]);
   const pendingHistoryKeysRef = useRef<Set<string>>(new Set());
   const pendingFavoriteIdsRef = useRef<Set<number>>(new Set());
+  const pendingDeletedHistoryIdsRef = useRef<Set<number>>(new Set());
+  const deletedHistoryAtRef = useRef<Map<number, number>>(new Map());
+  const historyDeletedMutationRef = useRef<Promise<void>>(Promise.resolve());
+  const historyClearStampRef = useRef<number>(0);
   const syncedUserIdRef = useRef<string | null>(null);
   const syncInFlightRef = useRef<Promise<boolean> | null>(null);
   const lastSyncedAtRef = useRef<number>(0);
@@ -662,10 +666,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const writeDeletedIds = useCallback(async (key: string, ids: number[]) => {
-    await AsyncStorage.setItem(key, JSON.stringify([...new Set(ids)]));
+    const unique = [...new Set(ids.map(Number).filter(Number.isFinite))];
+    if (unique.length === 0) {
+      await AsyncStorage.removeItem(key);
+    } else {
+      await AsyncStorage.setItem(key, JSON.stringify(unique));
+    }
+  }, []);
+
+  const mutateHistoryDeletedIds = useCallback(
+    async (userId: string, updater: (current: number[]) => number[]): Promise<number[]> => {
+      const key = HISTORY_DELETED_KEY(userId);
+      let nextIds: number[] = [];
+      const run = historyDeletedMutationRef.current.then(async () => {
+        const current = await readDeletedIds(key);
+        nextIds = [...new Set(updater(current).map(Number).filter(Number.isFinite))];
+        await writeDeletedIds(key, nextIds);
+      });
+      historyDeletedMutationRef.current = run.catch(() => {});
+      await run;
+      return nextIds;
+    },
+    [readDeletedIds, writeDeletedIds],
+  );
+
+  const persistHistorySnapshot = useCallback((items: WatchProgress[]) => {
+    const owner = dataOwnerRef.current;
+    if (owner === "loading") return;
+    const storageKey = owner ? ACCOUNT_HISTORY_KEY(owner) : ANONYMOUS_HISTORY_KEY;
+    void AsyncStorage.setItem(storageKey, JSON.stringify(items)).catch(() => {});
   }, []);
 
   const postHistory = useCallback(async (item: WatchProgress): Promise<boolean> => {
+    const animeId = Number(item.animeId);
+    const startedAt = Date.now();
     try {
       const response = await secureFetch(accountUrl("/user/history"), {
         method: "POST",
@@ -684,6 +718,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...(item.english ? { english: item.english } : {}),
         }),
       });
+      // If the user deleted this anime while POST was in flight, ensure the server
+      // does not keep a resurrected row.
+      const deletedAt = deletedHistoryAtRef.current.get(animeId) ?? 0;
+      if (response.ok && deletedAt >= startedAt) {
+        void secureFetch(accountUrl(`/user/history/anime/${animeId}`), { method: "DELETE" }).catch(() => {});
+        return false;
+      }
       return response.ok;
     } catch {
       return false;
@@ -723,6 +764,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (syncInFlightRef.current) return syncInFlightRef.current;
     const task = (async (): Promise<boolean> => {
     try {
+      const syncStartedAt = Date.now();
       const [historyResponse, favoritesResponse] = await Promise.all([
         secureFetch(accountUrl("/user/history?limit=100")),
         secureFetch(accountUrl("/user/favorites")),
@@ -737,7 +779,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         readDeletedIds(HISTORY_DELETED_KEY(userId)),
         readDeletedIds(FAVORITES_DELETED_KEY(userId)),
       ]);
-      const deletedHistorySet = new Set(deletedHistory);
+      const deletedHistorySet = new Set<number>([
+        ...deletedHistory,
+        ...pendingDeletedHistoryIdsRef.current,
+      ]);
+      deletedHistorySet.forEach((id) => pendingDeletedHistoryIdsRef.current.add(id));
       const deletedFavoritesSet = new Set(deletedFavorites);
       const [historyClearPending, favoritesClearPending] = await Promise.all([
         AsyncStorage.getItem(HISTORY_CLEAR_PENDING_KEY(userId)),
@@ -760,10 +806,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // A local delete wins over a stale remote row. Retry that delete before
       // clearing its tombstone, so a temporary outage cannot resurrect content.
       let historyDeletesSucceeded = true;
+      const succeededDeletedHistoryIds: number[] = [];
       for (const animeId of deletedHistorySet) {
         try {
           const response = await secureFetch(accountUrl(`/user/history/anime/${animeId}`), { method: "DELETE" });
-          if (!response.ok) historyDeletesSucceeded = false;
+          if (response.ok) {
+            succeededDeletedHistoryIds.push(animeId);
+          } else {
+            historyDeletesSucceeded = false;
+          }
         } catch {
           historyDeletesSucceeded = false;
         }
@@ -778,11 +829,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      const clearStampBeforeSync = historyClearStampRef.current;
       if (historyClearPending === "1") {
         try {
           const response = await secureFetch(accountUrl("/user/history"), { method: "DELETE" });
-          if (response.ok) await AsyncStorage.removeItem(HISTORY_CLEAR_PENDING_KEY(userId));
-          else historyDeletesSucceeded = false;
+          if (response.ok) {
+            if (historyClearStampRef.current === clearStampBeforeSync) {
+              await AsyncStorage.removeItem(HISTORY_CLEAR_PENDING_KEY(userId));
+            }
+          } else {
+            historyDeletesSucceeded = false;
+          }
         } catch {
           historyDeletesSucceeded = false;
         }
@@ -808,7 +865,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       const historyToUpload: WatchProgress[] = [];
       for (const item of localHistory) {
-        if (deletedHistorySet.has(item.animeId)) continue;
+        if (deletedHistorySet.has(Number(item.animeId)) || pendingDeletedHistoryIdsRef.current.has(Number(item.animeId))) continue;
         const key = historyKey(item);
         const remote = historyClearPending === "1" ? undefined : remoteHistoryByKey.get(key);
         const isPendingLocal = pendingHistoryKeysRef.current.has(key);
@@ -874,10 +931,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const historyUploadsSucceeded = historyUploadResults.every(Boolean);
       const favoriteUploadsSucceeded = favoriteUploadResults.every(Boolean);
 
-      if (historyDeletesSucceeded && historyUploadsSucceeded) {
-        await AsyncStorage.removeItem(HISTORY_DELETED_KEY(userId));
-        historyToUpload.slice(0, 12).forEach((it) => pendingHistoryKeysRef.current.delete(historyKey(it)));
+      const removableHistoryTombstones = succeededDeletedHistoryIds.filter(
+        (id) => (deletedHistoryAtRef.current.get(id) ?? 0) <= syncStartedAt,
+      );
+      if (removableHistoryTombstones.length > 0) {
+        const removeSet = new Set(removableHistoryTombstones);
+        removableHistoryTombstones.forEach((id) => pendingDeletedHistoryIdsRef.current.delete(id));
+        await mutateHistoryDeletedIds(userId, (ids) => ids.filter((id) => !removeSet.has(id)));
       }
+      const uploadedHistorySlice = historyToUpload.slice(0, 12);
+      uploadedHistorySlice.forEach((it, idx) => {
+        if (historyUploadResults[idx]) pendingHistoryKeysRef.current.delete(historyKey(it));
+      });
       if (favoriteDeletesSucceeded && favoriteUploadsSucceeded) {
         await AsyncStorage.removeItem(FAVORITES_DELETED_KEY(userId));
         favoritesToUpload.slice(0, 12).forEach((it) => pendingFavoriteIdsRef.current.delete(it.id));
@@ -888,15 +953,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (currentUserRef.current?.id !== userId) return false;
       syncedUserIdRef.current = userId;
       lastSyncedAtRef.current = Date.now();
-      // A sync started before the user opened/auto-advanced to a new episode
-      // must never overwrite that newer local write with its stale snapshot.
-      const finalHistory = mergeHistorySnapshots(
-        [...mergedHistory.values()],
-        watchHistoryRef.current,
-        pendingHistoryKeysRef.current,
+      // Always re-apply the latest in-flight tombstones before updating state
+      // or persisting, so an anime deleted during sync can never resurrect.
+      const latestDeletedIds = await readDeletedIds(HISTORY_DELETED_KEY(userId));
+      const finalDeletedSet = new Set<number>([
+        ...latestDeletedIds,
+        ...pendingDeletedHistoryIdsRef.current,
+      ]);
+      const finalHistory = filterDeletedHistory(
+        mergeHistorySnapshots(
+          [...mergedHistory.values()],
+          watchHistoryRef.current,
+          pendingHistoryKeysRef.current,
+        ),
+        finalDeletedSet,
+        false,
       );
       watchHistoryRef.current = finalHistory;
       setWatchHistory(finalHistory);
+      persistHistorySnapshot(finalHistory);
       setFavorites([...mergedFavorites.values()].sort((a, b) => b.addedAt - a.addedAt).slice(0, MAX_FAVORITES));
       return historyDeletesSucceeded && favoriteDeletesSucceeded &&
         historyUploadsSucceeded && favoriteUploadsSucceeded;
@@ -909,7 +984,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     })();
     syncInFlightRef.current = task;
     return task;
-  }, [accountUrl, postFavorite, postHistory, readDeletedIds]);
+  }, [accountUrl, mutateHistoryDeletedIds, persistHistorySnapshot, postFavorite, postHistory, readDeletedIds]);
 
   const syncAccountNow = useCallback(async (force = false): Promise<boolean> => {
     const userId = currentUserRef.current?.id;
@@ -955,6 +1030,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       syncedUserIdRef.current = null;
       pendingHistoryKeysRef.current.clear();
       pendingFavoriteIdsRef.current.clear();
+      pendingDeletedHistoryIdsRef.current.clear();
+      deletedHistoryAtRef.current.clear();
     }
 
     const parseArray = <T,>(raw: string | null): T[] => {
@@ -983,15 +1060,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     void (async () => {
-      const [historyRaw, favoritesRaw] = await Promise.all([
+      const [historyRaw, favoritesRaw, deletedHistoryIds, historyClearPending] = await Promise.all([
         AsyncStorage.getItem(ACCOUNT_HISTORY_KEY(userId)).catch(() => null),
         AsyncStorage.getItem(ACCOUNT_FAVORITES_KEY(userId)).catch(() => null),
+        readDeletedIds(HISTORY_DELETED_KEY(userId)),
+        AsyncStorage.getItem(HISTORY_CLEAR_PENDING_KEY(userId)).catch(() => null),
       ]);
       if (cancelled || currentUserRef.current?.id !== userId) return;
 
-      const localHistory = parseArray<WatchProgress>(historyRaw);
+      deletedHistoryIds.forEach((id) => pendingDeletedHistoryIdsRef.current.add(id));
+      const localHistory = filterDeletedHistory(
+        parseArray<WatchProgress>(historyRaw),
+        pendingDeletedHistoryIdsRef.current,
+        historyClearPending === "1",
+      );
       const localFavorites = parseArray<FavoriteAnime>(favoritesRaw);
       dataOwnerRef.current = userId;
+      watchHistoryRef.current = localHistory;
       setWatchHistory(localHistory);
       setFavorites(localFavorites);
 
@@ -1010,6 +1095,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     currentUser?.id,
     favoritesHydrated,
     historyHydrated,
+    readDeletedIds,
     syncAccountData,
   ]);
 
@@ -1160,24 +1246,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
    * this callback.
    */
   const addToHistory = useCallback(async (item: WatchProgress) => {
-    const userId = currentUser?.id;
+    const userId = currentUserRef.current?.id ?? currentUser?.id;
+    const animeId = Number(item.animeId);
+    pendingDeletedHistoryIdsRef.current.delete(animeId);
+    deletedHistoryAtRef.current.delete(animeId);
     if (userId) {
-      const key = HISTORY_DELETED_KEY(userId);
-      const deleted = await readDeletedIds(key);
-      if (deleted.includes(item.animeId)) {
-        await writeDeletedIds(key, deleted.filter(id => id !== item.animeId));
-      }
+      await mutateHistoryDeletedIds(userId, (ids) => ids.filter((id) => id !== animeId));
     }
     const nextHistory = prependHistoryItem(watchHistoryRef.current, item, 100);
     watchHistoryRef.current = nextHistory;
     setWatchHistory(nextHistory);
     // Persist immediately as well as through the state effect. Auto-next and
     // rapid back navigation can unmount before a later render/effect writes.
-    const owner = dataOwnerRef.current;
-    if (owner !== "loading") {
-      const storageKey = owner ? ACCOUNT_HISTORY_KEY(owner) : ANONYMOUS_HISTORY_KEY;
-      void AsyncStorage.setItem(storageKey, JSON.stringify(nextHistory)).catch(() => {});
-    }
+    persistHistorySnapshot(nextHistory);
     if (userId) {
       const hKey = historyKey(item);
       pendingHistoryKeysRef.current.add(hKey);
@@ -1185,7 +1266,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (ok) pendingHistoryKeysRef.current.delete(hKey);
       });
     }
-  }, [currentUser?.id, postHistory, readDeletedIds, writeDeletedIds]);
+  }, [currentUser?.id, mutateHistoryDeletedIds, persistHistorySnapshot, postHistory]);
 
   /*
    * Persist after React commits the new state. This keeps storage I/O out of
@@ -1208,32 +1289,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [favorites, favoritesHydrated, currentUser?.id]);
 
   const removeFromHistory = useCallback(async (animeId: number) => {
-    setWatchHistory((prev) => prev.filter((h) => h.animeId !== animeId));
-    const userId = currentUser?.id;
+    const targetId = Number(animeId);
+    const prevHistory = watchHistoryRef.current;
+    prevHistory.forEach((h) => {
+      if (Number(h.animeId) === targetId) {
+        pendingHistoryKeysRef.current.delete(historyKey(h));
+      }
+    });
+    const nextHistory = prevHistory.filter((h) => Number(h.animeId) !== targetId);
+    watchHistoryRef.current = nextHistory;
+    setWatchHistory(nextHistory);
+    persistHistorySnapshot(nextHistory);
+
+    const userId = currentUserRef.current?.id ?? currentUser?.id;
     if (!userId) return;
 
-    const key = HISTORY_DELETED_KEY(userId);
-    const deleted = await readDeletedIds(key);
-    await writeDeletedIds(key, [...deleted, animeId]);
+    const deleteStamp = Date.now();
+    deletedHistoryAtRef.current.set(targetId, deleteStamp);
+    pendingDeletedHistoryIdsRef.current.add(targetId);
+    await mutateHistoryDeletedIds(userId, (ids) => [...ids, targetId]);
     try {
-      const response = await secureFetch(accountUrl(`/user/history/anime/${animeId}`), { method: "DELETE" });
-      if (response.ok) {
-        await writeDeletedIds(key, deleted.filter(id => id !== animeId));
+      const response = await secureFetch(accountUrl(`/user/history/anime/${targetId}`), { method: "DELETE" });
+      if (response.ok && deletedHistoryAtRef.current.get(targetId) === deleteStamp) {
+        pendingDeletedHistoryIdsRef.current.delete(targetId);
+        await mutateHistoryDeletedIds(userId, (ids) => ids.filter((id) => id !== targetId));
       }
     } catch {}
-  }, [accountUrl, currentUser?.id, readDeletedIds, writeDeletedIds]);
+  }, [accountUrl, currentUser?.id, mutateHistoryDeletedIds, persistHistorySnapshot]);
 
   const clearHistory = useCallback(async () => {
+    historyClearStampRef.current += 1;
+    const clearStamp = historyClearStampRef.current;
+    pendingHistoryKeysRef.current.clear();
+    watchHistoryRef.current = [];
     setWatchHistory([]);
-    const userId = currentUser?.id;
+    persistHistorySnapshot([]);
+
+    const userId = currentUserRef.current?.id ?? currentUser?.id;
     if (!userId) return;
     const pendingKey = HISTORY_CLEAR_PENDING_KEY(userId);
     await AsyncStorage.setItem(pendingKey, "1");
     try {
       const response = await secureFetch(accountUrl("/user/history"), { method: "DELETE" });
-      if (response.ok) await AsyncStorage.removeItem(pendingKey);
+      if (response.ok && historyClearStampRef.current === clearStamp) {
+        await AsyncStorage.removeItem(pendingKey);
+      }
     } catch {}
-  }, [accountUrl, currentUser?.id]);
+  }, [accountUrl, currentUser?.id, persistHistorySnapshot]);
 
   const toggleFavorite = useCallback(async (anime: FavoriteAnime) => {
     const exists = favorites.some((f) => f.id === anime.id);
