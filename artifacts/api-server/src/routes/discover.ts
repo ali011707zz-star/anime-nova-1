@@ -32,6 +32,8 @@ const bridgeCache = new Map<string, CacheEntry<any>>();
 const randomPoolCache = new Map<string, CacheEntry<any[]>>();
 const popularCharsCache = new Map<string, CacheEntry<any>>();
 const characterBioArCache = new Map<number, CacheEntry<{ id: number; descriptionAr: string | null; descriptionEn: string | null; translated: boolean }>>();
+const characterDetailCache = new Map<number, CacheEntry<any>>();
+const CACHE_TTL_2H = 2 * 60 * 60 * 1000;
 const CACHE_TTL_1H = 60 * 60 * 1000;
 const arTranslateCache = new Map<string, string>();
 
@@ -897,6 +899,247 @@ router.get("/discover/character-bio-ar", async (req: Request, res: Response) => 
   } catch (err: any) {
     logger.error({ err: err?.message, id }, "[discover/character-bio-ar] failed");
     return res.status(502).json({ error: "تعذر ترجمة نبذة الشخصية الآن" });
+  }
+});
+
+
+function cleanBioChunk(raw: string): string {
+  return stripHtml(raw)
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/(\*\*|__|~~|`)/g, "")
+    .replace(/(^|\s)[*_](?=\S)|(?<=\S)[*_](?=\s|$)/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function parseBioSegments(raw: string): { segments: Array<{ text: string; isSpoiler: boolean }>; plainNonSpoiler: string } {
+  const input = String(raw || "");
+  if (!input.trim()) return { segments: [], plainNonSpoiler: "" };
+  const segments: Array<{ text: string; isSpoiler: boolean }> = [];
+  const spoilerRe = /~!([\s\S]*?)!~/g;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  while ((match = spoilerRe.exec(input)) !== null) {
+    if (match.index > lastIdx) {
+      const before = cleanBioChunk(input.slice(lastIdx, match.index));
+      if (before) segments.push({ text: before, isSpoiler: false });
+    }
+    const spoilerText = cleanBioChunk(match[1] || "");
+    if (spoilerText) segments.push({ text: spoilerText, isSpoiler: true });
+    lastIdx = match.index + match[0].length;
+  }
+  if (lastIdx < input.length) {
+    const rest = cleanBioChunk(input.slice(lastIdx));
+    if (rest) segments.push({ text: rest, isSpoiler: false });
+  }
+  const plainNonSpoiler = segments
+    .filter((s) => !s.isSpoiler)
+    .map((s) => s.text)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 700);
+  return { segments, plainNonSpoiler };
+}
+
+function vaLanguageRank(lang: string): number {
+  const l = lang.toLowerCase();
+  if (l.includes("japanese")) return 0;
+  if (l.includes("arabic")) return 1;
+  if (l.includes("english")) return 2;
+  if (l.includes("korean")) return 3;
+  if (l.includes("chinese")) return 4;
+  return 5;
+}
+
+router.get("/discover/character/:id", async (req: Request, res: Response) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ error: "معرّف الشخصية غير صالح" });
+  }
+  if (!checkRateLimit(`char-detail:${getClientIp(req)}`, 60, 60_000)) {
+    return res.status(429).json({ error: "عدد الطلبات كبير، حاول بعد قليل" });
+  }
+  const cached = getBoundedCache(characterDetailCache, id);
+  if (cached) {
+    const bioHit = getBoundedCache(characterBioArCache, id);
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    return res.json(bioHit?.descriptionAr && !cached.descriptionAr ? { ...cached, descriptionAr: bioHit.descriptionAr } : cached);
+  }
+  try {
+    const query = `query ($id: Int) {
+      Character(id: $id) {
+        id
+        name { full native alternative }
+        image { large medium }
+        favourites
+        siteUrl
+        age
+        gender
+        bloodType
+        dateOfBirth { year month day }
+        description(asHtml: false)
+        media(sort: [POPULARITY_DESC], perPage: 30) {
+          edges {
+            characterRole
+            voiceActors(sort: [RELEVANCE, ID]) {
+              id
+              name { full native }
+              languageV2
+              image { large medium }
+              siteUrl
+            }
+            node {
+              id
+              type
+              format
+              status
+              seasonYear
+              startDate { year }
+              title { romaji english native }
+              coverImage { extraLarge large medium }
+              averageScore
+              episodes
+              chapters
+            }
+          }
+        }
+      }
+    }`;
+    const data = await queryAniList(query, { id });
+    const c = data?.Character;
+    if (!c?.id) {
+      return res.status(404).json({ error: "الشخصية غير موجودة" });
+    }
+
+    const { segments, plainNonSpoiler } = parseBioSegments(String(c.description || ""));
+    const bioCached = getBoundedCache(characterBioArCache, id);
+
+    const vaMap = new Map<number, {
+      id: number;
+      name: string;
+      nativeName: string | null;
+      language: string;
+      image: string;
+      siteUrl: string | null;
+      worksCount: number;
+    }>();
+    const animeWorks: any[] = [];
+    const mangaWorks: any[] = [];
+    const seenAnime = new Set<number>();
+    const seenManga = new Set<number>();
+
+    const edges: any[] = Array.isArray(c?.media?.edges) ? c.media.edges : [];
+    for (const edge of edges) {
+      const node = edge?.node;
+      if (!node?.id) continue;
+      const role = String(edge?.characterRole || "SUPPORTING").toUpperCase();
+      const english = String(node?.title?.english || "").trim();
+      const romaji = String(node?.title?.romaji || "").trim();
+      const nativeTitle = String(node?.title?.native || "").trim();
+      const displayTitle = english || romaji || nativeTitle || "";
+      const cover = String(node?.coverImage?.large || node?.coverImage?.extraLarge || node?.coverImage?.medium || "");
+      const year = Number(node?.seasonYear || node?.startDate?.year || 0) || null;
+      const score = Number(node?.averageScore || 0) > 0 ? Number(node.averageScore) : null;
+
+      if (node.type === "ANIME" && !seenAnime.has(Number(node.id))) {
+        seenAnime.add(Number(node.id));
+        const titleAr = getKnownArabicAnimeTitle(Number(node.id), english, romaji) || null;
+        animeWorks.push({
+          id: Number(node.id),
+          title: displayTitle,
+          titleAr,
+          english: english || null,
+          romaji: romaji || null,
+          cover,
+          year,
+          format: String(node?.format || "").trim() || null,
+          status: String(node?.status || "").trim() || null,
+          score,
+          episodes: Number(node?.episodes || 0) || null,
+          role,
+        });
+      } else if (node.type === "MANGA" && !seenManga.has(Number(node.id))) {
+        seenManga.add(Number(node.id));
+        mangaWorks.push({
+          id: Number(node.id),
+          title: displayTitle,
+          english: english || null,
+          romaji: romaji || null,
+          cover,
+          year,
+          format: String(node?.format || "").trim() || null,
+          status: String(node?.status || "").trim() || null,
+          score,
+          chapters: Number(node?.chapters || 0) || null,
+          role,
+        });
+      }
+
+      const vas: any[] = Array.isArray(edge?.voiceActors) ? edge.voiceActors : [];
+      for (const va of vas) {
+        const vaId = Number(va?.id || 0);
+        if (!vaId) continue;
+        const existing = vaMap.get(vaId);
+        if (existing) {
+          existing.worksCount += 1;
+        } else {
+          vaMap.set(vaId, {
+            id: vaId,
+            name: String(va?.name?.full || va?.name?.native || "").trim(),
+            nativeName: String(va?.name?.native || "").trim() || null,
+            language: String(va?.languageV2 || "").trim() || "Unknown",
+            image: String(va?.image?.large || va?.image?.medium || ""),
+            siteUrl: String(va?.siteUrl || "").trim() || null,
+            worksCount: 1,
+          });
+        }
+      }
+    }
+
+    const voiceActors = [...vaMap.values()]
+      .filter((v) => v.name)
+      .sort((a, b) => {
+        const rDiff = vaLanguageRank(a.language) - vaLanguageRank(b.language);
+        if (rDiff !== 0) return rDiff;
+        return b.worksCount - a.worksCount;
+      })
+      .slice(0, 24);
+
+    const dobRaw = c?.dateOfBirth || {};
+    const dateOfBirth = dobRaw?.day || dobRaw?.month || dobRaw?.year
+      ? {
+          year: Number(dobRaw.year) || null,
+          month: Number(dobRaw.month) || null,
+          day: Number(dobRaw.day) || null,
+        }
+      : null;
+
+    const payload = {
+      id: Number(c.id),
+      name: String(c?.name?.full || c?.name?.native || "").trim(),
+      nativeName: String(c?.name?.native || "").trim() || null,
+      alternatives: Array.isArray(c?.name?.alternative) ? c.name.alternative.map((s: any) => String(s || "").trim()).filter(Boolean).slice(0, 5) : [],
+      image: String(c?.image?.large || c?.image?.medium || ""),
+      favourites: Number(c?.favourites || 0),
+      siteUrl: String(c?.siteUrl || "").trim() || `https://anilist.co/character/${id}`,
+      age: c?.age ? String(c.age).trim() : null,
+      gender: c?.gender ? String(c.gender).trim() : null,
+      bloodType: c?.bloodType ? String(c.bloodType).trim() : null,
+      dateOfBirth,
+      descriptionSegments: segments,
+      descriptionEn: plainNonSpoiler || null,
+      descriptionAr: bioCached?.descriptionAr || null,
+      voiceActors,
+      animeWorks,
+      mangaWorks,
+    };
+    setBoundedCache(characterDetailCache, id, payload, CACHE_TTL_2H);
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    return res.json(payload);
+  } catch (err: any) {
+    logger.error({ err: err?.message, id }, "[discover/character/:id] failed");
+    return res.status(502).json({ error: "تعذر تحميل تفاصيل الشخصية الآن" });
   }
 });
 

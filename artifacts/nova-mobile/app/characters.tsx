@@ -123,13 +123,18 @@ export default function PopularCharactersScreen() {
 
   useEffect(() => {
     const rawId = String(params.selected || "").trim();
-    if (!rawId || selectedParamHandledRef.current === rawId || items.length === 0) return;
+    if (!rawId || selectedParamHandledRef.current === rawId) return;
+    selectedParamHandledRef.current = rawId;
     const found = items.find((c) => String(c.id) === rawId);
-    if (found) {
-      selectedParamHandledRef.current = rawId;
-      setSelected(found);
-    }
-  }, [params.selected, items]);
+    router.push({
+      pathname: "/character/[id]" as any,
+      params: {
+        id: rawId,
+        ...(found?.name ? { name: found.name } : {}),
+        ...(found?.image ? { image: found.image } : {}),
+      },
+    });
+  }, [params.selected, items, router]);
 
   useEffect(() => {
     if (!selected) {
@@ -279,7 +284,7 @@ export default function PopularCharactersScreen() {
             const isFav = favIds.has(item.id);
             return (
               <Pressable
-                onPress={() => setSelected(item)}
+                onPress={() => router.push({ pathname: "/character/[id]" as any, params: { id: String(item.id), name: item.name, image: item.image, ...(item.animeId ? { animeId: String(item.animeId) } : {}), ...(item.animeTitle ? { animeTitle: item.animeTitle } : {}) } })}
                 focusable={tvMode}
                 style={({ focused, pressed }) => [
                   styles.card,

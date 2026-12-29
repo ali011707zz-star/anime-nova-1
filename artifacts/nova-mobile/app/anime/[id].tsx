@@ -194,12 +194,13 @@ function MetaCard({ label, value, badge, wide }: { label: string; value: string;
   );
 }
 
-function CharCard({ e, animeId, animeTitle, favIds, onToggle, tvMode = false, columns = 3 }: {
+function CharCard({ e, animeId, animeTitle, favIds, onToggle, onOpenDetail, tvMode = false, columns = 3 }: {
   e: any;
   animeId: number;
   animeTitle: string;
   favIds: Set<number>;
   onToggle: (c: { id: number; name: string; image?: string; animeId: number; animeTitle: string }) => void;
+  onOpenDetail: (c: { id: number; name: string; image?: string; animeId: number; animeTitle: string }) => void;
   tvMode?: boolean;
   columns?: number;
 }) {
@@ -209,9 +210,10 @@ function CharCard({ e, animeId, animeTitle, favIds, onToggle, tvMode = false, co
   const cardWidth = Math.floor((width - (tvMode ? 88 : 32) - gap * (columns - 1)) / columns);
   const n = e.node;
   const isFav = favIds.has(n.id);
+  const payload = { id: n.id, name: n.name?.full || "", image: n.image?.large, animeId, animeTitle };
   return (
     <Pressable
-      onPress={() => onToggle({ id: n.id, name: n.name?.full || "", image: n.image?.large, animeId, animeTitle })}
+      onPress={() => onOpenDetail(payload)}
       focusable={tvMode}
       style={({ focused }) => [
         d.charCard,
@@ -222,9 +224,16 @@ function CharCard({ e, animeId, animeTitle, favIds, onToggle, tvMode = false, co
     >
       <View style={[d.charImgWrap, { width: cardWidth - (tvMode ? 4 : 0) }, e.role === "MAIN" && d.charImgMain]}>
         {n.image?.large ? <Image source={{ uri: n.image.large }} style={d.charImg} /> : null}
-        <View style={[d.charHeartBtn, isFav && d.charHeartBtnActive]}>
+        <Pressable
+          onPress={(ev) => {
+            ev?.stopPropagation?.();
+            onToggle(payload);
+          }}
+          hitSlop={8}
+          style={[d.charHeartBtn, isFav && d.charHeartBtnActive]}
+        >
           <Ionicons name={isFav ? "heart" : "heart-outline"} size={12} color={isFav ? "#fff" : "rgba(255,255,255,0.90)"} />
-        </View>
+        </Pressable>
       </View>
       <Text style={[d.charName, { width: cardWidth }]} numberOfLines={2}>{n.name?.full}</Text>
     </Pressable>
@@ -455,6 +464,19 @@ export default function AnimeDetailScreen() {
     setFavCharIds(new Set(updated.map(c => c.id)));
     try { await AsyncStorage.setItem("fav-characters", JSON.stringify(updated)); } catch {}
   }, []);
+
+  const openCharDetail = useCallback((c: { id: number; name: string; image?: string; animeId: number; animeTitle: string }) => {
+    router.push({
+      pathname: "/character/[id]" as any,
+      params: {
+        id: String(c.id),
+        name: c.name,
+        ...(c.image ? { image: c.image } : {}),
+        animeId: String(c.animeId),
+        animeTitle: c.animeTitle,
+      },
+    });
+  }, [router]);
 
   useEffect(() => {
     const normalized = normalizeDetailParams({ id, src, title, english, cover, ep });
@@ -1537,7 +1559,7 @@ export default function AnimeDetailScreen() {
                 <>
                   <Text style={d.tabSubTitle}>الشخصيات الرئيسية</Text>
                   <View style={[d.charGrid, tvMode && d.tvCharGrid]}>
-                    {mainChars.map((e: any) => <CharCard key={e.node.id} e={e} animeId={anime.id} animeTitle={anime.title?.romaji || ""} favIds={favCharIds} onToggle={toggleChar} tvMode={tvMode} columns={tvMode ? 5 : 3} />)}
+                    {mainChars.map((e: any) => <CharCard key={e.node.id} e={e} animeId={anime.id} animeTitle={anime.title?.romaji || ""} favIds={favCharIds} onToggle={toggleChar} onOpenDetail={openCharDetail} tvMode={tvMode} columns={tvMode ? 5 : 3} />)}
                   </View>
                 </>
               )}
@@ -1546,12 +1568,12 @@ export default function AnimeDetailScreen() {
                   <Text style={[d.tabSubTitle, { marginTop: 12 }]}>الشخصيات المساعدة</Text>
                   {tvMode ? (
                     <View style={[d.charGrid, d.tvCharGrid]}>
-                      {suppChars.slice(0, 10).map((e: any) => <CharCard key={e.node.id} e={e} animeId={anime.id} animeTitle={anime.title?.romaji || ""} favIds={favCharIds} onToggle={toggleChar} tvMode={tvMode} columns={5} />)}
+                      {suppChars.slice(0, 10).map((e: any) => <CharCard key={e.node.id} e={e} animeId={anime.id} animeTitle={anime.title?.romaji || ""} favIds={favCharIds} onToggle={toggleChar} onOpenDetail={openCharDetail} tvMode={tvMode} columns={5} />)}
                     </View>
                   ) : (
                     <ScrollView horizontal focusable={false} showsHorizontalScrollIndicator={false}>
                       <View style={[d.charGrid, d.charGridHorizontal]}>
-                        {suppChars.slice(0, 8).map((e: any) => <CharCard key={e.node.id} e={e} animeId={anime.id} animeTitle={anime.title?.romaji || ""} favIds={favCharIds} onToggle={toggleChar} tvMode={false} columns={5} />)}
+                        {suppChars.slice(0, 8).map((e: any) => <CharCard key={e.node.id} e={e} animeId={anime.id} animeTitle={anime.title?.romaji || ""} favIds={favCharIds} onToggle={toggleChar} onOpenDetail={openCharDetail} tvMode={false} columns={5} />)}
                       </View>
                     </ScrollView>
                   )}

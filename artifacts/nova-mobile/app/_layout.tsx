@@ -341,6 +341,7 @@ function RootLayoutNav() {
         <Stack.Screen name="stardima-servers" options={{ headerShown: false, animation: "slide_from_right" }} />
         <Stack.Screen name="stardima-player" options={watchScreenOptions} />
         <Stack.Screen name="anime/[id]" options={{ headerShown: false, animation: "slide_from_bottom" }} />
+        <Stack.Screen name="character/[id]" options={{ headerShown: false, animation: "slide_from_right" }} />
         <Stack.Screen name="manga" options={{ headerShown: false }} />
         <Stack.Screen name="manga/[id]" options={{ headerShown: false, animation: "slide_from_bottom" }} />
         <Stack.Screen name="seasons" options={{ headerShown: false }} />
