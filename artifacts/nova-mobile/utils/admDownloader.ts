@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Linking, Platform, Share } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { hasNativeOpenInAdm, openInAdmNative } from "expo-nova-download";
+import { hasNativeOpenInAdm, openInAdmNative, hasNativeOpenIn1dm, openIn1dmNative } from "expo-nova-download";
 import { getBaseUrl } from "@/utils/baseUrl";
-import { getDownloadToken } from "@/utils/secureApi";
+import { getDownloadToken, secureFetch } from "@/utils/secureApi";
 import {
   ADM_MARKET_URL,
   ADM_PLAY_STORE_URL,
@@ -312,6 +312,129 @@ export async function resolveStrictAdmUrlForClient(
  * 3) Tier 3: HLS servers (KW, MP, RE, AD, HD, BBZ, DX) via signed /api/anime/download-mp4?prepare=1
  *    so the remuxed MP4 is cached BEFORE ADM opens it (instant HTTP 206 + multi-thread speed).
  */
+function isOpaqueTicketUrl(url: string): boolean {
+  return /^https?:\/\/[^/]+\/d\/[A-Za-z0-9_-]{12,32}\//i.test(String(url || "").trim());
+}
+
+function isOwnApiDownloadUrl(url: string, apiBase?: string): boolean {
+  const raw = String(url || "").trim();
+  if (!raw) return false;
+  if (raw.startsWith("/api/")) return true;
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase();
+    let baseHost = "";
+    if (apiBase) {
+      try { baseHost = new URL(apiBase).hostname.toLowerCase(); } catch {}
+    }
+    const isOwn =
+      host === "anime-nova.top" ||
+      host === "www.anime-nova.top" ||
+      (baseHost !== "" && host === baseHost);
+    return isOwn && u.pathname.startsWith("/api/");
+  } catch {
+    return false;
+  }
+}
+
+type OpaqueTicketResult =
+  | { ok: true; url: string; kind: "mp4" | "hls" }
+  | { ok: false; code: string; status?: number; serverBusy?: boolean; messageAr: string };
+
+async function mintOpaqueDownloadTicket(input: {
+  apiBase: string;
+  targetUrl: string;
+  kind: "mp4" | "hls";
+  filename?: string;
+  ref?: string;
+  headers?: Record<string, string>;
+  prepare?: boolean;
+}): Promise<OpaqueTicketResult> {
+  const cleanBase = String(input.apiBase || getBaseUrl()).replace(/\/+$/, "");
+  const ctrl = new AbortController();
+  const timeoutMs = input.prepare ? 60_000 : 18_000;
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await secureFetch(`${cleanBase}/api/dl/ticket`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        targetUrl: input.targetUrl,
+        kind: input.kind,
+        filename: input.filename || "",
+        ref: input.ref || "",
+        headers: input.headers || undefined,
+        prepare: Boolean(input.prepare),
+      }),
+    });
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      url?: string;
+      kind?: "mp4" | "hls";
+      code?: string;
+      status?: number;
+    } | null;
+    if (!res.ok || !data?.ok || !data?.url || isOwnApiDownloadUrl(data.url, cleanBase)) {
+      const code = String(data?.code || `HTTP_${res.status}`);
+      if (res.status === 503 || code === "SERVER_BUSY") {
+        return {
+          ok: false,
+          code,
+          status: res.status,
+          serverBusy: true,
+          messageAr: "خادم التحويل مشغول حالياً بطلبات أخرى. جرّب سيرفراً آخر أو التحميل داخل التطبيق.",
+        };
+      }
+      if (res.status === 404 || code === "UPSTREAM_UNAVAILABLE") {
+        return {
+          ok: false,
+          code,
+          status: data?.status || res.status,
+          messageAr: "لم يتم العثور على ملف الحلقة في هذا السيرفر (الرابط منتهي أو محذوف). جرّب سيرفراً آخر.",
+        };
+      }
+      if (res.status === 403 || code === "INVALID_TOKEN") {
+        return {
+          ok: false,
+          code,
+          status: res.status,
+          messageAr: "تعذّر توثيق رابط التنزيل مؤقتاً. أعد المحاولة بعد لحظة.",
+        };
+      }
+      if (code === "PREPARE_TIMEOUT" || res.status === 504) {
+        return {
+          ok: false,
+          code,
+          status: res.status,
+          messageAr: "استغرق تجهيز هذا السيرفر وقتاً طويلاً. جرّب سيرفراً آخر أو التحميل داخل التطبيق.",
+        };
+      }
+      return {
+        ok: false,
+        code,
+        status: data?.status || res.status,
+        messageAr: "تعذّر تجهيز رابط تنزيل صالح لهذا السيرفر حالياً. جرّب سيرفراً آخر أو التحميل داخل التطبيق.",
+      };
+    }
+    return {
+      ok: true,
+      url: data.url,
+      kind: data.kind === "hls" ? "hls" : "mp4",
+    };
+  } catch {
+    return {
+      ok: false,
+      code: "NETWORK_ERROR",
+      messageAr: input.prepare
+        ? "استغرق تجهيز هذا السيرفر وقتاً طويلاً. جرّب سيرفراً آخر أو التحميل داخل التطبيق."
+        : "تعذّر الاتصال بالخادم لتجهيز رابط التنزيل الآمن. تحقق من اتصالك وأعد المحاولة.",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function resolveUniversalAdmUrlForClient(
   input: AdmResolutionInput & {
     title?: string;
@@ -363,125 +486,40 @@ export async function resolveUniversalAdmUrlForClient(
     };
   }
 
-  // Tier 3 (HLS): Pre-warm / remux on server before handing off to ADM
-  if (plan.needsPrepare && plan.prepareUrl) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 55_000);
-    try {
-      const res = await fetch(plan.prepareUrl, {
-        method: "GET",
-        cache: "no-store",
-        signal: ctrl.signal,
-      });
-      if (res.status === 503) {
-        return {
-          eligible: false,
-          directUrl: null,
-          needsMfResolve: false,
-          mfLink: null,
-          reason: "server_busy",
-          serverBusy: true,
-          messageAr: "خادم التحويل مشغول حالياً بطلبات أخرى. جرّب سيرفراً آخر أو التحميل داخل التطبيق.",
-        };
-      }
-      if (!res.ok) {
-        return {
-          eligible: false,
-          directUrl: null,
-          needsMfResolve: false,
-          mfLink: null,
-          reason: `prepare_http_${res.status}`,
-          messageAr: "تعذّر تجهيز ملف MP4 من هذا السيرفر حالياً. جرّب سيرفراً آخر أو التحميل داخل التطبيق.",
-        };
-      }
-      const data = (await res.json().catch(() => null)) as { ok?: boolean; ready?: boolean } | null;
-      if (!data?.ok || !data?.ready) {
-        return {
-          eligible: false,
-          directUrl: null,
-          needsMfResolve: false,
-          mfLink: null,
-          reason: "prepare_not_ready",
-          messageAr: "لم يكتمل تجهيز ملف MP4 لهذا السيرفر. جرّب سيرفراً آخر.",
-        };
-      }
-      return {
-        eligible: true,
-        directUrl: plan.admUrl,
-        needsMfResolve: false,
-        mfLink: null,
-        reason: plan.reason,
-        messageAr: "",
-        admMode: plan.mode,
-      };
-    } catch {
-      return {
-        eligible: false,
-        directUrl: null,
-        needsMfResolve: false,
-        mfLink: null,
-        reason: "prepare_timeout",
-        messageAr: "استغرق تجهيز هذا السيرفر وقتاً طويلاً. جرّب سيرفراً آخر أو التحميل داخل التطبيق.",
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  // Tier 2 (Telegram VIP / protected MP4 proxy): Lightweight headerless Range probe
-  // to confirm the signed URL answers 200/206 before launching ADM.
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8_000);
-  try {
-    const res = await fetch(plan.admUrl, {
-      method: "GET",
-      cache: "no-store",
-      signal: ctrl.signal,
-      headers: {
-        Range: `bytes=0-${MP4_PROBE_RANGE_BYTES - 1}`,
-      },
-    });
-    const ct = String(res.headers.get("content-type") || "").toLowerCase();
-    try { await res.body?.cancel(); } catch {}
-    ctrl.abort();
-    const ok =
-      (res.status === 200 || res.status === 206) &&
-      !ct.includes("text/html") &&
-      !ct.includes("application/json");
-    if (!ok) {
-      return {
-        eligible: false,
-        directUrl: null,
-        needsMfResolve: false,
-        mfLink: null,
-        reason: `relay_http_${res.status}`,
-        messageAr: "رفض السيرفر تجهيز رابط التحميل المباشر. جرّب سيرفراً آخر أو التحميل داخل التطبيق.",
-      };
-    }
+  // Tier 2 & 3: Exchange VPS-routed URL for an opaque, temporary /d/<id>/video.mp4 ticket
+  // so internal /api/* paths, upstream URLs, and tokens are NEVER exposed to external apps.
+  const admDisplayName = buildAdmFileName({
+    title: input.title,
+    ep: input.ep,
+    quality: input.quality,
+  });
+  const ticket = await mintOpaqueDownloadTicket({
+    apiBase,
+    targetUrl: plan.admUrl,
+    kind: "mp4",
+    filename: admDisplayName,
+    prepare: Boolean(plan.needsPrepare),
+  });
+  if (!ticket.ok) {
     return {
-      eligible: true,
-      directUrl: plan.admUrl,
+      eligible: false,
+      directUrl: null,
       needsMfResolve: false,
       mfLink: null,
-      reason: plan.reason,
-      messageAr: "",
-      admMode: plan.mode,
+      reason: ticket.code,
+      serverBusy: ticket.serverBusy,
+      messageAr: ticket.messageAr,
     };
-  } catch {
-    // Signed first-party URLs (TG VIP / video-proxy) work reliably in ADM even if
-    // the phone's quick probe timed out on slow mobile data.
-    return {
-      eligible: true,
-      directUrl: plan.admUrl,
-      needsMfResolve: false,
-      mfLink: null,
-      reason: "relay_timeout_allow",
-      messageAr: "",
-      admMode: plan.mode,
-    };
-  } finally {
-    clearTimeout(timer);
   }
+  return {
+    eligible: true,
+    directUrl: ticket.url,
+    needsMfResolve: false,
+    mfLink: null,
+    reason: plan.reason,
+    messageAr: "",
+    admMode: plan.mode,
+  };
 }
 
 export async function openAdmPlayStore(): Promise<void> {
@@ -537,7 +575,12 @@ export async function launchAdmDownload(params: {
 
   // Avoid consuming short-lived signed URLs twice when resolveStrictAdmUrlForClient already probed.
   let finalLaunchUrl = params.directUrl;
-  if (!params.alreadyProbed) {
+  if (isOwnApiDownloadUrl(params.directUrl)) {
+    admLaunchGuard.delete(guardKey);
+    showAdmIneligibleAlert("تعذّر تجهيز رابط تنزيل آمن لهذا السيرفر.", params.onFallbackInternal);
+    return false;
+  }
+  if (!params.alreadyProbed && !isOpaqueTicketUrl(params.directUrl)) {
     const probe = await probeDirectMp4FromDevice(params.directUrl, undefined);
     if (!probe.ok) {
       admLaunchGuard.delete(guardKey);
@@ -632,17 +675,23 @@ export async function resolveUniversalOneDmUrlForClient(
   },
 ): Promise<AdmResolutionResult & { oneDmKind?: "mp4" | "hls" | "none"; oneDmMode?: string }> {
   const apiBase = input.apiBase || getBaseUrl();
+  const displayName = buildAdmFileName({
+    title: input.title,
+    ep: input.ep,
+    quality: input.quality,
+  });
+  const ref = String(input.headers?.Referer || input.headers?.referer || "").trim();
 
   // Handle /api/aw-dubbed/mf-stream?link=... cleanly for 1DM direct MediaFire speed
   const directCheck = resolveAdmDirectMp4({ ...input, apiBase });
   if (directCheck.needsMfResolve && directCheck.mfLink) {
     try {
       const resolved = await resolveStrictAdmUrlForClient({ ...input, apiBase });
-      if (resolved.eligible && resolved.directUrl) {
+      if (resolved.eligible && resolved.directUrl && !isOwnApiDownloadUrl(resolved.directUrl, apiBase)) {
         return { ...resolved, oneDmKind: "mp4", oneDmMode: "direct-external-mp4" };
       }
     } catch {
-      /* fall through to signed VPS relay below */
+      /* fall through to opaque ticket below */
     }
   }
 
@@ -650,7 +699,7 @@ export async function resolveUniversalOneDmUrlForClient(
   const plan = buildOneDmUrl({
     ...input,
     apiBase,
-    downloadToken,
+    downloadToken: downloadToken || "ticket",
     title: input.title,
     ep: input.ep,
     quality: input.quality,
@@ -669,59 +718,58 @@ export async function resolveUniversalOneDmUrlForClient(
     };
   }
 
-  // If Tier 1 direct external MP4, run lightweight headerless probe; on failure fallback to signed VPS proxy
+  // Tier 1: Direct external MP4 — probe once; on failure wrap safely behind opaque /d/<id>/video.mp4 ticket
   if (plan.mode === "direct-external-mp4") {
     const probe = await probeDirectMp4FromDevice(plan.targetUrl, undefined, apiBase);
     if (probe.ok) {
-      return {
-        eligible: true,
-        directUrl: probe.finalUrl || plan.targetUrl,
-        needsMfResolve: false,
-        mfLink: null,
-        reason: "direct_mp4",
-        messageAr: "",
-        oneDmKind: "mp4",
-        oneDmMode: "direct-external-mp4",
-      };
-    }
-    if (downloadToken) {
-      const fallbackPlan = buildOneDmUrl({
-        ...input,
-        apiBase,
-        downloadToken,
-        site: "animewitcher",
-        url: plan.targetUrl,
-        rawUrl: plan.targetUrl,
-        directUrl: plan.targetUrl,
-        directType: "mp4",
-      });
-      if (fallbackPlan.ok && fallbackPlan.targetUrl && fallbackPlan.targetUrl !== plan.targetUrl) {
+      const finalDirect = probe.finalUrl || plan.targetUrl;
+      if (!isOwnApiDownloadUrl(finalDirect, apiBase)) {
         return {
           eligible: true,
-          directUrl: fallbackPlan.targetUrl,
+          directUrl: finalDirect,
           needsMfResolve: false,
           mfLink: null,
-          reason: fallbackPlan.reason,
+          reason: "direct_mp4",
           messageAr: "",
-          oneDmKind: fallbackPlan.kind,
-          oneDmMode: fallbackPlan.mode,
+          oneDmKind: "mp4",
+          oneDmMode: "direct-external-mp4",
         };
       }
+    }
+    const ticket = await mintOpaqueDownloadTicket({
+      apiBase,
+      targetUrl: plan.targetUrl,
+      kind: "mp4",
+      filename: displayName,
+      ref,
+      headers: input.headers || undefined,
+    });
+    if (ticket.ok) {
+      return {
+        eligible: true,
+        directUrl: ticket.url,
+        needsMfResolve: false,
+        mfLink: null,
+        reason: "ticket_mp4_fallback",
+        messageAr: "",
+        oneDmKind: ticket.kind,
+        oneDmMode: "opaque-ticket-mp4",
+      };
     }
     return {
       eligible: false,
       directUrl: null,
       needsMfResolve: false,
       mfLink: null,
-      reason: "device_probe_rejected",
-      messageAr: probe.messageAr || "هذا الرابط لا يقبل التحميل المباشر حالياً.",
+      reason: ticket.code,
+      messageAr: ticket.messageAr,
       oneDmKind: "none",
       oneDmMode: "none",
     };
   }
 
-  // If Tier 2 direct external HLS (.m3u8), verify it returns #EXTM3U without custom headers;
-  // otherwise seamlessly wrap via signed /api/anime/hls-proxy?directSegs=1!
+  // Tier 2: Direct external HLS (.m3u8) — verify headerless #EXTM3U first;
+  // otherwise wrap behind opaque /d/<id>/video.m3u8 ticket (server adds Referer + verifies #EXTM3U).
   if (plan.mode === "direct-external-hls") {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 5_500);
@@ -739,7 +787,7 @@ export async function resolveUniversalOneDmUrlForClient(
     } finally {
       clearTimeout(timer);
     }
-    if (directOk) {
+    if (directOk && !isOwnApiDownloadUrl(plan.targetUrl, apiBase)) {
       return {
         eligible: true,
         directUrl: plan.targetUrl,
@@ -751,36 +799,69 @@ export async function resolveUniversalOneDmUrlForClient(
         oneDmMode: "direct-external-hls",
       };
     }
-    if (downloadToken) {
-      const ref = String(input.headers?.Referer || input.headers?.referer || "").trim();
-      const hp = new URL(`${apiBase.replace(/\/+$/, "")}/api/anime/hls-proxy`);
-      hp.searchParams.set("url", plan.targetUrl);
-      if (ref) hp.searchParams.set("ref", ref);
-      hp.searchParams.set("directSegs", "1");
-      hp.searchParams.set("dlToken", downloadToken);
+    const ticket = await mintOpaqueDownloadTicket({
+      apiBase,
+      targetUrl: plan.targetUrl,
+      kind: "hls",
+      filename: displayName,
+      ref,
+      headers: input.headers || undefined,
+    });
+    if (ticket.ok) {
       return {
         eligible: true,
-        directUrl: hp.toString(),
+        directUrl: ticket.url,
         needsMfResolve: false,
         mfLink: null,
-        reason: "hls_proxy_fallback",
+        reason: "ticket_hls_fallback",
         messageAr: "",
-        oneDmKind: "hls",
-        oneDmMode: "vps-hls-proxy",
+        oneDmKind: ticket.kind,
+        oneDmMode: ticket.kind === "hls" ? "opaque-ticket-hls" : "opaque-ticket-mp4",
       };
     }
+    return {
+      eligible: false,
+      directUrl: null,
+      needsMfResolve: false,
+      mfLink: null,
+      reason: ticket.code,
+      messageAr: ticket.messageAr,
+      oneDmKind: "none",
+      oneDmMode: "none",
+    };
   }
 
-  // Tier 3 (signed VPS MP4 or HLS proxy): launch immediately with zero ffmpeg wait!
+  // Tier 3: ALWAYS mint an opaque /d/<id>/video.(m3u8|mp4) ticket for any VPS-routed URL.
+  // Pre-verifies upstream status (blocks dead 404s before opening 1DM) and hides /api/* + tokens completely!
+  const ticket = await mintOpaqueDownloadTicket({
+    apiBase,
+    targetUrl: plan.targetUrl,
+    kind: plan.kind === "hls" ? "hls" : "mp4",
+    filename: plan.fileName || displayName,
+    ref,
+    headers: input.headers || undefined,
+  });
+  if (!ticket.ok) {
+    return {
+      eligible: false,
+      directUrl: null,
+      needsMfResolve: false,
+      mfLink: null,
+      reason: ticket.code,
+      messageAr: ticket.messageAr,
+      oneDmKind: "none",
+      oneDmMode: "none",
+    };
+  }
   return {
     eligible: true,
-    directUrl: plan.targetUrl,
+    directUrl: ticket.url,
     needsMfResolve: false,
     mfLink: null,
-    reason: plan.reason,
+    reason: "ticket_ok",
     messageAr: "",
-    oneDmKind: plan.kind,
-    oneDmMode: plan.mode,
+    oneDmKind: ticket.kind,
+    oneDmMode: ticket.kind === "hls" ? "opaque-ticket-hls" : "opaque-ticket-mp4",
   };
 }
 
@@ -825,6 +906,10 @@ export async function launchOneDmDownload(params: {
 }): Promise<boolean> {
   const url = String(params.targetUrl || "").trim();
   if (!url) return false;
+  if (isOwnApiDownloadUrl(url)) {
+    showOneDmErrorAlert("تعذّر تجهيز رابط تنزيل آمن لهذا السيرفر.", params.onFallbackInternal);
+    return false;
+  }
   const guardKey = `1dm:${url}`;
   const now = Date.now();
   const prev = admLaunchGuard.get(guardKey) || 0;
@@ -836,6 +921,40 @@ export async function launchOneDmDownload(params: {
     ep: params.ep,
     quality: params.quality,
   });
+
+  // 1. Direct native launch on future APK builds with openIn1dm compiled in (zero Share sheet!).
+  if (hasNativeOpenIn1dm()) {
+    try {
+      const opened = await openIn1dmNative(url, fileName);
+      if (opened) return true;
+    } catch {
+      /* fall through to not-installed alert */
+    }
+    const buttons: { text: string; style?: "default" | "cancel" | "destructive"; onPress?: () => void }[] = [
+      {
+        text: "تثبيت 1DM",
+        onPress: () => {
+          void openOneDmPlayStore();
+        },
+      },
+    ];
+    if (params.onFallbackInternal) {
+      buttons.push({
+        text: "التحميل داخل التطبيق",
+        onPress: params.onFallbackInternal,
+      });
+    }
+    buttons.push({ text: "إلغاء", style: "cancel" });
+    Alert.alert(
+      "تطبيق 1DM غير مثبّت",
+      "لم يتم العثور على تطبيق 1DM على جهازك.\nيمكنك تثبيته الآن أو متابعة التنزيل داخل التطبيق.",
+      buttons,
+    );
+    return false;
+  }
+
+  // 2. OTA fallback for currently installed APKs lacking native openIn1dm:
+  //    Shares ONLY the clean, temporary /d/<id>/video.(m3u8|mp4) link (zero API/token leak!).
   const dialogLabel = params.kind === "hls"
     ? "اختر 1DM / 1DM+ لتنزيل البث ودمجه تلقائياً"
     : "اختر 1DM / 1DM+ لبدء التنزيل";

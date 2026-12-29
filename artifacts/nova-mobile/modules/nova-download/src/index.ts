@@ -47,6 +47,7 @@ type NovaDownloadModule = {
   remove(appId: string): Promise<boolean>;
   forget(appId: string): Promise<boolean>;
   openInAdm?: (url: string, fileName: string) => Promise<boolean>;
+  openIn1dm?: (url: string, fileName: string) => Promise<boolean>;
   getAppIntegritySync?: () => AppIntegritySnapshot;
   getAppIntegrity?: () => Promise<AppIntegritySnapshot>;
   startHlsDownload?: (
@@ -202,6 +203,17 @@ export async function openInAdmNative(url: string, fileName: string): Promise<bo
     return false;
   }
   return nativeModule.openInAdm(url, fileName);
+}
+
+export function hasNativeOpenIn1dm(): boolean {
+  return typeof nativeModule?.openIn1dm === "function";
+}
+
+export async function openIn1dmNative(url: string, fileName: string): Promise<boolean> {
+  if (typeof nativeModule?.openIn1dm !== "function") {
+    return false;
+  }
+  return nativeModule.openIn1dm(url, fileName);
 }
 
 export function getAppIntegritySyncNative(): AppIntegritySnapshot | null {

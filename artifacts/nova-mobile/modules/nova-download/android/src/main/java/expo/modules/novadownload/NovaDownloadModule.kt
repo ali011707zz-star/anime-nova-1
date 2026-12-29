@@ -181,6 +181,37 @@ class NovaDownloadModule : Module() {
       false
     }
 
+    AsyncFunction("openIn1dm") { url: String, fileName: String ->
+      val cleanUrl = url.trim()
+      if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+        return@AsyncFunction false
+      }
+      val ctx = appContext()
+      val cleanName = fileName.trim().take(120)
+      val packages = listOf(
+        "idm.internet.download.manager",
+        "idm.internet.download.manager.plus",
+        "idm.internet.download.manager.adm.lite",
+      )
+      for (pkg in packages) {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+          setPackage(pkg)
+          data = Uri.parse(cleanUrl)
+          if (cleanName.isNotBlank()) {
+            putExtra("extra_filename", cleanName)
+            putExtra("com.android.extra.filename", cleanName)
+          }
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launched = runCatching {
+          ctx.startActivity(intent)
+          true
+        }.getOrDefault(false)
+        if (launched) return@AsyncFunction true
+      }
+      false
+    }
+
     Function("getAppIntegritySync") {
       collectAppIntegrity()
     }
