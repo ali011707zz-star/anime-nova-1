@@ -65,7 +65,7 @@ internal object NovaMp4Engine {
       .build()
   }
 
-  private val jobSupervisor = Executors.newFixedThreadPool(2)
+  private val jobSupervisor = Executors.newSingleThreadExecutor()
 
   private class JobControl(val appId: String) {
     val paused = AtomicBoolean(false)

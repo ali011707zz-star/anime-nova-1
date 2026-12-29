@@ -1537,6 +1537,8 @@ export default function WatchScreen() {
   const [downloadQueuedKeys, setDownloadQueuedKeys] = useState<Set<string>>(new Set());
   const lastDlSyncSigRef = useRef<string>("");
   const lastDlProgressSigRef = useRef<string>("");
+  const lastDlProgressRenderAtRef = useRef<number>(0);
+  const dlFetchQueueRef = useRef<Promise<void>>(Promise.resolve());
   /* صفوف يجري جلبها خصيصاً للتنزيل (بدون فتح المشغّل) */
   const [dlFetchingSites,  setDlFetchingSites]  = useState<Set<string>>(new Set());
   const dlFetchingRef = useRef<Set<string>>(new Set());
@@ -3652,11 +3654,16 @@ export default function WatchScreen() {
       for (const [stateKey, d] of activeForEp) {
         if ((d as any).queued) queuedKeys.add(stateKey);
       }
+      const queuedSig = Array.from(queuedKeys).sort().join(",");
       const progressSig = Array.from(activeForEp.entries())
-        .map(([k, d]) => `${k}:${Math.round((d.progress || 0) * 100)}:${(d as any).queued ? "q" : ""}`)
+        .map(([k, d]) => `${k}:${Math.floor(((d.progress || 0) * 100) / 2) * 2}:${(d as any).queued ? "q" : ""}`)
         .sort().join("|");
-      if (progressSig !== lastDlProgressSigRef.current) {
-        lastDlProgressSigRef.current = progressSig;
+      const nowTick = Date.now();
+      const queuedChanged = !lastDlProgressSigRef.current.endsWith(`#q=${queuedSig}`);
+      const fullProgSig = `${progressSig}#q=${queuedSig}`;
+      if (fullProgSig !== lastDlProgressSigRef.current && (queuedChanged || nowTick - lastDlProgressRenderAtRef.current >= 1_500)) {
+        lastDlProgressSigRef.current = fullProgSig;
+        lastDlProgressRenderAtRef.current = nowTick;
         setDownloadQueuedKeys(queuedKeys);
         setDownloadProgress(prev => {
           const next = { ...prev };
@@ -4296,6 +4303,18 @@ export default function WatchScreen() {
       setDownloadStates(prev => ({ ...prev, [stateKey]: "idle" }));
     }
 
+    // Serialize rapid multi-server download presses 1-by-1 with a frame yield so
+    // tapping multiple servers never launches parallel SSE/render storms or freezes the UI.
+    const prevChain = dlFetchQueueRef.current;
+    let releaseQueue!: () => void;
+    dlFetchQueueRef.current = new Promise<void>((resolve) => { releaseQueue = resolve; });
+    await prevChain.catch(() => {});
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (!isMountedRef.current) {
+      dlFetchingRef.current.delete(stateKey);
+      releaseQueue();
+      return;
+    }
     let tid: ReturnType<typeof setTimeout> | null = null;
     try {
       const allowed = await ensureDownloadAllowed();
@@ -4863,6 +4882,7 @@ export default function WatchScreen() {
       dlFetchingRef.current.delete(stateKey);
       if (isMountedRef.current)
         setDlFetchingSites(prev => { const s = new Set(prev); s.delete(stateKey); return s; });
+      releaseQueue();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAwDubbed, sourceAnimeId, awAnimeId, titleVariants, sources, downloadStates, dlFetchingSites, anime, epNum, titleStr, englishStr, titleArStr, format, year, episodes, native, anslayerId, displayTitle, coverUrl, globalSubUrl, handleDownloadSite]);

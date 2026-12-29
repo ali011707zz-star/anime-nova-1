@@ -39,15 +39,15 @@ test("probe: unknown total or busy server stays internal-only (unknown)", () => 
   assert.equal(evaluateMp4Probe({ status: 0 }).verdict, "unknown");
 });
 
-test("multipart plan: turbo 8 workers, exact chunk coverage, respects maxWorkers", () => {
+test("multipart plan: smooth turbo 6 workers, exact chunk coverage, respects maxWorkers", () => {
   const big = planMp4Multipart(700 * 1024 * 1024);
-  assert.equal(big.workers, 8);
+  assert.equal(big.workers, 6);
   assert.equal(big.chunks[0].start, 0);
   assert.equal(big.chunks.at(-1).end, 700 * 1024 * 1024 - 1);
   for (let i = 1; i < big.chunks.length; i += 1) assert.equal(big.chunks[i].start, big.chunks[i-1].end + 1);
-  assert.equal(planMp4Multipart(30 * 1024 * 1024).workers, 8);
-  assert.equal(planMp4Multipart(30 * 1024 * 1024, { maxWorkers: 6 }).workers, 6);
-  assert.equal(planMp4Multipart(12 * 1024 * 1024).workers, 6);
+  assert.equal(planMp4Multipart(30 * 1024 * 1024).workers, 6);
+  assert.equal(planMp4Multipart(30 * 1024 * 1024, { maxWorkers: 4 }).workers, 4);
+  assert.equal(planMp4Multipart(12 * 1024 * 1024).workers, 4);
   assert.equal(planMp4Multipart(2 * 1024 * 1024).workers, 0);
   assert.equal(multipartDoneBytes([true, false, true], 12 * 1024 * 1024), 4 * 1024 * 1024);
 });

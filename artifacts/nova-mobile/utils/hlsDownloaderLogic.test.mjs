@@ -115,11 +115,11 @@ test("buildHlsManifestCandidates skips directSegs for known VPS-only unwrapped U
 });
 
 test("computeHlsSegmentConcurrency & decodeBase64Utf8 work accurately", () => {
-  assert.equal(computeHlsSegmentConcurrency("direct"), 8);
-  assert.equal(computeHlsSegmentConcurrency("direct-unwrapped"), 8);
-  assert.equal(computeHlsSegmentConcurrency("vps-direct-segs", true), 8);
-  assert.equal(computeHlsSegmentConcurrency("vps-direct-segs", false), 5);
-  assert.equal(computeHlsSegmentConcurrency("vps-hls-proxy"), 5);
+  assert.equal(computeHlsSegmentConcurrency("direct"), 6);
+  assert.equal(computeHlsSegmentConcurrency("direct-unwrapped"), 6);
+  assert.equal(computeHlsSegmentConcurrency("vps-direct-segs", true), 6);
+  assert.equal(computeHlsSegmentConcurrency("vps-direct-segs", false), 4);
+  assert.equal(computeHlsSegmentConcurrency("vps-hls-proxy"), 4);
 
   const encoded = Buffer.from("https://krussdomi.com/", "utf8").toString("base64");
   assert.equal(decodeBase64Utf8(encoded), "https://krussdomi.com/");
