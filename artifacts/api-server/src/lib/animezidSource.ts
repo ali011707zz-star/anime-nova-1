@@ -1659,6 +1659,45 @@ async function extractVoeDirect(
   return null;
 }
 
+// mp4upload embed pages carry the direct MP4 in the <video> tag src
+// (https://aN.mp4upload.com:183/d/<token>/video.mp4). Verified live
+// 2026-12-30 on the two highest-failure dubbed episodes, all three
+// qualities: Range probe returned 206 with real ftyp bytes. The other
+// mirrors on those episodes are not honestly extractable server-side:
+// doodstream/byse/mixdrop are captcha-gated, savefiles files expired,
+// krakenfiles 404, lulustream 521 — so they stay unattempted/untrusted
+// and the playback probe still gates whatever this returns.
+export function parseMp4UploadDirect(html: string): string | null {
+  const m = html.match(/<video[^>]*\bsrc=["'](https?:\/\/[^"'\s]+\/video\.mp4[^"'\s]*)["']/i)
+    || html.match(/\bsrc=["'](https?:\/\/[^"'\s]*mp4upload[^"'\s]*\/video\.mp4[^"'\s]*)["']/i);
+  const url = m?.[1]?.replace(/&amp;/g, "&") || "";
+  return url && isSafeExternalHttpUrl(url) ? url : null;
+}
+
+async function extractMp4UploadDirect(
+  embedUrl: string,
+  referer: string,
+): Promise<{ url: string; type: "mp4"; referer: string; mirrorEmbedUrl?: string } | null> {
+  try {
+    const res = await fetch(embedUrl, {
+      headers: {
+        "User-Agent": EMBED_PROXY_UA,
+        Referer: referer,
+        "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
+        "Sec-Fetch-Dest": "iframe",
+        "Sec-Fetch-Mode": "navigate",
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(7_000),
+    });
+    if (!res.ok) return null;
+    const url = parseMp4UploadDirect(await res.text());
+    if (!url) return null;
+    const finalOrigin = new URL(res.url || embedUrl).origin + "/";
+    return { url, type: "mp4", referer: finalOrigin, mirrorEmbedUrl: res.url || embedUrl };
+  } catch { return null; }
+}
+
 async function extractMegaMaxStream(
   embedUrl: string,
   tier: "mm720" | "mm1080" | "mmalt" | "default" = "default",
@@ -1719,6 +1758,7 @@ async function extractMegaMaxStream(
       if (drv === "voe") return 100;
       if (drv === "streamhg") return 95;
       if (drv === "mixdrop") return 90;
+      if (drv === "mp4upload") return 88;
       if (drv === "lulustream") return 85;
       if (drv === "ok") return 80;
       if (drv === "uqload") return 75;
@@ -1727,6 +1767,7 @@ async function extractMegaMaxStream(
     if (drv === "ok") return 100;
     if (drv === "voe") return 96;
     if (drv === "lulustream") return 92;
+    if (drv === "mp4upload") return 88;
     if (drv === "streamhg") return 85;
     if (drv === "mixdrop") return 75;
     if (drv === "uqload") return preferNonUqload ? 20 : 95;
@@ -1758,6 +1799,10 @@ async function extractMegaMaxStream(
     if (drv === "voe" || link.includes("voe.sx/")) {
       const voeStream = await extractVoeDirect(link, embedUrl);
       return validated(voeStream ? { ...voeStream, mirrorEmbedUrl: link } : null);
+    }
+    if (drv === "mp4upload" || link.includes("mp4upload.com/")) {
+      const found = await extractMp4UploadDirect(link, embedUrl);
+      return validated(found);
     }
     if (
       drv === "uqload" || drv === "lulustream" || drv === "streamhg" || drv === "mixdrop" ||

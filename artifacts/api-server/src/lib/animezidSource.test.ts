@@ -16,6 +16,7 @@ import {
   parseAnimeZidPremiereReleaseAt,
   isAnimeZidAppExclusivePage,
   isPlayableProbeResponse,
+  parseMp4UploadDirect,
 } from "./animezidSource.js";
 import { load } from "cheerio";
 
@@ -183,4 +184,12 @@ test("playback proof is computed over the picked jtkop pathname, not the legacy 
     token,
   );
   assert.notEqual(hdr["X-Playback-Proof"], legacy["X-Playback-Proof"]);
+});
+
+test("parseMp4UploadDirect extracts the video tag MP4 and rejects lookalikes", () => {
+  const html = `<video src="https://a4.mp4upload.com:183/d/token123/video.mp4" poster="x.jpg"></video>`;
+  assert.equal(parseMp4UploadDirect(html), "https://a4.mp4upload.com:183/d/token123/video.mp4");
+  assert.equal(parseMp4UploadDirect(`<script src="https://www.mp4upload.com/player.js"></script>`), null);
+  assert.equal(parseMp4UploadDirect(`<video src="javascript:alert(1)"></video>`), null);
+  assert.equal(parseMp4UploadDirect(""), null);
 });
