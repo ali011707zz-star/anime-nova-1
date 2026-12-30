@@ -67,6 +67,8 @@ import {
   computeAdaptiveMp4ChunkBytes,
   formatDownloadErrorAr,
   applyDirectDownloadHeaders,
+  isExpiredOrRejectedDownloadReason,
+  buildFreshRecoveryQueue,
 } from "./downloadProbeLogic.mjs";
 import {
   canReconcileNativeRecordWithoutCancel,
@@ -1411,7 +1413,7 @@ export function resumeActiveDownload(id: string): void {
   entry.status = "downloading";
   entry.errorMessage = undefined;
   entry.statusText = undefined;
-  if (wasError && isPhoneManagedSite(entry.site) && isExpiredOrRejectedReason(prevErrorMessage)) {
+  if (wasError && isExpiredOrRejectedReason(prevErrorMessage)) {
     entry.queued = true;
     entry.nativeHls = false;
     entry.nativeMp4 = false;
@@ -3631,7 +3633,7 @@ function absoluteDownloadUrl(value: string, base: string): string {
 async function freshResolveDownloadSource(
   entry: RuntimeDownload,
   site: string,
-): Promise<{ url: string; hlsManifestUrl?: string; headers?: Record<string, string>; site: string } | null> {
+): Promise<{ url: string; hlsManifestUrl?: string; headers?: Record<string, string>; site: string; quality?: string } | null> {
   const base = getBaseUrl();
   if (!base || !site) return null;
   const ctx = entry.params.resolveContext || {};
@@ -3736,7 +3738,8 @@ async function freshResolveDownloadSource(
   // Phone-only providers (AnimeRift AX/AX-dub/NV, Donghua, AD 1) do NOT live on VPS fetch-source.
   // Renew directly on the phone so auto-recovery and Retry work with 0% VPS load.
   const useRiftPlayMode = site.endsWith("#play");
-  const cleanSite = useRiftPlayMode ? site.slice(0, -5) : site;
+  const useRiftAltQuality = site.endsWith("#altq");
+  const cleanSite = (useRiftPlayMode || useRiftAltQuality) ? site.slice(0, -5) : site;
   if (Platform.OS !== "web" && isAnimeRiftSite(cleanSite)) {
     const h = qualityHeight(entry.quality);
     const prefQ: AnimeRiftQualityKey = h >= 1080 ? "1080p" : h >= 720 ? "720p" : h >= 480 ? "480p" : h > 0 ? "360p" : "720p";
@@ -3749,12 +3752,13 @@ async function freshResolveDownloadSource(
       year: ctx.year || "",
       epNum: entry.ep,
       preferredQuality: prefQ,
-      isDownload: !useRiftPlayMode,
+      excludeQualities: useRiftAltQuality ? [prefQ] : undefined,
+      isDownload: !useRiftPlayMode && !useRiftAltQuality,
       forceFresh: true,
     });
     if (!freshRift?.url) return null;
     const baseRiftHdrs = freshRift.headers ? { ...freshRift.headers } : {};
-    if (useRiftPlayMode && !Object.keys(baseRiftHdrs).some((k) => k.toLowerCase() === "user-agent")) {
+    if ((useRiftPlayMode || useRiftAltQuality) && !Object.keys(baseRiftHdrs).some((k) => k.toLowerCase() === "user-agent")) {
       baseRiftHdrs["User-Agent"] = ALT_RIFT_UA;
     }
     const isHlsRift = freshRift.isHls || freshRift.directType === "hls" || isHlsDownloadCandidate({ url: freshRift.url });
@@ -3765,12 +3769,14 @@ async function freshResolveDownloadSource(
         hlsManifestUrl: freshRift.url,
         headers: Object.keys(baseRiftHdrs).length ? baseRiftHdrs : undefined,
         site: cleanSite,
+        quality: freshRift.quality,
       };
     }
     return {
       url: freshRift.url,
       headers: Object.keys(baseRiftHdrs).length ? baseRiftHdrs : undefined,
       site: cleanSite,
+      quality: freshRift.quality,
     };
   }
   if (Platform.OS !== "web" && DONGHUA_SITE_SET.has(cleanSite)) {
@@ -3932,8 +3938,7 @@ async function freshResolveDownloadSource(
 }
 
 function isExpiredOrRejectedReason(reason: string | undefined): boolean {
-  return /انتهت صلاحية|رفضها السيرفر|رفض رابط|expired|HTTP (401|403|404|410)|تعذر تنزيل مقاطع البث|فشل التنزيل/i
-    .test(String(reason || ""));
+  return isExpiredOrRejectedDownloadReason(reason);
 }
 
 /**
@@ -3947,16 +3952,10 @@ async function recoverWithFreshLinks(entry: RuntimeDownload, dispatch = true): P
   if (!active.has(entry.id) || isPaused(entry)) return false;
   if ((entry.freshResolveAttempts || 0) >= 6) return false;
   if (!entry.freshSiteQueue) {
-    const rawSites = [entry.site, ...(entry.params.fallbackSources || []).map((f) => f.site || "")]
-      .map((site) => String(site || "").trim()).filter(Boolean);
-    const expanded: string[] = [];
-    for (const s of rawSites) {
-      expanded.push(s);
-      if (isAnimeRiftSite(s) && s !== "animerift_bbz") {
-        expanded.push(`${s}#play`);
-      }
-    }
-    entry.freshSiteQueue = [...new Set(expanded)];
+    entry.freshSiteQueue = buildFreshRecoveryQueue(
+      entry.site,
+      (entry.params.fallbackSources || []).map((f) => f.site || ""),
+    );
   }
   while (entry.freshSiteQueue.length && (entry.freshResolveAttempts || 0) < 6) {
     const site = entry.freshSiteQueue.shift()!;
@@ -3969,16 +3968,20 @@ async function recoverWithFreshLinks(entry: RuntimeDownload, dispatch = true): P
     const fresh = await freshResolveDownloadSource(entry, site);
     if (!active.has(entry.id) || isPaused(entry)) return false;
     if (!fresh) continue;
+    const cleanSiteLower = site.replace(/#(play|altq)$/i, "").toLowerCase();
+    const nextQuality = fresh.quality || entry.quality;
     entry.params = {
       ...entry.params,
       url: withFastDownloadParam(fresh.url),
       hlsManifestUrl: fresh.hlsManifestUrl,
-      headers: fresh.headers ?? entry.params.headers,
+      headers: fresh.headers,
       site: fresh.site,
+      quality: nextQuality,
       fallbackSources: (entry.params.fallbackSources || [])
-        .filter((f) => String(f.site || "").toLowerCase() !== site.toLowerCase()),
+        .filter((f) => String(f.site || "").toLowerCase() !== cleanSiteLower),
     };
     entry.site = fresh.site;
+    entry.quality = nextQuality;
     entry.status = "downloading";
     entry.errorMessage = undefined;
     entry.statusText = "جُددت الروابط، يُستأنف التنزيل من نفس التقدم…";
@@ -4171,7 +4174,6 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
         entry.statusText = undefined;
         entry.errorMessage = "تأخر السيرفر في الاستجابة، جرّب سيرفراً آخر.";
         notifyListeners();
-        completeNotification(entry, true);
         return;
       }
       if ((error as any)?.validationFailed) {
@@ -4182,7 +4184,6 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
           ? error.message
           : "أعاد السيرفر ملفاً غير صالح بدلاً من الحلقة. جرّب سيرفراً آخر.";
         notifyListeners();
-        completeNotification(entry, true);
         return;
       }
       const httpMatch = error instanceof Error ? error.message.match(/^HTTP (\d+)$/) : null;
@@ -4195,7 +4196,6 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
         entry.status = "error";
         entry.errorMessage = "السيرفر رفض رابط التنزيل أو انتهت صلاحيته. جرّب سيرفراً آخر.";
         notifyListeners();
-        completeNotification(entry, true);
         return;
       }
 
@@ -4236,7 +4236,6 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
           ? `فشل التنزيل: ${error.message}`
           : "فشل التنزيل بعد عدة محاولات.";
         notifyListeners();
-        completeNotification(entry, true);
         return;
       }
       entry.retryCount = attempt + 1;
@@ -4325,7 +4324,9 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
         if (ensureMuxFallbackUrl(entry)) {
           await runDownload(entry);
           if ((entry.status as string) === "error") {
-            await recoverOrFallback(entry, entry.errorMessage, false);
+            if (!await recoverOrFallback(entry, entry.errorMessage, false)) {
+              completeNotification(entry, true);
+            }
           }
           return;
         }
@@ -4357,7 +4358,9 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
       }
       await runDownload(entry);
       if ((entry.status as string) === "error") {
-        await recoverOrFallback(entry, entry.errorMessage, false);
+        if (!await recoverOrFallback(entry, entry.errorMessage, false)) {
+          completeNotification(entry, true);
+        }
       }
       return;
     }
@@ -4368,7 +4371,9 @@ async function startJsDownloadEntry(entry: RuntimeDownload): Promise<void> {
     }
     await runMp4Download(entry);
     if ((entry.status as string) === "error") {
-      await recoverOrFallback(entry, entry.errorMessage, false);
+      if (!await recoverOrFallback(entry, entry.errorMessage, false)) {
+        completeNotification(entry, true);
+      }
     }
   } catch (err) {
     if (active.has(entry.id) && !isPaused(entry)

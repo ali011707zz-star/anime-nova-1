@@ -59,6 +59,7 @@ export function parseAnimeRiftEpisodeSources(payload: any): ParsedAnimeRiftSourc
 export function selectRiftHostForQuality(
   siteEntries: Partial<Record<AnimeRiftQualityKey, AnimeRiftHostEntry>> | undefined,
   preferredQuality?: AnimeRiftQualityKey,
+  excludeQualities?: AnimeRiftQualityKey[],
 ): AnimeRiftHostEntry | null;
 export function normalizeRiftDirectLink(input: {
   site: AnimeRiftSiteKey;

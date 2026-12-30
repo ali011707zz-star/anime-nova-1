@@ -44,3 +44,5 @@ export function isTransientStreamResetError(errOrMsg: unknown): boolean;
 export function formatDownloadErrorAr(errOrMsg: unknown, fallbackAr?: string): string;
 export function isMovieBoxCdnHost(url: string): boolean;
 export function applyDirectDownloadHeaders(targetUrl: string, headers?: Record<string, string>): Record<string, string>;
+export function isExpiredOrRejectedDownloadReason(reason?: string | null): boolean;
+export function buildFreshRecoveryQueue(primarySite?: string | null, fallbackSites?: Array<string | undefined | null>): string[];

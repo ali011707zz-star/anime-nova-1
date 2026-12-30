@@ -430,9 +430,10 @@ export function parseAnimeRiftEpisodeSources(payload) {
 /**
  * Selects the best host entry for a requested quality (exact match first, then nearest).
  */
-export function selectRiftHostForQuality(siteEntries, preferredQuality) {
+export function selectRiftHostForQuality(siteEntries, preferredQuality, excludeQualities) {
   if (!siteEntries || typeof siteEntries !== "object") return null;
-  if (preferredQuality && siteEntries[preferredQuality]) {
+  const excluded = new Set(Array.isArray(excludeQualities) ? excludeQualities.filter(Boolean) : []);
+  if (preferredQuality && !excluded.has(preferredQuality) && siteEntries[preferredQuality]) {
     return siteEntries[preferredQuality];
   }
   const idx = preferredQuality ? ANIMERIFT_QUALITY_ORDER.indexOf(preferredQuality) : 0;
@@ -444,7 +445,7 @@ export function selectRiftHostForQuality(siteEntries, preferredQuality) {
     }
   }
   for (const q of [...order, ...ANIMERIFT_QUALITY_ORDER]) {
-    if (siteEntries[q]) return siteEntries[q];
+    if (!excluded.has(q) && siteEntries[q]) return siteEntries[q];
   }
   return null;
 }

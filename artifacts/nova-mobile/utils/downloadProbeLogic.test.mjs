@@ -11,6 +11,8 @@ import {
   formatDownloadErrorAr,
   isMovieBoxCdnHost,
   applyDirectDownloadHeaders,
+  isExpiredOrRejectedDownloadReason,
+  buildFreshRecoveryQueue,
 } from "./downloadProbeLogic.mjs";
 
 const ftyp = new Uint8Array([0,0,0,24,102,116,121,112,105,115,111,109,0,0,2,0]);
@@ -167,4 +169,35 @@ test("applyDirectDownloadHeaders adds identity encoding and MovieBox anti-429 he
   const customHeaders = applyDirectDownloadHeaders("https://pixeldrain.com/api/file/abc", { "accept-encoding": "gzip" });
   assert.equal(customHeaders["accept-encoding"], "gzip");
   assert.equal(customHeaders.Referer, undefined);
+});
+
+test("isExpiredOrRejectedDownloadReason detects expired links & fake HTML pages without false positives", () => {
+  assert.equal(isExpiredOrRejectedDownloadReason("السيرفر رفض رابط التنزيل أو انتهت صلاحيته. جرّب سيرفراً آخر."), true);
+  assert.equal(isExpiredOrRejectedDownloadReason("أعاد السيرفر صفحة حماية بدلاً من ملف الفيديو. جرّب سيرفراً آخر."), true);
+  assert.equal(isExpiredOrRejectedDownloadReason("أعاد السيرفر صفحة خطأ بدلاً من ملف الفيديو. جرّب سيرفراً آخر."), true);
+  assert.equal(isExpiredOrRejectedDownloadReason("بداية الملف ليست فيديو MP4 صالحاً. جرّب سيرفراً آخر."), true);
+  assert.equal(isExpiredOrRejectedDownloadReason("الملف الذي أعاده السيرفر صغير جداً وليس حلقة فيديو حقيقية."), true);
+  assert.equal(isExpiredOrRejectedDownloadReason("HTTP 403"), true);
+  assert.equal(isExpiredOrRejectedDownloadReason("http_404"), true);
+  assert.equal(isExpiredOrRejectedDownloadReason("Connection reset"), true);
+  assert.equal(isExpiredOrRejectedDownloadReason("تأخر السيرفر في الاستجابة، جرّب سيرفراً آخر."), true);
+  assert.equal(isExpiredOrRejectedDownloadReason("المساحة غير كافية على الهاتف"), false);
+  assert.equal(isExpiredOrRejectedDownloadReason("ENOSPC: no space left on device"), false);
+  assert.equal(isExpiredOrRejectedDownloadReason("cancelled"), false);
+  assert.equal(isExpiredOrRejectedDownloadReason(""), false);
+});
+
+test("buildFreshRecoveryQueue expands AnimeRift CR2 sub/dub into dl -> #play -> #altq before fallbacks", () => {
+  assert.deepEqual(
+    buildFreshRecoveryQueue("animerift_cr2_dub", ["animewitcher"]),
+    ["animerift_cr2_dub", "animerift_cr2_dub#play", "animerift_cr2_dub#altq", "animewitcher"],
+  );
+  assert.deepEqual(
+    buildFreshRecoveryQueue("animerift_cr2", ["animerift_bbz", "animerift_cr2"]),
+    ["animerift_cr2", "animerift_cr2#play", "animerift_cr2#altq", "animerift_bbz"],
+  );
+  assert.deepEqual(
+    buildFreshRecoveryQueue("animewitcher", ["kawaii", "animewitcher"]),
+    ["animewitcher", "kawaii"],
+  );
 });
