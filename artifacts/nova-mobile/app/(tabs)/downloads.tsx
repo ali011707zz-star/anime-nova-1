@@ -27,6 +27,22 @@ import { RiftPlayer, PlayerSource } from "@/components/RiftPlayer";
 import { useApp } from "@/context/AppContext";
 import { MIN_VALID_VIDEO_BYTES } from "@/utils/downloadIntegrityLogic.mjs";
 import { isPlaylistPath } from "@/utils/gallerySaveLogic.mjs";
+import {
+  FOLDER_FILTER_ALL,
+  FOLDER_FILTER_UNCATEGORIZED,
+  FOLDER_COLORS,
+  emptyDownloadFoldersState,
+  createDownloadFolder,
+  renameDownloadFolder,
+  deleteDownloadFolder,
+  assignGroupToFolder,
+  getFolderForGroup,
+  filterDownloadGroupsByFolder,
+  countGroupsPerFolder,
+  type DownloadFolder,
+  type DownloadFoldersState,
+} from "@/utils/downloadFoldersLogic.mjs";
+import { loadDownloadFolders, saveDownloadFolders } from "@/utils/downloadFoldersStorage";
 import * as FileSystem from "expo-file-system";
 import { setTvFullScreenOverlayActive, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
@@ -408,69 +424,101 @@ function DownloadCard({
 function DownloadWorkCard({
   group,
   width,
+  folder,
   onOpen,
+  onMoveFolder,
 }: {
   group: DownloadGroup;
   width: number;
+  folder: DownloadFolder | null;
   onOpen: () => void;
+  onMoveFolder: () => void;
 }) {
   const { colors, s } = useDownloadsTheme();
   const { tv: tvMode } = useTvMetrics();
-
   return (
-    <Pressable
-      onPress={onOpen}
-      focusable={tvMode}
-      style={({ pressed, focused }) => [
-        s.workCard,
-        tvMode && s.tvWorkCard,
-        { width },
-        pressed && { opacity: 0.88 },
-        tvMode && tvFocusStyle(focused),
-      ]}
-      accessibilityRole="button"
-      accessibilityLabel={`عرض الحلقات المحملة من ${group.title}`}
-      testID={`download-work-${group.animeId}`}
-    >
-      <View style={[s.workPoster, tvMode && s.tvWorkPoster]}>
-        <DownloadCoverImage
-          uri={group.cover}
-          animeId={group.animeId}
-          style={s.workPosterImage}
-          fallbackStyle={s.posterFallback}
-          iconSize={28}
-          iconColor={colors.accent}
-        />
-        <LinearGradient
-          colors={["rgba(0,0,0,0.18)", "rgba(0,0,0,0.08)", "rgba(0,0,0,0.86)"]}
-          locations={[0, 0.46, 1]}
-          style={StyleSheet.absoluteFill}
-        />
-        <View style={s.workPosterTop}>
-          <View style={s.workSizeBadge}>
-            <Text style={s.workSizeText}>{formatFileSize(group.totalSize)}</Text>
+    <View style={[s.workCard, tvMode && s.tvWorkCard, { width }]}>
+      <Pressable
+        onPress={onOpen}
+        focusable={tvMode}
+        style={({ pressed, focused }) => [
+          pressed && { opacity: 0.88 },
+          tvMode && tvFocusStyle(focused),
+        ]}
+        accessibilityRole="button"
+        accessibilityLabel={`عرض الحلقات المحملة من ${group.title}`}
+        testID={`download-work-${group.animeId}`}
+      >
+        <View style={[s.workPoster, tvMode && s.tvWorkPoster]}>
+          <DownloadCoverImage
+            uri={group.cover}
+            animeId={group.animeId}
+            style={s.workPosterImage}
+            fallbackStyle={s.posterFallback}
+            iconSize={28}
+            iconColor={colors.accent}
+          />
+          <LinearGradient
+            colors={["rgba(0,0,0,0.18)", "rgba(0,0,0,0.08)", "rgba(0,0,0,0.88)"]}
+            locations={[0, 0.46, 1]}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={s.workPosterTop}>
+            <View style={s.workSizeBadge}>
+              <Text style={s.workSizeText}>{formatFileSize(group.totalSize)}</Text>
+            </View>
+            <View style={s.workCountBadge}>
+              <Ionicons name="download" size={11} color={colors.buttonText} />
+              <Text style={s.workCountText}>{group.items.length} حلقات محملة</Text>
+            </View>
           </View>
-          <View style={s.workCountBadge}>
-            <Ionicons name="download" size={11} color={colors.buttonText} />
-            <Text style={s.workCountText}>{group.items.length} حلقات محملة</Text>
+          <View style={s.workPosterBottom}>
+            {folder && (
+              <View style={[s.workFolderBadge, { borderColor: folder.color }]}>
+                <Ionicons name="folder" size={10} color={folder.color} />
+                <Text style={s.workFolderBadgeText} numberOfLines={1}>{folder.name}</Text>
+              </View>
+            )}
+            <Text style={s.workTitle} numberOfLines={2}>{group.title}</Text>
+            <View style={s.workPosterMeta}>
+              <Text style={s.workMetaText}>تم حفظ {group.items.length} حلقات</Text>
+              <Text style={s.workOpenText}>فتح  ←</Text>
+            </View>
           </View>
         </View>
-        <View style={s.workPosterBottom}>
-          <Text style={s.workTitle} numberOfLines={2}>{group.title}</Text>
-          <View style={s.workPosterMeta}>
-            <Text style={s.workMetaText}>تم حفظ {group.items.length} حلقات</Text>
-            <Text style={s.workOpenText}>فتح  ←</Text>
-          </View>
-        </View>
-      </View>
-
+      </Pressable>
       <View style={s.workFooter}>
-        <Text style={s.workFooterLabel}>عرض الحلقات ({group.items.length})</Text>
-        <View style={s.workEnterButton}>
-          <Text style={s.workEnterText}>دخول</Text>
-        </View>
+        <Pressable
+          onPress={onMoveFolder}
+          focusable={tvMode}
+          style={({ pressed, focused }) => [
+            s.workFolderBtn,
+            folder && { borderColor: folder.color },
+            pressed && { opacity: 0.78 },
+            tvMode && tvFocusStyle(focused),
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={folder ? `تغيير مجلد ${group.title}` : `نقل ${group.title} إلى مجلد`}
+        >
+          <Ionicons
+            name={folder ? "folder" : "folder-outline"}
+            size={13}
+            color={folder ? folder.color : colors.textSecondary}
+          />
+        </Pressable>
+        <Pressable
+          onPress={onOpen}
+          style={s.workFooterMain}
+          accessibilityRole="button"
+          accessibilityLabel={`عرض حلقات ${group.title}`}
+        >
+          <Text style={s.workFooterLabel} numberOfLines={1}>عرض الحلقات ({group.items.length})</Text>
+          <View style={s.workEnterButton}>
+            <Text style={s.workEnterText}>دخول</Text>
+          </View>
+        </Pressable>
       </View>
-    </Pressable>
+    </View>
   );
 }
 
@@ -606,6 +654,17 @@ export default function DownloadsScreen() {
   const [gallerySavingId, setGallerySavingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
+  const [foldersState, setFoldersState] = useState<DownloadFoldersState>(emptyDownloadFoldersState);
+  const [selectedFolderId, setSelectedFolderId] = useState<string>(FOLDER_FILTER_ALL);
+  const [folderEditor, setFolderEditor] = useState<{
+    mode: "create" | "rename";
+    folderId?: string;
+    assignGroupKey?: string;
+  } | null>(null);
+  const [folderNameInput, setFolderNameInput] = useState("");
+  const [folderColorInput, setFolderColorInput] = useState<string>(FOLDER_COLORS[0]!);
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [moveGroupTarget, setMoveGroupTarget] = useState<DownloadGroup | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const episodeSectionOffset = useRef(0);
   const mountedRef = useRef(true);
@@ -640,12 +699,89 @@ export default function DownloadsScreen() {
   }, [loadMangaDownloads]);
 
   const loadDownloads = useCallback(async () => {
-    const [items, mangaItems] = await Promise.all([reconcileDiskDownloads(), getDownloadedMangaChapters()]);
+    const [items, mangaItems, savedFolders] = await Promise.all([
+      reconcileDiskDownloads(),
+      getDownloadedMangaChapters(),
+      loadDownloadFolders(),
+    ]);
     if (mountedRef.current) {
       setDownloads(items.sort((a, b) => b.downloadedAt - a.downloadedAt));
       setMangaDownloads(mangaItems);
+      setFoldersState(savedFolders);
     }
   }, []);
+
+  const persistFolders = useCallback((next: DownloadFoldersState) => {
+    setFoldersState(next);
+    void saveDownloadFolders(next);
+  }, []);
+
+  const openCreateFolderModal = useCallback((assignGroupKey?: string) => {
+    setFolderNameInput("");
+    setFolderColorInput(FOLDER_COLORS[foldersState.folders.length % FOLDER_COLORS.length]!);
+    setFolderError(null);
+    setFolderEditor({ mode: "create", assignGroupKey });
+  }, [foldersState.folders.length]);
+
+  const openRenameFolderModal = useCallback((folder: DownloadFolder) => {
+    setFolderNameInput(folder.name);
+    setFolderColorInput(folder.color || FOLDER_COLORS[0]!);
+    setFolderError(null);
+    setFolderEditor({ mode: "rename", folderId: folder.id });
+  }, []);
+
+  const handleSaveFolderEditor = useCallback(() => {
+    if (!folderEditor) return;
+    if (folderEditor.mode === "create") {
+      const res = createDownloadFolder(foldersState, folderNameInput, folderColorInput);
+      if (!res.ok) {
+        setFolderError(res.errorAr);
+        return;
+      }
+      let nextState = res.state;
+      if (folderEditor.assignGroupKey) {
+        nextState = assignGroupToFolder(nextState, folderEditor.assignGroupKey, res.folder.id);
+      }
+      persistFolders(nextState);
+      setFolderEditor(null);
+      setMoveGroupTarget(null);
+      return;
+    }
+    if (folderEditor.folderId) {
+      const res = renameDownloadFolder(foldersState, folderEditor.folderId, folderNameInput, folderColorInput);
+      if (!res.ok) {
+        setFolderError(res.errorAr);
+        return;
+      }
+      persistFolders(res.state);
+      setFolderEditor(null);
+    }
+  }, [folderEditor, foldersState, folderNameInput, folderColorInput, persistFolders]);
+
+  const handleDeleteFolder = useCallback((folder: DownloadFolder) => {
+    Alert.alert(
+      "حذف المجلد",
+      `هل تريد حذف مجلد "${folder.name}"؟\nسيتم حذف المجلد فقط مع بقاء جميع الحلقات المحملة محفوظة دون حذف.`,
+      [
+        { text: "إلغاء", style: "cancel" },
+        {
+          text: "حذف المجلد",
+          style: "destructive",
+          onPress: () => {
+            const next = deleteDownloadFolder(foldersState, folder.id);
+            persistFolders(next);
+            if (selectedFolderId === folder.id) setSelectedFolderId(FOLDER_FILTER_ALL);
+          },
+        },
+      ],
+    );
+  }, [foldersState, persistFolders, selectedFolderId]);
+
+  const handleAssignGroupFolder = useCallback((groupKey: string, folderId: string | null) => {
+    const next = assignGroupToFolder(foldersState, groupKey, folderId);
+    persistFolders(next);
+    setMoveGroupTarget(null);
+  }, [foldersState, persistFolders]);
 
   /* أعد التحميل عند العودة لهذه الشاشة */
   useFocusEffect(useCallback(() => {
@@ -680,17 +816,39 @@ export default function DownloadsScreen() {
   }, [downloads]);
 
   const selectedGroup = downloadGroups.find(group => group.key === selectedGroupKey) ?? null;
+  const selectedGroupFolder = selectedGroup ? getFolderForGroup(foldersState, selectedGroup.key) : null;
+  const activeCustomFolder = useMemo(
+    () => foldersState.folders.find(f => f.id === selectedFolderId) ?? null,
+    [foldersState.folders, selectedFolderId],
+  );
+  const folderCounts = useMemo(
+    () => countGroupsPerFolder(downloadGroups, foldersState),
+    [downloadGroups, foldersState],
+  );
+
+  useEffect(() => {
+    if (
+      selectedFolderId !== FOLDER_FILTER_ALL &&
+      selectedFolderId !== FOLDER_FILTER_UNCATEGORIZED &&
+      !foldersState.folders.some(f => f.id === selectedFolderId)
+    ) {
+      setSelectedFolderId(FOLDER_FILTER_ALL);
+    }
+  }, [selectedFolderId, foldersState.folders]);
+
   const visibleGroups = useMemo(() => {
+    const folderScoped = filterDownloadGroupsByFolder(downloadGroups, foldersState, selectedFolderId);
     const query = searchQuery.trim().toLocaleLowerCase();
-    if (!query) return downloadGroups;
-    return downloadGroups.filter(group =>
+    if (!query) return folderScoped;
+    return folderScoped.filter(group =>
       group.title.toLocaleLowerCase().includes(query) ||
       group.items.some(item =>
         String(item.ep).includes(query) ||
         item.quality?.toLocaleLowerCase().includes(query),
       ),
     );
-  }, [downloadGroups, searchQuery]);
+  }, [downloadGroups, foldersState, selectedFolderId, searchQuery]);
+
   const visibleActiveDownloads = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
     if (!query) return activeDownloads;
@@ -1278,6 +1436,26 @@ export default function DownloadsScreen() {
                     <Text style={s.detailListText}>عرض الحلقات</Text>
                     <Ionicons name="chevron-forward" size={13} color={colors.textPrimary} />
                   </Pressable>
+                  <Pressable
+                    onPress={() => setMoveGroupTarget(selectedGroup)}
+                    focusable={tvMode}
+                    style={({ focused }) => [
+                      s.detailListButton,
+                      selectedGroupFolder && { borderColor: selectedGroupFolder.color },
+                      tvMode && tvFocusStyle(focused),
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="نقل الأنمي إلى مجلد"
+                  >
+                    <Text style={s.detailListText} numberOfLines={1}>
+                      {selectedGroupFolder ? selectedGroupFolder.name : "نقل إلى مجلد"}
+                    </Text>
+                    <Ionicons
+                      name={selectedGroupFolder ? "folder" : "folder-outline"}
+                      size={13}
+                      color={selectedGroupFolder ? selectedGroupFolder.color : colors.textPrimary}
+                    />
+                  </Pressable>
                 </View>
               </View>
               <View style={[s.detailPosterWrap, tvMode && s.tvDetailPosterWrap]}>
@@ -1350,13 +1528,161 @@ export default function DownloadsScreen() {
 
             {hasCompleted && (
               <View style={s.completedSection}>
+                {/* ── مجلدات ترتيب التنزيلات الداخلية ── */}
+                <View style={s.foldersWrap}>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={s.foldersStrip}
+                  >
+                    <Pressable
+                      onPress={() => openCreateFolderModal()}
+                      focusable={tvMode}
+                      style={({ pressed, focused }) => [
+                        s.folderTab,
+                        s.folderAddTab,
+                        pressed && { opacity: 0.8 },
+                        tvMode && tvFocusStyle(focused),
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="إنشاء مجلد جديد"
+                    >
+                      <Ionicons name="add" size={14} color={colors.accent} />
+                      <Text style={[s.folderTabText, { color: colors.accent }]}>مجلد جديد</Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => setSelectedFolderId(FOLDER_FILTER_ALL)}
+                      focusable={tvMode}
+                      style={({ pressed, focused }) => [
+                        s.folderTab,
+                        selectedFolderId === FOLDER_FILTER_ALL && s.folderTabActive,
+                        pressed && { opacity: 0.85 },
+                        tvMode && tvFocusStyle(focused),
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          s.folderTabText,
+                          selectedFolderId === FOLDER_FILTER_ALL && s.folderTabTextActive,
+                        ]}
+                      >
+                        الكل ({folderCounts.all})
+                      </Text>
+                    </Pressable>
+
+                    {foldersState.folders.map((folder) => {
+                      const activeF = selectedFolderId === folder.id;
+                      const cnt = folderCounts.byFolder[folder.id] || 0;
+                      return (
+                        <Pressable
+                          key={folder.id}
+                          onPress={() => setSelectedFolderId(folder.id)}
+                          onLongPress={() => openRenameFolderModal(folder)}
+                          focusable={tvMode}
+                          style={({ pressed, focused }) => [
+                            s.folderTab,
+                            activeF && { backgroundColor: folder.color, borderColor: folder.color },
+                            !activeF && { borderColor: colors.border },
+                            pressed && { opacity: 0.85 },
+                            tvMode && tvFocusStyle(focused),
+                          ]}
+                        >
+                          <Ionicons
+                            name="folder"
+                            size={13}
+                            color={activeF ? "#FFFFFF" : folder.color}
+                          />
+                          <Text
+                            style={[s.folderTabText, activeF && s.folderTabTextActive]}
+                            numberOfLines={1}
+                          >
+                            {folder.name} ({cnt})
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+
+                    {foldersState.folders.length > 0 && folderCounts.uncategorized > 0 && (
+                      <Pressable
+                        onPress={() => setSelectedFolderId(FOLDER_FILTER_UNCATEGORIZED)}
+                        focusable={tvMode}
+                        style={({ pressed, focused }) => [
+                          s.folderTab,
+                          selectedFolderId === FOLDER_FILTER_UNCATEGORIZED && s.folderTabActive,
+                          pressed && { opacity: 0.85 },
+                          tvMode && tvFocusStyle(focused),
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            s.folderTabText,
+                            selectedFolderId === FOLDER_FILTER_UNCATEGORIZED && s.folderTabTextActive,
+                          ]}
+                        >
+                          غير مصنّف ({folderCounts.uncategorized})
+                        </Text>
+                      </Pressable>
+                    )}
+                  </ScrollView>
+
+                  {activeCustomFolder && (
+                    <View style={s.activeFolderBar}>
+                      <View style={s.activeFolderActions}>
+                        <Pressable
+                          onPress={() => handleDeleteFolder(activeCustomFolder)}
+                          focusable={tvMode}
+                          style={({ pressed, focused }) => [
+                            s.folderActionChip,
+                            s.folderDeleteChip,
+                            pressed && { opacity: 0.8 },
+                            tvMode && tvFocusStyle(focused),
+                          ]}
+                        >
+                          <Ionicons name="trash-outline" size={13} color={"#EF4444"} />
+                          <Text style={[s.folderActionText, { color: "#EF4444" }]}>حذف</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => openRenameFolderModal(activeCustomFolder)}
+                          focusable={tvMode}
+                          style={({ pressed, focused }) => [
+                            s.folderActionChip,
+                            pressed && { opacity: 0.8 },
+                            tvMode && tvFocusStyle(focused),
+                          ]}
+                        >
+                          <Ionicons name="create-outline" size={13} color={colors.textPrimary} />
+                          <Text style={s.folderActionText}>تعديل</Text>
+                        </Pressable>
+                      </View>
+                      <View style={s.activeFolderTitleWrap}>
+                        <Text style={s.activeFolderTitle} numberOfLines={1}>
+                          {activeCustomFolder.name}
+                        </Text>
+                        <Ionicons name="folder" size={15} color={activeCustomFolder.color} />
+                      </View>
+                    </View>
+                  )}
+                </View>
+
                 <View style={s.completedHeading}>
-                  <Text style={s.sectionHint}>ادخل لأي بوستر لعرض حلقاته</Text>
+                  <Text style={s.sectionHint}>
+                    {foldersState.folders.length > 0
+                      ? "اضغط أيقونة المجلد لترتيب أي عمل"
+                      : "ادخل لأي بوستر لعرض حلقاته"}
+                  </Text>
                   <View style={s.completedTitleGroup}>
                     <Ionicons name="checkmark-circle" size={16} color={colors.success} />
-                    <Text style={s.completedTitle}>الأعمال المحملة ({downloadGroups.length})</Text>
+                    <Text style={s.completedTitle}>
+                      {activeCustomFolder
+                        ? `${activeCustomFolder.name} (${visibleGroups.length})`
+                        : selectedFolderId === FOLDER_FILTER_UNCATEGORIZED
+                          ? `غير مصنّف (${visibleGroups.length})`
+                          : `الأعمال المحملة (${downloadGroups.length})`}
+                    </Text>
                   </View>
                 </View>
+
                 {visibleGroups.length > 0 ? (
                   <View style={[s.workGrid, tvMode && s.tvWorkGrid, { gap: gridGap }]}>
                     {visibleGroups.map(group => (
@@ -1364,10 +1690,12 @@ export default function DownloadsScreen() {
                         key={group.key}
                         group={group}
                         width={workCardWidth}
+                        folder={getFolderForGroup(foldersState, group.key)}
                         onOpen={() => {
                           setSelectedGroupKey(group.key);
                           scrollRef.current?.scrollTo({ y: 0, animated: false });
                         }}
+                        onMoveFolder={() => setMoveGroupTarget(group)}
                       />
                     ))}
                   </View>
@@ -1376,9 +1704,18 @@ export default function DownloadsScreen() {
                     <Ionicons name="search-outline" size={20} color={colors.textMuted} />
                     <Text style={s.searchEmptyText}>لا توجد تنزيلات مطابقة للبحث</Text>
                   </View>
+                ) : activeCustomFolder ? (
+                  <View style={s.folderEmptyBox}>
+                    <Ionicons name="folder-open-outline" size={26} color={activeCustomFolder.color} />
+                    <Text style={s.folderEmptyTitle}>هذا المجلد فارغ حالياً</Text>
+                    <Text style={s.folderEmptySub}>
+                      اضغط على أيقونة المجلد أسفل أي أنمي في قسم "الكل" لنقله إلى "{activeCustomFolder.name}".
+                    </Text>
+                  </View>
                 ) : null}
               </View>
             )}
+
             {searchQuery.trim().length > 0 && !hasCompleted && visibleActiveDownloads.length === 0 && (
               <View style={s.searchEmpty}>
                 <Ionicons name="search-outline" size={20} color={colors.textMuted} />
@@ -1401,6 +1738,180 @@ export default function DownloadsScreen() {
           </Text>
         </View>
       )}
+
+      {/* ── نافذة نقل أنمي إلى مجلد ── */}
+      <Modal
+        visible={Boolean(moveGroupTarget)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMoveGroupTarget(null)}
+      >
+        <View style={s.modalOverlay}>
+          <View style={s.modalCard}>
+            <View style={s.modalHeader}>
+              <Pressable onPress={() => setMoveGroupTarget(null)} style={s.modalCloseBtn}>
+                <Ionicons name="close" size={18} color={colors.textSecondary} />
+              </Pressable>
+              <View style={s.modalTitleWrap}>
+                <Text style={s.modalTitle}>نقل إلى مجلد</Text>
+                {moveGroupTarget && (
+                  <Text style={s.modalSubtitle} numberOfLines={1}>{moveGroupTarget.title}</Text>
+                )}
+              </View>
+            </View>
+
+            <ScrollView style={s.modalList} showsVerticalScrollIndicator={false}>
+              {moveGroupTarget && foldersState.folders.map((folder) => {
+                const currentFolder = getFolderForGroup(foldersState, moveGroupTarget.key);
+                const isSelected = currentFolder?.id === folder.id;
+                return (
+                  <Pressable
+                    key={folder.id}
+                    onPress={() => handleAssignGroupFolder(moveGroupTarget.key, folder.id)}
+                    focusable={tvMode}
+                    style={({ pressed, focused }) => [
+                      s.modalFolderRow,
+                      isSelected && { borderColor: folder.color, backgroundColor: colors.accentSurface },
+                      pressed && { opacity: 0.82 },
+                      tvMode && tvFocusStyle(focused),
+                    ]}
+                  >
+                    {isSelected ? (
+                      <Ionicons name="checkmark-circle" size={18} color={folder.color} />
+                    ) : (
+                      <View style={{ width: 18 }} />
+                    )}
+                    <View style={s.modalFolderRowRight}>
+                      <Text style={s.modalFolderName} numberOfLines={1}>{folder.name}</Text>
+                      <Ionicons name="folder" size={18} color={folder.color} />
+                    </View>
+                  </Pressable>
+                );
+              })}
+
+              {moveGroupTarget && getFolderForGroup(foldersState, moveGroupTarget.key) && (
+                <Pressable
+                  onPress={() => handleAssignGroupFolder(moveGroupTarget.key, null)}
+                  focusable={tvMode}
+                  style={({ pressed, focused }) => [
+                    s.modalFolderRow,
+                    pressed && { opacity: 0.82 },
+                    tvMode && tvFocusStyle(focused),
+                  ]}
+                >
+                  <View style={{ width: 18 }} />
+                  <View style={s.modalFolderRowRight}>
+                    <Text style={[s.modalFolderName, { color: colors.textSecondary }]}>
+                      إزالة من المجلد (غير مصنّف)
+                    </Text>
+                    <Ionicons name="close-circle-outline" size={18} color={colors.textMuted} />
+                  </View>
+                </Pressable>
+              )}
+
+              {foldersState.folders.length === 0 && (
+                <Text style={s.modalEmptyHint}>
+                  لا توجد مجلدات بعد — أنشئ أول مجلد لترتيب أنمياتك المحملة.
+                </Text>
+              )}
+            </ScrollView>
+
+            <Pressable
+              onPress={() => {
+                const gk = moveGroupTarget?.key;
+                setMoveGroupTarget(null);
+                openCreateFolderModal(gk);
+              }}
+              focusable={tvMode}
+              style={({ pressed, focused }) => [
+                s.modalPrimaryBtn,
+                pressed && { opacity: 0.85 },
+                tvMode && tvFocusStyle(focused),
+              ]}
+            >
+              <Ionicons name="folder-open-outline" size={16} color={colors.buttonText} />
+              <Text style={s.modalPrimaryBtnText}>إنشاء مجلد جديد</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── نافذة إنشاء / تعديل مجلد ── */}
+      <Modal
+        visible={Boolean(folderEditor)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFolderEditor(null)}
+      >
+        <View style={s.modalOverlay}>
+          <View style={s.modalCard}>
+            <View style={s.modalHeader}>
+              <Pressable onPress={() => setFolderEditor(null)} style={s.modalCloseBtn}>
+                <Ionicons name="close" size={18} color={colors.textSecondary} />
+              </Pressable>
+              <View style={s.modalTitleWrap}>
+                <Text style={s.modalTitle}>
+                  {folderEditor?.mode === "rename" ? "تعديل المجلد" : "إنشاء مجلد جديد"}
+                </Text>
+                <Text style={s.modalSubtitle}>رتّب أنمياتك المحملة حسب التصنيف أو الأولوية</Text>
+              </View>
+            </View>
+
+            <TextInput
+              value={folderNameInput}
+              onChangeText={(txt) => {
+                setFolderNameInput(txt);
+                if (folderError) setFolderError(null);
+              }}
+              placeholder="مثال: أكشن، أنميات طويلة، للسفر..."
+              placeholderTextColor={colors.textMuted}
+              maxLength={40}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={handleSaveFolderEditor}
+              style={s.modalInput}
+            />
+
+            {folderError && <Text style={s.modalErrorText}>{folderError}</Text>}
+
+            <View style={s.colorRow}>
+              {FOLDER_COLORS.map((hex) => {
+                const selected = folderColorInput === hex;
+                return (
+                  <Pressable
+                    key={hex}
+                    onPress={() => setFolderColorInput(hex)}
+                    style={[
+                      s.colorDot,
+                      { backgroundColor: hex },
+                      selected && s.colorDotSelected,
+                    ]}
+                  >
+                    {selected && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={s.modalFooterRow}>
+              <Pressable
+                onPress={() => setFolderEditor(null)}
+                style={s.modalCancelBtn}
+              >
+                <Text style={s.modalCancelBtnText}>إلغاء</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleSaveFolderEditor}
+                style={s.modalSaveBtn}
+              >
+                <Text style={s.modalPrimaryBtnText}>
+                  {folderEditor?.mode === "rename" ? "حفظ التعديل" : "إنشاء"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
     </>
   );
@@ -1682,4 +2193,321 @@ const createDownloadStyles = (colors: ThemePalette) => StyleSheet.create({
   },
   emptyTitle: { fontSize: 17, fontFamily: "Cairo_800ExtraBold", color: colors.textPrimary, textAlign: "center" },
   emptyDesc:  { fontSize: 13, fontFamily: "Cairo_400Regular", color: colors.textMuted, textAlign: "center", lineHeight: 20 },
+  /* Custom Download Folders */
+  foldersWrap: { gap: 8, marginBottom: 4 },
+  foldersStrip: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 2,
+  },
+  folderTab: {
+    minHeight: 34,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 11,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 6,
+  },
+  folderAddTab: {
+    backgroundColor: colors.accentSurface,
+    borderColor: colors.accentBorder,
+  },
+  folderTabActive: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
+  },
+  folderTabText: {
+    color: colors.textPrimary,
+    fontSize: 11,
+    lineHeight: 16,
+    fontFamily: "Cairo_700Bold",
+    maxWidth: 150,
+  },
+  folderTabTextActive: {
+    color: "#FFFFFF",
+  },
+  activeFolderBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    direction: "ltr",
+  },
+  activeFolderTitleWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 7,
+  },
+  activeFolderTitle: {
+    color: colors.textPrimary,
+    fontSize: 12,
+    lineHeight: 18,
+    fontFamily: "Cairo_800ExtraBold",
+    textAlign: "right",
+  },
+  activeFolderActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  folderActionChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 9,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  folderDeleteChip: {
+    backgroundColor: "rgba(239,68,68,0.1)",
+    borderColor: "rgba(239,68,68,0.32)",
+  },
+  folderActionText: {
+    color: colors.textPrimary,
+    fontSize: 10,
+    lineHeight: 14,
+    fontFamily: "Cairo_700Bold",
+  },
+  workFolderBadge: {
+    alignSelf: "flex-end",
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 7,
+    backgroundColor: "rgba(9,10,12,0.82)",
+    borderWidth: 1,
+    marginBottom: 2,
+    maxWidth: "100%",
+  },
+  workFolderBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 9,
+    lineHeight: 13,
+    fontFamily: "Cairo_700Bold",
+    maxWidth: 110,
+  },
+  workFolderBtn: {
+    width: 30,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  workFooterMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row-reverse",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  folderEmptyBox: {
+    padding: 22,
+    borderRadius: 16,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: "center",
+    gap: 8,
+  },
+  folderEmptyTitle: {
+    color: colors.textPrimary,
+    fontSize: 13,
+    fontFamily: "Cairo_800ExtraBold",
+    textAlign: "center",
+  },
+  folderEmptySub: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    lineHeight: 18,
+    fontFamily: "Cairo_400Regular",
+    textAlign: "center",
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.68)",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 20,
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 400,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 16,
+    gap: 12,
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    direction: "ltr",
+  },
+  modalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceElevated,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalTitleWrap: {
+    flex: 1,
+    alignItems: "flex-end",
+    gap: 2,
+  },
+  modalTitle: {
+    color: colors.textPrimary,
+    fontSize: 15,
+    fontFamily: "Cairo_800ExtraBold",
+    textAlign: "right",
+  },
+  modalSubtitle: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontFamily: "Cairo_400Regular",
+    textAlign: "right",
+  },
+  modalList: {
+    maxHeight: 260,
+  },
+  modalFolderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginBottom: 8,
+    direction: "ltr",
+  },
+  modalFolderRowRight: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 9,
+  },
+  modalFolderName: {
+    color: colors.textPrimary,
+    fontSize: 13,
+    fontFamily: "Cairo_700Bold",
+    textAlign: "right",
+  },
+  modalEmptyHint: {
+    color: colors.textMuted,
+    fontSize: 12,
+    lineHeight: 19,
+    fontFamily: "Cairo_400Regular",
+    textAlign: "center",
+    paddingVertical: 14,
+  },
+  modalInput: {
+    height: 44,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    color: colors.textPrimary,
+    fontSize: 13,
+    fontFamily: "Cairo_600SemiBold",
+    textAlign: "right",
+  },
+  modalErrorText: {
+    color: "#EF4444",
+    fontSize: 11,
+    fontFamily: "Cairo_600SemiBold",
+    textAlign: "right",
+  },
+  colorRow: {
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 4,
+  },
+  colorDot: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  colorDotSelected: {
+    borderWidth: 2,
+    borderColor: "#FFFFFF",
+  },
+  modalFooterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 4,
+    direction: "ltr",
+  },
+  modalCancelBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalCancelBtnText: {
+    color: colors.textPrimary,
+    fontSize: 13,
+    fontFamily: "Cairo_700Bold",
+  },
+  modalSaveBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: colors.accent,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalPrimaryBtn: {
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: colors.accent,
+    flexDirection: ROW_RTL,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  modalPrimaryBtnText: {
+    color: colors.buttonText,
+    fontSize: 13,
+    fontFamily: "Cairo_700Bold",
+  },
 });
