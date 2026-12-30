@@ -2634,34 +2634,55 @@ async function fetchBinaryWithRetry(
     expectInit?: boolean;
     keyHeaders?: Record<string, string>;
     onBytes?: (delta: number) => void;
+    maxAttempts?: number;
   },
 ): Promise<Uint8Array> {
   let lastErr: unknown;
-  const maxAttempts = Math.max(HLS_SEGMENT_RETRIES, 8);
+  const maxAttempts = Math.max(1, opts?.maxAttempts ?? Math.max(HLS_SEGMENT_RETRIES, 6));
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     if (signal.aborted) throw new Error("aborted");
     const idleTimeoutMs = computeIdleTimeoutMs("hls", attempt);
     const localCtrl = new AbortController();
-    const onParentAbort = () => localCtrl.abort();
+    let rejectIdle: ((err: Error) => void) | null = null;
+    const idleTimeoutPromise = new Promise<never>((_, reject) => {
+      rejectIdle = reject;
+    });
+    const onParentAbort = () => {
+      localCtrl.abort();
+      rejectIdle?.(new Error("aborted"));
+    };
     signal.addEventListener("abort", onParentAbort);
-    let timer = setTimeout(() => localCtrl.abort(), idleTimeoutMs);
+    let timer = setTimeout(() => {
+      localCtrl.abort();
+      rejectIdle?.(new Error("segment_timeout"));
+    }, idleTimeoutMs);
     const resetIdleTimer = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => localCtrl.abort(), idleTimeoutMs);
+      timer = setTimeout(() => {
+        localCtrl.abort();
+        rejectIdle?.(new Error("segment_timeout"));
+      }, idleTimeoutMs);
     };
     try {
       const reqHeaders = applyDirectDownloadHeaders(url, headers);
       if (opts?.byteRange) {
         reqHeaders.Range = `bytes=${opts.byteRange.offset}-${opts.byteRange.offset + opts.byteRange.length - 1}`;
       }
-      let res = await fetch(url, { headers: reqHeaders, signal: localCtrl.signal });
+      let res = await Promise.race([
+        fetch(url, { headers: reqHeaders, signal: localCtrl.signal }),
+        idleTimeoutPromise,
+      ]);
       if ((res.status === 401 || res.status === 403) &&
           await renewFirstPartyHeaders(reqHeaders, url)) {
         Object.assign(headers, {
           "X-App-Token": reqHeaders["X-App-Token"],
           "X-Download-Token": reqHeaders["X-Download-Token"],
         });
-        res = await fetch(url, { headers: reqHeaders, signal: localCtrl.signal });
+        resetIdleTimer();
+        res = await Promise.race([
+          fetch(url, { headers: reqHeaders, signal: localCtrl.signal }),
+          idleTimeoutPromise,
+        ]);
       }
       if (!res.ok) {
         const cls = classifyFetchFailure({ status: res.status });
@@ -2672,7 +2693,7 @@ async function fetchBinaryWithRetry(
         }
         const retryAfter = Number(res.headers?.get("retry-after")) || 0;
         lastErr = new SegmentFetchError(cls.kind, res.status, cls.messageAr);
-        if (attempt < HLS_SEGMENT_RETRIES - 1) {
+        if (attempt < maxAttempts - 1) {
           await wait(retryDelayMs(attempt, { retryAfterSec: retryAfter }));
         }
         continue;
@@ -2683,7 +2704,8 @@ async function fetchBinaryWithRetry(
         throw new SegmentFetchError("segment_too_large", res.status, "مقطع البث كبير بشكل غير طبيعي لهذا السيرفر.");
       }
       // Stream the segment body so progress advances with bytes actually
-      // arriving instead of jumping a whole segment at completion.
+      // arriving instead of jumping a whole segment at completion. Always race
+      // against idleTimeoutPromise so Android RN arrayBuffer() can never hang.
       let buf: Uint8Array;
       const reader = (res as any).body?.getReader?.();
       if (reader) {
@@ -2691,7 +2713,7 @@ async function fetchBinaryWithRetry(
         let received = 0;
         try {
           for (;;) {
-            const { value, done } = await reader.read();
+            const { value, done } = await Promise.race([reader.read(), idleTimeoutPromise]);
             if (done) break;
             if (value?.byteLength) {
               resetIdleTimer();
@@ -2712,7 +2734,9 @@ async function fetchBinaryWithRetry(
         let offset = 0;
         for (const chunk of chunks) { buf.set(chunk, offset); offset += chunk.byteLength; }
       } else {
-        buf = new Uint8Array(await res.arrayBuffer());
+        resetIdleTimer();
+        const ab = await Promise.race([res.arrayBuffer(), idleTimeoutPromise]);
+        buf = new Uint8Array(ab);
         if (buf.byteLength) opts?.onBytes?.(buf.byteLength);
       }
       if (opts?.byteRange) {
@@ -2750,7 +2774,7 @@ async function fetchBinaryWithRetry(
       lastErr = err;
       if (signal.aborted) throw err;
       if (err instanceof SegmentFetchError && err.kind !== "server_busy") throw err;
-      if (attempt < HLS_SEGMENT_RETRIES - 1) {
+      if (attempt < maxAttempts - 1) {
         await wait(retryDelayMs(attempt));
       }
     } finally {
@@ -2846,16 +2870,20 @@ async function downloadHlsDirectToPhone(
       const master = parseMasterM3u8(playlistText, playlistUrl);
       if (hlsMasterNeedsAudioMux(master, entry.quality)) {
         entry.separateAudioMux = true;
+        entry.statusText = undefined;
         return "fallback";
       }
       if (master.isMaster) {
-        // Try variants in preference order: a dead/expired variant playlist
-        // falls through to the next quality instead of failing the episode.
+        // Try up to 3 ranked variants within a tight budget so dead variant
+        // playlists never stall the UI on "تجهيز".
         let found = false;
-        for (const variant of rankHlsVariants(master.variants, entry.quality)) {
+        const variantDeadline = Date.now() + 14_000;
+        for (const variant of rankHlsVariants(master.variants, entry.quality).slice(0, 3)) {
+          const remainingMs = variantDeadline - Date.now();
+          if (remainingMs < 1_500 || ctrl.signal.aborted) break;
           try {
             const variantHdrs = requestHeaders(entry.params, variant.uri, candidate.headers);
-            const variantMeta = await fetchManifestWithMeta(variant.uri, variantHdrs, ctrl.signal, 8_000);
+            const variantMeta = await fetchManifestWithMeta(variant.uri, variantHdrs, ctrl.signal, Math.min(7_000, remainingMs));
             const resolvedVariantUrl = variantMeta.finalUrl || variant.uri;
             const parsed = parseMediaM3u8(variantMeta.text, resolvedVariantUrl);
             if (!parsed.supported || !parsed.segments.length) {
@@ -2921,7 +2949,10 @@ async function downloadHlsDirectToPhone(
         await FileSystem.deleteAsync(partStateUri, { idempotent: true }).catch(() => {});
       }
       handle = openSequentialPartWriter(partUri, resumeBytes);
-      if (!handle) return "fallback";
+      if (!handle) {
+        entry.statusText = undefined;
+        return "fallback";
+      }
 
       entry.hlsDirect = true;
       entry.pauseSupported = true;
@@ -2930,6 +2961,7 @@ async function downloadHlsDirectToPhone(
       entry.segmentsTotal = media.segments.length;
       entry.totalBytes = 0;
       entry.progress = Math.max(0.02, resumeWriteIdx / media.segments.length);
+      entry.statusText = resumeWriteIdx > 0 ? undefined : "جارٍ تحميل المقاطع الأولى...";
       notifyListeners();
       updateDownloadNotification(entry, true);
 
@@ -2939,6 +2971,7 @@ async function downloadHlsDirectToPhone(
         const initBytes = await fetchBinaryWithRetry(media.initUri, initHdrs, ctrl.signal, {
           byteRange: media.initByteRange || null,
           expectInit: true,
+          maxAttempts: 2,
         });
         firstMediaBytes = initBytes.subarray(0, Math.min(512, initBytes.byteLength));
         handle.writeBytes(initBytes);
@@ -3005,13 +3038,17 @@ async function downloadHlsDirectToPhone(
         })();
         return flushRunning;
       };
+      const candidateCtrl = new AbortController();
+      const onOuterAbort = () => candidateCtrl.abort();
+      ctrl.signal.addEventListener("abort", onOuterAbort);
+      let consecutiveInitFails = 0;
       const worker = async () => {
-        while (!ctrl.signal.aborted) {
+        while (!ctrl.signal.aborted && !candidateCtrl.signal.aborted) {
           // Wide non-stalling out-of-order window while capping RAM under 40 MB.
           // If the write head is blocked by a failed segment, stop fetching
           // far ahead: buffered bytes would be lost on round restart anyway.
           while (
-            !ctrl.signal.aborted &&
+            !ctrl.signal.aborted && !candidateCtrl.signal.aborted &&
             (nextFetchIdx - nextWriteIdx >= HLS_BUFFER_WINDOW_SEGMENTS ||
               bufferedBytes >= HLS_BUFFER_MAX_BYTES ||
               (workerErr && nextFetchIdx - nextWriteIdx >= concurrency * 2))
@@ -3019,7 +3056,7 @@ async function downloadHlsDirectToPhone(
             if (workerErr && nextFetchIdx - nextWriteIdx >= concurrency * 2) break;
             await wait(25);
           }
-          if (ctrl.signal.aborted) break;
+          if (ctrl.signal.aborted || candidateCtrl.signal.aborted) break;
           if (workerErr && nextFetchIdx - nextWriteIdx >= concurrency * 2) break;
           const idx = nextFetchIdx;
           if (idx >= total) break;
@@ -3028,27 +3065,33 @@ async function downloadHlsDirectToPhone(
           const seg = media.segments[idx];
           const segHdrs = requestHeaders(entry.params, seg.uri, segExtraHeaders);
           let segNetworkBytes = 0;
-          const rawSegBytes = await fetchBinaryWithRetry(seg.uri, segHdrs, ctrl.signal, {
+          const rawSegBytes = await fetchBinaryWithRetry(seg.uri, segHdrs, candidateCtrl.signal, {
             byteRange: seg.byteRange || null,
             key: seg.key || null,
             sequence: seg.sequence,
             keyHeaders: segHdrs,
+            maxAttempts: anySegmentDownloaded ? 6 : 2,
             onBytes: (delta) => {
               segNetworkBytes += delta;
               inflightBytes += delta;
+              if (inflightBytes > 0) entry.statusText = undefined;
               refreshHlsProgress();
             },
           }).finally(() => {
             inflightBytes -= segNetworkBytes;
           });
-          if (ctrl.signal.aborted) break;
+          if (ctrl.signal.aborted || candidateCtrl.signal.aborted) break;
           const segBytes = media.initUri ? rawSegBytes : stripFakeImagePrefixFromTsSegment(rawSegBytes);
+          consecutiveInitFails = 0;
           buffered.set(idx, segBytes);
           bufferedBytes += segBytes.byteLength;
           finishedChunks += 1;
           flushOrdered();
 
-          if (finishedChunks > 0) anySegmentDownloaded = true; entry.statusText = undefined;
+          if (finishedChunks > 0) {
+            anySegmentDownloaded = true;
+            entry.statusText = undefined;
+          }
           entry.segmentsDone = finishedChunks;
           refreshHlsProgress();
         }
@@ -3057,13 +3100,26 @@ async function downloadHlsDirectToPhone(
       const workers = Array.from(
         { length: Math.min(concurrency, total) },
         () => worker().catch((err) => {
-          // One dead segment must not cancel its siblings: they keep filling
-          // the written prefix, then the next round re-resolves fresh URLs.
+          // One dead segment after progress started must not cancel siblings;
+          // however if 0 segments ever succeeded and 3 consecutive attempts
+          // fail, abort the dead candidate immediately instead of stalling.
           if (!workerErr) workerErr = err;
-          if (err instanceof Error && err.message) entry.hlsLastErrorAr = err.message;
+          if (err instanceof Error && err.message && err.message !== "aborted") {
+            entry.hlsLastErrorAr = err.message;
+          }
+          if (!anySegmentDownloaded) {
+            consecutiveInitFails += 1;
+            if (consecutiveInitFails >= 3) {
+              candidateCtrl.abort();
+            }
+          }
         }),
       );
-      await Promise.all(workers);
+      try {
+        await Promise.all(workers);
+      } finally {
+        ctrl.signal.removeEventListener("abort", onOuterAbort);
+      }
 
       if (!active.has(entry.id) || isPaused(entry)) {
         try { handle.close(); } catch {}
@@ -3146,6 +3202,7 @@ async function downloadHlsDirectToPhone(
   entry.segmentsDone = undefined;
   entry.segmentsTotal = undefined;
   entry.hlsAbortController = undefined;
+  entry.statusText = undefined;
   return "fallback";
 }
 
@@ -4014,6 +4071,7 @@ function makeResumable(
     state?.fileUri ?? localFileUri(entry.localPath),
     options,
     (progress) => {
+      if (progress.totalBytesWritten > 0) entry.statusText = undefined;
       entry.bytesWritten = Math.max(entry.bytesWritten, Math.max(0, progress.totalBytesWritten));
       if (progress.totalBytesExpectedToWrite >= 256 * 1024) {
         entry.totalBytes = progress.totalBytesExpectedToWrite;
@@ -4041,22 +4099,40 @@ function makeResumable(
 
 async function runDownload(entry: RuntimeDownload): Promise<void> {
   let resumeState = entry.resumeState;
-
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+  const isVpsRemux = entry.params.url.includes("/api/anime/download-mp4");
+  const maxAttemptsForRun = isVpsRemux ? 1 : MAX_RETRIES;
+  for (let attempt = 0; attempt <= maxAttemptsForRun; attempt += 1) {
     if (!active.has(entry.id) || isPaused(entry)) return;
     await refreshEntryTokens(entry);
     entry.status = "downloading";
     entry.queued = false;
     entry.retryCount = attempt;
+    entry.statusText = entry.bytesWritten > 0
+      ? undefined
+      : isVpsRemux
+        ? "جارٍ تجهيز الفيديو عبر الخادم..."
+        : "جارٍ الاتصال بسيرفر الحلقة...";
     entry.resumable = makeResumable(entry, resumeState);
     entry.resumeState = entry.resumable.savable();
     startProgressTicker(entry);
     notifyListeners();
     updateDownloadNotification(entry, true);
-
+    const startBytes = entry.bytesWritten;
+    let zeroByteTimedOut = false;
+    const stallBudgetMs = isVpsRemux ? 60_000 : 35_000;
+    const zeroByteTimer = setTimeout(() => {
+      if (entry.bytesWritten <= startBytes && active.has(entry.id) && !isPaused(entry)) {
+        zeroByteTimedOut = true;
+        entry.resumable?.cancelAsync().catch(() => {});
+      }
+    }, stallBudgetMs);
     try {
       const result = await entry.resumable.downloadAsync();
+      clearTimeout(zeroByteTimer);
       stopProgressTicker(entry);
+      if (zeroByteTimedOut) {
+        throw new Error("تأخر السيرفر في بدء الإرسال");
+      }
       if (!active.has(entry.id) || isPaused(entry)) return;
       if (!result || result.status < 200 || result.status >= 300) {
         const status = result?.status ?? 0;
@@ -4086,9 +4162,18 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
       notifyListeners();
       return;
     } catch (error) {
+      clearTimeout(zeroByteTimer);
       stopProgressTicker(entry);
       if (!active.has(entry.id)) return;
       if (isPaused(entry)) return;
+      if (zeroByteTimedOut) {
+        entry.status = "error";
+        entry.statusText = undefined;
+        entry.errorMessage = "تأخر السيرفر في الاستجابة، جرّب سيرفراً آخر.";
+        notifyListeners();
+        completeNotification(entry, true);
+        return;
+      }
       if ((error as any)?.validationFailed) {
         // Fake/protection-page file: re-downloading it 10 times only
         // recreates the false completion. Fail honestly at once.
@@ -4139,8 +4224,14 @@ async function runDownload(entry: RuntimeDownload): Promise<void> {
         }
       }
 
-      if (attempt >= MAX_RETRIES) {
+      const deadFirstParty =
+        httpMatch &&
+        [404, 410, 502, 503, 504].includes(Number(httpMatch[1])) &&
+        entry.bytesWritten <= 0 &&
+        attempt >= 1;
+      if (deadFirstParty || attempt >= maxAttemptsForRun) {
         entry.status = "error";
+        entry.statusText = undefined;
         entry.errorMessage = error instanceof Error && error.message
           ? `فشل التنزيل: ${error.message}`
           : "فشل التنزيل بعد عدة محاولات.";
