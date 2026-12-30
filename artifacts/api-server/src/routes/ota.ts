@@ -79,13 +79,19 @@ function getPublicBaseUrl(req: Request): string {
   return `https://${configuredHost || "anime-nova.top"}`;
 }
 
+const OTA_MANIFEST_VARY =
+  "expo-platform, expo-runtime-version, expo-current-update-id, expo-embedded-update-id";
+
 function sendNoUpdateAvailable(res: Response): void {
+  res.removeHeader("ETag");
   res
     .status(204)
     .set({
       "expo-protocol-version": "1",
       "expo-sfv-version": "0",
-      "cache-control": "private, max-age=0",
+      "cache-control": "no-store, no-cache, must-revalidate, private",
+      "pragma": "no-cache",
+      "vary": OTA_MANIFEST_VARY,
     })
     .end();
 }
@@ -165,15 +171,22 @@ router.get("/manifest", (req: Request, res: Response) => {
     extra: rawManifest.extra || {},
   };
 
+  // Never emit Express weak ETag / 304 Not Modified on /api/ota/manifest:
+  // Expo Updates Protocol v1 expects 200 (manifest) or 204 (up-to-date).
+  const body = JSON.stringify(responseManifest);
+  res.removeHeader("ETag");
   res
     .status(200)
     .set({
       "expo-protocol-version": "1",
       "expo-sfv-version": "0",
-      "cache-control": "private, max-age=0",
+      "cache-control": "no-store, no-cache, must-revalidate, private",
+      "pragma": "no-cache",
+      "vary": OTA_MANIFEST_VARY,
       "content-type": "application/expo+json; charset=utf-8",
+      "content-length": String(Buffer.byteLength(body, "utf8")),
     })
-    .send(JSON.stringify(responseManifest));
+    .end(body);
 });
 
 router.use("/assets", (req: Request, res: Response, next) => {

@@ -210,3 +210,15 @@ test("buildAnimeRiftCacheKeys matches early prewarm without year/format to full 
   assert.equal(watchKeys.exactKey, "jujutsu kaisen|2020|tv");
   assert.ok(watchKeys.looseKeys.includes(prewarmKeys.exactKey));
 });
+
+test("selectRiftHostForQuality supports excludeQualities for #altq recovery on dead quality", () => {
+  const entries = {
+    "1080p": { hostId: "h1080", quality: "1080p", apiQuality: "1080p" },
+    "720p": { hostId: "h720", quality: "720p", apiQuality: "720p" },
+    "480p": { hostId: "h480", quality: "480p", apiQuality: "480p" },
+  };
+  assert.equal(selectRiftHostForQuality(entries, "720p")?.hostId, "h720");
+  assert.equal(selectRiftHostForQuality(entries, "720p", ["720p"])?.hostId, "h480");
+  assert.equal(selectRiftHostForQuality(entries, "720p", ["720p", "480p"])?.hostId, "h1080");
+  assert.equal(selectRiftHostForQuality(entries, "720p", ["1080p", "720p", "480p"]), null);
+});

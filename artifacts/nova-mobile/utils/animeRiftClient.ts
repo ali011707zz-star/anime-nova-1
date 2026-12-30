@@ -106,6 +106,7 @@ export interface AnimeRiftProbeResult {
 export interface AnimeRiftResolveParams extends AnimeRiftProbeParams {
   site: AnimeRiftSiteKey;
   preferredQuality?: AnimeRiftQualityKey;
+  excludeQualities?: AnimeRiftQualityKey[];
   isDownload?: boolean;
   forceFresh?: boolean;
 }
@@ -588,8 +589,11 @@ async function fetchEpisodesList(animeId: string, signal?: AbortSignal): Promise
   }
 }
 
-async function fetchEpisodeSourcesEntry(params: AnimeRiftProbeParams): Promise<EpisodeSourcesEntry | null> {
-  const inflightKey = `${makeAnimeCacheKey(params)}|ep:${params.epNum}`;
+async function fetchEpisodeSourcesEntry(
+  params: AnimeRiftProbeParams,
+  forceFresh = false,
+): Promise<EpisodeSourcesEntry | null> {
+  const inflightKey = `${makeAnimeCacheKey(params)}|ep:${params.epNum}${forceFresh ? "|fresh" : ""}`;
   const existing = inflightEpisodeSources.get(inflightKey);
   if (existing) return existing;
 
@@ -598,9 +602,13 @@ async function fetchEpisodeSourcesEntry(params: AnimeRiftProbeParams): Promise<E
     if (!animeId || params.signal?.aborted) return null;
 
     const cacheKey = `${animeId}|${params.epNum}`;
-    const cached = sourcesCache.get(cacheKey);
-    if (cached && Date.now() - cached.ts < SOURCES_CACHE_TTL_MS) {
-      return cached;
+    if (forceFresh) {
+      sourcesCache.delete(cacheKey);
+    } else {
+      const cached = sourcesCache.get(cacheKey);
+      if (cached && Date.now() - cached.ts < SOURCES_CACHE_TTL_MS) {
+        return cached;
+      }
     }
 
     const episodes = await fetchEpisodesList(animeId, params.signal);
@@ -775,10 +783,14 @@ export async function resolveAnimeRiftOnPhone(
   params: AnimeRiftResolveParams,
 ): Promise<AnimeRiftResolvedSource | null> {
   try {
-    const entry = await fetchEpisodeSourcesEntry(params);
+    const entry = await fetchEpisodeSourcesEntry(params, Boolean(params.forceFresh));
     if (!entry || params.signal?.aborted) return null;
 
-    const host = selectRiftHostForQuality(entry.parsed.bySite[params.site], params.preferredQuality);
+    const host = selectRiftHostForQuality(
+      entry.parsed.bySite[params.site],
+      params.preferredQuality,
+      params.excludeQualities,
+    );
     if (!host) return null;
 
     const link = await resolveSingleHost(

@@ -16,8 +16,8 @@ const PERMANENTLY_DISABLED_SOURCES = [
   "consumet_gogo",
 ] as const;
 
-const LATEST_APP_VERSION = "1.0.15";
-const LATEST_VERSION_CODE = 16;
+const LATEST_APP_VERSION = "1.0.16";
+const LATEST_VERSION_CODE = 17;
 
 function compareSemver(a: string, b: string): number {
   const pa = String(a || "0.0.0").replace(/[^0-9.]/g, "").split(".").map((x) => parseInt(x, 10) || 0);
@@ -38,12 +38,12 @@ const DEFAULT_CONFIG = {
   apkUrl: "https://anime-nova.top/nova.apk?v=" + LATEST_APP_VERSION,
   tvDownloaderCode: "2576388",
   forceUpdate: false,
-  updateTitle: "تحديث جديد (v1.0.15)",
-  updateMessage: "يتوفر تحديث اختياري جديد (" + LATEST_APP_VERSION + ") يصلح تجمّد التطبيق أثناء التنزيل على بعض الأجهزة.",
+  updateTitle: "تحديث جديد (v1.0.16)",
+  updateMessage: "يتوفر تحديث اختياري جديد (" + LATEST_APP_VERSION + ") يصلح تعليق التنزيل على (تجهيز) ويحسّن تجديد روابط التنزيل التلقائي.",
   updateChangelog: [
-    "إصلاح تجمّد التطبيق أثناء التنزيل على بعض أجهزة أندرويد",
-    "تحسين استقرار خدمة التنزيل في الخلفية وإشعارات التقدم",
-    "قائمة الحلقات داخل المشغّل للانتقال السريع بين الحلقات",
+    "إصلاح تعليق التنزيل على حالة (تجهيز) لجميع السيرفرات والأقسام",
+    "تجديد تلقائي فوري لروابط التنزيل المنتهية بما فيها سيرفر AX والمدبلج",
+    "تطبيق التحديثات الداخلية تلقائياً وتحسين استقرار التنزيل في الخلفية",
   ],
   maintenanceMode: false,
   maintenanceMessage: "",

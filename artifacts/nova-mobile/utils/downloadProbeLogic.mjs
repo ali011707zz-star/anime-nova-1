@@ -379,3 +379,37 @@ export function applyDirectDownloadHeaders(targetUrl, headers = {}) {
   }
   return out;
 }
+
+/**
+ * Returns true when a download error message indicates an expired signed URL,
+ * rejected CDN link, fake HTML protection/error page, or dead upstream stream
+ * that should trigger automatic fresh-link renewal before giving up.
+ */
+export function isExpiredOrRejectedDownloadReason(reason) {
+  const raw = String(reason || "").trim();
+  if (!raw) return false;
+  if (/المساحة|no space|enospc|تم الإلغاء|cancelled|canceled|aborted/i.test(raw)) {
+    return false;
+  }
+  return /انتهت صلاحية|رفضها السيرفر|رفض رابط|صفحة حماية|صفحة خطأ|ليست فيديو|صغير جداً|ملفاً غير صالح|تأخر السيرفر|غير متاح|expired|http[_ ]?(401|403|404|410|451)|connection reset|unknownhost|تعذر تنزيل مقاطع البث|فشل التنزيل/i.test(raw);
+}
+
+/**
+ * Builds the ordered, deduplicated site recovery queue for expired/rejected links.
+ * For AnimeRift CR2 (sub/dub), tries fresh download link -> playback link (#play)
+ * -> nearest alternate quality on the same server (#altq) before other servers.
+ */
+export function buildFreshRecoveryQueue(primarySite, fallbackSites = []) {
+  const rawSites = [primarySite, ...(Array.isArray(fallbackSites) ? fallbackSites : [])]
+    .map((site) => String(site || "").trim())
+    .filter(Boolean);
+  const expanded = [];
+  for (const s of rawSites) {
+    expanded.push(s);
+    if (s === "animerift_cr2" || s === "animerift_cr2_dub") {
+      expanded.push(`${s}#play`);
+      expanded.push(`${s}#altq`);
+    }
+  }
+  return [...new Set(expanded)];
+}
