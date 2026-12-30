@@ -65,6 +65,14 @@ internal object NovaMp4Engine {
       .build()
   }
 
+  private val probeClient: OkHttpClient by lazy {
+    client.newBuilder()
+      .connectTimeout(6L, TimeUnit.SECONDS)
+      .readTimeout(8L, TimeUnit.SECONDS)
+      .callTimeout(10L, TimeUnit.SECONDS)
+      .build()
+  }
+
   private val jobSupervisor = Executors.newSingleThreadExecutor()
 
   private class JobControl(val appId: String) {
@@ -434,13 +442,13 @@ internal object NovaMp4Engine {
     vpsHeaders: LinkedHashMap<String, String>,
   ): Probe {
     var refreshed = false
-    for (attempt in 0 until 4) {
+    for (attempt in 0 until 2) {
       if (ctrl.cancelled.get() || ctrl.paused.get()) return Probe(0, false, false)
       val hdrs = buildRequestHeaders(url, sourceHeaders, vpsBaseUrl, vpsHeaders)
       val req = Request.Builder().url(url).get()
         .header("Range", "bytes=0-16383")
       hdrs.forEach { (k, v) -> req.header(k, v) }
-      val call = client.newCall(req.build())
+      val call = probeClient.newCall(req.build())
       ctrl.activeCalls.add(call)
       try {
         call.execute().use { resp ->
@@ -585,11 +593,13 @@ internal object NovaMp4Engine {
     val nextPos = AtomicInteger(0)
     val workerFailed = AtomicBoolean(false)
     val rangeIgnored = AtomicBoolean(false)
+    val consecutiveInitFails = AtomicInteger(0)
+    val abortFast = AtomicBoolean(false)
     try {
       repeat(workers) {
         pool.execute {
           try {
-            while (!ctrl.cancelled.get() && !ctrl.paused.get() && !rangeIgnored.get()) {
+            while (!ctrl.cancelled.get() && !ctrl.paused.get() && !rangeIgnored.get() && !abortFast.get()) {
               val pos = nextPos.getAndIncrement()
               if (pos >= pending.size) break
               val idx = pending[pos]
@@ -619,9 +629,17 @@ internal object NovaMp4Engine {
                 ctrl.inflightBytes.addAndGet(-chunkInflight)
               }
               if (!ok) {
-                if (!ctrl.cancelled.get() && !ctrl.paused.get()) workerFailed.set(true)
+                if (!ctrl.cancelled.get() && !ctrl.paused.get()) {
+                  workerFailed.set(true)
+                  if (ctrl.chunksDone.get() == 0 && consecutiveInitFails.incrementAndGet() >= 3) {
+                    abortFast.set(true)
+                    ctrl.abortInflight()
+                    break
+                  }
+                }
                 continue
               }
+              consecutiveInitFails.set(0)
               synchronized(done) { done[idx] = true }
               val doneNow = ctrl.chunksDone.incrementAndGet()
               val isFinalChunk = doneNow >= chunkCount

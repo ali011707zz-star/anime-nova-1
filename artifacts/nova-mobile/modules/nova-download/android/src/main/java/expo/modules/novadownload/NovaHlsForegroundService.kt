@@ -327,9 +327,18 @@ internal object NovaHlsEngine {
       .connectTimeout(7L, TimeUnit.SECONDS)
       .readTimeout(15L, TimeUnit.SECONDS)
       .writeTimeout(12L, TimeUnit.SECONDS)
+      .callTimeout(25L, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
       .retryOnConnectionFailure(true)
+      .build()
+  }
+
+  private val manifestClient: OkHttpClient by lazy {
+    client.newBuilder()
+      .connectTimeout(6L, TimeUnit.SECONDS)
+      .readTimeout(8L, TimeUnit.SECONDS)
+      .callTimeout(10L, TimeUnit.SECONDS)
       .build()
   }
 
@@ -622,6 +631,7 @@ internal object NovaHlsEngine {
     // Up to 4 rounds: each round re-fetches manifests so expired signed
     // segment URLs are replaced, while cached segments are always kept.
     for (round in 0 until 4) {
+      if (round >= 1 && ctrl.segmentsDone.get() == 0) break
       if (round > 0) {
         runCatching { Thread.sleep(minOf(5000L, 700L shl round)) }
       }
@@ -856,13 +866,14 @@ internal object NovaHlsEngine {
       val latch = CountDownLatch(concurrency)
       val nextPos = AtomicInteger(0)
       val workerFailed = AtomicBoolean(false)
+      val consecutiveInitFails = AtomicInteger(0)
+      val abortCandidate = AtomicBoolean(false)
       val hasInit = !media.initUri.isNullOrBlank()
-
       try {
         for (w in 0 until concurrency) {
           pool.execute {
             try {
-              while (!ctrl.cancelled.get() && !ctrl.paused.get()) {
+              while (!ctrl.cancelled.get() && !ctrl.paused.get() && !abortCandidate.get()) {
                 val pos = nextPos.getAndIncrement()
                 if (pos >= pendingIndices.size) break
                 val segIdx = pendingIndices[pos]
@@ -873,6 +884,7 @@ internal object NovaHlsEngine {
                     ctrl, seg.uri, segExtraHeaders, vpsBaseUrl, vpsHeaders,
                     byteOffset = seg.byteOffset, byteLength = seg.byteLength,
                     keyUri = seg.keyUri, keyIvHex = seg.keyIvHex, sequence = seg.sequence,
+                    maxAttempts = if (ctrl.segmentsDone.get() > 0) 6 else 2,
                     onBytes = { delta ->
                       segNetworkBytes += delta
                       ctrl.inflightBytes.addAndGet(delta)
@@ -892,13 +904,20 @@ internal object NovaHlsEngine {
                   ctrl.inflightBytes.addAndGet(-segNetworkBytes)
                 }
                 if (rawBytes == null) {
-                  // One dead segment must not cancel siblings: cached
-                  // segments survive and the next round re-resolves URLs.
+                  // One dead segment after progress started must not cancel siblings;
+                  // however if 0 segments ever succeeded and 3 consecutive attempts
+                  // fail, abort this dead candidate right away instead of hanging.
                   if (!ctrl.cancelled.get() && !ctrl.paused.get()) {
                     workerFailed.set(true)
+                    if (ctrl.segmentsDone.get() == 0 && consecutiveInitFails.incrementAndGet() >= 3) {
+                      abortCandidate.set(true)
+                      ctrl.abortInflight()
+                      break
+                    }
                   }
                   continue
                 }
+                consecutiveInitFails.set(0)
                 val stripped = if (hasInit) rawBytes else stripFakeImagePrefix(rawBytes)
                 val segOut = segmentFile(segsDir, segIdx)
                 val segTmp = File(segsDir, "${segOut.name}.tmp")
@@ -1106,7 +1125,7 @@ internal object NovaHlsEngine {
     )
     val reqBuilder = Request.Builder().url(url).get()
     hdrs.forEach { (k, v) -> reqBuilder.header(k, v) }
-    val call = client.newCall(reqBuilder.build())
+    val call = manifestClient.newCall(reqBuilder.build())
     ctrl.activeCalls.add(call)
     return try {
       call.execute().use { resp ->
@@ -1123,10 +1142,10 @@ internal object NovaHlsEngine {
             ctrl.lastErrorAr = "انتهت صلاحية روابط البث أو رفضها السيرفر. جرّب سيرفراً آخر."
             return null
           }
-          if (attempt < 4 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
+          if (attempt < 1 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
             val retryAfter = resp.header("Retry-After")?.toLongOrNull() ?: 0L
             runCatching {
-              Thread.sleep(maxOf(minOf(3000L, 250L shl min(attempt, 3)), minOf(retryAfter * 1000L, 30000L)))
+              Thread.sleep(maxOf(400L, minOf(retryAfter * 1000L, 3000L)))
             }
             return fetchManifest(ctrl, url, extraHeaders, vpsBaseUrl, vpsHeaders, attempt + 1)
           }
@@ -1143,8 +1162,8 @@ internal object NovaHlsEngine {
         ManifestFetchResult(text, directConfirmed, segReferer)
       }
     } catch (_: Exception) {
-      if (attempt < 4 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
-        runCatching { Thread.sleep(minOf(3000L, 250L shl min(attempt, 3))) }
+      if (attempt < 1 && !ctrl.cancelled.get() && !ctrl.paused.get()) {
+        runCatching { Thread.sleep(400L) }
         return fetchManifest(ctrl, url, extraHeaders, vpsBaseUrl, vpsHeaders, attempt + 1)
       }
       null
@@ -1218,10 +1237,12 @@ internal object NovaHlsEngine {
     keyIvHex: String? = null,
     sequence: Long = 0L,
     expectInit: Boolean = false,
+    maxAttempts: Int = 6,
     onBytes: ((Long) -> Unit)? = null,
   ): ByteArray? {
     var refreshedTokens = false
-    for (attempt in 0 until 8) {
+    val boundedAttempts = max(1, maxAttempts)
+    for (attempt in 0 until boundedAttempts) {
       if (ctrl.cancelled.get() || ctrl.paused.get()) return null
       val hdrs = buildRequestHeaders(url, extraHeaders, vpsBaseUrl, vpsHeaders, "*/*")
       val reqBuilder = Request.Builder().url(url).get()
