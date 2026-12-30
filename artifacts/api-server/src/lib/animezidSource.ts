@@ -203,6 +203,12 @@ const appExclusiveCache = new Map<string, { expiresAt: number }>();
 const execFileAsync = promisify(execFile);
 const streamCache = new Map<string, { expiresAt: number; value: AnimeZidResolvedStream }>();
 const streamInFlight = new Map<string, Promise<AnimeZidResolvedStream | null>>();
+// The source grants only 5 server opens per playback session (6th = 429).
+// MegaMax tier variants (__mm720/__mm1080/__mmalt) are the same underlying
+// source, so cache its embed URL per episode+source: switching tier must
+// not burn another open from the session quota.
+const embedCache = new Map<string, { expiresAt: number; value: string }>();
+const embedInFlight = new Map<string, Promise<string>>();
 
 function decodeSlugSafe(raw: string): string {
   const s = String(raw || "").trim().replace(/^\/+|\/+$/g, "");
@@ -1456,13 +1462,9 @@ export async function getAnimeZidServers(vid: string): Promise<{
   downloadSources: AnimeZidServerSource[];
 }> {
   const session = await createPlaybackSession(vid);
-  const firstNative = session.sources.find((s) => s.type === "embedded_web" && s.supportsNative);
-  if (firstNative) {
-    const warmSource = firstNative.provider.toLowerCase().includes("megamax")
-      ? { ...firstNative, id: firstNative.id + "__mm720", provider: "MegaMax HD", quality: "720p" }
-      : firstNative;
-    void resolveSingleSource(session, warmSource).catch(() => {});
-  }
+  // No warm-up resolve here: listing servers must not burn one of the
+  // session's 5 source opens (2026-12-30 dubbed failure: shared session
+  // quota exhausted by list warm-ups + tier variants -> 429 for viewers).
   const rawWatch = session.sources.filter((s) => s.type === "embedded_web");
   const expandedWatch: AnimeZidServerSource[] = [];
   for (const s of rawWatch) {
@@ -1990,7 +1992,24 @@ async function resolveSingleSourceOnce(session: CachedSession, source: AnimeZidS
   const tier = (tierMatch?.[1] as "mm720" | "mm1080" | "mmalt" | undefined) || "default";
   const baseId = source.id.replace(/__(mm720|mm1080|mmalt)$/, "");
 
-  const embedUrl = await resolveLaunchRedirect(session, baseId);
+  const embedKey = `${session.vid}|${baseId}`;
+  const cachedEmbed = embedCache.get(embedKey);
+  let embedUrl: string;
+  if (cachedEmbed && cachedEmbed.expiresAt > Date.now()) {
+    embedUrl = cachedEmbed.value;
+  } else {
+    let pendingEmbed = embedInFlight.get(embedKey);
+    if (!pendingEmbed) {
+      pendingEmbed = resolveLaunchRedirect(session, baseId)
+        .then((url) => {
+          embedCache.set(embedKey, { expiresAt: Date.now() + 5 * 60_000, value: url });
+          return url;
+        })
+        .finally(() => embedInFlight.delete(embedKey));
+      embedInFlight.set(embedKey, pendingEmbed);
+    }
+    embedUrl = await pendingEmbed;
+  }
   if (!isSafeExternalHttpUrl(embedUrl)) return null;
   const host = new URL(embedUrl).hostname.toLowerCase();
   let extracted: { url: string; type: "hls" | "mp4"; referer: string; mirrorEmbedUrl?: string; probed?: boolean } | null = null;
@@ -2092,9 +2111,15 @@ export async function resolveAnimeZidWatchSrc(
   vid: string,
   sourceId?: string,
 ): Promise<AnimeZidResolvedStream> {
-  const existingSess = sessionCache.get(vid);
-  const hadCachedSession = Boolean(existingSess && existingSess.expiresAt > Date.now());
-  let session = await createPlaybackSession(vid, false);
+  // A still-valid resolved stream needs no session at all.
+  if (sourceId) {
+    const cachedStream = streamCache.get(`${vid}|${sourceId}`);
+    if (cachedStream && cachedStream.expiresAt > Date.now()) return cachedStream.value;
+  }
+  // Fresh unshared session per playback request: the source allows only
+  // 5 server opens per session, so a cached session shared across viewers
+  // (reintroduced 2026-12-26) starves popular episodes with 429s.
+  let session = await createPlaybackSession(vid, true);
   const watchSources = session.sources.filter((s) => s.type === "embedded_web");
   if (!watchSources.length) {
     throw new Error("animezid_no_sources");
@@ -2108,7 +2133,7 @@ export async function resolveAnimeZidWatchSrc(
     try {
       resolved = await resolveSingleSource(session, { ...target, id: sourceId });
     } catch (err) {
-      if (hadCachedSession && shouldRetryAnimeZidSessionError(err)) {
+      if (shouldRetryAnimeZidSessionError(err)) {
         session = await createPlaybackSession(vid, true);
         const retrySources = session.sources.filter((s) => s.type === "embedded_web");
         const retryTarget = retrySources.find((s) => s.id === sourceId || s.id === baseId);
@@ -2158,15 +2183,41 @@ export async function resolveAnimeZidWatchSrc(
   }
 
   const candidates = watchSources.filter((s) => s.supportsNative);
-  for (const src of (candidates.length ? candidates : watchSources.slice(0, 2))) {
-    const tiers = src.provider.toLowerCase().includes("megamax")
-      ? ["__mm720", "__mm1080", "__mmalt"].map((sfx) => ({ ...src, id: src.id + sfx }))
-      : [src];
-    for (const candidate of tiers) {
+  const pool = candidates.length ? candidates : watchSources.slice(0, 2);
+  // Pass 1: a single tier per MegaMax source. Pass 2 (only if all failed):
+  // the remaining tiers, reusing the cached embed URL so no extra opens.
+  const passes: AnimeZidServerSource[][] = [
+    pool.map((src) =>
+      src.provider.toLowerCase().includes("megamax")
+        ? { ...src, id: src.id + "__mm720", provider: "MegaMax HD", quality: "720p" }
+        : src,
+    ),
+    pool.flatMap((src) =>
+      src.provider.toLowerCase().includes("megamax")
+        ? [
+            { ...src, id: src.id + "__mm1080", provider: "MegaMax FHD", quality: "1080p" },
+            { ...src, id: src.id + "__mmalt", provider: "MegaMax احتياطي", quality: "720p" },
+          ]
+        : [],
+    ),
+  ];
+  let sessionRefreshed = false;
+  for (const pass of passes) {
+    for (const candidate of pass) {
       try {
         const resolved = await resolveSingleSource(session, candidate);
         if (resolved) return resolved;
-      } catch {
+      } catch (err) {
+        if (!sessionRefreshed && shouldRetryAnimeZidSessionError(err)) {
+          sessionRefreshed = true;
+          session = await createPlaybackSession(vid, true);
+          try {
+            const resolved = await resolveSingleSource(session, candidate);
+            if (resolved) return resolved;
+          } catch {
+            // try next candidate
+          }
+        }
         // try next candidate
       }
     }
