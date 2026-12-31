@@ -135,7 +135,7 @@ export function SupportAdCard() {
           </View>
 
           <View style={s.textCol}>
-            <Text style={[s.title, { color: colors.textPrimary }]} numberOfLines={1}>
+            <Text style={[s.title, { color: colors.textPrimary }]}>
               دعم تطبيق Anime NOVA
             </Text>
             <Text style={[s.subtitle, { color: colors.textSecondary }]}>
