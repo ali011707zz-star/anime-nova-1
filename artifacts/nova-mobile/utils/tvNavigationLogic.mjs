@@ -448,11 +448,21 @@ export function shouldAcceptJsTvFocusEvent({
  * Decide whether a freshly downloaded OTA update can reload the app immediately
  * without disrupting active video playback or manga reading.
  */
+export const OTA_RESUME_RELOAD_MIN_BG_MS = 5 * 60 * 1000;
+
 export function shouldAutoReloadOta({
   isUpdateFetched = false,
   pathname = "/",
+  trigger = "resume",
+  backgroundDurationMs = OTA_RESUME_RELOAD_MIN_BG_MS,
 } = {}) {
   if (!isUpdateFetched) return false;
+  // Never interrupt the user right after opening the app; expo-updates will
+  // seamlessly apply the downloaded bundle on the next cold start.
+  if (trigger === "startup" || trigger === "exit-media") return false;
+  if (trigger === "resume" && Number(backgroundDurationMs || 0) < OTA_RESUME_RELOAD_MIN_BG_MS) {
+    return false;
+  }
   const p = String(pathname || "").toLowerCase();
   if (
     p.includes("/watch") ||

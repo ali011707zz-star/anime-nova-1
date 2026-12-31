@@ -390,9 +390,12 @@ test("shouldAcceptJsTvFocusEvent rejects stale async RN onFocus when native TV f
   );
 });
 
-test("shouldAutoReloadOta reloads immediately on safe screens and defers during video/reader", () => {
+test("shouldAutoReloadOta never interrupts startup or short resumes and defers during video/reader", () => {
   assert.equal(shouldAutoReloadOta({ isUpdateFetched: false, pathname: "/(tabs)" }), false);
-  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/" }), true);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/", trigger: "startup" }), false);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/", trigger: "exit-media" }), false);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/", trigger: "resume", backgroundDurationMs: 30_000 }), false);
+  assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/", trigger: "resume", backgroundDurationMs: 6 * 60 * 1000 }), true);
   assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/(tabs)/browse" }), true);
   assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/anime/21" }), true);
   assert.equal(shouldAutoReloadOta({ isUpdateFetched: true, pathname: "/watch" }), false);
