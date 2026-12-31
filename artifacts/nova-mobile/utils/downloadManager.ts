@@ -35,6 +35,13 @@ import {
 } from "./nextFileBridge.mjs";
 import { isFirstPartyVpsUrl } from "./hybridStreamLogic.mjs";
 import {
+  clampReportedBytes,
+  resolveRestoredNativeId,
+  shouldResetProgressForSourceChange,
+  canFinalizeStalledFileOnDisk,
+} from "./downloadRecoveryLogic.mjs";
+import { matchRecoveredTitleToExisting } from "./downloadGroupingLogic.mjs";
+import {
   buildHlsManifestCandidates,
   buildRefererHeaders,
   computeHlsSegmentConcurrency,
@@ -575,12 +582,13 @@ export async function reconcileDiskDownloads(force = false): Promise<DownloadIte
           const subCandidate = await resolveExistingFileUri(subtitlePathForVideo(resolved.uri));
           const recoveredId = `recovered_${variantKey(cleanTitle)}_ep${ep}_${variantKey(cleanSite)}_${variantKey(quality)}`;
           knownPaths.add(key);
+          const matchedExisting = matchRecoveredTitleToExisting(current, cleanTitle);
           recovered.push({
             id: recoveredId,
-            animeId: 0,
+            animeId: matchedExisting?.animeId ?? 0,
             ep,
-            title: cleanTitle,
-            cover: "",
+            title: matchedExisting?.title || cleanTitle,
+            cover: matchedExisting?.cover || "",
             site: cleanSite,
             quality,
             localPath: resolved.uri,
@@ -1867,16 +1875,16 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
       entry.stallResumeAttempts = 0;
       entry.statusText = undefined;
     }
-    const hlsBytes = Math.max(0, record.bytesWritten || 0);
     const hlsTotal = Math.max(0, record.totalBytes || 0);
-    const hasRealSegs = (record.segmentsDone || 0) > 0 && (record.segmentsTotal || 0) > 0;
-    if (hasRealSegs || hlsBytes >= 256 * 1024) {
-      entry.bytesWritten = Math.max(entry.bytesWritten, hlsBytes);
-    }
-    updateDownloadSpeed(entry);
     if (hlsTotal >= 256 * 1024) {
       entry.totalBytes = Math.max(entry.totalBytes, hlsTotal);
     }
+    const hlsBytes = clampReportedBytes(record.bytesWritten || 0, entry.totalBytes);
+    const hasRealSegs = (record.segmentsDone || 0) > 0 && (record.segmentsTotal || 0) > 0;
+    if (hasRealSegs || hlsBytes >= 256 * 1024) {
+      entry.bytesWritten = clampReportedBytes(Math.max(entry.bytesWritten, hlsBytes), entry.totalBytes);
+    }
+    updateDownloadSpeed(entry);
     if (record.segmentsTotal > 0) {
       entry.segmentsDone = record.segmentsDone;
       entry.segmentsTotal = record.segmentsTotal;
@@ -1988,6 +1996,16 @@ async function pollNativeHlsDownload(entry: RuntimeDownload): Promise<void> {
         : planStallRecovery({ attempts: entry.stallResumeAttempts || 0 }) === "resume_same_engine";
       if (canRetrySameEngine) {
         entry.stallResumeAttempts = (entry.stallResumeAttempts || 0) + 1;
+        entry.lastProgressValue = 0;
+        if (!stuckBeforeFirstSegment && entry.stallResumeAttempts >= 2) {
+          // On repeated mid-download stalls, renew expired signed links first
+          // instead of retrying the same dead CDN URL.
+          await forgetNativeHlsDownload(entry.id).catch(() => false);
+          entry.nativeHls = false;
+          if (await recoverWithFreshLinks(entry, true).catch(() => false)) {
+            return;
+          }
+        }
         if (stuckBeforeFirstSegment) entry.nativeHlsPreferProxy = true;
         entry.status = "downloading";
         entry.statusText = stuckBeforeFirstSegment
@@ -2120,15 +2138,16 @@ async function pollNativeMp4Download(entry: RuntimeDownload): Promise<void> {
     }
 
     if (record.localPath) entry.localPath = localFileUri(record.localPath);
-    const progressValue = Math.max(0, record.bytesWritten || 0);
+    entry.totalBytes = Math.max(entry.totalBytes, Math.max(0, record.totalBytes || 0));
+    const progressValue = clampReportedBytes(record.bytesWritten || 0, entry.totalBytes);
     if (progressValue > (entry.lastProgressValue || 0)) {
       entry.lastProgressValue = progressValue;
       entry.lastProgressAt = Date.now();
       entry.stallResumeAttempts = 0;
+      entry.statusText = undefined;
     }
-    entry.bytesWritten = Math.max(entry.bytesWritten, progressValue);
+    entry.bytesWritten = clampReportedBytes(Math.max(entry.bytesWritten, progressValue), entry.totalBytes);
     updateDownloadSpeed(entry);
-    entry.totalBytes = Math.max(entry.totalBytes, Math.max(0, record.totalBytes || 0));
     if (entry.totalBytes > 0) {
       entry.progress = cappedProgress(entry.bytesWritten, entry.totalBytes);
     }
@@ -2203,13 +2222,36 @@ async function pollNativeMp4Download(entry: RuntimeDownload): Promise<void> {
     // .mpart/.part, so pause (keeps downloaded chunks) and restart the
     // same engine; only after repeated stalls fall back, keeping files.
     if ((record.status === "running" || record.status === "pending") &&
-        isDownloadStalled({ lastProgressAt: entry.lastProgressAt, now: Date.now(), stallMs: 60_000 })) {
+        isDownloadStalled({ lastProgressAt: entry.lastProgressAt, now: Date.now(), stallMs: 45_000 })) {
       entry.nativePollTimer = undefined;
       entry.lastProgressAt = Date.now();
+      const diskBytes = await readDiskFileSize(entry.localPath);
+      if (canFinalizeStalledFileOnDisk({ diskBytes, totalBytes: entry.totalBytes, minValidBytes: MIN_VALID_VIDEO_BYTES })) {
+        try {
+          await saveCompleted(entry);
+          active.delete(entry.id);
+          await forgetNativeMp4Download(entry.id).catch(() => false);
+          completeNotification(entry);
+          notifyListeners();
+          dispatchQueuedDownloads();
+          return;
+        } catch {
+          // Not yet valid on disk; continue normal recovery below.
+        }
+      }
       await pauseNativeMp4Download(entry.id).catch(() => false);
       if (!active.has(entry.id) || isPaused(entry)) return;
       if (planStallRecovery({ attempts: entry.stallResumeAttempts || 0 }) === "resume_same_engine") {
         entry.stallResumeAttempts = (entry.stallResumeAttempts || 0) + 1;
+        entry.lastProgressValue = 0;
+        if (entry.stallResumeAttempts >= 2) {
+          // Signed MP4 URLs often expire mid-download; mint fresh links before retrying.
+          await forgetNativeMp4Download(entry.id).catch(() => false);
+          entry.nativeMp4 = false;
+          if (await recoverWithFreshLinks(entry, true).catch(() => false)) {
+            return;
+          }
+        }
         entry.status = "downloading";
         entry.statusText = "توقف مؤقتاً… نستأنف من نفس النقطة";
         entry.errorMessage = undefined;
@@ -3969,7 +4011,15 @@ async function recoverWithFreshLinks(entry: RuntimeDownload, dispatch = true): P
     if (!active.has(entry.id) || isPaused(entry)) return false;
     if (!fresh) continue;
     const cleanSiteLower = site.replace(/#(play|altq)$/i, "").toLowerCase();
+    const prevSite = entry.site;
+    const prevQuality = entry.quality;
     const nextQuality = fresh.quality || entry.quality;
+    const sourceChanged = shouldResetProgressForSourceChange({
+      prevSite,
+      nextSite: fresh.site,
+      prevQuality,
+      nextQuality,
+    });
     entry.params = {
       ...entry.params,
       url: withFastDownloadParam(fresh.url),
@@ -3982,6 +4032,15 @@ async function recoverWithFreshLinks(entry: RuntimeDownload, dispatch = true): P
     };
     entry.site = fresh.site;
     entry.quality = nextQuality;
+    entry.lastProgressValue = 0;
+    if (sourceChanged) {
+      entry.totalBytes = 0;
+      entry.bytesWritten = 0;
+      entry.progress = 0;
+      entry.segmentsDone = 0;
+      entry.segmentsTotal = 0;
+      entry.speedBytesPerSec = 0;
+    }
     entry.status = "downloading";
     entry.errorMessage = undefined;
     entry.statusText = "جُددت الروابط، يُستأنف التنزيل من نفس التقدم…";
@@ -4032,12 +4091,21 @@ function tryNextFallbackSource(entry: RuntimeDownload, dispatch = true): boolean
     site: next.site ?? entry.params.site,
     fallbackSources: rest,
   };
+  const prevSite = entry.site;
   entry.site = entry.params.site;
   entry.status = "downloading";
   entry.errorMessage = undefined;
-  // Keep the visible progress/bytes: the partial file and segment cache
-  // stay on disk and the next engine resumes from them where the playlist
-  // shape matches, instead of the user watching the task restart at 0%.
+  entry.lastProgressValue = 0;
+  if (shouldResetProgressForSourceChange({ prevSite, nextSite: entry.site })) {
+    // Different mirror has a different file size; keeping Server A totalBytes
+    // causes "75.8 MB of 75.5 MB" display bugs and false truncation deletes.
+    entry.totalBytes = 0;
+    entry.bytesWritten = 0;
+    entry.progress = 0;
+    entry.segmentsDone = 0;
+    entry.segmentsTotal = 0;
+    entry.speedBytesPerSec = 0;
+  }
   entry.resumeState = undefined;
   entry.terminalNotified = false;
   entry.nativeHls = false;
@@ -4666,8 +4734,11 @@ async function restoreNativeHlsDownloads(): Promise<void> {
         : undefined,
     };
 
-    const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
-    if (id !== record.appId) {
+    const id = resolveRestoredNativeId(
+      record.appId,
+      makeDownloadId(params.animeId, params.ep, params.site, params.quality),
+    );
+    if (!id) {
       await forgetNativeHlsDownload(record.appId);
       continue;
     }
@@ -4732,12 +4803,62 @@ async function restoreNativeHlsDownloads(): Promise<void> {
       try {
         await saveCompleted(restoredDone);
         await forgetNativeHlsDownload(id);
-      } catch {}
+        completeNotification(restoredDone);
+      } catch (err) {
+        await forgetNativeHlsDownload(id);
+        restoredDone.nativeHls = false;
+        restoredDone.status = "error";
+        restoredDone.errorMessage = err instanceof Error && err.message
+          ? err.message
+          : "تعذر التحقق من ملف الحلقة. اضغط إعادة المحاولة.";
+        active.set(id, restoredDone);
+        notifyListeners();
+      }
       continue;
     }
 
     if (record.status === "failed") {
       await forgetNativeHlsDownload(id);
+      const failedEntry: RuntimeDownload = {
+        id,
+        animeId: params.animeId,
+        ep: params.ep,
+        title: params.title,
+        cover: params.cover,
+        site: params.site,
+        quality: params.quality,
+        progress: record.segmentsTotal > 0
+          ? Math.max(0.01, Math.min(record.segmentsDone / record.segmentsTotal, 0.99))
+          : 0,
+        bytesWritten: clampReportedBytes(record.bytesWritten || 0, record.totalBytes || 0),
+        totalBytes: Math.max(0, record.totalBytes || 0),
+        segmentsDone: record.segmentsDone || 0,
+        segmentsTotal: record.segmentsTotal || 0,
+        retryCount: 0,
+        status: "error",
+        errorMessage: formatDownloadErrorAr(record.reasonMessage, "تعذر إكمال تنزيل الحلقة. اضغط إعادة المحاولة."),
+        pauseSupported: true,
+        queued: false,
+        hlsDirect: true,
+        nativeHls: false,
+        params,
+        localPath: localFileUri(record.localPath || localPathFor(params)),
+        notificationAt: 0,
+        startedAt: Date.now(),
+        lastProgressAt: Date.now(),
+        cancelFn: () => {
+          stopProgressTicker(failedEntry);
+          if (failedEntry.nativePollTimer) clearTimeout(failedEntry.nativePollTimer);
+          void cancelNativeHlsDownload(id);
+        },
+      };
+      active.set(id, failedEntry);
+      notifyListeners();
+      if (isExpiredOrRejectedReason(record.reasonMessage) || params.fallbackSources?.length) {
+        failedEntry.status = "downloading";
+        failedEntry.errorMessage = undefined;
+        void recoverOrFallback(failedEntry, record.reasonMessage);
+      }
       continue;
     }
 
@@ -4827,8 +4948,11 @@ async function restoreNativeMp4Downloads(): Promise<void> {
         ? metadata.resolveContext as StartDownloadParams["resolveContext"]
         : undefined,
     };
-    const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
-    if (id !== record.appId) {
+    const id = resolveRestoredNativeId(
+      record.appId,
+      makeDownloadId(params.animeId, params.ep, params.site, params.quality),
+    );
+    if (!id) {
       await forgetNativeMp4Download(record.appId);
       continue;
     }
@@ -4872,7 +4996,16 @@ async function restoreNativeMp4Downloads(): Promise<void> {
         await saveCompleted(restoredEntry);
         await forgetNativeMp4Download(id);
         completeNotification(restoredEntry);
-      } catch {}
+      } catch (err) {
+        await forgetNativeMp4Download(id);
+        restoredEntry.nativeMp4 = false;
+        restoredEntry.status = "error";
+        restoredEntry.errorMessage = err instanceof Error && err.message
+          ? err.message
+          : "تعذر التحقق من ملف الحلقة. اضغط إعادة المحاولة.";
+        active.set(id, restoredEntry);
+        notifyListeners();
+      }
       continue;
     }
     active.set(id, restoredEntry);
@@ -4940,8 +5073,11 @@ async function restoreNativeDownloads(): Promise<void> {
           : undefined,
       };
 
-      const id = makeDownloadId(params.animeId, params.ep, params.site, params.quality);
-      if (id !== record.appId) {
+      const id = resolveRestoredNativeId(
+        record.appId,
+        makeDownloadId(params.animeId, params.ep, params.site, params.quality),
+      );
+      if (!id) {
         await forgetNativeDownload(record.appId);
         continue;
       }
