@@ -201,4 +201,26 @@ router.post("/ads/reward/complete", async (req: Request, res: Response) => {
   }
 });
 
+
+router.post("/ads/support-event", async (req: Request, res: Response) => {
+  try {
+    const clean = (v: unknown, max = 140) =>
+      String(v ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
+    const payload = {
+      stage: clean(req.body?.stage, 40),
+      status: clean(req.body?.status, 40),
+      code: clean(req.body?.code, 32),
+      message: clean(req.body?.message, 160),
+      adUnitId: clean(req.body?.adUnitId, 40),
+      appVersion: clean(req.body?.appVersion, 24),
+      platform: clean(req.body?.platform, 24),
+      country: clean(req.headers["cf-ipcountry"] || "", 12),
+    };
+    console.log("[support-ad-event]", JSON.stringify(payload));
+    return res.json({ ok: true });
+  } catch {
+    return res.json({ ok: false });
+  }
+});
+
 export default router;

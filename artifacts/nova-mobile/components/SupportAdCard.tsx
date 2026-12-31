@@ -3,13 +3,14 @@ import {
   ActivityIndicator,
   I18nManager,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   View,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
-import { TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
+import { useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
 import { useApp } from "@/context/AppContext";
 import {
@@ -24,6 +25,12 @@ import {
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
+interface FeedbackState {
+  text: string;
+  ok: boolean;
+  diagnostic?: string;
+}
+
 export function SupportAdCard() {
   const colors = useColors();
   const { theme } = useApp();
@@ -32,7 +39,7 @@ export function SupportAdCard() {
 
   const [loading, setLoading] = useState(false);
   const [supportCount, setSupportCount] = useState(0);
-  const [feedback, setFeedback] = useState<{ text: string; ok: boolean } | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const lastCompletedAtRef = useRef(0);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
@@ -53,12 +60,14 @@ export function SupportAdCard() {
     };
   }, [tvMode]);
 
-  const showNotice = useCallback((text: string, ok: boolean) => {
+  const showNotice = useCallback((text: string, ok: boolean, diagnostic?: string) => {
     if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
-    setFeedback({ text, ok });
-    feedbackTimerRef.current = setTimeout(() => {
-      if (mountedRef.current) setFeedback(null);
-    }, 5500);
+    setFeedback({ text, ok, diagnostic });
+    if (ok) {
+      feedbackTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setFeedback(null);
+      }, 7000);
+    }
   }, []);
 
   const handlePress = useCallback(async () => {
@@ -88,11 +97,12 @@ export function SupportAdCard() {
         });
         showNotice(result.messageAr, true);
       } else {
-        showNotice(result.messageAr, false);
+        showNotice(result.messageAr, false, result.diagnostic);
       }
-    } catch {
+    } catch (err) {
       if (mountedRef.current) {
-        showNotice("تعذر عرض الإعلان حالياً، جرّب مجدداً بعد قليل.", false);
+        const msg = err instanceof Error ? err.message : String(err ?? "");
+        showNotice("تعذر عرض الإعلان حالياً، جرّب مجدداً بعد قليل.", false, `exception — ${msg.slice(0, 80)}`);
       }
     } finally {
       if (mountedRef.current) setLoading(false);
@@ -121,11 +131,11 @@ export function SupportAdCard() {
               { backgroundColor: isWhite ? "rgba(59,130,246,0.10)" : "rgba(59,130,246,0.14)" },
             ]}
           >
-            <Ionicons name="heart-outline" size={22} color="#3B82F6" />
+            <Ionicons name="heart-outline" size={20} color="#3B82F6" />
           </View>
 
           <View style={s.textCol}>
-            <Text style={[s.title, { color: colors.textPrimary }]}>
+            <Text style={[s.title, { color: colors.textPrimary }]} numberOfLines={1}>
               دعم تطبيق Anime NOVA
             </Text>
             <Text style={[s.subtitle, { color: colors.textSecondary }]}>
@@ -180,9 +190,16 @@ export function SupportAdCard() {
               size={16}
               color={feedback.ok ? "#34D399" : "#FBBF24"}
             />
-            <Text style={[s.feedbackText, { color: colors.textPrimary }]}>
-              {feedback.text}
-            </Text>
+            <View style={s.feedbackTextCol}>
+              <Text style={[s.feedbackText, { color: colors.textPrimary }]}>
+                {feedback.text}
+              </Text>
+              {!feedback.ok && !!feedback.diagnostic && (
+                <Text style={[s.diagnosticText, { color: colors.textSecondary }]} selectable>
+                  {feedback.diagnostic}
+                </Text>
+              )}
+            </View>
           </View>
         )}
       </View>
@@ -205,19 +222,19 @@ const s = StyleSheet.create({
   card: {
     borderRadius: 18,
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
+    paddingHorizontal: 13,
+    paddingVertical: 13,
     gap: 10,
   },
   row: {
     flexDirection: ROW_RTL,
     alignItems: "center",
-    gap: 12,
+    gap: 10,
   },
   heartBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
+    width: 36,
+    height: 36,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
@@ -229,15 +246,15 @@ const s = StyleSheet.create({
     gap: 3,
   },
   title: {
-    fontSize: 14.5,
+    fontSize: 13.5,
     fontFamily: "Cairo_800ExtraBold",
     textAlign: "right",
   },
   subtitle: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontFamily: "Cairo_600SemiBold",
     textAlign: "right",
-    lineHeight: 18,
+    lineHeight: 17,
   },
   countNote: {
     fontSize: 11,
@@ -247,34 +264,44 @@ const s = StyleSheet.create({
     marginTop: 2,
   },
   ctaBtn: {
-    minWidth: 88,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 13,
+    minWidth: 78,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    borderRadius: 12,
     borderWidth: 1.2,
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
   },
   ctaText: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontFamily: "Cairo_800ExtraBold",
     color: "#F43F5E",
   },
   feedbackBox: {
     flexDirection: ROW_RTL,
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: 8,
     paddingHorizontal: 11,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: 11,
     borderWidth: 1,
   },
-  feedbackText: {
+  feedbackTextCol: {
     flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  feedbackText: {
     fontSize: 12,
     fontFamily: "Cairo_600SemiBold",
     textAlign: "right",
     lineHeight: 18,
+  },
+  diagnosticText: {
+    fontSize: 10.5,
+    fontFamily: "Cairo_600SemiBold",
+    textAlign: "left",
+    opacity: 0.85,
   },
 });

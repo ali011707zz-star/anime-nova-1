@@ -1,3 +1,6 @@
+export const SUPPORT_AD_COUNT_STORAGE_KEY: string;
+export const SUPPORT_AD_COOLDOWN_MS: number;
+
 export type SupportAdStatus =
   | "rewarded"
   | "closed_early"
@@ -6,13 +9,17 @@ export type SupportAdStatus =
   | "init_failed"
   | "unsupported";
 
-export declare const SUPPORT_AD_COUNT_STORAGE_KEY: string;
-export declare const SUPPORT_AD_COOLDOWN_MS: number;
-export declare function parseSupportAdCount(raw: unknown): number;
-export declare function canTriggerSupportAd(params?: {
+export function parseSupportAdCount(raw: string | number | null | undefined): number;
+
+export function canTriggerSupportAd(params?: {
   inFlight?: boolean;
   lastCompletedAt?: number;
   now?: number;
   cooldownMs?: number;
 }): { ok: boolean; waitSec: number };
-export declare function formatSupportAdResultMessage(status: SupportAdStatus): string;
+
+export function extractLevelPlayError(error: unknown): { code: string; message: string };
+
+export function formatSupportAdDiagnostic(stage: string, error?: unknown): string;
+
+export function formatSupportAdResultMessage(status: SupportAdStatus): string;
