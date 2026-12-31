@@ -43,6 +43,7 @@ import {
   type DownloadFoldersState,
 } from "@/utils/downloadFoldersLogic.mjs";
 import { loadDownloadFolders, saveDownloadFolders } from "@/utils/downloadFoldersStorage";
+import { buildDownloadGroups } from "@/utils/downloadGroupingLogic.mjs";
 import * as FileSystem from "expo-file-system";
 import { setTvFullScreenOverlayActive, tvFocusStyle, TvPressable as Pressable, useTvMetrics } from "@/utils/tv";
 import { useColors } from "@/hooks/useColors";
@@ -59,6 +60,7 @@ function useDownloadsTheme() {
 
 interface DownloadGroup {
   key: string;
+  legacyKeys?: string[];
   animeId: number;
   title: string;
   cover: string;
@@ -789,31 +791,32 @@ export default function DownloadsScreen() {
     loadDownloads();
   }, [loadDownloads]));
 
-  const downloadGroups = useMemo<DownloadGroup[]>(() => {
-    const grouped = new Map<string, DownloadItem[]>();
-    for (const item of downloads) {
-      const key = `${item.animeId}:${item.title.trim().toLocaleLowerCase()}`;
-      const entries = grouped.get(key) ?? [];
-      entries.push(item);
-      grouped.set(key, entries);
-    }
+  const downloadGroups = useMemo<DownloadGroup[]>(
+    () => buildDownloadGroups(downloads),
+    [downloads],
+  );
 
-    return [...grouped.entries()]
-      .map(([key, entries]) => {
-        const items = [...entries].sort((a, b) => a.ep - b.ep);
-        const firstItem = items[0]!;
-        return {
-          key,
-          animeId: firstItem.animeId,
-          title: firstItem.title,
-          cover: items.find(item => !!item.cover)?.cover ?? "",
-          items,
-          totalSize: items.reduce((sum, item) => sum + (item.fileSize || 0), 0),
-          lastDownloadedAt: items.reduce((latest, item) => Math.max(latest, item.downloadedAt), 0),
-        };
-      })
-      .sort((a, b) => b.lastDownloadedAt - a.lastDownloadedAt);
-  }, [downloads]);
+  // Seamlessly migrate legacy "animeId:title" folder assignments to canonical "anime:id" keys
+  useEffect(() => {
+    if (!downloadGroups.length) return;
+    let changed = false;
+    const nextAssignments = { ...foldersState.assignments };
+    for (const group of downloadGroups) {
+      if (nextAssignments[group.key]) continue;
+      for (const legacyKey of group.legacyKeys ?? []) {
+        const folderId = nextAssignments[legacyKey];
+        if (folderId) {
+          nextAssignments[group.key] = folderId;
+          delete nextAssignments[legacyKey];
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) {
+      persistFolders({ ...foldersState, assignments: nextAssignments });
+    }
+  }, [downloadGroups, foldersState, persistFolders]);
 
   const selectedGroup = downloadGroups.find(group => group.key === selectedGroupKey) ?? null;
   const selectedGroupFolder = selectedGroup ? getFolderForGroup(foldersState, selectedGroup.key) : null;
