@@ -11,17 +11,19 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { TvPressable as Pressable } from "@/utils/tv";
+import { TvPressable as Pressable, tvFocusStyle, useTvMetrics } from "@/utils/tv";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useColors } from "@/hooks/useColors";
 import { useApp, type CustomList, type CustomListItem } from "@/context/AppContext";
+import { getCustomListPosterLayout } from "@/utils/customListsLayoutLogic.mjs";
 
 const ROW_RTL = I18nManager.isRTL ? "row" : "row-reverse";
 
 const LIST_COLORS = [
   "#E2E8F0", "#E2E8F0", "#EC4899", "#D4AF37", "#10B981", "#EF4444", "#3B82F6", "#E2E8F0",
 ];
+
 const LIST_ICONS: Array<keyof typeof Ionicons.glyphMap> = [
   "folder-outline", "heart-outline", "star-outline", "flame-outline",
   "sparkles-outline", "bookmark-outline", "trophy-outline", "moon-outline",
@@ -30,7 +32,20 @@ const LIST_ICONS: Array<keyof typeof Ionicons.glyphMap> = [
 export function CustomListsTabPanel() {
   const colors = useColors();
   const router = useRouter();
-  const { customLists, createCustomList, updateCustomList, deleteCustomList, toggleItemInCustomList } = useApp();
+  const { width, height, tv: tvMode } = useTvMetrics();
+  const {
+    customLists,
+    posterSize,
+    createCustomList,
+    updateCustomList,
+    deleteCustomList,
+    toggleItemInCustomList,
+  } = useApp();
+
+  const layout = useMemo(
+    () => getCustomListPosterLayout({ width, height, tvMode, posterSize }),
+    [width, height, tvMode, posterSize],
+  );
 
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -82,8 +97,6 @@ export function CustomListsTabPanel() {
       showFeedback("يرجى كتابة اسم القائمة أولاً", false);
       return;
     }
-
-    // Prevent accidental duplicate list names on creation
     if (!editingList) {
       const existing = customLists.find(
         (l) => l.name.trim().toLowerCase() === trimmed.toLowerCase(),
@@ -95,7 +108,6 @@ export function CustomListsTabPanel() {
         return;
       }
     }
-
     setSaving(true);
     try {
       if (editingList) {
@@ -146,6 +158,12 @@ export function CustomListsTabPanel() {
     }
   };
 
+  const handleRemoveItem = (listId: string, it: CustomListItem) => {
+    void toggleItemInCustomList(listId, it).then(() => {
+      showFeedback(`تمت إزالة «${it.titleAr || it.title}» من القائمة`, true);
+    });
+  };
+
   return (
     <View style={s.container}>
       {feedback && (
@@ -170,22 +188,39 @@ export function CustomListsTabPanel() {
       )}
 
       {selectedList ? (
-        <ScrollView contentContainerStyle={s.scrollPad} showsVerticalScrollIndicator={false}>
-          {/* RTL Detail Header: Back button on the RIGHT, title next to it, edit on the LEFT */}
+        <ScrollView
+          contentContainerStyle={[
+            s.scrollPad,
+            { paddingHorizontal: layout.horizontalPadding },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* RTL Detail Header */}
           <View style={s.detailHeader}>
             <Pressable
               onPress={() => setSelectedListId(null)}
               accessibilityRole="button"
               accessibilityLabel="رجوع إلى قوائمي"
-              style={[s.iconBtn, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}
+              style={({ focused }) => [
+                s.iconBtn,
+                { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 },
+                tvMode && tvFocusStyle(focused),
+              ]}
             >
               <Ionicons name="chevron-forward" size={20} color={colors.textPrimary} />
             </Pressable>
             <View style={{ flex: 1, alignItems: "flex-end" }}>
-              <Text style={[s.folderTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+              <Text
+                style={[
+                  s.folderTitle,
+                  tvMode && s.tvFolderTitle,
+                  { color: colors.textPrimary },
+                ]}
+                numberOfLines={1}
+              >
                 {selectedList.name}
               </Text>
-              <Text style={[s.folderMeta, { color: colors.textMuted }]}>
+              <Text style={[s.folderMeta, tvMode && s.tvFolderMeta, { color: colors.textMuted }]}>
                 {selectedList.items.length} عمل محفوظ
               </Text>
             </View>
@@ -193,7 +228,11 @@ export function CustomListsTabPanel() {
               onPress={() => openEditModal(selectedList)}
               accessibilityRole="button"
               accessibilityLabel="تعديل القائمة"
-              style={[s.iconBtn, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}
+              style={({ focused }) => [
+                s.iconBtn,
+                { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 },
+                tvMode && tvFocusStyle(focused),
+              ]}
             >
               <Ionicons name="create-outline" size={18} color={colors.textPrimary} />
             </Pressable>
@@ -208,46 +247,113 @@ export function CustomListsTabPanel() {
               </Text>
             </View>
           ) : (
-            <View style={s.itemsList}>
-              {selectedList.items.map((it) => (
-                <Pressable
-                  key={`${it.mediaType}:${it.itemId}`}
-                  onPress={() => openItem(it)}
-                  style={[s.itemRow, { backgroundColor: colors.card, borderColor: colors.border }]}
-                >
-                  {!!it.cover && (
-                    <Image source={{ uri: it.cover }} style={s.itemCover} resizeMode="cover" />
-                  )}
-                  <View style={{ flex: 1, alignItems: "flex-end" }}>
-                    <Text style={[s.itemTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-                      {it.titleAr || it.title}
-                    </Text>
-                    <Text style={[s.itemMeta, { color: colors.textMuted }]}>
-                      {it.mediaType === "anime" ? "أنمي" : it.mediaType === "manhwa" ? "مانهوا" : "مانجا"}
-                      {it.score ? ` · ★ ${it.score}` : ""}
-                    </Text>
-                  </View>
-                  <Pressable
-                    onPress={() => {
-                      void toggleItemInCustomList(selectedList.id, it).then(() => {
-                        showFeedback(`تمت إزالة «${it.titleAr || it.title}» من القائمة`, true);
-                      });
-                    }}
-                    hitSlop={8}
-                    style={[s.removeBtn, { backgroundColor: colors.destructiveSurface }]}
+            <View style={[s.posterGrid, { gap: layout.gap }]}>
+              {selectedList.items.map((it) => {
+                const mediaLabel =
+                  it.mediaType === "anime" ? "أنمي" : it.mediaType === "manhwa" ? "مانهوا" : "مانجا";
+                return (
+                  <View
+                    key={`${it.mediaType}:${it.itemId}`}
+                    style={[s.posterCardWrap, { width: layout.cardWidth }]}
                   >
-                    <Ionicons name="trash-outline" size={16} color={colors.destructive} />
-                  </Pressable>
-                </Pressable>
-              ))}
+                    <Pressable
+                      onPress={() => openItem(it)}
+                      onLongPress={() => {
+                        if (!tvMode) return;
+                        Alert.alert("إزالة من القائمة", `هل تريد إزالة "${it.titleAr || it.title}" من القائمة؟`, [
+                          { text: "إلغاء", style: "cancel" },
+                          { text: "إزالة", style: "destructive", onPress: () => handleRemoveItem(selectedList.id, it) },
+                        ]);
+                      }}
+                      style={({ focused }) => [
+                        s.posterCard,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        },
+                        tvMode && tvFocusStyle(focused),
+                      ]}
+                    >
+                      <View
+                        style={[
+                          s.posterImageBox,
+                          { width: "100%", height: layout.posterHeight },
+                        ]}
+                      >
+                        {it.cover ? (
+                          <Image
+                            source={{ uri: it.cover }}
+                            style={s.posterImage}
+                            resizeMode="cover"
+                          />
+                        ) : (
+                          <View style={[s.posterFallback, { backgroundColor: colors.surfaceElevated }]}>
+                            <Ionicons name="film-outline" size={tvMode ? 36 : 26} color={colors.textMuted} />
+                          </View>
+                        )}
+
+                        <View style={s.posterBadgesRow}>
+                          <View style={s.mediaBadge}>
+                            <Text style={[s.mediaBadgeText, tvMode && s.tvBadgeText]}>
+                              {mediaLabel}
+                            </Text>
+                          </View>
+                          {!!it.score && (
+                            <View style={s.scoreBadge}>
+                              <Text style={[s.scoreBadgeText, tvMode && s.tvBadgeText]}>
+                                ★ {it.score}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                      </View>
+
+                      <View style={[s.posterFooter, tvMode && s.tvPosterFooter]}>
+                        <Text
+                          style={[
+                            s.posterTitle,
+                            tvMode && s.tvPosterTitle,
+                            { color: colors.textPrimary },
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {it.titleAr || it.title}
+                        </Text>
+                      </View>
+                    </Pressable>
+
+                    {!tvMode && (
+                      <Pressable
+                        onPress={() => handleRemoveItem(selectedList.id, it)}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`إزالة ${it.titleAr || it.title}`}
+                        style={[s.cardRemoveBtn, { backgroundColor: "rgba(15,15,20,0.78)" }]}
+                      >
+                        <Ionicons name="trash-outline" size={14} color="#FCA5A5" />
+                      </Pressable>
+                    )}
+                  </View>
+                );
+              })}
             </View>
           )}
         </ScrollView>
       ) : (
-        <ScrollView contentContainerStyle={s.scrollPad} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          contentContainerStyle={[
+            s.scrollPad,
+            { paddingHorizontal: layout.horizontalPadding },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
           <Pressable
             onPress={openCreateModal}
-            style={[s.createTopBtn, { backgroundColor: colors.button }]}
+            style={({ focused }) => [
+              s.createTopBtn,
+              { backgroundColor: colors.button },
+              tvMode && tvFocusStyle(focused),
+            ]}
           >
             <Ionicons name="add-circle-outline" size={19} color={colors.buttonText} />
             <Text style={[s.createTopText, { color: colors.buttonText }]}>إنشاء قائمة جديدة</Text>
@@ -267,10 +373,19 @@ export function CustomListsTabPanel() {
                 <Pressable
                   key={list.id}
                   onPress={() => setSelectedListId(list.id)}
-                  style={[s.folderCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  style={({ focused }) => [
+                    s.folderCard,
+                    { backgroundColor: colors.card, borderColor: colors.border },
+                    tvMode && tvFocusStyle(focused),
+                  ]}
                 >
                   <View style={s.folderTop}>
-                    <View style={[s.folderIconBox, { backgroundColor: `${list.color || "#E2E8F0"}22` }]}>
+                    <View
+                      style={[
+                        s.folderIconBox,
+                        { backgroundColor: `${list.color || "#E2E8F0"}22` },
+                      ]}
+                    >
                       <Ionicons
                         name={(list.icon as any) || "folder-outline"}
                         size={22}
@@ -278,34 +393,59 @@ export function CustomListsTabPanel() {
                       />
                     </View>
                     <View style={{ flex: 1, alignItems: "flex-end" }}>
-                      <Text style={[s.folderTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+                      <Text
+                        style={[
+                          s.folderTitle,
+                          tvMode && s.tvFolderTitle,
+                          { color: colors.textPrimary },
+                        ]}
+                        numberOfLines={1}
+                      >
                         {list.name}
                       </Text>
-                      <Text style={[s.folderMeta, { color: colors.textMuted }]}>
+                      <Text style={[s.folderMeta, tvMode && s.tvFolderMeta, { color: colors.textMuted }]}>
                         {list.items.length} عمل
                       </Text>
                     </View>
                     <View style={s.folderActions}>
-                      <Pressable onPress={() => openEditModal(list)} style={s.miniAction}>
+                      <Pressable
+                        onPress={() => openEditModal(list)}
+                        style={({ focused }) => [s.miniAction, tvMode && tvFocusStyle(focused)]}
+                      >
                         <Ionicons name="create-outline" size={16} color={colors.textSecondary} />
                       </Pressable>
-                      <Pressable onPress={() => confirmDelete(list)} style={s.miniAction}>
+                      <Pressable
+                        onPress={() => confirmDelete(list)}
+                        style={({ focused }) => [s.miniAction, tvMode && tvFocusStyle(focused)]}
+                      >
                         <Ionicons name="trash-outline" size={16} color={colors.destructive} />
                       </Pressable>
                     </View>
                   </View>
+
                   {list.items.length > 0 && (
-                    <View style={s.thumbStrip}>
-                      {list.items.slice(0, 5).map((it) =>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={s.thumbStrip}
+                    >
+                      {list.items.slice(0, tvMode ? 8 : 6).map((it) =>
                         it.cover ? (
                           <Image
                             key={`${it.mediaType}:${it.itemId}`}
                             source={{ uri: it.cover }}
-                            style={s.miniThumb}
+                            style={[
+                              s.miniThumb,
+                              {
+                                width: layout.miniThumbWidth,
+                                height: layout.miniThumbHeight,
+                              },
+                            ]}
+                            resizeMode="cover"
                           />
                         ) : null,
                       )}
-                    </View>
+                    </ScrollView>
                   )}
                 </Pressable>
               ))}
@@ -425,24 +565,114 @@ const s = StyleSheet.create({
   },
   emptyTitle: { fontFamily: "Cairo_700Bold", fontSize: 16 },
   emptySub: { fontFamily: "Cairo_400Regular", fontSize: 12.5, textAlign: "center", lineHeight: 20 },
-  foldersGrid: { gap: 10 },
-  folderCard: { borderRadius: 16, borderWidth: 1, padding: 13, gap: 10 },
+  foldersGrid: { gap: 12 },
+  folderCard: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 12 },
   folderTop: { flexDirection: ROW_RTL, alignItems: "center", gap: 10 },
   folderActions: { flexDirection: "row", gap: 6 },
-  miniAction: { padding: 6 },
+  miniAction: { padding: 6, borderRadius: 8 },
   folderIconBox: { width: 42, height: 42, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   folderTitle: { fontFamily: "Cairo_700Bold", fontSize: 15 },
+  tvFolderTitle: { fontSize: 18 },
   folderMeta: { fontFamily: "Cairo_400Regular", fontSize: 11.5 },
-  thumbStrip: { flexDirection: ROW_RTL, gap: 6 },
-  miniThumb: { width: 44, height: 60, borderRadius: 7, backgroundColor: "#18181B" },
+  tvFolderMeta: { fontSize: 13 },
+  thumbStrip: { flexDirection: ROW_RTL, gap: 8 },
+  miniThumb: { borderRadius: 10, backgroundColor: "#18181B" },
   detailHeader: { flexDirection: ROW_RTL, alignItems: "center", gap: 10, marginBottom: 4 },
-  iconBtn: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  itemsList: { gap: 9 },
-  itemRow: { flexDirection: ROW_RTL, alignItems: "center", gap: 11, padding: 10, borderRadius: 14, borderWidth: 1 },
-  itemCover: { width: 48, height: 68, borderRadius: 8, backgroundColor: "#18181B" },
-  itemTitle: { fontFamily: "Cairo_700Bold", fontSize: 14, textAlign: "right" },
-  itemMeta: { fontFamily: "Cairo_600SemiBold", fontSize: 11.5, marginTop: 3 },
-  removeBtn: { width: 34, height: 34, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  iconBtn: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  posterGrid: {
+    flexDirection: ROW_RTL,
+    flexWrap: "wrap",
+    alignItems: "flex-start",
+  },
+  posterCardWrap: {
+    position: "relative",
+  },
+  posterCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: "hidden",
+  },
+  posterImageBox: {
+    position: "relative",
+    backgroundColor: "#18181B",
+    overflow: "hidden",
+  },
+  posterImage: {
+    width: "100%",
+    height: "100%",
+  },
+  posterFallback: {
+    width: "100%",
+    height: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  posterBadgesRow: {
+    position: "absolute",
+    bottom: 6,
+    left: 6,
+    right: 6,
+    flexDirection: ROW_RTL,
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 4,
+  },
+  mediaBadge: {
+    backgroundColor: "rgba(9,9,11,0.82)",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 7,
+  },
+  mediaBadgeText: {
+    color: "#F4F4F5",
+    fontFamily: "Cairo_700Bold",
+    fontSize: 10,
+  },
+  scoreBadge: {
+    backgroundColor: "rgba(212,175,55,0.92)",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 7,
+  },
+  scoreBadgeText: {
+    color: "#111827",
+    fontFamily: "Cairo_700Bold",
+    fontSize: 10,
+  },
+  tvBadgeText: {
+    fontSize: 12,
+  },
+  posterFooter: {
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    minHeight: 46,
+    justifyContent: "center",
+  },
+  tvPosterFooter: {
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    minHeight: 58,
+  },
+  posterTitle: {
+    fontFamily: "Cairo_700Bold",
+    fontSize: 12.5,
+    lineHeight: 17,
+    textAlign: "right",
+  },
+  tvPosterTitle: {
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  cardRemoveBtn: {
+    position: "absolute",
+    top: 6,
+    left: 6,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.68)", justifyContent: "center", paddingHorizontal: 22 },
   modalCard: { borderRadius: 20, borderWidth: 1, padding: 18, gap: 12 },
   modalTitle: { fontFamily: "Cairo_700Bold", fontSize: 17, textAlign: "right" },

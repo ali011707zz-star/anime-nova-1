@@ -114,7 +114,10 @@ export function shouldAcceptJsTvFocusEvent(params?: {
   nativeRingActive?: boolean;
 }): boolean;
 
+export const OTA_RESUME_RELOAD_MIN_BG_MS: number;
 export function shouldAutoReloadOta(params?: {
   isUpdateFetched?: boolean;
   pathname?: string;
+  trigger?: "startup" | "resume" | "exit-media";
+  backgroundDurationMs?: number;
 }): boolean;

@@ -31,6 +31,10 @@ import { isTvDevice, requestTvFocusRecovery, useTvMetrics } from "@/utils/tv";
 import { pingMobileAppPresence } from "@/utils/analytics";
 import { resolveTvRootBackExit } from "@/utils/playerUxLogic.mjs";
 import { shouldAutoReloadOta } from "@/utils/tvNavigationLogic.mjs";
+import {
+  TELEGRAM_ANNOUNCEMENT_STORAGE_KEY,
+  shouldShowTelegramAnnouncement,
+} from "@/utils/telegramAnnouncementPolicy.mjs";
 import { resolveNotificationRouteTarget } from "@/utils/notificationRoutingLogic.mjs";
 import { resolveIncomingAppUrl } from "@/utils/deepLinkLogic.mjs";
 import { prewarmAnimeRiftDeviceOnPhone } from "@/utils/animeRiftClient";
@@ -143,11 +147,12 @@ function RootLayoutNav() {
     setCurrentCrashScreen(pathname);
   }, [pathname]);
 
-  // Automatic OTA check & safe reload (no Android TV Force Stop needed).
-  // Checks on startup and every foreground resume (60s throttle) and reloads
-  // automatically once downloaded, deferring reload if user is watching/reading.
+  // Silent background OTA check: downloads updates quietly without reloading
+  // right after startup. expo-updates applies the fetched bundle seamlessly on
+  // the next app launch, or upon resume only after >= 5 minutes in background.
   const pendingOtaReloadRef = useRef(false);
   const reloadingOtaRef = useRef(false);
+  const backgroundedAtRef = useRef<number | null>(null);
   const triggerPendingOtaReload = useCallback(async () => {
     if (reloadingOtaRef.current) return;
     reloadingOtaRef.current = true;
@@ -181,11 +186,6 @@ function RootLayoutNav() {
           const fetched = await Updates.fetchUpdateAsync();
           if (fetched?.isNew !== false && !disposed) {
             pendingOtaReloadRef.current = true;
-            if (shouldAutoReloadOta({ isUpdateFetched: true, pathname: pathnameRef.current })) {
-              setTimeout(() => {
-                if (!disposed) void triggerPendingOtaReload();
-              }, 250);
-            }
           }
         }
       } catch {
@@ -194,9 +194,29 @@ function RootLayoutNav() {
         inFlight = false;
       }
     };
-    const timer = setTimeout(() => { void checkOta(); }, 1500);
+    const timer = setTimeout(() => { void checkOta(); }, 2500);
     const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") void checkOta();
+      if (state === "background") {
+        backgroundedAtRef.current = Date.now();
+        return;
+      }
+      if (state === "active") {
+        const bgDuration = backgroundedAtRef.current ? Date.now() - backgroundedAtRef.current : 0;
+        backgroundedAtRef.current = null;
+        if (
+          pendingOtaReloadRef.current &&
+          shouldAutoReloadOta({
+            isUpdateFetched: true,
+            pathname: pathnameRef.current,
+            trigger: "resume",
+            backgroundDurationMs: bgDuration,
+          })
+        ) {
+          void triggerPendingOtaReload();
+          return;
+        }
+        void checkOta();
+      }
     });
     return () => {
       disposed = true;
@@ -204,17 +224,6 @@ function RootLayoutNav() {
       sub.remove();
     };
   }, [triggerPendingOtaReload]);
-
-  // If an OTA finished downloading while watching an episode or reading manga,
-  // apply it automatically as soon as the user exits back to a safe screen.
-  useEffect(() => {
-    if (!pendingOtaReloadRef.current || reloadingOtaRef.current) return;
-    if (!shouldAutoReloadOta({ isUpdateFetched: true, pathname })) return;
-    const t = setTimeout(() => {
-      void triggerPendingOtaReload();
-    }, 250);
-    return () => clearTimeout(t);
-  }, [pathname, triggerPendingOtaReload]);
 
   const openIncomingDeepLink = useCallback((rawUrl: string | null | undefined) => {
     if (!rawUrl) return;
@@ -490,28 +499,37 @@ function RootLayout() {
 
   useEffect(() => {
     if (!brandSplashVisible && RUNTIME_INTEGRITY.trusted && !tvMode) {
-      // Let the first screen settle before presenting the announcement. The
-      // native Modal already fades, but opening it on the same frame as the
-      // splash disappears feels like a layout jump on slower devices.
+      let cancelled = false;
       let activeSub: { remove: () => void } | undefined;
-      const present = () => {
-        if (!isTvDevice()) setTelegramAnnouncementVisible(true);
+      const present = async () => {
+        if (cancelled || isTvDevice()) return;
+        try {
+          const lastShownRaw = await AsyncStorage.getItem(TELEGRAM_ANNOUNCEMENT_STORAGE_KEY);
+          if (cancelled) return;
+          if (!shouldShowTelegramAnnouncement({ lastShownAt: lastShownRaw, now: Date.now() })) {
+            return;
+          }
+          await AsyncStorage.setItem(TELEGRAM_ANNOUNCEMENT_STORAGE_KEY, String(Date.now()));
+          if (!cancelled) setTelegramAnnouncementVisible(true);
+        } catch {
+          // Ignore storage read errors and skip noisy announcement.
+        }
       };
       const t = setTimeout(() => {
         if (AppState.currentState === "active") {
-          present();
+          void present();
         } else {
           // Wait for foreground: presenting (and creating its video
           // player) with no activity is a native FATAL path.
           activeSub = AppState.addEventListener("change", (state) => {
             if (state === "active") {
               activeSub?.remove();
-              present();
+              void present();
             }
           });
         }
       }, 450);
-      return () => { clearTimeout(t); activeSub?.remove(); };
+      return () => { cancelled = true; clearTimeout(t); activeSub?.remove(); };
     }
   }, [brandSplashVisible, tvMode]);
 
@@ -524,7 +542,10 @@ function RootLayout() {
               fontsReady={fontsLoaded || Boolean(fontError)}
               brandSplashVisible={brandSplashVisible}
               telegramAnnouncementVisible={telegramAnnouncementVisible && !tvMode}
-              onCloseAnnouncement={() => setTelegramAnnouncementVisible(false)}
+              onCloseAnnouncement={() => {
+                setTelegramAnnouncementVisible(false);
+                void AsyncStorage.setItem(TELEGRAM_ANNOUNCEMENT_STORAGE_KEY, String(Date.now())).catch(() => {});
+              }}
             />
           </AppProvider>
         </QueryClientProvider>
