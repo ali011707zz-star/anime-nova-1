@@ -133,7 +133,7 @@ import { translate as googletransTranslate } from "googletrans";
 let _tcPool: pg.Pool | null = null;
 function getTcPool(): pg.Pool | null {
   if (!process.env.DATABASE_URL) return null;
-  if (!_tcPool) _tcPool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
+  if (!_tcPool) _tcPool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 4, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000 });
   return _tcPool;
 }
 async function pgTranslateGet(key: string): Promise<string | null> {

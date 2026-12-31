@@ -72,7 +72,7 @@ function getPool(): pg.Pool {
   if (!_pool) {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error("DATABASE_URL not set and Supabase not configured");
-    _pool = new Pool({ connectionString: url });
+    _pool = new Pool({ connectionString: url, max: 20, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000 });
   }
   return _pool;
 }

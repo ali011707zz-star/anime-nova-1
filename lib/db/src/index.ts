@@ -12,7 +12,7 @@ if (!process.env.DATABASE_URL) {
   pool = null as any;
   db = null as any;
 } else {
-  pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 15, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000 });
   db = drizzle(pool, { schema });
 }
 

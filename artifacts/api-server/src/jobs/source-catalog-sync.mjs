@@ -58,7 +58,7 @@ if (forceClassification && !classifyMissing) {
 }
 if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
 
-const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 8 });
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 6, idleTimeoutMillis: 15_000, connectionTimeoutMillis: 10_000 });
 const migrationPath = new URL("../../../../supabase_source_catalog.sql", import.meta.url);
 
 function text(value) {
