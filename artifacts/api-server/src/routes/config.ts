@@ -16,8 +16,8 @@ const PERMANENTLY_DISABLED_SOURCES = [
   "consumet_gogo",
 ] as const;
 
-const LATEST_APP_VERSION = "1.0.16";
-const LATEST_VERSION_CODE = 17;
+const LATEST_APP_VERSION = "1.0.17";
+const LATEST_VERSION_CODE = 18;
 
 function compareSemver(a: string, b: string): number {
   const pa = String(a || "0.0.0").replace(/[^0-9.]/g, "").split(".").map((x) => parseInt(x, 10) || 0);
@@ -38,12 +38,12 @@ const DEFAULT_CONFIG = {
   apkUrl: "https://anime-nova.top/nova.apk?v=" + LATEST_APP_VERSION,
   tvDownloaderCode: "2576388",
   forceUpdate: false,
-  updateTitle: "تحديث جديد (v1.0.16)",
-  updateMessage: "يتوفر تحديث اختياري جديد (" + LATEST_APP_VERSION + ") يصلح تعليق التنزيل على (تجهيز) ويحسّن تجديد روابط التنزيل التلقائي.",
+  updateTitle: "تحديث جديد (v1.0.17)",
+  updateMessage: "يتوفر تحديث اختياري جديد (" + LATEST_APP_VERSION + ") يضيف خيار دعم التطبيق اختيارياً في الإعدادات ويصلح مشاكل التنزيل والاستقرار.",
   updateChangelog: [
-    "إصلاح تعليق التنزيل على حالة (تجهيز) لجميع السيرفرات والأقسام",
-    "تجديد تلقائي فوري لروابط التنزيل المنتهية بما فيها سيرفر AX والمدبلج",
-    "تطبيق التحديثات الداخلية تلقائياً وتحسين استقرار التنزيل في الخلفية",
+    "إضافة خيار دعم التطبيق بإعلان اختياري داخل الإعدادات فقط (الإعلانات الإجبارية متوقفة)",
+    "إصلاح تعليق التنزيل عند 99% واختفاء التنزيلات وتوحيد بطاقات الأنمي في تنزيلاتي",
+    "تكبير بوسترات قوائمي وتحسين استقرار فتح التطبيق",
   ],
   maintenanceMode: false,
   maintenanceMessage: "",

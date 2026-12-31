@@ -1,6 +1,6 @@
 export const SITE_BASE = "https://anime-nova.top";
 export const SITE_DISPLAY_NAME = "انمي نوفا";
-export const APP_VERSION = "1.0.16";
+export const APP_VERSION = "1.0.17";
 export const OFFICIAL_TELEGRAM_URL = "https://t.me/Anime_NOVA_0";
 export const FILM_VERSION = "1.1.2";
 export const FILM_DOWNLOADER_CODE = "8820433";
