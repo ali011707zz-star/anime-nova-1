@@ -112,6 +112,10 @@ export function AppUpdateModal() {
       setVisible(true);
       return;
     }
+    // On Android TV, optional updates are already shown in the non-blocking top banner
+    // (with Downloader code). Never auto-block TV home startup with an optional dialog;
+    // users can still open this dialog manually from Settings / Drawer / top banner.
+    if (tvMode) return;
     AsyncStorage.getItem(DISMISSED_VERSION_KEY)
       .then((dismissedVer) => {
         if (cancelled) return;
@@ -126,13 +130,26 @@ export function AppUpdateModal() {
     return () => {
       cancelled = true;
     };
-  }, [hasNewerVersion, isMandatory, rawRemoteVersion]);
+  }, [hasNewerVersion, isMandatory, rawRemoteVersion, tvMode]);
+
+  const handleClose = useCallback(() => {
+    if (isMandatory) return;
+    if (hasNewerVersion && !manualCheckMode) {
+      AsyncStorage.setItem(DISMISSED_VERSION_KEY, rawRemoteVersion).catch(() => {});
+    }
+    setVisible(false);
+  }, [hasNewerVersion, isMandatory, rawRemoteVersion, manualCheckMode]);
 
   useEffect(() => {
-    if (!visible || !isMandatory) return;
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => true);
+    if (!visible) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!isMandatory) {
+        handleClose();
+      }
+      return true;
+    });
     return () => sub.remove();
-  }, [visible, isMandatory]);
+  }, [visible, isMandatory, handleClose]);
 
   const handlePrimaryPress = useCallback(async () => {
     if (step === "up_to_date") {
@@ -179,29 +196,23 @@ export function AppUpdateModal() {
     setErrorMessage("فحص التحديث الداخلي غير متاح على هذه النسخة. يمكنك تنزيل أحدث إصدار من anime-nova.top/nova.apk");
   }, [hasNewerVersion, officialUpdateUrl, step]);
 
-  const handleClose = useCallback(() => {
-    if (isMandatory) return;
-    if (hasNewerVersion && !manualCheckMode) {
-      AsyncStorage.setItem(DISMISSED_VERSION_KEY, rawRemoteVersion).catch(() => {});
-    }
-    setVisible(false);
-  }, [hasNewerVersion, isMandatory, rawRemoteVersion, manualCheckMode]);
+
 
   if (!visible) return null;
 
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType={tvMode ? "none" : "fade"}
-      onRequestClose={handleClose}
-      statusBarTranslucent
+  const content = (
+    <View
+      nativeID="nova-tv-modal-root"
+      testID="nova-tv-modal-root"
+      style={[
+        styles.backdrop,
+        tvMode && styles.tvBackdrop,
+        (tvMode || Platform.OS === "android") && [
+          StyleSheet.absoluteFillObject,
+          { zIndex: 9999, elevation: 9999 },
+        ],
+      ]}
     >
-      <View
-        nativeID="nova-tv-modal-root"
-        testID="nova-tv-modal-root"
-        style={[styles.backdrop, tvMode && styles.tvBackdrop]}
-      >
         <View style={[styles.card, tvMode && styles.tvCard]}>
           <View style={styles.warningIconOuter}>
             <Ionicons
@@ -254,8 +265,8 @@ export function AppUpdateModal() {
             onPress={handlePrimaryPress}
             disabled={step === "ota_updating"}
             focusable={tvMode}
-            hasTVPreferredFocus={tvMode}
-            testID="nova-tv-preferred-focus"
+            hasTVPreferredFocus={tvMode && isMandatory}
+            testID={isMandatory ? "nova-tv-preferred-focus" : undefined}
             style={({ focused }) => [
               styles.primaryPillBtn,
               tvMode && tvFocusStyle(focused),
@@ -289,16 +300,34 @@ export function AppUpdateModal() {
             <Pressable
               onPress={handleClose}
               focusable={tvMode}
+              hasTVPreferredFocus={tvMode}
+              testID="nova-tv-preferred-focus"
               style={({ focused }) => [
                 styles.browserLinkBtn,
+                tvMode && { minWidth: 132, minHeight: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
                 tvMode && tvFocusStyle(focused),
               ]}
             >
-              <Text style={styles.browserLinkText}>إغلاق</Text>
+              <Text style={[styles.browserLinkText, tvMode && { color: "#F4F5F8", fontSize: 14 }]}>إغلاق</Text>
             </Pressable>
           )}
         </View>
-      </View>
+    </View>
+  );
+
+  if (tvMode || Platform.OS === "android") {
+    return content;
+  }
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={handleClose}
+      statusBarTranslucent
+    >
+      {content}
     </Modal>
   );
 }
