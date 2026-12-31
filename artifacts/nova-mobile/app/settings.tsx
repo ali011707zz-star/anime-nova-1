@@ -30,6 +30,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useColors } from "@/hooks/useColors";
 import { usePlayerContentFit, usePlayerStyle } from "@/utils/playerThemeStore";
 import { HomeLayoutModal } from "@/components/HomeLayoutModal";
+import { SupportAdCard } from "@/components/SupportAdCard";
 import { useHomeLayout } from "@/utils/homeLayoutStore";
 import paletteColors from "@/constants/colors";
 import { useApp } from "@/context/AppContext";
@@ -2389,6 +2390,9 @@ export default function SettingsScreen() {
             </View>
           </Pressable>
         </View>
+
+        {/* ── خيار دعم التطبيق عبر إعلان اختياري (في الإعدادات فقط) ── */}
+        <SupportAdCard />
 
         {/* ── شريط تبويب الإعدادات المنظّم ── */}
         <View style={ts.settingsSegmentWrap}>
