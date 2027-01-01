@@ -16849,6 +16849,20 @@ async function fetchLiveFallbackLatestEpisodes(): Promise<any[]> {
   }
 
   const selected = Array.from(deduped.values()).slice(0, 35);
+  const uncachedTitles = selected
+    .filter((it) => !_latestFallbackResolvedAniListCache.get(normalizeAniTitle(it.name)) || isBlockedHotlinkPoster(it.cover))
+    .map((it) => String(it.english || it.name || "").trim())
+    .filter(Boolean);
+  const preResolvedCovers = uncachedTitles.length > 0
+    ? await fetchBatchAniListCoversByTitles(uncachedTitles)
+    : new Map<string, { url: string; anilistId: number | null }>();
+  for (const it of selected) {
+    const k = String(it.english || it.name || "").trim().toLowerCase();
+    const hit = preResolvedCovers.get(k);
+    if (hit?.anilistId && hit.anilistId > 0) {
+      _latestFallbackResolvedAniListCache.set(normalizeAniTitle(it.name), hit.anilistId);
+    }
+  }
   const resolvedRows = await Promise.all(selected.map(async (item, index) => {
     const normKey = normalizeAniTitle(item.name);
     let animeId: number | undefined = _latestFallbackResolvedAniListCache.get(normKey);
@@ -16883,7 +16897,9 @@ async function fetchLiveFallbackLatestEpisodes(): Promise<any[]> {
       titleAr,
       titleVariants: Array.from(new Set([meta?.romaji, meta?.english, item.name, ...(item.synonyms || []), titleAr].filter(Boolean))),
       episode: item.episode,
-      cover: item.cover,
+      cover: isBlockedHotlinkPoster(item.cover) || !item.cover
+        ? (preResolvedCovers.get(String(item.english || item.name || "").trim().toLowerCase())?.url || "")
+        : item.cover,
       year: item.year,
       updatedAt: item.updatedAt,
     };
@@ -17096,6 +17112,61 @@ async function fetchBatchAniListCoversByTitles(
       // Keep going cleanly for remaining chunks
     }
   }
+  // Second lightweight pass for any titles that missed due to verbose suffixes like "-Second Season- Cour 2"
+  const retryMap = new Map<string, string>();
+  for (const raw of pending) {
+    const origKey = raw.toLowerCase();
+    if (out.has(origKey)) continue;
+    const simplified = raw
+      .replace(/\s*[-–:]?\s*(?:second|2nd|3rd|4th)?\s*season.*$/i, "")
+      .replace(/\s*[-–:]?\s*(?:cour|part)\s*\d+.*$/i, "")
+      .replace(/\s*[-–:]\s*$/, "")
+      .trim();
+    if (simplified.length >= 3 && simplified.toLowerCase() !== origKey) {
+      retryMap.set(origKey, simplified);
+    }
+  }
+  if (retryMap.size > 0) {
+    const retryList = Array.from(retryMap.entries()).slice(0, 12);
+    const varDefs = retryList.map((_, i) => `$r${i}: String`).join(", ");
+    const fields = retryList
+      .map((_, i) => `r${i}: Page(perPage: 1) { media(search: $r${i}, type: ANIME) { id coverImage { extraLarge large } } }`)
+      .join("\n");
+    const query = `query BatchTitleCoversRetry(${varDefs}) {\n${fields}\n}`;
+    const variables: Record<string, string> = {};
+    retryList.forEach(([, simp], i) => {
+      variables[`r${i}`] = simp;
+    });
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5000);
+      try {
+        const resp = await fetch("https://graphql.anilist.co", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Accept": "application/json" },
+          body: JSON.stringify({ query, variables }),
+          signal: ctrl.signal,
+        });
+        const json: any = await resp.json().catch(() => null);
+        const data = json?.data;
+        if (data && typeof data === "object") {
+          retryList.forEach(([origKey], i) => {
+            const m = data[`r${i}`]?.media?.[0];
+            const url = String(m?.coverImage?.extraLarge || m?.coverImage?.large || "").trim();
+            const anilistId = Number(m?.id) > 0 ? Number(m.id) : null;
+            if (url) {
+              _latestTitleCoverCache.set(origKey, { url, anilistId, ts: now });
+              if (anilistId) _latestAniListCoverCache.set(anilistId, { url, ts: now });
+              out.set(origKey, { url, anilistId });
+            }
+          });
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {}
+  }
+
   return out;
 }
 
