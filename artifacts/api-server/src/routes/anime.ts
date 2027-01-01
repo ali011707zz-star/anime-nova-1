@@ -16992,9 +16992,65 @@ async function fetchAnslayerBaseLatestItems(): Promise<any[]> {
 
 const _latestAniListCoverCache = new Map<number, { url: string; ts: number }>();
 const _latestTitleCoverCache = new Map<string, { url: string; anilistId: number | null; ts: number }>();
-const LATEST_COVER_CACHE_TTL_MS = 6 * 60 * 60_000;
+const LATEST_COVER_CACHE_TTL_MS = 7 * 24 * 60 * 60_000;
+const LATEST_COVERS_DISK_PATH = "/opt/nova-cache/latest-covers-cache.json";
+let _latestCoversDiskLoaded = false;
+
+const ANILIST_POSTER_HEADERS = {
+  "Content-Type": "application/json",
+  "Accept": "application/json",
+  "Origin": "https://anilist.co",
+  "Referer": "https://anilist.co/",
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+};
+
+function loadLatestCoversDiskCache(): void {
+  if (_latestCoversDiskLoaded) return;
+  _latestCoversDiskLoaded = true;
+  try {
+    const raw = JSON.parse(readFileSync(LATEST_COVERS_DISK_PATH, "utf8"));
+    const now = Date.now();
+    if (raw?.byId && typeof raw.byId === "object") {
+      for (const [k, v] of Object.entries<any>(raw.byId)) {
+        const id = Number(k);
+        if (id > 0 && v?.url && !isBlockedHotlinkPoster(v.url) && now - Number(v.ts || 0) < LATEST_COVER_CACHE_TTL_MS) {
+          _latestAniListCoverCache.set(id, { url: String(v.url), ts: Number(v.ts || now) });
+        }
+      }
+    }
+    if (raw?.byTitle && typeof raw.byTitle === "object") {
+      for (const [k, v] of Object.entries<any>(raw.byTitle)) {
+        if (k && v?.url && !isBlockedHotlinkPoster(v.url) && now - Number(v.ts || 0) < LATEST_COVER_CACHE_TTL_MS) {
+          _latestTitleCoverCache.set(k, {
+            url: String(v.url),
+            anilistId: Number(v.anilistId) > 0 ? Number(v.anilistId) : null,
+            ts: Number(v.ts || now),
+          });
+        }
+      }
+    }
+  } catch {}
+}
+
+function saveLatestCoversDiskCache(): void {
+  try {
+    mkdirSync("/opt/nova-cache", { recursive: true });
+    const byId: Record<string, { url: string; ts: number }> = {};
+    for (const [id, v] of _latestAniListCoverCache.entries()) {
+      if (v.url && !isBlockedHotlinkPoster(v.url)) byId[String(id)] = v;
+    }
+    const byTitle: Record<string, { url: string; anilistId: number | null; ts: number }> = {};
+    for (const [k, v] of _latestTitleCoverCache.entries()) {
+      if (v.url && !isBlockedHotlinkPoster(v.url)) byTitle[k] = v;
+    }
+    const tmp = `${LATEST_COVERS_DISK_PATH}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ byId, byTitle }), "utf8");
+    renameSync(tmp, LATEST_COVERS_DISK_PATH);
+  } catch {}
+}
 
 async function fetchAniListCoversByIds(ids: number[]): Promise<Map<number, string>> {
+  loadLatestCoversDiskCache();
   const out = new Map<number, string>();
   const now = Date.now();
   const missing: number[] = [];
@@ -17018,42 +17074,70 @@ async function fetchAniListCoversByIds(ids: number[]): Promise<Map<number, strin
           }
         }
       }`;
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 5000);
-      try {
-        const resp = await fetch("https://graphql.anilist.co", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Accept": "application/json" },
-          body: JSON.stringify({ query, variables: { ids: missing.slice(0, 50) } }),
-          signal: ctrl.signal,
-        });
-        if (resp.ok) {
-          const json: any = await resp.json();
-          const list = json?.data?.Page?.media;
-          if (Array.isArray(list)) {
-            for (const m of list) {
-              const id = Number(m?.id);
-              const url = String(m?.coverImage?.extraLarge || m?.coverImage?.large || "").trim();
-              if (id > 0 && url) {
-                _latestAniListCoverCache.set(id, { url, ts: now });
-                out.set(id, url);
-              }
+      const resp = await fetch("https://graphql.anilist.co", {
+        method: "POST",
+        headers: ANILIST_POSTER_HEADERS,
+        body: JSON.stringify({ query, variables: { ids: missing.slice(0, 50) } }),
+        signal: AbortSignal.timeout(7000),
+      });
+      if (resp.ok) {
+        const json: any = await resp.json();
+        const list = json?.data?.Page?.media;
+        let added = 0;
+        if (Array.isArray(list)) {
+          for (const m of list) {
+            const id = Number(m?.id);
+            const url = String(m?.coverImage?.extraLarge || m?.coverImage?.large || "").trim();
+            if (id > 0 && url) {
+              _latestAniListCoverCache.set(id, { url, ts: now });
+              out.set(id, url);
+              added++;
             }
           }
         }
-      } finally {
-        clearTimeout(t);
+        if (added > 0) saveLatestCoversDiskCache();
+      } else {
+        console.warn(`[LatestCovers] AniList byIds HTTP ${resp.status} for ${missing.length} ids`);
       }
-    } catch {
-      // Fallback safely below
+    } catch (err: any) {
+      console.warn(`[LatestCovers] AniList byIds error: ${err?.message || String(err)}`);
     }
   }
   return out;
 }
 
+function simplifyAnimeSearchTitle(raw: string): string {
+  return String(raw || "")
+    .replace(/\s*[-–:]?\s*(?:second|2nd|3rd|4th)?\s*season.*$/i, "")
+    .replace(/\s*[-–:]?\s*(?:cour|part)\s*\d+.*$/i, "")
+    .replace(/\s*[-–:]\s*$/, "")
+    .trim();
+}
+
+async function fetchJikanCoverByTitle(title: string): Promise<string> {
+  const q = simplifyAnimeSearchTitle(title) || title.trim();
+  if (!q) return "";
+  try {
+    const resp = await fetch(
+      `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(q.slice(0, 80))}&limit=1&sfw`,
+      {
+        headers: { "Accept": "application/json", "User-Agent": ANILIST_POSTER_HEADERS["User-Agent"] },
+        signal: AbortSignal.timeout(4500),
+      },
+    );
+    if (!resp.ok) return "";
+    const json: any = await resp.json().catch(() => null);
+    const img = json?.data?.[0]?.images;
+    return String(img?.jpg?.large_image_url || img?.webp?.large_image_url || img?.jpg?.image_url || "").trim();
+  } catch {
+    return "";
+  }
+}
+
 async function fetchBatchAniListCoversByTitles(
   titles: string[],
 ): Promise<Map<string, { url: string; anilistId: number | null }>> {
+  loadLatestCoversDiskCache();
   const out = new Map<string, { url: string; anilistId: number | null }>();
   const now = Date.now();
   const pending: string[] = [];
@@ -17068,7 +17152,8 @@ async function fetchBatchAniListCoversByTitles(
       pending.push(clean);
     }
   }
-  // Batch in chunks of 12 titles per single GraphQL request (aliased Media queries, zero rate-limit pressure)
+  let dirty = false;
+  // Pass 1: Batch via AniList GraphQL (chunks of 12 titles per single request)
   for (let offset = 0; offset < pending.length; offset += 12) {
     const chunk = pending.slice(offset, offset + 12);
     const varDefs = chunk.map((_, i) => `$q${i}: String`).join(", ");
@@ -17081,76 +17166,70 @@ async function fetchBatchAniListCoversByTitles(
       variables[`q${i}`] = t;
     });
     try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 5500);
-      try {
-        const resp = await fetch("https://graphql.anilist.co", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Accept": "application/json" },
-          body: JSON.stringify({ query, variables }),
-          signal: ctrl.signal,
-        });
-        const json: any = await resp.json().catch(() => null);
-        const data = json?.data;
-        if (data && typeof data === "object") {
-          chunk.forEach((t, i) => {
-            const m = data[`m${i}`]?.media?.[0];
-            const url = String(m?.coverImage?.extraLarge || m?.coverImage?.large || "").trim();
-            const anilistId = Number(m?.id) > 0 ? Number(m.id) : null;
-            if (url) {
-              const key = t.toLowerCase();
-              _latestTitleCoverCache.set(key, { url, anilistId, ts: now });
-              if (anilistId) _latestAniListCoverCache.set(anilistId, { url, ts: now });
-              out.set(key, { url, anilistId });
-            }
-          });
-        }
-      } finally {
-        clearTimeout(timer);
+      const resp = await fetch("https://graphql.anilist.co", {
+        method: "POST",
+        headers: ANILIST_POSTER_HEADERS,
+        body: JSON.stringify({ query, variables }),
+        signal: AbortSignal.timeout(7500),
+      });
+      if (!resp.ok) {
+        console.warn(`[LatestCovers] AniList batch HTTP ${resp.status} (chunk ${offset})`);
+        continue;
       }
-    } catch {
-      // Keep going cleanly for remaining chunks
+      const json: any = await resp.json().catch(() => null);
+      const data = json?.data;
+      if (data && typeof data === "object") {
+        chunk.forEach((t, i) => {
+          const m = data[`m${i}`]?.media?.[0];
+          const url = String(m?.coverImage?.extraLarge || m?.coverImage?.large || "").trim();
+          const anilistId = Number(m?.id) > 0 ? Number(m.id) : null;
+          if (url) {
+            const key = t.toLowerCase();
+            _latestTitleCoverCache.set(key, { url, anilistId, ts: now });
+            if (anilistId) _latestAniListCoverCache.set(anilistId, { url, ts: now });
+            out.set(key, { url, anilistId });
+            dirty = true;
+          }
+        });
+      }
+    } catch (err: any) {
+      console.warn(`[LatestCovers] AniList batch err: ${err?.message || String(err)}`);
     }
   }
-  // Second lightweight pass for any titles that missed due to verbose suffixes like "-Second Season- Cour 2"
-  const retryMap = new Map<string, string>();
+
+  // Pass 2: Simplified-title AniList batch for verbose titles (e.g. "-Second Season- Cour 2")
+  const retryList: Array<[string, string]> = [];
   for (const raw of pending) {
     const origKey = raw.toLowerCase();
     if (out.has(origKey)) continue;
-    const simplified = raw
-      .replace(/\s*[-–:]?\s*(?:second|2nd|3rd|4th)?\s*season.*$/i, "")
-      .replace(/\s*[-–:]?\s*(?:cour|part)\s*\d+.*$/i, "")
-      .replace(/\s*[-–:]\s*$/, "")
-      .trim();
-    if (simplified.length >= 3 && simplified.toLowerCase() !== origKey) {
-      retryMap.set(origKey, simplified);
+    const simp = simplifyAnimeSearchTitle(raw);
+    if (simp.length >= 3) {
+      retryList.push([origKey, simp.slice(0, 60)]);
     }
   }
-  if (retryMap.size > 0) {
-    const retryList = Array.from(retryMap.entries()).slice(0, 12);
-    const varDefs = retryList.map((_, i) => `$r${i}: String`).join(", ");
-    const fields = retryList
+  if (retryList.length > 0) {
+    const batch = retryList.slice(0, 12);
+    const varDefs = batch.map((_, i) => `$r${i}: String`).join(", ");
+    const fields = batch
       .map((_, i) => `r${i}: Page(perPage: 1) { media(search: $r${i}, type: ANIME) { id coverImage { extraLarge large } } }`)
       .join("\n");
     const query = `query BatchTitleCoversRetry(${varDefs}) {\n${fields}\n}`;
     const variables: Record<string, string> = {};
-    retryList.forEach(([, simp], i) => {
+    batch.forEach(([, simp], i) => {
       variables[`r${i}`] = simp;
     });
     try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 5000);
-      try {
-        const resp = await fetch("https://graphql.anilist.co", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Accept": "application/json" },
-          body: JSON.stringify({ query, variables }),
-          signal: ctrl.signal,
-        });
+      const resp = await fetch("https://graphql.anilist.co", {
+        method: "POST",
+        headers: ANILIST_POSTER_HEADERS,
+        body: JSON.stringify({ query, variables }),
+        signal: AbortSignal.timeout(6500),
+      });
+      if (resp.ok) {
         const json: any = await resp.json().catch(() => null);
         const data = json?.data;
         if (data && typeof data === "object") {
-          retryList.forEach(([origKey], i) => {
+          batch.forEach(([origKey], i) => {
             const m = data[`r${i}`]?.media?.[0];
             const url = String(m?.coverImage?.extraLarge || m?.coverImage?.large || "").trim();
             const anilistId = Number(m?.id) > 0 ? Number(m.id) : null;
@@ -17158,20 +17237,35 @@ async function fetchBatchAniListCoversByTitles(
               _latestTitleCoverCache.set(origKey, { url, anilistId, ts: now });
               if (anilistId) _latestAniListCoverCache.set(anilistId, { url, ts: now });
               out.set(origKey, { url, anilistId });
+              dirty = true;
             }
           });
         }
-      } finally {
-        clearTimeout(timer);
       }
     } catch {}
   }
 
+  // Pass 3: Jikan (MyAnimeList) fallback for any remaining misses (caps at 6 to respect Jikan rate limit)
+  const jikanMisses = pending.filter((raw) => !out.has(raw.toLowerCase())).slice(0, 6);
+  for (const raw of jikanMisses) {
+    const url = await fetchJikanCoverByTitle(raw);
+    if (url && !isBlockedHotlinkPoster(url)) {
+      const key = raw.toLowerCase();
+      _latestTitleCoverCache.set(key, { url, anilistId: null, ts: now });
+      out.set(key, { url, anilistId: null });
+      dirty = true;
+    }
+    await new Promise((r) => setTimeout(r, 380));
+  }
+
+  if (dirty) saveLatestCoversDiskCache();
+  console.log(`[LatestCovers] resolved ${out.size}/${titles.length} covers (pending=${pending.length})`);
   return out;
 }
 
 async function enrichLatestItemsWithSafePosters(items: any[]): Promise<any[]> {
   if (!Array.isArray(items) || items.length === 0) return [];
+  loadLatestCoversDiskCache();
   const needCoverIds: number[] = [];
   for (const it of items) {
     const cov = String(it?.cover ?? it?.poster ?? "").trim();
