@@ -9,6 +9,7 @@ import {
   sanitizeAnimeZidResolvePath,
   parseAnimeZidSourceTier,
   shouldRetryAnimeZidSessionError,
+  isAnimeZidNegativelyCached,
   unsealXorToken,
   extractSpacedMetaText,
   parseMetaCounts,
@@ -38,6 +39,17 @@ test("shouldRetryAnimeZidSessionError retries only stale session 403/404 errors"
   assert.equal(shouldRetryAnimeZidSessionError(new Error("animezid_resolve_http_404")), true);
   assert.equal(shouldRetryAnimeZidSessionError(new Error("animezid_resolve_http_500")), false);
   assert.equal(shouldRetryAnimeZidSessionError(new Error("animezid_launch_url_empty")), false);
+  assert.equal(shouldRetryAnimeZidSessionError(new Error("animezid_resolve_http_429")), true);
+});
+
+test("isAnimeZidNegativelyCached holds a failed episode+server for 60s then expires", () => {
+  const cache = new Map<string, { expiresAt: number }>();
+  const now = 1_000_000;
+  cache.set("vid1|src1", { expiresAt: now + 60_000 });
+  assert.equal(isAnimeZidNegativelyCached(cache, "vid1|src1", now), true);
+  assert.equal(isAnimeZidNegativelyCached(cache, "vid1|src2", now), false);
+  assert.equal(isAnimeZidNegativelyCached(cache, "vid1|src1", now + 60_001), false);
+  assert.equal(cache.has("vid1|src1"), false);
 });
 
 test("unsealXorToken and buildPlaybackAuthHeader produce deterministic valid auth headers", () => {

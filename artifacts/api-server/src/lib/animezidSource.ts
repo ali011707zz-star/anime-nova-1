@@ -209,6 +209,41 @@ const streamInFlight = new Map<string, Promise<AnimeZidResolvedStream | null>>()
 // not burn another open from the session quota.
 const embedCache = new Map<string, { expiresAt: number; value: string }>();
 const embedInFlight = new Map<string, Promise<string>>();
+// Short negative cache (60s) for a failed episode+server extraction: at
+// peak, dozens of viewers retrying the same dead mirror each burned session
+// opens and amplified the source's 429s (2026-12-31). Session errors
+// (403/404/429) are NOT negative-cached — a fresh session may succeed.
+const NEGATIVE_CACHE_MS = 60_000;
+const negativeCache = new Map<string, { expiresAt: number }>();
+
+export function isAnimeZidNegativelyCached(
+  cache: Map<string, { expiresAt: number }>,
+  key: string,
+  now = Date.now(),
+): boolean {
+  const entry = cache.get(key);
+  if (!entry) return false;
+  if (entry.expiresAt <= now) {
+    cache.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function markAnimeZidNegative(key: string): void {
+  negativeCache.set(key, { expiresAt: Date.now() + NEGATIVE_CACHE_MS });
+  if (negativeCache.size > 500) {
+    const now = Date.now();
+    for (const [k, v] of negativeCache) {
+      if (v.expiresAt <= now) negativeCache.delete(k);
+    }
+    while (negativeCache.size > 500) {
+      const oldest = negativeCache.keys().next().value;
+      if (!oldest) break;
+      negativeCache.delete(oldest);
+    }
+  }
+}
 
 function decodeSlugSafe(raw: string): string {
   const s = String(raw || "").trim().replace(/^\/+|\/+$/g, "");
@@ -2129,9 +2164,22 @@ async function resolveSingleSource(session: CachedSession, source: AnimeZidServe
   const cacheKey = `${session.vid}|${source.id}`;
   const cached = streamCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
+  if (isAnimeZidNegativelyCached(negativeCache, cacheKey)) return null;
   let pending = streamInFlight.get(cacheKey);
   if (!pending) {
-    pending = resolveSingleSourceOnce(session, source).finally(() => streamInFlight.delete(cacheKey));
+    pending = resolveSingleSourceOnce(session, source)
+      .then((resolved) => {
+        if (resolved) negativeCache.delete(cacheKey);
+        else markAnimeZidNegative(cacheKey);
+        return resolved;
+      })
+      .catch((err) => {
+        // Session exhaustion (429) is not this server's fault: a renewed
+        // session may open it, so never negative-cache session errors.
+        if (!shouldRetryAnimeZidSessionError(err)) markAnimeZidNegative(cacheKey);
+        throw err;
+      })
+      .finally(() => streamInFlight.delete(cacheKey));
     streamInFlight.set(cacheKey, pending);
   }
   return pending;
@@ -2175,6 +2223,11 @@ export async function resolveAnimeZidWatchSrc(
     const target = watchSources.find((s) => s.id === sourceId || s.id === baseId);
     if (!target) throw new Error("animezid_source_not_found");
     let resolved: AnimeZidResolvedStream | null = null;
+    // True when the current session's open quota is exhausted (429): the
+    // next fallback must run on a renewed session, never on this one —
+    // trying fallbacks on an exhausted session only multiplies 429s
+    // (2026-12-31: 1,069 rejects for far fewer failed requests).
+    let sessionExhausted = false;
     try {
       resolved = await resolveSingleSource(session, { ...target, id: sourceId });
     } catch (err) {
@@ -2183,7 +2236,13 @@ export async function resolveAnimeZidWatchSrc(
         const retrySources = session.sources.filter((s) => s.type === "embedded_web");
         const retryTarget = retrySources.find((s) => s.id === sourceId || s.id === baseId);
         if (!retryTarget) throw new Error("animezid_source_not_found");
-        resolved = await resolveSingleSource(session, { ...retryTarget, id: sourceId });
+        try {
+          resolved = await resolveSingleSource(session, { ...retryTarget, id: sourceId });
+        } catch (retryErr) {
+          if (retryErr instanceof AnimeZidPremiereError) throw retryErr;
+          sessionExhausted = shouldRetryAnimeZidSessionError(retryErr);
+          resolved = null;
+        }
       } else if (err instanceof AnimeZidPremiereError) {
         throw err;
       } else {
@@ -2217,11 +2276,17 @@ export async function resolveAnimeZidWatchSrc(
       })
       .slice(0, 3);
     for (const candidate of fallbacks) {
+      if (sessionExhausted) {
+        session = await createPlaybackSession(vid, true);
+        sessionExhausted = false;
+      }
       try {
         const alt = await resolveSingleSource(session, candidate);
         if (alt) return { ...alt, fallbackFrom: sourceId };
-      } catch {
-        // try next fallback
+      } catch (err) {
+        if (err instanceof AnimeZidPremiereError) throw err;
+        sessionExhausted = shouldRetryAnimeZidSessionError(err);
+        // try next fallback, on a renewed session if this one is exhausted
       }
     }
     throw new Error("animezid_stream_extract_failed");
@@ -2246,21 +2311,26 @@ export async function resolveAnimeZidWatchSrc(
         : [],
     ),
   ];
-  let sessionRefreshed = false;
   for (const pass of passes) {
     for (const candidate of pass) {
       try {
         const resolved = await resolveSingleSource(session, candidate);
         if (resolved) return resolved;
       } catch (err) {
-        if (!sessionRefreshed && shouldRetryAnimeZidSessionError(err)) {
-          sessionRefreshed = true;
+        if (err instanceof AnimeZidPremiereError) throw err;
+        if (shouldRetryAnimeZidSessionError(err)) {
+          // Renew on EVERY 429, not just the first: each later candidate
+          // tried on an exhausted session is a guaranteed extra reject.
           session = await createPlaybackSession(vid, true);
           try {
             const resolved = await resolveSingleSource(session, candidate);
             if (resolved) return resolved;
-          } catch {
-            // try next candidate
+          } catch (retryErr) {
+            if (retryErr instanceof AnimeZidPremiereError) throw retryErr;
+            if (shouldRetryAnimeZidSessionError(retryErr)) {
+              session = await createPlaybackSession(vid, true);
+            }
+            // try next candidate on the renewed session
           }
         }
         // try next candidate
