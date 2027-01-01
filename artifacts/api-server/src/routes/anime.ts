@@ -17035,46 +17035,68 @@ async function fetchAniListCoversByIds(ids: number[]): Promise<Map<number, strin
   return out;
 }
 
-async function fetchSingleAniListCoverByTitle(title: string): Promise<{ url: string; anilistId: number | null }> {
-  const key = title.trim().toLowerCase();
-  if (!key) return { url: "", anilistId: null };
+async function fetchBatchAniListCoversByTitles(
+  titles: string[],
+): Promise<Map<string, { url: string; anilistId: number | null }>> {
+  const out = new Map<string, { url: string; anilistId: number | null }>();
   const now = Date.now();
-  const cached = _latestTitleCoverCache.get(key);
-  if (cached && now - cached.ts < LATEST_COVER_CACHE_TTL_MS) {
-    return { url: cached.url, anilistId: cached.anilistId };
-  }
-  try {
-    const query = `query SearchCover($search: String) {
-      Media(search: $search, type: ANIME) {
-        id
-        coverImage { extraLarge large }
-      }
-    }`;
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 3500);
-    try {
-      const resp = await fetch("https://graphql.anilist.co", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({ query, variables: { search: title.trim() } }),
-        signal: ctrl.signal,
-      });
-      if (resp.ok) {
-        const json: any = await resp.json();
-        const m = json?.data?.Media;
-        const url = String(m?.coverImage?.extraLarge || m?.coverImage?.large || "").trim();
-        const anilistId = Number(m?.id) > 0 ? Number(m.id) : null;
-        if (url) {
-          _latestTitleCoverCache.set(key, { url, anilistId, ts: now });
-          if (anilistId) _latestAniListCoverCache.set(anilistId, { url, ts: now });
-          return { url, anilistId };
-        }
-      }
-    } finally {
-      clearTimeout(t);
+  const pending: string[] = [];
+  for (const raw of titles) {
+    const clean = String(raw || "").trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    const hit = _latestTitleCoverCache.get(key);
+    if (hit && now - hit.ts < LATEST_COVER_CACHE_TTL_MS && hit.url) {
+      out.set(key, { url: hit.url, anilistId: hit.anilistId });
+    } else if (!pending.some((t) => t.toLowerCase() === key)) {
+      pending.push(clean);
     }
-  } catch {}
-  return { url: "", anilistId: null };
+  }
+  // Batch in chunks of 12 titles per single GraphQL request (aliased Media queries, zero rate-limit pressure)
+  for (let offset = 0; offset < pending.length; offset += 12) {
+    const chunk = pending.slice(offset, offset + 12);
+    const varDefs = chunk.map((_, i) => `$q${i}: String`).join(", ");
+    const fields = chunk
+      .map((_, i) => `m${i}: Media(search: $q${i}, type: ANIME) { id coverImage { extraLarge large } }`)
+      .join("\n");
+    const query = `query BatchTitleCovers(${varDefs}) {\n${fields}\n}`;
+    const variables: Record<string, string> = {};
+    chunk.forEach((t, i) => {
+      variables[`q${i}`] = t;
+    });
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5500);
+      try {
+        const resp = await fetch("https://graphql.anilist.co", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Accept": "application/json" },
+          body: JSON.stringify({ query, variables }),
+          signal: ctrl.signal,
+        });
+        const json: any = await resp.json().catch(() => null);
+        const data = json?.data;
+        if (data && typeof data === "object") {
+          chunk.forEach((t, i) => {
+            const m = data[`m${i}`];
+            const url = String(m?.coverImage?.extraLarge || m?.coverImage?.large || "").trim();
+            const anilistId = Number(m?.id) > 0 ? Number(m.id) : null;
+            if (url) {
+              const key = t.toLowerCase();
+              _latestTitleCoverCache.set(key, { url, anilistId, ts: now });
+              if (anilistId) _latestAniListCoverCache.set(anilistId, { url, ts: now });
+              out.set(key, { url, anilistId });
+            }
+          });
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Keep going cleanly for remaining chunks
+    }
+  }
+  return out;
 }
 
 async function enrichLatestItemsWithSafePosters(items: any[]): Promise<any[]> {
@@ -17090,29 +17112,27 @@ async function enrichLatestItemsWithSafePosters(items: any[]): Promise<any[]> {
   const coverMap = needCoverIds.length > 0 ? await fetchAniListCoversByIds(needCoverIds) : new Map<number, string>();
   let sanitized = sanitizeLatestEpisodeCovers(items, coverMap);
 
-  // For any remaining items whose cover was stripped because they lacked an AniList ID,
-  // resolve by title via AniList (capped to 8 parallel lookups so refresh stays fast).
-  const unresolvedIndices: number[] = [];
-  for (let i = 0; i < sanitized.length && unresolvedIndices.length < 8; i++) {
-    const it = sanitized[i];
-    if (!it?.cover && (it?.english || it?.romaji || it?.name)) {
-      unresolvedIndices.push(i);
+  const missingTitles: string[] = [];
+  for (const it of sanitized) {
+    if (!it?.cover) {
+      const q = String(it?.english || it?.romaji || it?.name || "").trim();
+      if (q) missingTitles.push(q);
     }
   }
-  if (unresolvedIndices.length > 0) {
-    await Promise.all(unresolvedIndices.map(async (idx) => {
-      const it = sanitized[idx];
-      const q = String(it.english || it.romaji || it.name || "").trim();
-      const found = await fetchSingleAniListCoverByTitle(q);
-      if (found.url) {
-        sanitized[idx] = {
-          ...it,
-          cover: found.url,
-          animeId: it.animeId || found.anilistId || null,
-          anilistId: it.anilistId || found.anilistId || null,
-        };
-      }
-    }));
+  if (missingTitles.length > 0) {
+    const titleCovers = await fetchBatchAniListCoversByTitles(missingTitles);
+    sanitized = sanitized.map((it) => {
+      if (it?.cover) return it;
+      const q = String(it?.english || it?.romaji || it?.name || "").trim().toLowerCase();
+      const found = titleCovers.get(q);
+      if (!found?.url) return it;
+      return {
+        ...it,
+        cover: found.url,
+        animeId: it.animeId || found.anilistId || null,
+        anilistId: it.anilistId || found.anilistId || null,
+      };
+    });
   }
   return sanitizeLatestEpisodeCovers(sanitized, coverMap);
 }
