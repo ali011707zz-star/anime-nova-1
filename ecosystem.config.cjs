@@ -24,6 +24,7 @@ module.exports = {
         NODE_ENV: "production",
         PORT: "5000",
         DATABASE_URL: _e("DATABASE_URL"),
+        DB_PRIMARY: _e("DB_PRIMARY") || "postgres",
         CF_PROXY_KEY: _e("CF_PROXY_KEY"),
         CF_WORKER_URL: _e("CF_WORKER_URL"),
         TELEGRAM_BOT_TOKEN: _e("TELEGRAM_BOT_TOKEN"),

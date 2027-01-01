@@ -1,4 +1,5 @@
 import { collectPaginatedRows } from "./supabasePagination.mjs";
+import { buildPgWhere, buildPgOrder, isSupabaseQuotaRestricted } from "./pgQueryFilter.mjs";
 /**
  * supabaseClient.ts — Supabase REST API with PostgreSQL fallback
  *
@@ -60,9 +61,28 @@ export function invalidateTableReadCache(table: string): void {
   }
 }
 
+let _supabaseQuotaBlockedUntil = 0;
+
+export function isLocalPgPrimary(): boolean {
+  const mode = String(process.env.DB_PRIMARY || "").trim().toLowerCase();
+  return (mode === "postgres" || mode === "local" || mode === "pg") && isPgReady();
+}
+
+function tripSupabaseQuotaCircuit(table: string, status: number, bodyText: string): boolean {
+  if (!isSupabaseQuotaRestricted(status, bodyText) || !isPgReady()) return false;
+  const now = Date.now();
+  if (now >= _supabaseQuotaBlockedUntil) {
+    console.warn(`[sb] Quota restricted (${status}) on "${table}" — failing over ALL queries to local PostgreSQL for 10m`);
+  }
+  _supabaseQuotaBlockedUntil = now + 10 * 60_000;
+  return true;
+}
+
 function shouldUseSupabaseForTable(table: string): boolean {
   if (FILM_LOCAL_TABLES.has(table)) return false;
+  if (isLocalPgPrimary()) return false;
   if (!isSupabaseReady()) return false;
+  if (Date.now() < _supabaseQuotaBlockedUntil && isPgReady()) return false;
   if (LOCAL_PG_CACHE_TABLES.has(table) && isPgReady()) return false;
   if (pgOnlyDeviceTables.has(table) && isPgReady()) return false;
   return true;
@@ -229,91 +249,7 @@ function buildQuery(params: Record<string, string | number | undefined>): string
 
 // ── PostgreSQL fallback helpers ────────────────────────────────────────────
 
-/**
- * Parse Supabase-style filter strings like "eq.value", "lt.123", "gte.5"
- * into SQL conditions.
- */
-function parseFilter(col: string, val: string): { sql: string; value: any } {
-  const dotIdx = val.indexOf(".");
-  if (dotIdx === -1) return { sql: `"${col}" = $?`, value: val };
-
-  const op = val.slice(0, dotIdx);
-  const raw = val.slice(dotIdx + 1);
-
-  const opMap: Record<string, string> = {
-    eq: "=", neq: "!=", lt: "<", lte: "<=", gt: ">", gte: ">=",
-    like: "LIKE", ilike: "ILIKE",
-  };
-
-  if (op === "cs") {
-    try {
-      return { sql: `"${col}" @> $?::jsonb`, value: JSON.stringify(JSON.parse(raw)) };
-    } catch {
-      return { sql: "FALSE", value: undefined };
-    }
-  }
-
-  if (op === "is") {
-    if (raw === "null") return { sql: `"${col}" IS NULL`, value: undefined };
-    if (raw === "not.null") return { sql: `"${col}" IS NOT NULL`, value: undefined };
-  }
-
-  if (op === "in") {
-    // Supabase format: in.(val1,val2,...) — strip surrounding parens
-    const inner = raw.replace(/^\(|\)$/g, "");
-    const values = inner.split(",").map(v => v.trim()).filter(Boolean);
-    if (values.length === 0) return { sql: "FALSE", value: undefined };
-    const placeholders = values.map((_: string, i: number) => `$IDX_${i}`).join(", ");
-    return { sql: `"${col}" IN (${placeholders})`, value: values };
-  }
-
-  const sqlOp = opMap[op] || "=";
-  return { sql: `"${col}" ${sqlOp} $?`, value: raw };
-}
-
-/**
- * Build a WHERE clause from a filters object (Supabase-style).
- * Returns { where, values } where values are positional params.
- */
-function buildWhere(
-  filters: Record<string, string | number | undefined>,
-  startIdx = 1
-): { where: string; values: any[]; nextIdx: number } {
-  const SKIP = new Set(["select", "limit", "offset", "order"]);
-  const conds: string[] = [];
-  const values: any[] = [];
-  let idx = startIdx;
-
-  for (const [k, v] of Object.entries(filters)) {
-    if (SKIP.has(k) || v === undefined || v === null) continue;
-    const strVal = String(v);
-    const { sql, value } = parseFilter(k, strVal);
-    if (value !== undefined) {
-      if (Array.isArray(value)) {
-        // in.(val1,val2,...) — replace each $IDX_N with sequential positional params
-        let resolved = sql;
-        for (let i = 0; i < value.length; i++) {
-          resolved = resolved.replace(`$IDX_${i}`, `$${idx}`);
-          values.push(value[i]);
-          idx++;
-        }
-        conds.push(resolved);
-      } else {
-        conds.push(sql.replace("$?", `$${idx}`));
-        values.push(value);
-        idx++;
-      }
-    } else {
-      conds.push(sql);
-    }
-  }
-
-  return {
-    where: conds.length ? "WHERE " + conds.join(" AND ") : "",
-    values,
-    nextIdx: idx,
-  };
-}
+const buildWhere = buildPgWhere;
 
 // ── SELECT ────────────────────────────────────────────────────────────────
 
@@ -358,7 +294,7 @@ export async function sbSelect<T = any>(
         // Keep reads consistent with sbInsert/sbPatch: any client/schema
         // error must use the same fallback instead of returning an empty
         // result and making a valid code look invalid.
-        if (!(res.status >= 400 && res.status < 500 && allowDeviceStorageFallback)) {
+        if (!tripSupabaseQuotaCircuit(table, res.status, err) && !(res.status >= 400 && res.status < 500 && allowDeviceStorageFallback)) {
           if (opts.strict) throw lastError;
           return [];
         }
@@ -399,11 +335,7 @@ export async function sbSelect<T = any>(
 
     const { where, values, nextIdx } = buildWhere(filters);
 
-    let orderClause = "";
-    if (order) {
-      const [col, dir] = order.split(".");
-      orderClause = `ORDER BY "${col}" ${dir?.toUpperCase() === "DESC" ? "DESC" : "ASC"}`;
-    }
+    const orderClause = buildPgOrder(order);
 
     const sql = `SELECT ${cols} FROM "${table}" ${where} ${orderClause} LIMIT $${nextIdx} OFFSET $${nextIdx + 1}`;
     values.push(limit, offset);
@@ -749,7 +681,7 @@ export async function sbPatch<T = any>(
         } else {
           console.error(`[sb] sbPatch "${table}" ${res.status}:`, err.slice(0, 200));
         }
-        if (!(res.status >= 400 && res.status < 500 && allowDeviceStorageFallback)) return null;
+        if (!tripSupabaseQuotaCircuit(table, res.status, err) && !(res.status >= 400 && res.status < 500 && allowDeviceStorageFallback)) return null;
       } else {
         const result = await res.json();
         return (Array.isArray(result) ? result[0] : result) as T | null;
@@ -802,7 +734,7 @@ export async function sbDelete(
       if (res.status === 404 && allowDeviceStorageFallback) {
         pgOnlyDeviceTables.add(table);
       }
-      if (!(res.status >= 400 && res.status < 500 && allowDeviceStorageFallback)) return false;
+      if (!tripSupabaseQuotaCircuit(table, res.status, "") && !(res.status >= 400 && res.status < 500 && allowDeviceStorageFallback)) return false;
     } catch (e: any) {
       console.error(`[sb] sbDelete "${table}":`, e.message);
       if (!allowDeviceStorageFallback) return false;
@@ -827,7 +759,13 @@ export async function sbDelete(
 // ── CHECK ─────────────────────────────────────────────────────────────────
 
 export async function checkSupabase(): Promise<boolean> {
-  if (isSupabaseReady()) {
+  if (isLocalPgPrimary()) {
+    try {
+      await getPool().query("SELECT 1");
+      return true;
+    } catch { return false; }
+  }
+  if (isSupabaseReady() && Date.now() >= _supabaseQuotaBlockedUntil) {
     try {
       const url = `${getSbUrl()}/rest/v1/app_config?select=key&limit=1`;
       const res = await fetch(url, { headers: sbHeaders(), signal: AbortSignal.timeout(5000) });
