@@ -17057,7 +17057,7 @@ async function fetchBatchAniListCoversByTitles(
     const chunk = pending.slice(offset, offset + 12);
     const varDefs = chunk.map((_, i) => `$q${i}: String`).join(", ");
     const fields = chunk
-      .map((_, i) => `m${i}: Media(search: $q${i}, type: ANIME) { id coverImage { extraLarge large } }`)
+      .map((_, i) => `m${i}: Page(perPage: 1) { media(search: $q${i}, type: ANIME) { id coverImage { extraLarge large } } }`)
       .join("\n");
     const query = `query BatchTitleCovers(${varDefs}) {\n${fields}\n}`;
     const variables: Record<string, string> = {};
@@ -17078,7 +17078,7 @@ async function fetchBatchAniListCoversByTitles(
         const data = json?.data;
         if (data && typeof data === "object") {
           chunk.forEach((t, i) => {
-            const m = data[`m${i}`];
+            const m = data[`m${i}`]?.media?.[0];
             const url = String(m?.coverImage?.extraLarge || m?.coverImage?.large || "").trim();
             const anilistId = Number(m?.id) > 0 ? Number(m.id) : null;
             if (url) {
