@@ -1,3 +1,4 @@
+import "@/utils/patchListMetricsAggregator";
 import {
   Cairo_400Regular,
   Cairo_600SemiBold,
