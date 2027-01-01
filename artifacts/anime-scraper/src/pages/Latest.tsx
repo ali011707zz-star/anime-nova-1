@@ -4,7 +4,7 @@ import { Link, useLocation } from "wouter";
 import SEO from "@/components/SEO";
 import { ChevronRight, RotateCw, Star, Tv, Calendar } from "lucide-react";
 
-const CACHE_KEY = "nova-latest-episodes-v4";
+const CACHE_KEY = "nova-latest-episodes-v5";
 
 const RATING_QUERY = `
   query LatestEpisodeRatings($ids: [Int]) {
@@ -12,6 +12,7 @@ const RATING_QUERY = `
       media(id_in: $ids, type: ANIME) {
         id
         averageScore
+        coverImage { extraLarge large }
       }
     }
   }
@@ -67,7 +68,7 @@ function normalizeLatestEpisodeItem(item: any, fallbackSource = "anslayer"): any
     name,
     titleAr,
     title_ar: titleAr,
-    cover: String(item?.cover ?? item?.poster ?? "").trim(),
+    cover: /sanime\.net/i.test(String(item?.cover ?? item?.poster ?? "")) ? "" : String(item?.cover ?? item?.poster ?? "").trim(),
     romaji: String(item?.romaji ?? "").trim(),
     english: String(item?.english ?? "").trim(),
     native: String(item?.native ?? "").trim(),
@@ -202,8 +203,12 @@ export default function Latest() {
           const scoreMap = new Map<number, number | null>(
             mediaList.map((m: any) => [m.id, m.averageScore ?? null]),
           );
+          const coverMap = new Map<number, string>(
+            mediaList.map((m: any) => [m.id, String(m?.coverImage?.extraLarge || m?.coverImage?.large || "").trim()]),
+          );
           const withScores = fresh.map((it: any) => ({
             ...it,
+            cover: it.cover || coverMap.get(it.animeId) || "",
             averageScore: scoreMap.get(it.animeId) ?? it.averageScore ?? null,
           }));
           setItems(withScores);
@@ -351,6 +356,7 @@ export default function Latest() {
                         alt={item.name || ""}
                         className="w-full h-full object-cover"
                         loading="lazy"
+                        referrerPolicy="no-referrer"
                         onError={(e) => {
                           const target = e.currentTarget;
                           const fallback = item.animeId

@@ -580,7 +580,7 @@ export default function Home() {
         const raw = Array.isArray(payload) ? payload : payload?.items || [];
         const items = raw
           .map((item: any) => normalizeLatestEpisodeItem({ ...item, source: "anslayer" }))
-          .map((item: any) => ({ ...item, cover: item.cover ?? item.poster ?? "" }))
+          .map((item: any) => { const c = String(item.cover ?? item.poster ?? ""); return { ...item, cover: /sanime\.net/i.test(c) ? "" : c }; })
           .filter(
             (item: any) =>
               (item.animeId || item.anslayerId || item.awAnimeId) &&

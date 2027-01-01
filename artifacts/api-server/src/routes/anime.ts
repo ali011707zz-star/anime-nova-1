@@ -25,6 +25,10 @@ import {
   SANIME_USER_AGENT,
   sanimeEpisodeVariants,
 } from "../lib/sanimeSource.mjs";
+import {
+  isBlockedHotlinkPoster,
+  sanitizeLatestEpisodeCovers,
+} from "../lib/latestPosterSanitizer.mjs";
 import { createKawaiiApiResolver } from "../lib/kawaiiApiFailover.mjs";
 import { plausibleAniListId } from "../lib/anilistIdLogic.mjs";
 import {
@@ -16670,6 +16674,7 @@ function readAnslayerLatestDiskCache(): any[] | null {
     const cached = JSON.parse(readFileSync(ANSLAYER_LATEST_CACHE_PATH, "utf8"));
     const age = Date.now() - Number(cached?.ts);
     if (!Array.isArray(cached?.items) || cached.items.length === 0 || age < 0 || age > ANSLAYER_LATEST_DISK_MAX_AGE) return null;
+    if (cached.items.some((it: any) => isBlockedHotlinkPoster(it?.cover || it?.poster))) return null;
     return cached.items;
   } catch {
     return null;
@@ -16847,7 +16852,7 @@ async function fetchLiveFallbackLatestEpisodes(): Promise<any[]> {
   const resolvedRows = await Promise.all(selected.map(async (item, index) => {
     const normKey = normalizeAniTitle(item.name);
     let animeId: number | undefined = _latestFallbackResolvedAniListCache.get(normKey);
-    if (!animeId && index < 25) {
+    if (!animeId && (index < 25 || isBlockedHotlinkPoster(item.cover))) {
       animeId = await Promise.race([
         resolveAniListIdForSource(item.name, item.english || null, item.synonyms || [], item.titleAr || null),
         new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2200)),
@@ -16969,6 +16974,149 @@ async function fetchAnslayerBaseLatestItems(): Promise<any[]> {
   return await fetchLiveFallbackLatestEpisodes().catch(() => []);
 }
 
+const _latestAniListCoverCache = new Map<number, { url: string; ts: number }>();
+const _latestTitleCoverCache = new Map<string, { url: string; anilistId: number | null; ts: number }>();
+const LATEST_COVER_CACHE_TTL_MS = 6 * 60 * 60_000;
+
+async function fetchAniListCoversByIds(ids: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  const now = Date.now();
+  const missing: number[] = [];
+  for (const rawId of ids) {
+    const id = Number(rawId);
+    if (!Number.isInteger(id) || id <= 0) continue;
+    const hit = _latestAniListCoverCache.get(id);
+    if (hit && now - hit.ts < LATEST_COVER_CACHE_TTL_MS && hit.url) {
+      out.set(id, hit.url);
+    } else if (!missing.includes(id)) {
+      missing.push(id);
+    }
+  }
+  if (missing.length > 0) {
+    try {
+      const query = `query LatestCovers($ids: [Int]) {
+        Page(page: 1, perPage: 50) {
+          media(id_in: $ids, type: ANIME) {
+            id
+            coverImage { extraLarge large }
+          }
+        }
+      }`;
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 5000);
+      try {
+        const resp = await fetch("https://graphql.anilist.co", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Accept": "application/json" },
+          body: JSON.stringify({ query, variables: { ids: missing.slice(0, 50) } }),
+          signal: ctrl.signal,
+        });
+        if (resp.ok) {
+          const json: any = await resp.json();
+          const list = json?.data?.Page?.media;
+          if (Array.isArray(list)) {
+            for (const m of list) {
+              const id = Number(m?.id);
+              const url = String(m?.coverImage?.extraLarge || m?.coverImage?.large || "").trim();
+              if (id > 0 && url) {
+                _latestAniListCoverCache.set(id, { url, ts: now });
+                out.set(id, url);
+              }
+            }
+          }
+        }
+      } finally {
+        clearTimeout(t);
+      }
+    } catch {
+      // Fallback safely below
+    }
+  }
+  return out;
+}
+
+async function fetchSingleAniListCoverByTitle(title: string): Promise<{ url: string; anilistId: number | null }> {
+  const key = title.trim().toLowerCase();
+  if (!key) return { url: "", anilistId: null };
+  const now = Date.now();
+  const cached = _latestTitleCoverCache.get(key);
+  if (cached && now - cached.ts < LATEST_COVER_CACHE_TTL_MS) {
+    return { url: cached.url, anilistId: cached.anilistId };
+  }
+  try {
+    const query = `query SearchCover($search: String) {
+      Media(search: $search, type: ANIME) {
+        id
+        coverImage { extraLarge large }
+      }
+    }`;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 3500);
+    try {
+      const resp = await fetch("https://graphql.anilist.co", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({ query, variables: { search: title.trim() } }),
+        signal: ctrl.signal,
+      });
+      if (resp.ok) {
+        const json: any = await resp.json();
+        const m = json?.data?.Media;
+        const url = String(m?.coverImage?.extraLarge || m?.coverImage?.large || "").trim();
+        const anilistId = Number(m?.id) > 0 ? Number(m.id) : null;
+        if (url) {
+          _latestTitleCoverCache.set(key, { url, anilistId, ts: now });
+          if (anilistId) _latestAniListCoverCache.set(anilistId, { url, ts: now });
+          return { url, anilistId };
+        }
+      }
+    } finally {
+      clearTimeout(t);
+    }
+  } catch {}
+  return { url: "", anilistId: null };
+}
+
+async function enrichLatestItemsWithSafePosters(items: any[]): Promise<any[]> {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const needCoverIds: number[] = [];
+  for (const it of items) {
+    const cov = String(it?.cover ?? it?.poster ?? "").trim();
+    const aniId = Number(it?.anilistId || it?.animeId || 0);
+    if ((isBlockedHotlinkPoster(cov) || !cov) && aniId > 0) {
+      needCoverIds.push(aniId);
+    }
+  }
+  const coverMap = needCoverIds.length > 0 ? await fetchAniListCoversByIds(needCoverIds) : new Map<number, string>();
+  let sanitized = sanitizeLatestEpisodeCovers(items, coverMap);
+
+  // For any remaining items whose cover was stripped because they lacked an AniList ID,
+  // resolve by title via AniList (capped to 8 parallel lookups so refresh stays fast).
+  const unresolvedIndices: number[] = [];
+  for (let i = 0; i < sanitized.length && unresolvedIndices.length < 8; i++) {
+    const it = sanitized[i];
+    if (!it?.cover && (it?.english || it?.romaji || it?.name)) {
+      unresolvedIndices.push(i);
+    }
+  }
+  if (unresolvedIndices.length > 0) {
+    await Promise.all(unresolvedIndices.map(async (idx) => {
+      const it = sanitized[idx];
+      const q = String(it.english || it.romaji || it.name || "").trim();
+      const found = await fetchSingleAniListCoverByTitle(q);
+      if (found.url) {
+        sanitized[idx] = {
+          ...it,
+          cover: found.url,
+          animeId: it.animeId || found.anilistId || null,
+          anilistId: it.anilistId || found.anilistId || null,
+        };
+      }
+    }));
+  }
+  return sanitizeLatestEpisodeCovers(sanitized, coverMap);
+}
+
 const ANSLAYER_LATEST_REFRESH_DEADLINE_MS = 25_000;
 
 function refreshAnslayerLatest(): Promise<any[]> {
@@ -16980,7 +17128,8 @@ function refreshAnslayerLatest(): Promise<any[]> {
     ]);
     const baseItems = baseRes.status === "fulfilled" && Array.isArray(baseRes.value) ? baseRes.value : [];
     const riftItems = riftRes.status === "fulfilled" && Array.isArray(riftRes.value) ? riftRes.value : [];
-    return mergeLatestEpisodesWithAnimeRift(baseItems, riftItems);
+    const merged = mergeLatestEpisodesWithAnimeRift(baseItems, riftItems);
+    return await enrichLatestItemsWithSafePosters(merged);
   })();
   // Hard deadline: a hung upstream await must never pin the inflight promise
   // (and every later request) forever. On deadline we keep serving stale and
