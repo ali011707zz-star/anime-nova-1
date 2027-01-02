@@ -97,6 +97,11 @@ function getPool(): pg.Pool {
   return _pool;
 }
 
+export async function pgQuery<T = any>(sql: string, params: any[] = []): Promise<T[]> {
+  const result = await getPool().query(sql, params);
+  return result.rows as T[];
+}
+
 let _deviceStorageSchemaPromise: Promise<void> | null = null;
 
 /**

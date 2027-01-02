@@ -5,6 +5,7 @@ import { Router } from "express";
 import { load } from "cheerio";
 import { logger } from "../lib/logger";
 import { getDirectModeFlags, toDirectDubbedPayload } from "../lib/directStreamMode.js";
+import { pgQuery, sbSelect, sbUpsert } from "../lib/supabaseClient.js";
 import { getTelegramDubbedCatalogItems, getTelegramDubbedEpisodes, getTelegramSd2CatalogItems, getTelegramSd2Detail, getTelegramAnimeZidCatalogItems, getTelegramAnimeZidDetail, getTelegramAwDubbedCatalogItems, getTelegramAwDubbedEpisodes, getTelegramAwDubbedWatchSrc, TG_SPACETOON_ID_BASE, getTelegramSpacetoonCatalogItems, getTelegramSpacetoonEpisodes, getTelegramSpacetoonWatchSrc, getTelegramEpisodeQualities, getTelegramEpisodeById, buildSignedStreamPath, buildSignedStreamUrl, buildSubtitleUrl } from "../lib/telegramStorage.js";
 import { streamMultiRangeMediaVPS } from "../lib/multiRangeStreamer.js";
 import { mergeAwSourceRows } from "../lib/awSourceRows.mjs";
@@ -1163,9 +1164,20 @@ router.get("/dubbed/sd2/watch-src", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const directMode = getDirectModeFlags(req);
     const basePayload = { hlsUrl: proxiedUrl, rawUrl: resolved.streamUrl, referer: resolved.referer, type: resolved.type, serverId: resolved.serverId, serverName: resolved.serverName, quality: resolved.quality, ...(resolved.embedUrl ? { embedUrl: resolved.embedUrl } : {}) };
+    const sd2NeedsVpsProxy = (() => {
+      const u = String(resolved.streamUrl || "");
+      const ref = String(resolved.referer || "").trim();
+      if (resolved.type === "hls" && ref) return true;
+      if (/[?&](?:i|ip|cip|client_ip)=/i.test(u)) return true;
+      return /(?:uqload|mp4upload|mixdrop|mxcontent|foupix|vidmoly|streamwish|filemoon|vidoza|dood|lulustream)/i.test(u);
+    })();
     if (directMode.directOnly) {
       res.setHeader("X-Nova-Direct-Active", "1");
-      console.info(`[direct-${directMode.appVersion}] route=sd2-watch-src server=${resolved.serverId || "auto"}`);
+      console.info(`[direct-${directMode.appVersion}] route=sd2-watch-src server=${resolved.serverId || "auto"} mode=${sd2NeedsVpsProxy ? "vps-proxy" : "direct"}`);
+      if (sd2NeedsVpsProxy) {
+        res.json({ ...basePayload, deliveryMode: "vps-proxy" });
+        return;
+      }
       res.json(toDirectDubbedPayload(basePayload, resolved.referer || "", directMode.clientExtract));
       return;
     }
@@ -1517,7 +1529,20 @@ router.get("/dubbed/watch-src", async (req, res) => {
     function sendAtResolved(resolved: { hlsUrl: string; rawUrl: string; type: string }) {
       if (directModeAt.directOnly) {
         res.setHeader("X-Nova-Direct-Active", "1");
-        console.info(`[direct-${directModeAt.appVersion}] route=arabic-toons-watch-src type=${resolved.type}`);
+        const usesVpsProxy =
+          resolved.hlsUrl.startsWith("/api/dubbed/stream") ||
+          resolved.hlsUrl.startsWith("/api/anime/hls-proxy");
+        console.info(`[direct-${directModeAt.appVersion}] route=arabic-toons-watch-src type=${resolved.type} mode=${usesVpsProxy ? "vps-proxy" : "direct"}`);
+        if (usesVpsProxy) {
+          // Keep /api/dubbed/stream (with &epUrl=...) so VPS multi-range acceleration
+          // and mid-episode token refresh work seamlessly on mobile without stalling.
+          res.json({
+            ...resolved,
+            referer: AT_BASE + "/",
+            deliveryMode: "vps-proxy",
+          });
+          return;
+        }
         res.json({
           ...resolved,
           hlsUrl: resolved.rawUrl,
@@ -2189,35 +2214,27 @@ function hydrateAwArabicTitlesInBackground(catalog: AwCatalogItem[]): void {
   });
 }
 
-/** جلب كل السلاسل من جدول dubbed_anim_links (الجديد) */
-async function fetchDalCatalog(
-  sbUrl: string, sbKey: string
-): Promise<Map<string, { series_name: string; series_name_ar: string | null; dubbedConfirmed: boolean }>> {
+/** جلب كل السلاسل من جدول dubbed_anim_links المحلي في PostgreSQL */
+async function fetchDalCatalog(): Promise<Map<string, { series_name: string; series_name_ar: string | null; dubbedConfirmed: boolean }>> {
   const result = new Map<string, { series_name: string; series_name_ar: string | null; dubbedConfirmed: boolean }>();
-  let offset = 0;
-  const batch = 1000;
-  while (true) {
-    try {
-      const url = `${sbUrl}/rest/v1/dubbed_anim_links?select=series_id,series_name,series_name_ar&ep_number=not.is.null&link=not.is.null&link=neq.&order=series_id.asc&limit=${batch}&offset=${offset}`;
-      const r = await fetch(url, {
-        headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` },
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!r.ok) break;
-      const rows: { series_id: string; series_name: string; series_name_ar: string | null }[] = await r.json();
-      if (!Array.isArray(rows) || !rows.length) break;
-      for (const row of rows) {
-        if (row.series_id && !result.has(row.series_id)) {
-          result.set(row.series_id, {
-            series_name: row.series_name || row.series_id,
-            series_name_ar: row.series_name_ar || null,
-            dubbedConfirmed: true,
-          });
-        }
+  try {
+    const rows = await pgQuery<{ series_id: string; series_name: string | null; series_name_ar: string | null }>(
+      `SELECT DISTINCT ON (series_id) series_id, series_name, series_name_ar
+       FROM dubbed_anim_links
+       WHERE ep_number IS NOT NULL AND link IS NOT NULL AND link <> ''
+       ORDER BY series_id ASC, id DESC`,
+    );
+    for (const row of rows) {
+      if (row.series_id && !result.has(row.series_id)) {
+        result.set(row.series_id, {
+          series_name: row.series_name || row.series_id,
+          series_name_ar: row.series_name_ar || null,
+          dubbedConfirmed: true,
+        });
       }
-      if (rows.length < batch) break;
-      offset += batch;
-    } catch { break; }
+    }
+  } catch (err) {
+    logger.warn({ err }, "[aw-dubbed] fetchDalCatalog PG query failed");
   }
   return result;
 }
@@ -2279,62 +2296,54 @@ function extractAwYear(title: string, anilistId: number | null): number {
 }
 
 async function buildAwCatalog(): Promise<AwCatalogItem[]> {
-  const SB_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-  const SB_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-  if (!SB_URL || !SB_KEY) return [];
-
   const sources = new Map<string, AwSourceTitle>();
-  const batchSize = 1000;
 
-  // ── جلب aw_links + dubbed_anim_links بالتوازي ──
+  // ── جلب aw_links + dubbed_anim_links بالتوازي من PostgreSQL المحلي ──
   const [, dalMap] = await Promise.all([
-    // aw_links: احتفظ بعنوان واحد موثوق لكل anime_id، مع تفضيل الاسم الذي
-    // يحتوي على رقم موسم إذا كان المصدر يعيد أكثر من نسخة للمعرف نفسه.
     (async () => {
-      let offset = 0;
-      while (true) {
-        try {
-          const url = `${SB_URL}/rest/v1/aw_links?select=anime_id,anime_name,anilist_id,content_type&or=(content_type.eq.dubbed,anime_id.ilike.*Invincible*,anime_name.ilike.*Invincible*,anime_id.ilike.*Castlevania*,anime_name.ilike.*Castlevania*)&ep_number=not.is.null&link=not.is.null&link=neq.&order=anime_id.asc&limit=${batchSize}&offset=${offset}`;
-          const r = await fetch(url, {
-            headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}` },
-            signal: AbortSignal.timeout(15000),
-          });
-          if (!r.ok) break;
-          const rows: {
-            anime_id: string;
-            anime_name: string;
-            anilist_id: number | null;
-            content_type?: string | null;
-          }[] = await r.json();
-          if (!Array.isArray(rows) || !rows.length) break;
-          for (const row of rows) {
-            const animeId = String(row.anime_id ?? "");
-            if (!animeId.trim()) continue;
-            // The legacy OR clause is intentionally broad for PostgREST, but
-            // only exact legacy series may use the old anime content type.
-            if (row.content_type !== "dubbed" && !isLegacyAnimationSeries(animeId)) continue;
-            const title = String(row.anime_name || animeId);
-            const previous = sources.get(animeId);
-            if (!previous || awTitleScore(title) > awTitleScore(previous.title)) {
-              sources.set(animeId, {
-                animeId,
-                title,
-                titleAr: previous?.titleAr ?? null,
-                anilistId: row.anilist_id == null ? (previous?.anilistId ?? null) : Number(row.anilist_id),
-                dubbedConfirmed: row.content_type === "dubbed",
-              });
-            } else if (previous.anilistId == null && row.anilist_id != null) {
-              previous.anilistId = Number(row.anilist_id);
-            }
-            if (previous && row.content_type === "dubbed") previous.dubbedConfirmed = true;
+      try {
+        const rows = await pgQuery<{
+          anime_id: string;
+          anime_name: string | null;
+          anilist_id: number | null;
+          content_type: string | null;
+        }>(
+          `SELECT DISTINCT anime_id, anime_name, anilist_id, content_type
+           FROM aw_links
+           WHERE (
+             content_type = 'dubbed'
+             OR anime_id ILIKE '%Invincible%'
+             OR anime_name ILIKE '%Invincible%'
+             OR anime_id ILIKE '%Castlevania%'
+             OR anime_name ILIKE '%Castlevania%'
+           )
+             AND ep_number IS NOT NULL AND link IS NOT NULL AND link <> ''
+           ORDER BY anime_id ASC`,
+        );
+        for (const row of rows) {
+          const animeId = String(row.anime_id ?? "");
+          if (!animeId.trim()) continue;
+          if (row.content_type !== "dubbed" && !isLegacyAnimationSeries(animeId)) continue;
+          const title = String(row.anime_name || animeId);
+          const previous = sources.get(animeId);
+          if (!previous || awTitleScore(title) > awTitleScore(previous.title)) {
+            sources.set(animeId, {
+              animeId,
+              title,
+              titleAr: previous?.titleAr ?? null,
+              anilistId: row.anilist_id == null ? (previous?.anilistId ?? null) : Number(row.anilist_id),
+              dubbedConfirmed: row.content_type === "dubbed",
+            });
+          } else if (previous.anilistId == null && row.anilist_id != null) {
+            previous.anilistId = Number(row.anilist_id);
           }
-          if (rows.length < batchSize) break;
-          offset += batchSize;
-        } catch { break; }
+          if (previous && row.content_type === "dubbed") previous.dubbedConfirmed = true;
+        }
+      } catch (err) {
+        logger.warn({ err }, "[aw-dubbed] buildAwCatalog aw_links PG query failed");
       }
     })(),
-    // dubbed_anim_links: يُعاد كـ Map
-    fetchDalCatalog(SB_URL, SB_KEY),
+    fetchDalCatalog(),
   ]);
 
   // دمج: أضف سلاسل dubbed_anim_links غير الموجودة في aw_links، أو استكمل
@@ -2633,23 +2642,33 @@ router.get("/aw-dubbed/episodes", async (req, res) => {
     return;
   }
 
-  const SB_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-  const SB_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-  if (!SB_URL || !SB_KEY) { res.json({ episodes: [] }); return; }
-
   try {
     const variants = expandAwSeriesVariants(series);
-    const inClause = variants.map(v => `"${v.replace(/"/g, '\"')}"`).join(",");
-    // جلب من الجدولين بالتوازي لكل الصيغ المتطابقة للموسم (مثل Season 1 و Season 1 Dub)
+    // جلب من الجدولين بالتوازي من PostgreSQL المحلي لكل الصيغ المتطابقة للموسم
+    const isLegacy = isLegacyAnimationSeries(series);
     const [dalR, awR] = await Promise.all([
-      fetch(`${SB_URL}/rest/v1/dubbed_anim_links?select=ep_number&series_id=in.(${encodeURIComponent(inClause)})&order=ep_number.asc&limit=3000`, {
-        headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}` },
-        signal: AbortSignal.timeout(10000),
-      }).then(r => r.ok ? r.json() as Promise<{ ep_number: number }[]> : [] as { ep_number: number }[]).catch(() => [] as { ep_number: number }[]),
-      fetch(`${SB_URL}/rest/v1/aw_links?select=ep_number&anime_id=in.(${encodeURIComponent(inClause)})${isLegacyAnimationSeries(series) ? "" : "&content_type=eq.dubbed"}&order=ep_number.asc&limit=3000`, {
-        headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}` },
-        signal: AbortSignal.timeout(10000),
-      }).then(r => r.ok ? r.json() as Promise<{ ep_number: number }[]> : [] as { ep_number: number }[]).catch(() => [] as { ep_number: number }[]),
+      pgQuery<{ ep_number: number }>(
+        `SELECT DISTINCT ep_number::float8 AS ep_number
+         FROM dubbed_anim_links
+         WHERE series_id = ANY($1::text[]) AND ep_number IS NOT NULL
+         ORDER BY ep_number ASC
+         LIMIT 3000`,
+        [variants],
+      ).catch(() => [] as { ep_number: number }[]),
+      pgQuery<{ ep_number: number }>(
+        isLegacy
+          ? `SELECT DISTINCT ep_number::float8 AS ep_number
+             FROM aw_links
+             WHERE anime_id = ANY($1::text[]) AND ep_number IS NOT NULL
+             ORDER BY ep_number ASC
+             LIMIT 3000`
+          : `SELECT DISTINCT ep_number::float8 AS ep_number
+             FROM aw_links
+             WHERE anime_id = ANY($1::text[]) AND content_type = 'dubbed' AND ep_number IS NOT NULL
+             ORDER BY ep_number ASC
+             LIMIT 3000`,
+        [variants],
+      ).catch(() => [] as { ep_number: number }[]),
     ]);
 
     // دمج: dubbed_anim_links أولاً، ثم aw_links للتكملة
@@ -2776,25 +2795,30 @@ router.get("/aw-dubbed/watch-src", async (req, res) => {
     traceDubbedResponse(res, trace, "aw-source-lookup", "animewitcher", sourceStartedAt);
   }
 
-  const SB_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-  const SB_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-  if (!SB_URL || !SB_KEY) { res.status(502).json({ error: "not configured" }); return; }
-
   try {
-    // Supabase is the fast cache; Firestore is the source of truth and may
-    // contain rows/qualities missing from either Supabase table.
-    // ملاحظة: order=quality.desc يفرز نصياً (720p > 480p > 1080p) — نفرز بعدها رقمياً في الكود
+    // Local PostgreSQL is the fast cache; Firestore is merged for any fresher qualities.
     const variants = expandAwSeriesVariants(series);
-    const inClause = variants.map(v => `"${v.replace(/"/g, '\"')}"`).join(",");
+    const isLegacy = isLegacyAnimationSeries(series);
     const [dalRows, awRows, firestoreRows] = await Promise.all([
-      fetch(`${SB_URL}/rest/v1/dubbed_anim_links?select=server,quality,link&series_id=in.(${encodeURIComponent(inClause)})&ep_number=eq.${ep}&limit=50`, {
-        headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}` },
-        signal: AbortSignal.timeout(10000),
-      }).then(r => r.ok ? r.json() as Promise<{ server: string; quality: string; link: string }[]> : [] as { server: string; quality: string; link: string }[]).catch(() => [] as { server: string; quality: string; link: string }[]),
-      fetch(`${SB_URL}/rest/v1/aw_links?select=server,quality,link&anime_id=in.(${encodeURIComponent(inClause)})&ep_number=eq.${ep}${isLegacyAnimationSeries(series) ? "" : "&content_type=eq.dubbed"}&limit=50`, {
-        headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}` },
-        signal: AbortSignal.timeout(10000),
-      }).then(r => r.ok ? r.json() as Promise<{ server: string; quality: string; link: string }[]> : [] as { server: string; quality: string; link: string }[]).catch(() => [] as { server: string; quality: string; link: string }[]),
+      pgQuery<{ server: string; quality: string; link: string }>(
+        `SELECT server, quality, link
+         FROM dubbed_anim_links
+         WHERE series_id = ANY($1::text[]) AND ep_number = $2
+         LIMIT 50`,
+        [variants, ep],
+      ).catch(() => [] as { server: string; quality: string; link: string }[]),
+      pgQuery<{ server: string; quality: string; link: string }>(
+        isLegacy
+          ? `SELECT server, quality, link
+             FROM aw_links
+             WHERE anime_id = ANY($1::text[]) AND ep_number = $2
+             LIMIT 50`
+          : `SELECT server, quality, link
+             FROM aw_links
+             WHERE anime_id = ANY($1::text[]) AND ep_number = $2 AND content_type = 'dubbed'
+             LIMIT 50`,
+        [variants, ep],
+      ).catch(() => [] as { server: string; quality: string; link: string }[]),
       fetchAwFirestoreServers(series, ep, 4500).catch(() => [] as { server: string; quality: string; link: string }[]),
     ]);
 
@@ -2888,7 +2912,7 @@ router.get("/aw-dubbed/watch-src", async (req, res) => {
               name:    serverLabel(row.server),
               rawUrl,
               hlsUrl: null,
-              deliveryMode: "direct",
+              deliveryMode: "vps-proxy",
             };
           }
           return {
@@ -3294,22 +3318,17 @@ let _dubbedLatestCache: { expiresAt: number; items: DubbedLatestItem[] } | null 
 let _dubbedLatestInFlight: Promise<DubbedLatestItem[]> | null = null;
 
 async function fetchAwDubbedLatestRows(): Promise<DubbedLatestItem[]> {
-  const SB_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-  const SB_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-  if (!SB_URL || !SB_KEY) return [];
   try {
-    const [rowsRes, catalog] = await Promise.all([
-      fetch(
-        `${SB_URL}/rest/v1/dubbed_anim_links?select=series_id,series_name,series_name_ar,ep_number,imported_at&ep_number=not.is.null&link=not.is.null&link=neq.&order=imported_at.desc&limit=120`,
-        {
-          headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}` },
-          signal: AbortSignal.timeout(10_000),
-        },
-      ),
+    const [rows, catalog] = await Promise.all([
+      pgQuery<any>(
+        `SELECT series_id, series_name, series_name_ar, ep_number, imported_at
+         FROM dubbed_anim_links
+         WHERE ep_number IS NOT NULL AND link IS NOT NULL AND link <> ''
+         ORDER BY imported_at DESC NULLS LAST, id DESC
+         LIMIT 120`,
+      ).catch(() => [] as any[]),
       getAwCatalog().catch(() => [] as any[]),
     ]);
-    if (!rowsRes.ok) return [];
-    const rows: any[] = await rowsRes.json().catch(() => []);
     if (!Array.isArray(rows) || !rows.length) return [];
 
     // Build quick lookup from series_id -> AwCatalog entry (poster, seasons, key, titleAr)
@@ -3464,38 +3483,18 @@ function isWithinRecentWindow(iso: string | null | undefined): boolean {
 }
 
 async function writeRecordedDubbedReleases(items: DubbedLatestItem[]): Promise<void> {
-  const SB_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-  const SB_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-  if (!SB_URL || !SB_KEY) return;
   try {
-    await fetch(`${SB_URL}/rest/v1/app_config`, {
-      method: "POST",
-      headers: {
-        apikey: SB_KEY,
-        Authorization: `Bearer ${SB_KEY}`,
-        "Content-Type": "application/json",
-        Prefer: "resolution=merge-duplicates",
-      },
-      body: JSON.stringify({ key: DUBBED_RECENT_CONFIG_KEY, value: JSON.stringify(items.slice(0, 30)) }),
-      signal: AbortSignal.timeout(8_000),
-    });
+    await sbUpsert(
+      "app_config",
+      { key: DUBBED_RECENT_CONFIG_KEY, value: JSON.stringify(items.slice(0, 30)) },
+      "key",
+    );
   } catch {}
 }
 
 async function readRecordedDubbedReleases(): Promise<DubbedLatestItem[]> {
-  const SB_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-  const SB_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-  if (!SB_URL || !SB_KEY) return [];
   try {
-    const r = await fetch(
-      `${SB_URL}/rest/v1/app_config?key=eq.${encodeURIComponent(DUBBED_RECENT_CONFIG_KEY)}&select=value`,
-      {
-        headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}` },
-        signal: AbortSignal.timeout(8_000),
-      },
-    );
-    if (!r.ok) return [];
-    const rows = (await r.json()) as any[];
+    const rows = await sbSelect("app_config", { key: DUBBED_RECENT_CONFIG_KEY }, { select: "value", limit: 1 });
     const rawVal = rows?.[0]?.value;
     if (!rawVal) return [];
     const parsed = JSON.parse(String(rawVal));
@@ -3507,9 +3506,7 @@ async function readRecordedDubbedReleases(): Promise<DubbedLatestItem[]> {
 }
 
 export async function recordDubbedRecentRelease(item: any): Promise<void> {
-  const SB_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-  const SB_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-  if (!SB_URL || !SB_KEY || !item?.id) return;
+  if (!item?.id) return;
   try {
     // Reject unplayable sd2 placeholders (movies/series whose upstream iframe is still empty)
     if (item?.dubbedKind === "sd2" && item?.sd2Slug) {

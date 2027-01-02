@@ -602,7 +602,11 @@ async function fetchJsonListingPage(url: string): Promise<{ items: RawScrapedIte
     Accept: "application/json, text/plain, */*",
     Referer: STARDIMA_BASE + "/",
   });
-  const data = JSON.parse(jsonText) as JsonListingPage;
+  const trimmed = jsonText.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+    throw new Error(`stardimaV2 non-JSON listing response (${trimmed.slice(0, 48)})`);
+  }
+  const data = JSON.parse(trimmed) as JsonListingPage;
   const defaultMediaType: StardimaV2MediaType = url.includes("/aflam") ? "movie" : "series";
   const lastPage = Math.max(1, Number(data?.pagination?.last_page) || 1);
   const videos = Array.isArray(data?.videos) ? data.videos : [];

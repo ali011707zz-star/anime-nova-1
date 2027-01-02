@@ -542,6 +542,33 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
         });
       });
 
+    const REFRESHABLE_CHUNK_STATUSES = new Set([400, 401, 403, 410, 503]);
+    let chunkRefreshInFlight: Promise<string | null> | null = null;
+    let lastChunkRefreshAt = 0;
+    let chunkRefreshCount = 0;
+    const maybeRefreshChunkUrl = async (status: number, failedUrl: string): Promise<boolean> => {
+      if (!refreshUrl || upstreamAbort.signal.aborted) return false;
+      if (targetUrl !== failedUrl) return true; // another worker already refreshed targetUrl
+      if (chunkRefreshCount >= 3) return false;
+      const now = Date.now();
+      if (!chunkRefreshInFlight && now - lastChunkRefreshAt < 4_000) return false;
+      if (!chunkRefreshInFlight) {
+        chunkRefreshCount++;
+        lastChunkRefreshAt = now;
+        chunkRefreshInFlight = refreshUrl(status)
+          .catch(() => null)
+          .finally(() => {
+            chunkRefreshInFlight = null;
+          });
+      }
+      const freshUrl = await chunkRefreshInFlight;
+      if (freshUrl && freshUrl !== targetUrl && !upstreamAbort.signal.aborted) {
+        targetUrl = freshUrl;
+        return true;
+      }
+      return targetUrl !== failedUrl;
+    };
+
     const fetchChunkWithRetry = async (start: number, end: number): Promise<Buffer> => {
       const expectedLen = end - start + 1;
       let lastErr: unknown = null;
@@ -560,11 +587,24 @@ export async function streamMultiRangeMediaVPS(opts: MultiRangeStreamOptions): P
         );
         try {
           return await withHostGate(async () => {
-            let r = await fetch(targetUrl, {
+            const urlBefore = targetUrl;
+            let r = await fetch(urlBefore, {
               headers: { ...baseHeaders, Range: `bytes=${start}-${end}` },
               signal: ac.signal,
               redirect: "follow",
             });
+            if (REFRESHABLE_CHUNK_STATUSES.has(r.status) && refreshUrl && !upstreamAbort.signal.aborted) {
+              const badStatus = r.status;
+              try { await r.body?.cancel(); } catch {}
+              const refreshed = await maybeRefreshChunkUrl(badStatus, urlBefore);
+              if (refreshed && !upstreamAbort.signal.aborted) {
+                r = await fetch(targetUrl, {
+                  headers: { ...baseHeaders, Range: `bytes=${start}-${end}` },
+                  signal: ac.signal,
+                  redirect: "follow",
+                });
+              }
+            }
             if ((r.status === 403 || TRANSIENT_STATUSES.has(r.status)) && fallbackCfFetch && !upstreamAbort.signal.aborted) {
               try { await r.body?.cancel(); } catch {}
               if (r.status === 429 || r.status === 503) {

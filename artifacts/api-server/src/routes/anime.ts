@@ -20345,7 +20345,11 @@ async function serveMediaVPS(
     }
     res.setHeader("Content-Type", ct);
     const acceptRanges = r.headers.get("accept-ranges");
-    if (acceptRanges) res.setHeader("Accept-Ranges", acceptRanges);
+    if (acceptRanges) {
+      res.setHeader("Accept-Ranges", acceptRanges);
+    } else if (r.status === 206 || r.headers.get("content-range")) {
+      res.setHeader("Accept-Ranges", "bytes");
+    }
     const cl = r.headers.get("content-length");
     if (cl) res.setHeader("Content-Length", cl);
     if (r.status === 206) {

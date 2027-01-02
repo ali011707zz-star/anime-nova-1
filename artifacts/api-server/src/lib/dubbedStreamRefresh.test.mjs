@@ -105,3 +105,45 @@ test("503 re-extracts; failed re-extraction keeps the original failure", async (
     assert.equal(res.statusCode, 503);
   });
 });
+
+test("mid-stream 403 on later chunks refreshes URL once and completes full byte stream", async () => {
+  const BIG = Buffer.alloc(1_600_000);
+  for (let i = 0; i < BIG.length; i += 4096) BIG[i] = (i / 4096) & 0xff;
+  let refreshCalls = 0;
+  await withServer((req, res) => {
+    const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
+    const start = m ? Number(m[1]) : 0;
+    const end = m && m[2] ? Math.min(Number(m[2]), BIG.length - 1) : BIG.length - 1;
+    // Opening probe succeeds on /mid.mp4, later chunks expire with 403
+    if (req.url.startsWith("/mid") && start > 0) {
+      res.writeHead(403, { "content-type": "text/plain" });
+      res.end("mid-stream token expired");
+      return;
+    }
+    res.writeHead(206, {
+      "content-length": end - start + 1,
+      "content-range": `bytes ${start}-${end}/${BIG.length}`,
+      "content-type": "video/mp4",
+      "accept-ranges": "bytes",
+    });
+    res.end(BIG.subarray(start, end + 1));
+  }, async (base) => {
+    const { req, res, body } = fakeReqRes();
+    await streamMultiRangeMediaVPS({
+      url: `${base}/mid.mp4?tkn=expiring`,
+      upstreamHeaders: { "User-Agent": "test" },
+      req,
+      res,
+      mode: "playback",
+      refreshUrl: async (status) => {
+        refreshCalls++;
+        assert.equal(status, 403);
+        return `${base}/renewed.mp4?tkn=fresh`;
+      },
+    });
+    assert.equal(refreshCalls, 1);
+    assert.equal(res.statusCode, 200);
+    assert.equal(body().length, BIG.length);
+    assert.deepEqual(body(), BIG);
+  });
+});
