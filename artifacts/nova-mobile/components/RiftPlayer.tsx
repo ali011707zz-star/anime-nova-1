@@ -55,6 +55,7 @@ import {
   shouldPromoteOnRebufferBurst,
   type ProxyFallbackDescriptor,
 } from "@/utils/hybridStreamLogic.mjs";
+import { evaluateStallAction, shouldMonitorPlaybackStall } from "@/utils/playbackStallGuard.mjs";
 import { getBaseUrl } from "@/utils/api";
 import { logPlayerError } from "@/utils/crashLogger";
 import {
@@ -1975,8 +1976,8 @@ function RiftPlayerInner({
           animePlayback,
         });
         /* Repeated native loading notifications must not keep extending the
-           Anime deadline indefinitely. Other player modes keep their prior behavior. */
-        if (!animePlayback || !loadTimeoutRef.current) {
+           deadline indefinitely in either Anime or Dubbed playback modes. */
+        if (!loadTimeoutRef.current) {
           if (loadTimeoutRef.current) clearTimeout(loadTimeoutRef.current);
           loadTimeoutRef.current = setTimeout(() => {
             loadTimeoutRef.current = null;
@@ -2516,41 +2517,49 @@ function RiftPlayerInner({
            ننتظر استجابة CDN بطيئة قبل اعتبار المصدر معطلاً، ثم نعطي محاولة
            إنعاش واحدة بمهلة أقصر قبل الانتقال للمصدر التالي.
            نتجاهل حالة الإيقاف المؤقت أو نهاية الحلقة أو حالة الخطأ الموجودة. */
-        if (isDraggingRef.current || pendingSeekRef.current) {
-          stallRef.current = { lastPos: pos, lastAt: Date.now() };
-        } else if (isPlayingRef.current && !isErrorRef.current && !isEndedRef.current && !isLocalPlayback && dur > 0) {
-          if (pos > stallRef.current.lastPos + 0.1) {
-            // تقدّم طبيعي — أعد ضبط العداد وألغِ محاولة الـ nudge السابقة
-            stallRef.current = { lastPos: pos, lastAt: Date.now() };
-            stallNudgeTriedRef.current = false;
-          } else if (
-            stallRef.current.lastAt > 0
-            && Date.now() - stallRef.current.lastAt
-              > (stallNudgeTriedRef.current ? STALL_RECOVERY_TIMEOUT_MS : STALL_TIMEOUT_MS)
-          ) {
-            if (!stallNudgeTriedRef.current) {
-              /* محاولة إنعاش أولى بدون إزعاج المستخدم: نفس ما يفعله يدوياً بالتقديم
-                 قليلاً — كثيراً ما يكفي لتحرير اختناق مؤقت في HLS proxy. */
-              console.warn("[RiftPlayer] 🟡 stall detected — trying silent nudge before giving up");
-              stallNudgeTriedRef.current = true;
-              stallRef.current = { lastPos: pos, lastAt: Date.now() }; // مهلة جديدة أقصر للمحاولة التالية
-              try {
-                const nudgeTarget = pos + 0.4;
-                beginSeekRecovery(nudgeTarget);
-                player.currentTime = nudgeTarget;
-                if (!animePlayback || animePlaybackIntentRef.current) player.play();
-              } catch {}
-            } else {
-              console.warn(`[RiftPlayer] 🔴 stall persists after nudge — switching source`);
-              stallRef.current = { lastPos: -1, lastAt: 0 };
-              stallNudgeTriedRef.current = false;
-              setError(true);
-              setBuffering(false);
-            }
+        const stallNow = Date.now();
+        const monitorStall = shouldMonitorPlaybackStall({
+          isPlaying: isPlayingRef.current,
+          userPaused: userPausedRef.current,
+          hasStartedPlayback: playbackTraceStateRef.current.playingLogged,
+          isError: isErrorRef.current,
+          isEnded: isEndedRef.current,
+          isLocalPlayback,
+          duration: dur,
+          isDragging: isDraggingRef.current,
+          pendingSeek: pendingSeekRef.current,
+          nowMs: stallNow,
+        });
+        if (monitorStall) {
+          const evalRes = evaluateStallAction({
+            pos,
+            lastPos: stallRef.current.lastPos,
+            lastAt: stallRef.current.lastAt,
+            nowMs: stallNow,
+            nudgeTried: stallNudgeTriedRef.current,
+            stallTimeoutMs: STALL_TIMEOUT_MS,
+            stallRecoveryMs: STALL_RECOVERY_TIMEOUT_MS,
+          });
+          stallRef.current = { lastPos: evalRes.nextLastPos, lastAt: evalRes.nextLastAt };
+          stallNudgeTriedRef.current = evalRes.nextNudgeTried;
+          if (evalRes.action === "nudge") {
+            /* محاولة إنعاش أولى بدون إزعاج المستخدم: نفس ما يفعله يدوياً بالتقديم
+               قليلاً — كثيراً ما يكفي لتحرير اختناق مؤقت في البث أو إعادة فتح TCP. */
+            console.warn("[RiftPlayer] 🟡 stall detected — trying silent nudge before giving up");
+            try {
+              const nudgeTarget = pos + 0.4;
+              beginSeekRecovery(nudgeTarget);
+              player.currentTime = nudgeTarget;
+              if (!animePlayback || animePlaybackIntentRef.current) player.play();
+            } catch {}
+          } else if (evalRes.action === "failover") {
+            console.warn(`[RiftPlayer] 🔴 stall persists after nudge — switching source`);
+            setError(true);
+            setBuffering(false);
           }
         } else {
-          // ليس في حالة تشغيل نشط — أعد ضبط العداد لتجنّب false positive
-          stallRef.current = { lastPos: pos, lastAt: isPlayingRef.current ? Date.now() : 0 };
+          // ليس في حالة تشغيل نشط (أو سحب/إيقاف مؤقت) — أعد ضبط العداد لتجنّب false positive
+          stallRef.current = { lastPos: pos, lastAt: isDraggingRef.current ? stallNow : 0 };
         }
       } catch {}
     }, 1000);

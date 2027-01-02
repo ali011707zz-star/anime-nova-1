@@ -1667,7 +1667,7 @@ export default function DubbedWatchScreen() {
         const proxyUrl = isHls
           ? `${BASE}/api/anime/hls-proxy?url=${encodeURIComponent(videoUrl)}&ref=${encodeURIComponent(ref)}`
           : mediaHost === "stream.foupix.com"
-            ? `${BASE}/api/dubbed/stream?url=${encodeURIComponent(videoUrl)}`
+            ? `${BASE}/api/dubbed/stream?url=${encodeURIComponent(videoUrl)}${targetEpUrl ? `&epUrl=${encodeURIComponent(targetEpUrl)}` : ""}`
             : `${BASE}/api/anime/video-proxy?url=${encodeURIComponent(videoUrl)}&ref=${encodeURIComponent(ref)}`;
         return {
           url: withPlaybackTrace(proxyUrl, playbackTraceId, BASE),
