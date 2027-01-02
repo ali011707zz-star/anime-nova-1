@@ -29,6 +29,13 @@ import {
 } from "../lib/telegramLinksLogic.mjs";
 import { verifyAnimeRiftEpisodeArabicSubPlayable } from "../lib/animeRiftLatest.js";
 import {
+  isPlaceholderPosterUrl,
+  isValidRealPosterBuffer,
+  pickBestKitsuPoster,
+  shouldAllowTelegramUrlFallback,
+} from "../lib/telegramPosterGuard.mjs";
+import { scorePosterTitleMatch } from "../lib/telegramPosterLogic.mjs";
+import {
   isEligibleForRiftBackfillRecovery,
   isEpisodeDateStaleForNotification,
   shouldSilentlySeedOnStartup,
@@ -271,11 +278,45 @@ async function searchAniListPosterHD(title: string, type: "ANIME" | "MANGA"): Pr
   }
 }
 
+const kitsuSearchPosterCache = new Map<string, { url: string | null; at: number }>();
+
+async function searchKitsuPosterHD(title: string, type: "ANIME" | "MANGA"): Promise<string | null> {
+  const cleaned = String(title || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\((?:dub|sub|ar|arabic|مدبلج|مترجم)\)/gi, "")
+    .replace(/\s+(?:season|part|cour|الموسم|الجزء)\s*\d+.*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned || cleaned.length < 2) return null;
+  const cacheKey = `${type}:${cleaned.toLowerCase()}`;
+  const cached = kitsuSearchPosterCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < ANILIST_POSTER_SEARCH_TTL) return cached.url;
+  try {
+    const endpoint = type === "MANGA" ? "manga" : "anime";
+    const res = await fetch(
+      `https://kitsu.io/api/edge/${endpoint}?filter[text]=${encodeURIComponent(cleaned)}&page[limit]=5`,
+      {
+        headers: { Accept: "application/vnd.api+json", "User-Agent": "AnimeNova/1.0" },
+        signal: AbortSignal.timeout(8_000),
+      },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as any;
+    const url = pickBestKitsuPoster(data, title, scorePosterTitleMatch, 80);
+    kitsuSearchPosterCache.set(cacheKey, { url, at: Date.now() });
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 function expandHighResPosterCandidates(rawUrl: string): string[] {
   const out: string[] = [];
   const push = (u?: string | null) => {
     const s = String(u || "").trim();
     if (!s || !/^https?:\/\//i.test(s)) return;
+    if (isPlaceholderPosterUrl(s)) return;
     if (!out.includes(s)) out.push(s);
   };
   let unwrapped = rawUrl.trim();
@@ -435,6 +476,7 @@ async function fetchMalPosterHD(idMal: number, type: "ANIME" | "MANGA"): Promise
 }
 
 async function fetchImageCandidate(url: string): Promise<DownloadedPoster | null> {
+  if (isPlaceholderPosterUrl(url)) return null;
   try {
     const referer = inferImageReferer(url);
     const headers: Record<string, string> = {
@@ -446,15 +488,16 @@ async function fetchImageCandidate(url: string): Promise<DownloadedPoster | null
     if (!r.ok) return null;
     const ctRaw = (r.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     const buf = Buffer.from(await r.arrayBuffer());
-    if (buf.length < 2_500 || buf.length > 9_500_000) return null;
     const headStr = buf.subarray(0, 64).toString("utf8").trim().toLowerCase();
     if (headStr.startsWith("<!doctype") || headStr.startsWith("<html") || ctRaw.includes("text/html")) return null;
     // Detect magic bytes for JPEG / PNG / WebP
     const isJpeg = buf[0] === 0xff && buf[1] === 0xd8;
     const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
     const isWebp = buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP";
-    const contentType = isJpeg ? "image/jpeg" : isPng ? "image/png" : isWebp ? "image/webp" : (ctRaw.startsWith("image/") ? ctRaw : "image/jpeg");
+    if (!isJpeg && !isPng && !isWebp) return null;
+    const contentType = isJpeg ? "image/jpeg" : isPng ? "image/png" : "image/webp";
     const { width, height } = parseImageDimensions(buf);
+    if (!isValidRealPosterBuffer({ buffer: buf, width, height, url, contentType })) return null;
     return { buffer: buf, contentType, url, isWebp, width, height };
   } catch {
     return null;
@@ -513,12 +556,17 @@ async function resolveHighResPosterForTelegram(
       if (!posterIsCrisp(best) && found.idMal && found.idMal !== hintIdMal) {
         await tryCandidate(await fetchMalPosterHD(found.idMal, hint.type));
       }
+      if (!posterIsCrisp(best)) {
+        const kitsuUrl = await searchKitsuPosterHD(q, hint.type);
+        if (kitsuUrl) await tryCandidate(kitsuUrl);
+      }
       if (posterIsCrisp(best)) break;
     }
   }
 
   const chosen = best as DownloadedPoster | null;
-  return { downloaded: chosen, fallbackUrl: chosen?.url || candidates[0] || photoUrl };
+  const safeFallback = chosen?.url || candidates.find((c) => !isPlaceholderPosterUrl(c)) || (!isPlaceholderPosterUrl(photoUrl) ? photoUrl : "");
+  return { downloaded: chosen, fallbackUrl: safeFallback };
 }
 
 async function sendChannelPhoto(photoUrl: string, caption: string, hint?: TelegramPosterHint, replyMarkup?: TelegramInlineMarkup) {
@@ -555,9 +603,12 @@ async function sendChannelPhoto(photoUrl: string, caption: string, hint?: Telegr
     }
   }
 
-  // Fallback path: URL mode (using the highest-res resolved URL)
-  const targetUrl = fallbackUrl || photoUrl;
-  if (!targetUrl) return false;
+  // Fallback path: URL mode — STRICTLY refuse placeholders or unverified URLs
+  const targetUrl = fallbackUrl || "";
+  if (!shouldAllowTelegramUrlFallback({ fallbackUrl: targetUrl, downloadedValid: Boolean(downloaded) })) {
+    console.warn(`[telegram] ⛔ blocked channel notification without real poster (hint=${hint?.title || hint?.englishTitle || hint?.anilistId || "?"})`);
+    return false;
+  }
   const r = await fetch(`https://api.telegram.org/bot${tok}/sendPhoto`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -951,7 +1002,10 @@ async function sendTelegramEpisodeOnce(
           type: "ANIME",
         })
       : false;
-    if (!sent) sent = await sendMessage(channelId, caption);
+    if (!sent) {
+      console.warn(`[telegram] ⛔ skipped anime channel post without real poster: ${anilistId} ep${ep}`);
+      return false;
+    }
     if (!sent) return false;
 
     telegramNotifiedEpisodes.add(memoryKey);
@@ -1460,9 +1514,13 @@ async function pollDubbedLatest(): Promise<void> {
       }
 
       const caption = buildDubbedEpisodeCaption(item);
-      const poster = typeof item?.cover === "string" && /^https?:\/\//i.test(item.cover) ? item.cover : "";
+      const rawPoster = typeof item?.cover === "string" && /^https?:\/\//i.test(item.cover) ? item.cover : "";
+      const poster = isPlaceholderPosterUrl(rawPoster) ? "" : rawPoster;
       const photoSent = (channelId && tok) ? await sendChannelPhoto(poster, caption, { title: String(item?.english || item?.name || ""), englishTitle: String(item?.titleAr || ""), type: "ANIME" }) : false;
-      const delivered = photoSent || ((channelId && tok) ? await sendMessage(channelId, caption) : false);
+      if (!photoSent && channelId && tok) {
+        console.warn(`[telegram] ⛔ skipped dubbed channel post without real poster: ${String(item?.titleAr || item?.name || "?")}`);
+      }
+      const delivered = photoSent;
       // سجل الحلقة المدبلجة الجديدة في قائمة أحدث الحلقات (آخر 14 يوماً) حتى تظهر للمستخدمين
       await recordDubbedRecentRelease(item).catch(() => {});
       const dubbedKindRaw = String(item?.dubbedKind || item?.source || "dubbed").trim().toLowerCase();
@@ -4432,7 +4490,7 @@ router.post("/api/telegram/notify-test", async (req: Request, res: Response) => 
   const caption = buildEpisodeCaption(testTitle, testEp);
 
   const photoSent = await sendChannelPhoto(poster || "", caption, { anilistId: testAnilistId, type: "ANIME" });
-  const sent = photoSent || await sendMessage(channelId, caption);
+  const sent = photoSent;
   if (!sent) {
     res.status(502).json({
       ok: false,

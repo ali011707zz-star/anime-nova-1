@@ -13,6 +13,8 @@ import { parseCarateenEpisodeUrl } from "../lib/carateenEpisodeRef.mjs";
 import { matchesSearchQuery, scoreSearchMatch } from "../lib/searchAliases.mjs";
 import { getKnownArabicTitleSync, resolveKnownArabicAnimeTitle } from "../lib/arabicAnimeTitles.js";
 import { pickTmdbArabicTitle } from "../lib/awArabicTitleLogic.mjs";
+import { isPlaceholderPosterUrl, pickBestKitsuPoster } from "../lib/telegramPosterGuard.mjs";
+import { scorePosterTitleMatch } from "../lib/telegramPosterLogic.mjs";
 import { findStardimaV2ByIdOrSlug,
   getStardimaV2Catalog,
   getStardimaV2Episodes,
@@ -2078,12 +2080,42 @@ async function anilistPosterByTitle(title: string): Promise<string | null> {
   return null;
 }
 
+const _kitsuPosterCache = new Map<string, string | null>();
+async function kitsuPosterByTitle(title: string): Promise<string | null> {
+  const base = awBaseTitle(title);
+  if (_kitsuPosterCache.has(base)) return _kitsuPosterCache.get(base) ?? null;
+  for (const q of buildAwSearchCandidates(title)) {
+    const clean = q.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").trim();
+    if (!clean || clean.length < 2) continue;
+    try {
+      const r = await fetch(
+        `https://kitsu.io/api/edge/anime?filter[text]=${encodeURIComponent(clean)}&page[limit]=5`,
+        {
+          headers: { Accept: "application/vnd.api+json", "User-Agent": "AnimeNova/1.0" },
+          signal: AbortSignal.timeout(6000),
+        },
+      );
+      if (!r.ok) continue;
+      const data = (await r.json().catch(() => null)) as any;
+      const poster = pickBestKitsuPoster(data, q, scorePosterTitleMatch, 80);
+      if (poster) {
+        _kitsuPosterCache.set(base, poster);
+        return poster;
+      }
+    } catch {}
+  }
+  _kitsuPosterCache.set(base, null);
+  return null;
+}
+
 async function posterByTitle(title: string): Promise<string | null> {
   const tmdb = await tmdbPosterByTitle(title);
   if (tmdb) return tmdb;
   const tvmaze = await tvMazePosterByTitle(title);
   if (tvmaze) return tvmaze;
-  return await anilistPosterByTitle(title);
+  const ani = await anilistPosterByTitle(title);
+  if (ani) return ani;
+  return await kitsuPosterByTitle(title);
 }
 
 function awFallbackPoster(title: string): string {
@@ -3358,7 +3390,12 @@ async function fetchAwDubbedLatestRows(): Promise<DubbedLatestItem[]> {
       const seasons = Array.isArray(cat?.seasons) && cat.seasons.length > 0
         ? cat.seasons
         : [{ label: "الحلقات", animeId: sid }];
-      const cover = String(cat?.poster || "").trim();
+      let cover = String(cat?.poster || "").trim();
+      if (!cover || isPlaceholderPosterUrl(cover)) {
+        const resolvedCover = await posterByTitle(titleEn).catch(() => null);
+        cover = resolvedCover && !isPlaceholderPosterUrl(resolvedCover) ? resolvedCover : "";
+        if (cat && cover) cat.poster = cover;
+      }
 
       out.push({
         id: `aw-dubbed:${cat?.key || sid}:${epNum}`,
@@ -3519,8 +3556,15 @@ export async function recordDubbedRecentRelease(item: any): Promise<void> {
     }
 
     const existing = await readRecordedDubbedReleases();
+    let cover = String(item.cover || "").trim();
+    if (!cover || isPlaceholderPosterUrl(cover)) {
+      const lookupTitle = String(item.english || item.name || "").trim();
+      const resolved = lookupTitle ? await posterByTitle(lookupTitle).catch(() => null) : null;
+      cover = resolved && !isPlaceholderPosterUrl(resolved) ? resolved : "";
+    }
     const stamped: DubbedLatestItem = {
       ...item,
+      cover,
       updatedAt: new Date().toISOString(),
     };
     const stampedSeriesKey = getDubbedSeriesKey(stamped);
@@ -3580,6 +3624,7 @@ async function buildStrictlyRecentDubbedFeed(): Promise<DubbedLatestItem[]> {
   const dedupedBySeries = dedupeDubbedLatestItems(combined);
 
   // Filter out confirmed unplayable sd2 entries (e.g., upcoming movies with blank iframe)
+  let coverHealed = false;
   const checked = await Promise.all(
     dedupedBySeries.map(async (item): Promise<DubbedLatestItem | null> => {
       if (item.dubbedKind === "sd2" && item.sd2Slug) {
@@ -3590,17 +3635,27 @@ async function buildStrictlyRecentDubbedFeed(): Promise<DubbedLatestItem[]> {
         );
         if (!res.playable) return null;
       }
+      const rawCover = String(item.cover || "").trim();
+      if (!rawCover || isPlaceholderPosterUrl(rawCover)) {
+        const lookupTitle = String(item.english || item.name || "").trim();
+        const resolved = lookupTitle ? await posterByTitle(lookupTitle).catch(() => null) : null;
+        const cleanCover = resolved && !isPlaceholderPosterUrl(resolved) ? resolved : "";
+        if (cleanCover !== rawCover) {
+          coverHealed = true;
+          return { ...item, cover: cleanCover };
+        }
+      }
       return item;
     }),
   );
 
   const playable = checked.filter((x): x is DubbedLatestItem => Boolean(x));
 
-  // Self-heal Supabase recorded list in background if duplicates or unplayable items were pruned
+  // Self-heal recorded list in background if duplicates, unplayable items, or placeholder covers were fixed
   const recordedClean = playable.filter((p) =>
     recorded.some((r) => getDubbedSeriesKey(r) === getDubbedSeriesKey(p)),
   );
-  if (recorded.length > 0 && recordedClean.length < recorded.length) {
+  if (recorded.length > 0 && (recordedClean.length < recorded.length || coverHealed)) {
     void writeRecordedDubbedReleases(recordedClean);
   }
 
