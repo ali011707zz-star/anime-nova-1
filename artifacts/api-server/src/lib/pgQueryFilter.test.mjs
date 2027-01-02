@@ -37,3 +37,16 @@ test("isSupabaseQuotaRestricted flags 402 and exceed_egress_quota", () => {
   assert.equal(isSupabaseQuotaRestricted(403, '{"message":"exceed_egress_quota"}'), true);
   assert.equal(isSupabaseQuotaRestricted(404, "not found"), false);
 });
+
+test("supports safe PostgREST JSONB path selectors and rejects unsafe ones", () => {
+  const res = buildPgWhere({
+    "provider_metadata->classification->>status": "eq.approved",
+  });
+  assert.equal(res.where, `WHERE "provider_metadata"->'classification'->>'status' = $1`);
+  assert.deepEqual(res.values, ["approved"]);
+
+  assert.throws(
+    () => buildPgWhere({ "provider_metadata->bad'key->>x": "eq.1" }),
+    /Invalid SQL identifier/,
+  );
+});

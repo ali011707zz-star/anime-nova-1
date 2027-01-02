@@ -1,10 +1,32 @@
 const SAFE_IDENT = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
 function quoteIdent(col) {
-  if (!SAFE_IDENT.test(col)) {
-    throw new Error(`Invalid SQL identifier: ${col}`);
+  const raw = String(col || "");
+  if (SAFE_IDENT.test(raw)) {
+    return `"${raw}"`;
   }
-  return `"${col}"`;
+  // Support PostgREST JSON/JSONB path selectors like:
+  // provider_metadata->classification->>status
+  if (raw.includes("->")) {
+    const tokens = raw.split(/(->?>)/);
+    if (tokens.length >= 3 && tokens.length % 2 === 1) {
+      const base = tokens[0];
+      if (!SAFE_IDENT.test(base)) {
+        throw new Error(`Invalid SQL identifier: ${col}`);
+      }
+      let expr = `"${base}"`;
+      for (let i = 1; i < tokens.length; i += 2) {
+        const op = tokens[i];
+        const key = tokens[i + 1];
+        if ((op !== "->" && op !== "->>") || !SAFE_IDENT.test(key)) {
+          throw new Error(`Invalid SQL identifier: ${col}`);
+        }
+        expr += `${op}'${key}'`;
+      }
+      return expr;
+    }
+  }
+  throw new Error(`Invalid SQL identifier: ${col}`);
 }
 
 function normalizeLikePattern(raw) {
@@ -124,7 +146,7 @@ export function buildPgWhere(filters = {}, startIdx = 1) {
         if (dotIdx <= 0) continue;
         const col = branch.slice(0, dotIdx).trim();
         const expr = branch.slice(dotIdx + 1).trim();
-        if (!SAFE_IDENT.test(col)) continue;
+        if (!SAFE_IDENT.test(col) && !col.includes("->")) continue;
         orParts.push(pushParsed(parsePostgrestFilter(col, expr)));
       }
       if (orParts.length > 0) {
