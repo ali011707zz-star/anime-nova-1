@@ -44,6 +44,7 @@ import {
 } from "@/utils/hybridStreamLogic.mjs";
 import { evaluateStallAction, shouldMonitorPlaybackStall } from "@/utils/playbackStallGuard.mjs";
 import { getBaseUrl } from "@/utils/api";
+import { downloadSubtitleFilesWithFeedback, subtitleFileCandidatesFor } from "@/utils/subtitleFileDownload";
 import { logPlayerError } from "@/utils/crashLogger";
 import {
   capSubtitleCues,
@@ -928,6 +929,7 @@ function ExpoRiftPlayer({
   const [subOn, setSubOn]               = useState(subEnabled);
   const [loadedCues, setLoadedCues]     = useState<SubCue[]>([]);
   const [subLoading, setSubLoading]     = useState(false);
+  const [subFileDownloading, setSubFileDownloading] = useState(false);
   const [autoSubSource, setAutoSubSource] = useState<string | null>(null);
   const [subSettings, setSubSettings]   = useState<SubSettings>(() => ({
     ...DEFAULT_SUB_SETTINGS,
@@ -6398,6 +6400,34 @@ function ExpoRiftPlayer({
                   ))}
                 </View>
 
+                {/* ── تحميل ملف الترجمة وحده (SRT) ── */}
+                {subtitleFileCandidatesFor(currentSrc).length > 0 && (
+                  <Pressable
+                    style={[s.subChip, { marginTop: 12, alignSelf: "flex-start" }]}
+                    disabled={subFileDownloading}
+                    onPress={async () => {
+                      if (subFileDownloading) return;
+                      setSubFileDownloading(true);
+                      try {
+                        await downloadSubtitleFilesWithFeedback({ source: currentSrc, title, episode });
+                      } finally {
+                        setSubFileDownloading(false);
+                      }
+                    }}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="تحميل ملف الترجمة"
+                  >
+                    {subFileDownloading ? (
+                      <ActivityIndicator size="small" color="#fda4af" />
+                    ) : (
+                      <Ionicons name="download-outline" size={15} color="#fda4af" />
+                    )}
+                    <Text style={[s.subChipText, s.subChipTextActive]}>
+                      {subFileDownloading ? "جارٍ تجهيز ملف الترجمة…" : "تحميل ملف الترجمة (SRT)"}
+                    </Text>
+                  </Pressable>
+                )}
                 {/* ── حجم الخط (مع أزرار دقيقة + / -) ── */}
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 14 }}>
                   <Text style={[s.subSectionLabel, { marginTop: 0 }]}>حجم الخط</Text>
